@@ -99,6 +99,7 @@ public final class AppPending {
     }
 
     public static List<String> changedFields(Map<String, Object> before, Map<String, Object> after) {
+        // 取两侧字段名的并集，同时检查新增和删除。字段缺失与显式 null 都按空值比较。
         Set<String> keys = new LinkedHashSet<>(before.keySet());
         keys.addAll(after.keySet());
         List<String> out = new ArrayList<>();

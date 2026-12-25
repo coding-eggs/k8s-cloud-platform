@@ -36,11 +36,13 @@ public class AlertController {
 
     public record HandlingRequest(long id, String action, String note) {}
 
+    @Operation(summary = "查询告警处置记录")
     @PostMapping("/handling/list")
     public ResponseData<List<com.coding.data.mapper.k8s.PlatformAlertEventMapper.HandlingEntry>> handlingList(@RequestBody HandlingRequest request) {
         return new ResponseData<>(alertService.handling(request.id(), null, null));
     }
 
+    @Operation(summary = "提交告警处置操作并返回最新记录")
     @PostMapping("/handling/update")
     @Auditable(action = "alert:handle", target = "#request.id")
     public ResponseData<List<com.coding.data.mapper.k8s.PlatformAlertEventMapper.HandlingEntry>> handlingUpdate(@RequestBody HandlingRequest request) {

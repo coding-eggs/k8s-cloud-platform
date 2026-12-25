@@ -186,8 +186,7 @@ public class PodExecRelayHandler extends AbstractWebSocketHandler {
         }
     }
 
-    /**上游地址：k8s.server.url(http→ws) + /ws/pod/exec + 浏览器原始 query **去掉 access_token**
-     *（token 走 Authorization 头，理由见类注释）。其余参数保持原样，交给 k8s-server 解析。 */
+    /** 每轮重新读取终端权限。复查未通过或抛出运行时异常时，关闭浏览器和上游两端连接。 */
     @Scheduled(fixedDelay = 15000)
     public void recheckTerminals() {
         var round = new java.util.HashMap<PodExecHandshakeInterceptor.Identity, com.coding.common.components.jwt.AuthorizationView>();
@@ -205,6 +204,7 @@ public class PodExecRelayHandler extends AbstractWebSocketHandler {
         });
     }
 
+    /** 上游路径由终端路由决定。查询串去掉 access_token 和旧 scope，令牌通过请求头传递。 */
     static String buildUpstreamUrl(String k8sServerUrl, URI browserUri, PodTerminalRoute route) {
         String base = k8sServerUrl.startsWith("https://")
                 ? "wss://" + k8sServerUrl.substring(8)

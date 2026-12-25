@@ -186,6 +186,7 @@ public class LogQueryService {
                     term("Resource.k8s.namespace.name.keyword", row.getNamespace()),
                     term("Resource.platform.allocation.id.keyword", row.getId())))));
         }
+        // 分配记录可能因缺少 UID 或无法解析集群名被全部跳过，此时拒绝查询，避免丢失租户过滤条件。
         if (should.isEmpty()) {
             throw new CloudPlatformException(EnumResponseType.ERROR,
                     "该租户当前没有可访问的集群，无法查询日志");

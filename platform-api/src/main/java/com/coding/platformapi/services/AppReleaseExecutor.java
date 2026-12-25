@@ -167,6 +167,7 @@ public class AppReleaseExecutor {
         if (!FAILED.equals(execution.getStatus()) && !INTERRUPTED.equals(execution.getStatus())) {
             throw reject("只有失败或中断的执行可以继续");
         }
+        // 同时核对最新执行 ID 和最大发布号，已有更新发布时禁止续跑旧执行。
         PlatformAppExecution latest = executions.selectLatestByApp(execution.getAppId());
         Integer maxNo = releases.selectMaxNo(execution.getAppId());
         if (latest == null || !executionId.equals(latest.getId())
@@ -200,6 +201,7 @@ public class AppReleaseExecutor {
             credentials.forgetExecution(executionId);
             throw reject("执行状态已变化，请刷新后重试");
         }
+        // 失败后续跑要把发布恢复为 RENDERED、应用恢复为 DEPLOYING。中断后继续则保留两者原状态。
         if (FAILED.equals(execution.getStatus())) {
             markRelease(execution, "RENDERED");
             PlatformApplication patch = new PlatformApplication();

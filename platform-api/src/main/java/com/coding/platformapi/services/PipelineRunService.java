@@ -309,6 +309,7 @@ public class PipelineRunService {
                     why == null ? "这个节点不能作为重试起点：" + nodeId : why);
         }
 
+        // 重试收尾节点时只执行该节点，普通节点的重跑范围由重试计划决定。
         boolean finallyTarget = PipelineCanvasMask.isFinally(parent.getCanvasJson(), nodeId);
         Set<String> toRun = finallyTarget ? Set.of(nodeId) : plan.runNodeIds();
         String trimmed = PipelineCanvasMask.trim(parent.getCanvasJson(), toRun,
@@ -316,6 +317,7 @@ public class PipelineRunService {
         List<com.coding.common.models.pipeline.PipelineConnectionRef> connections =
                 resolveConnections(trimmed, auth.hatTenantId());
 
+        // 沿用集合只包含本次不重跑且未被屏蔽的成功节点。
         Set<String> reused = new LinkedHashSet<>();
         status.forEach((id, st) -> {
             if ("SUCCEEDED".equals(st) && !toRun.contains(id) && !masked.contains(id)) {
@@ -514,6 +516,7 @@ public class PipelineRunService {
             return;
         }
         try {
+            // 多次重试可能共用同一个 PVC。删除历史记录后，只有同集群、同空间内已无引用才释放工作区。
             if (!runMapper.hasWorkspaceReference(row.getClusterId(), row.getNamespace(), claim)) {
                 k8s.deleteRetryWorkspace(row.getClusterId(), row.getTenantId(), row.getNamespace(), claim);
             }

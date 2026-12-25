@@ -137,6 +137,7 @@ public class TenantService {
     }
 
     public void delete(TenantKeyRequest req) {
+        // 在同一事务内锁定租户、检查剩余空间分配并标记删除。集群和 Harbor 清理在事务回调结束后执行。
         PlatformTenant tenant = transaction.execute(tx -> {
             if (tenantMapper.lockExisting(req.getId()) == null) {
                 throw new CloudPlatformException(EnumResponseType.TENANT_NOT_EXIST);

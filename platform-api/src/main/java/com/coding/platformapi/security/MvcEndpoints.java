@@ -25,6 +25,7 @@ public final class MvcEndpoints {
             if (patterns.isEmpty()) {
                 continue;
             }
+            // 每条路径按声明的 HTTP 方法展开。未限制方法的映射保留为一条通配规则。
             for (String p : patterns) {
                 if (methods.isEmpty()) {
                     eps.add(new Endpoint("*", p));

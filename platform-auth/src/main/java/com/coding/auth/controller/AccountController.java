@@ -78,11 +78,11 @@ public class AccountController {
         return session == null ? null : session.getId();
     }
 
-    /** @param oldPassword 原密码（必填，用来确认是本人） */
+    /** 原密码必须通过校验。新密码至少 8 位，且不能与原密码相同。 */
     public record PasswordRequest(String oldPassword, String newPassword) {
     }
 
-    /** @param displayName 留空 = 清掉；@param email 留空 = 清掉 */
+    /** 昵称和邮箱先去除首尾空白，长度上限分别为 64 和 128。省略或留空会清除原值。 */
     public record ProfileRequest(String displayName, String email) {
     }
 }

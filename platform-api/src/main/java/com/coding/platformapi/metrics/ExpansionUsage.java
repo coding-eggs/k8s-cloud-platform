@@ -65,6 +65,7 @@ public final class ExpansionUsage {
         }
 
         String workload(String pod) {
+            // 先找 Pod 的直接控制器，再向上查一层。没有上级记录时按直接控制器汇总。
             String controller = owners.get("Pod/" + pod);
             if (controller == null) {
                 return "未归属/" + pod;
@@ -107,7 +108,7 @@ public final class ExpansionUsage {
             Frame frame = sample.getValue();
             var used = frame.series.getOrDefault(resource, Map.of());
             var requested = frame.series.getOrDefault(resource + "Request", Map.of());
-            // A known pod without usage makes the namespace sum a lower bound.
+            // 只要有声明请求量的 Pod 缺少用量，就跳过该时刻的空间合计，避免低估实际用量。
             if (!used.isEmpty() && used.keySet().containsAll(requested.keySet())) {
                 totals.accept(used.values().stream().mapToDouble(Double::doubleValue).sum());
                 if (first == null) {
@@ -131,9 +132,11 @@ public final class ExpansionUsage {
                     gaps.merge(workload, requested.get(pod) - used.get(pod), Double::sum);
                 }
             }
+            // 同一采样时刻，参与统计的 Pod 缺少请求量或用量，就舍弃该工作负载在这一时刻的差值。
             gaps.keySet().removeAll(incomplete);
             gaps.forEach((name, gap) -> differences.computeIfAbsent(name, k -> new DoubleSummaryStatistics()).accept(gap));
         }
+        // 先按工作负载计算请求量减用量的平均值，再按绝对值取前五名。返回值保留正负号。
         var largest = differences.entrySet().stream()
                 .map(e -> new Gap(e.getKey(), e.getValue().getAverage(), e.getValue().getCount()))
                 .sorted(Comparator.<Gap>comparingDouble(g -> Math.abs(g.gap())).reversed().thenComparing(Gap::workload))

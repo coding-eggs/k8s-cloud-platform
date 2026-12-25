@@ -199,6 +199,7 @@ public class PipelineService {
             String kind = revision.isEmpty() ? "default" : source.path("kind").asString("");
             refs.put(id, new BuildRef(id, revision, kind));
         }
+        // 优先使用构建时记录的源码版本，仅从画布补齐未记录的 Git 节点。两处都跳过被屏蔽的节点。
         for (JsonNode node : snapshotArray(build.canvasJson(), true)) {
             String id = node.path("id").asString("");
             if (!"git".equals(node.path("type").asString("")) || id.isBlank() || masked.contains(id)) {

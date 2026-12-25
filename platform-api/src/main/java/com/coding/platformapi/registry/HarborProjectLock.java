@@ -38,6 +38,7 @@ public class HarborProjectLock {
     }
 
     private static String key(String clusterId, String project) {
+        // 加锁和校验持有权共用集群与项目组成的键，不同集群的同名项目使用不同的锁。
         return "harbor-project:" + clusterId + ":" + project;
     }
 

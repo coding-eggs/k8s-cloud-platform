@@ -50,6 +50,7 @@ public final class PodExecHandshakeInterceptor {
                 || !enabled(target.cluster())) {
             return false;
         }
+        // 同轮复查按用户名和租户复用权限视图，分配 ID 和空间 UID 仍逐个终端核对。
         var current = round.computeIfAbsent(new Identity(target.user(), target.tenant()),
                 id -> permissions.view(id.user(), id.tenant()));
         if (current == null || !current.permissions().contains(target.route().permission())) {
@@ -92,6 +93,7 @@ public final class PodExecHandshakeInterceptor {
                                 jwt.getExpiresAt(), allocation == null ? null : allocation.getId(),
                                 allocation == null ? null : allocation.getNamespaceUid());
                         String requested = r.getParameter("tenantId");
+                        // 握手拒绝重复参数。请求携带的 tenantId 只用于核对，不能覆盖已解析的租户身份。
                         if (r.getParameterMap().values().stream().allMatch(v -> v.length == 1)
                                 && (!StringUtils.hasText(requested) || requested.equals(tenant))
                                 && (route != PodTerminalRoute.CLUSTER || user != null

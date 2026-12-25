@@ -6,6 +6,8 @@ import com.coding.common.security.AuthContext;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.platformapi.k8s.K8sServerGateway;
 import com.coding.data.mapper.system.PlatformApplicationMapper;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpMethod;
 import org.springframework.web.bind.annotation.*;
@@ -14,6 +16,7 @@ import java.util.List;
 
 import static com.coding.common.models.k8s.dto.ResourceSearch.order;
 
+@Tag(name = "资源检索")
 @RestController
 @RequestMapping("/resource-lookup")
 @RequiredArgsConstructor
@@ -23,10 +26,13 @@ public class ResourceLookupController {
     private final K8sServerGateway cluster;
     private final PlatformApplicationMapper apps;
 
+    @Operation(summary = "按名称检索应用")
     @PostMapping("/applications")
     public ResponseData<Results> applications(@RequestBody Query q) { return search(q,"Application"); }
+    @Operation(summary = "按名称检索 Pod")
     @PostMapping("/pods")
     public ResponseData<Results> pods(@RequestBody Query q) { return search(q,"Pod"); }
+    @Operation(summary = "按名称检索工作负载")
     @PostMapping("/workloads")
     public ResponseData<Results> workloads(@RequestBody Query q) { return search(q,"Workload"); }
 
@@ -46,6 +52,7 @@ public class ResourceLookupController {
         } else {
             var spaces = allocations.listByTenantAndCluster(tenant,q.clusterId()).stream()
                     .map(a -> a.getNamespace()).filter(n -> q.namespace()==null || q.namespace().equals(n)).distinct().sorted().toList();
+            // 每次查询前检查是否已查满 12 个空间或已用完 3 秒。到达上限时只停止发起后续查询。
             long deadline = System.nanoTime() + 3_000_000_000L;
             for (int i=0; i<spaces.size(); i++) {
                 if (i >= 12 || System.nanoTime() >= deadline) { truncated = true; break; }
@@ -57,6 +64,7 @@ public class ResourceLookupController {
                 } catch (RuntimeException ex) { partial = true; }
             }
         }
+        // partial 表示有空间查询失败。truncated 表示扫描提前结束、上游截断或合并结果超过 20 条。
         return new ResponseData<>(new Results(hits.stream().sorted(order(term)).limit(20).toList(),truncated || hits.size()>20,partial));
     }
 }

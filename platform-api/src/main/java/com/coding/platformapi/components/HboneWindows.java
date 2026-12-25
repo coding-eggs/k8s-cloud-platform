@@ -81,6 +81,7 @@ public final class HboneWindows {
                 return problem;
             }
             if (streams != null && stream != null && connection != null && streams * stream >= connection) {
+                // 并发流占满各自窗口后，连接窗口仍须有剩余空间，因此乘积等于连接窗口也不通过。
                 return ZTUNNEL_GROUP + "：「请求数 × 单个请求的缓冲上限」必须小于整条连接的缓冲上限"
                         + "（现在是 " + streams + " × " + mib(stream) + " = " + mib(streams * stream)
                         + "，连接上限 " + mib(connection) + "）。否则这些请求同时暂停时，"

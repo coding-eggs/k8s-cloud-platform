@@ -97,6 +97,7 @@ public class PlatformOverviewService {
             // 探活已判离线的集群直接计不可用：失败的采样不缓存，否则每次刷新都要对它整等一次超时
             ClusterSnapshotDTO snap = isOffline(c) ? null : clusters.snapshot(c.getClusterId());
             List<NamespaceSnapshotDTO> clusterSlices = snap == null ? null : slicesOf(c.getClusterId(), snap);
+            // 即使已取得集群快照，命名空间统计读取失败时仍把该集群计为不可用，跳过后续汇总。
             if (clusterSlices == null) {
                 unavailable.add(c.getClusterName() == null ? c.getClusterId() : c.getClusterName());
                 unavailableIds.add(c.getClusterId());
@@ -241,6 +242,7 @@ public class PlatformOverviewService {
         BigDecimal cpuUsed = null, cpuHard = null, memUsed = null, memHard = null;
         for (NamespaceSnapshotDTO s : slices) {
             NamespaceStatDTO r = s.getStat();
+            // CPU 和内存分别统计。只有设置了对应配额上限的空间才计入该资源的用量和上限。
             if (r.getQuotaCpuHard() != null) {
                 cpuHard = add(cpuHard, r.getQuotaCpuHard());
                 cpuUsed = add(cpuUsed == null ? BigDecimal.ZERO : cpuUsed, r.getQuotaCpuUsed());

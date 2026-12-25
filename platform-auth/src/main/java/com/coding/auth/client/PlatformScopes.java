@@ -11,6 +11,7 @@ import java.util.List;
  */
 public final class PlatformScopes {
 
+    /** 客户端管理接口和授权确认页共用此目录，确认页还会为目录外的历史权限提供说明。 */
     public static final List<OAuth2Scope> CATALOG = List.of(
             new OAuth2Scope("openid", "认证用户身份并获取登录状态"),
             new OAuth2Scope("profile", "查看你的显示名"));

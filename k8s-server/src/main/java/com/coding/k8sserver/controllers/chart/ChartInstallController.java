@@ -12,6 +12,7 @@ import com.coding.k8sserver.chart.ChartInstallService;
 import com.coding.k8sserver.components.AccessBoundary;
 import com.coding.k8sserver.components.AccessBoundaryAware;
 import com.coding.k8sserver.components.ResourceAccessResolver;
+import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -40,23 +41,27 @@ public class ChartInstallController implements AccessBoundaryAware {
         return AccessBoundary.PLATFORM;
     }
 
+    @Operation(summary = "读取 Helm Chart 元数据和配置")
     @PostMapping("/inspect")
     public ResponseData<ChartInspectResultDTO> inspect(@RequestBody ChartInspectRequestDTO request) {
         return new ResponseData<>(service.inspect(request));
     }
 
+    @Operation(summary = "预览 Helm Chart 部署内容")
     @PostMapping("/preview")
     public ResponseData<ChartPreviewResultDTO> preview(@RequestBody ChartPreviewRequestDTO request) {
         accessResolver.assertClusterAccess(request.getClusterId());
         return new ResponseData<>(service.preview(request));
     }
 
+    @Operation(summary = "执行 Helm Chart 部署")
     @PostMapping("/apply")
     public ResponseData<ChartApplyResultDTO> apply(@RequestBody ChartApplyRequestDTO request) {
         accessResolver.assertClusterAccess(request.getClusterId());
         return new ResponseData<>(service.apply(request));
     }
 
+    @Operation(summary = "卸载 Helm Release")
     @PostMapping("/uninstall")
     public ResponseData<Boolean> uninstall(@RequestBody ChartUninstallRequestDTO request) {
         accessResolver.assertClusterAccess(request.getClusterId());

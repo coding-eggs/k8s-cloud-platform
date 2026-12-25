@@ -387,6 +387,7 @@ public class HarborRegistryService {
             // 建完就用它自己的凭据验一次：权限不够的话问题在这里就暴露，而不是等用户去点
             String probeError = harbor.probeRobot(baseUrl, project, robot.name(), robot.secret());
             projectLock.requireOwnership(clusterId, project);
+            // 即使新机器人账号的仓库探测返回错误，也会保存新凭据，并将项目同步状态标记为 ERROR。
             String credentialId = credentialService.upsertManagedRegistry(
                     HarborNaming.credentialName(project, clusterId), baseUrl, tenantId,
                     robot.name(), robot.secret(),

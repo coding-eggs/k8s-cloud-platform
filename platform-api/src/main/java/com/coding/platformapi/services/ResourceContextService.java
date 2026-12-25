@@ -46,6 +46,7 @@ public class ResourceContextService {
                 .filter(c -> c.getEnabled() == 1)
                 .collect(Collectors.toMap(K8sCluster::getClusterId, Function.identity()));
 
+        // 平台视图读取全部有效分配，切换到租户视图后只列出该租户的分配。
         List<PlatformTenantNamespace> allocations = hatTenantId == null
                 ? allocationMapper.listAllActive() : allocationMapper.listActiveByTenant(hatTenantId);
 

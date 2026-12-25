@@ -49,6 +49,7 @@ final class ClientViews {
         v.setRequireAuthorizationConsent(cs.isRequireAuthorizationConsent());
         v.setAccessTokenTimeToLive(ts.getAccessTokenTimeToLive().toSeconds());
         v.setRefreshTokenTimeToLive(ts.getRefreshTokenTimeToLive() != null ? ts.getRefreshTokenTimeToLive().toSeconds() : null);
+        // 未配置令牌类型或签名算法时，管理视图显示默认值，不回写客户端配置。
         v.setJwtType(StringUtils.hasText(cs.getSetting(CLIENT_SETTING_JWT_TYPE_KEY))
                 ? cs.getSetting(CLIENT_SETTING_JWT_TYPE_KEY) : ClientTokenForms.JWS);
         v.setJwsSigAlg(StringUtils.hasText(cs.getSetting(CLIENT_SETTING_JWS_SIG_ALG))

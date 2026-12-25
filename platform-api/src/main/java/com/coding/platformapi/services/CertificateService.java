@@ -30,6 +30,7 @@ public class CertificateService {
 
     public List<Usage> usages(boolean platform, UsageQuery body) {
         var granted = checkAccess(platform, false, body);
+        // 租户查看证书引用时，除了证书读取权限，还必须同时具备工作负载和 Pod 的列表权限。
         if (!platform && (!granted.contains(PermissionAuthorityNames.perm("tenant:workload:list"))
                 || !granted.contains(PermissionAuthorityNames.perm("tenant:pod:list")))) {
             throw new CloudPlatformException(EnumResponseType.NON_AUTH_ENTRY_POINT, "查看证书引用需要工作负载和 Pod 列表权限");
@@ -51,6 +52,7 @@ public class CertificateService {
             }
         }
         checkNamespace(body);
+        // 请求中的租户 ID 可以省略。校验后通过 effectiveTenantId 解析下游查询使用的租户 ID。
         return client.certificateMountOptions(new MountQuery(body.clusterId(), body.namespace(),
                 auth.effectiveTenantId(body.tenantId())));
     }

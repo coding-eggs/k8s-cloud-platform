@@ -1,5 +1,6 @@
 package com.coding.platformapi.images;
 
+
 /** 组件/中间件表单里的「镜像来源」。默认 {@link #PLATFORM}，可切 {@link #OFFICIAL} 应急。 */
 public enum ImageSource {
     /** 平台 Harbor（platform 项目） */

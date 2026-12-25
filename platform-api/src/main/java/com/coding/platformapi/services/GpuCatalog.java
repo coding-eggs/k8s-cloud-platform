@@ -59,6 +59,7 @@ public record GpuCatalog(List<NodeDTO> nodes, List<Spec> specs, boolean classesK
             for (var node : group) {
                 var r = node.getGpu().getResources().get(key);
                 supply.add(new Supply(node.getName(),key,r.getMemoryMiB()));
+                // 节点仍列在供给明细中。参与汇总的节点只要有一个缺少剩余量，整个规格的剩余量就标为未知。
                 if (!GpuCapacity.contributes(node)) {
                     continue;
                 }

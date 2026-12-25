@@ -130,6 +130,7 @@ public final class AppScheduling {
             }
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("key", key);
+            // 未填写操作符时按 In 处理。Exists 和 DoesNotExist 只判断键是否存在，不输出 values。
             row.put("operator", operator.isEmpty() ? "In" : operator);
             if (!"Exists".equals(operator) && !"DoesNotExist".equals(operator)) {
                 row.put("values", strings(m.get("values")));

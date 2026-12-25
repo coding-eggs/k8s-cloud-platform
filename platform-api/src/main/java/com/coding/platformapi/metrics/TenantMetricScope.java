@@ -28,6 +28,7 @@ public class TenantMetricScope {
             }
             throw new IllegalStateException("无法确认监控查询身份");
         }
+        // 只接纳已记录命名空间 UID 的分配。查询标签由集群名、空间名和分配 ID 组成。
         List<String> scopes = allocations.listActiveByTenant(tenant).stream()
                 .filter(a -> StringUtils.hasText(a.getNamespaceUid()) && StringUtils.hasText(a.getClusterName())
                         && StringUtils.hasText(a.getNamespace()) && StringUtils.hasText(a.getId()))
@@ -43,6 +44,7 @@ public class TenantMetricScope {
         boolean topology = query.contains("source_workload, destination_workload")
                 || query.contains(WAYPOINT) || query.startsWith("count(istio_build{");
         String match = "platform_scope=~\"" + scopes + "\",";
+        // 拓扑模板还要匹配来源分配标签 platform_source_scope，普通指标只匹配 platform_scope。
         if (topology) {
             match += "platform_source_scope=~\"" + scopes + "\",";
         }
@@ -50,6 +52,7 @@ public class TenantMetricScope {
         StringBuilder out = new StringBuilder();
         boolean scoped = false;
         while (m.find()) {
+            // 匹配器先完整消费引号内的字符串，避免把标签值里的左花括号当成选择器起点。
             if (!m.group().endsWith("{")) {
                 continue;
             }

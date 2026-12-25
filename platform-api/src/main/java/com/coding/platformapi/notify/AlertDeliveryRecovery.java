@@ -36,6 +36,7 @@ public class AlertDeliveryRecovery implements ApplicationRunner {
     public void run(ApplicationArguments args) {
         try {
             Date before = new Date(System.currentTimeMillis() - STALE_AFTER.toMillis());
+            // 启动时只将超时的待投递记录标为失败，这里不重新发送通知。
             int n = deliveries.failStalePending(before, STALE_ERROR);
             if (n > 0) {
                 log.warn("清理了 {} 条中断的告警投递记录（PENDING → FAILED）", n);

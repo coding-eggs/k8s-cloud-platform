@@ -128,6 +128,7 @@ public class AppFeatureGate {
             if (flags == null) {
                 flags = components.flags(app.getClusterId());
             }
+            // 组件不可用时，只有本次选中且新启用的能力会产生阻断项，其他依赖只提示警告。
             boolean picked = appPicked || selected.contains(key);
             var newly = picked ? AppServiceFeatures.newlyEnabled(live.effective(key), desired) : java.util.Set.of();
             for (String code : required) {

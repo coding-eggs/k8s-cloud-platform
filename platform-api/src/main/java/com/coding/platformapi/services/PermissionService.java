@@ -148,6 +148,7 @@ public class PermissionService {
         assertCoversAllEndpoints(withCandidate(permMapper.selectAllActive(), existing.getId(), merged));
         writer.update(merged);
         applyToRuntime();
+        // 从 API 域移出也会改变接口权限规则，因此返回值同时考虑修改前后的域。
         return "API".equals(existing.getDomain()) || "API".equals(merged.getDomain());
     }
 

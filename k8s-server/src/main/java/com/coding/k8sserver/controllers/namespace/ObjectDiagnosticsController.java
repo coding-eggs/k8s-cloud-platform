@@ -7,9 +7,12 @@ import com.coding.k8sserver.components.AccessBoundary;
 import com.coding.k8sserver.components.AccessBoundaryAware;
 import com.coding.k8sserver.components.ResourceAccessResolver;
 import com.coding.k8sserver.services.ObjectDiagnosticsService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
+@Tag(name = "资源诊断")
 @RestController
 @RequiredArgsConstructor
 public class ObjectDiagnosticsController implements AccessBoundaryAware {
@@ -19,6 +22,7 @@ public class ObjectDiagnosticsController implements AccessBoundaryAware {
 
     @Override public AccessBoundary accessBoundary() { return AccessBoundary.TENANT; }
 
+    @Operation(summary = "查询资源事件与诊断提示")
     @PostMapping("/object-diagnostics")
     public ResponseData<ObjectDiagnostics> read(@RequestBody ObjectDiagnostics.Query query) {
         if (query.namespace() == null || query.namespace().isBlank()) {

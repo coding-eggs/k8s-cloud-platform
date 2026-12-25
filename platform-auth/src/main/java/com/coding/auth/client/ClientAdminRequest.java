@@ -20,14 +20,17 @@ public class ClientAdminRequest {
     private String clientName;
     /** 创建时必填；更新时忽略 */
     private ClientType type;
+    /** 更新外部客户端时，省略此字段会沿用已有授权方式，显式传空集合会被拒绝。 */
     private Set<String> grantTypes;
     /** client_secret_basic / client_secret_post / private_key_jwt / none；机密客户端至少一种非 none */
     private Set<String> clientAuthenticationMethods;
+    /** 外部客户端可保留原来已登记的范围，新增范围必须在平台目录中。 */
     private Set<String> scopes;
     private Set<String> redirectUris;
     private Set<String> postLogoutRedirectUris;
     /** 启用授权码时是否强制 PKCE；公共客户端恒为 true */
     private Boolean requireProofKey;
+    /** 外部客户端创建时默认要求确认，更新时未指定则沿用原设置。 */
     private Boolean requireAuthorizationConsent;
     /** 秒 */
     private Long accessTokenTimeToLive;

@@ -389,6 +389,7 @@ public class DockerHubDialect implements RegistryDialect {
             return cached.value();
         }
         synchronized (tokens) {
+            // 等待锁期间其他请求可能已为该用户换好令牌，登录前再查一次缓存。
             cached = tokens.get(user);
             if (cached != null && cached.expiresAt().isAfter(Instant.now())) {
                 return cached.value();

@@ -85,6 +85,7 @@ class ReleaseArtifactLookup {
             if (!commits.equals(other.commits)) {
                 return UNKNOWN;
             }
+            // 提交集合一致时，先比较有标题或正文的来源记录数，再比较有正文的记录数。
             if (described != other.described) {
                 return described > other.described ? this : other;
             }

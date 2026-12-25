@@ -26,6 +26,7 @@ public final class PlatformClientSettings {
     }
 
     public static boolean isEnabled(RegisteredClient client) {
+        // 缺少启用标记时按启用处理。显式配置后只有布尔值 true 表示启用。
         Object v = client.getClientSettings().getSetting(ENABLED_KEY);
         return v == null || Boolean.TRUE.equals(v);
     }

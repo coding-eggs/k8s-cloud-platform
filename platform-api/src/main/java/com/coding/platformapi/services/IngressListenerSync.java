@@ -93,6 +93,7 @@ public class IngressListenerSync {
             if (!clusterId.equals(p.getClusterId()) || !namespace.equals(p.getNamespace())) {
                 throw new CloudPlatformException(EnumResponseType.ERROR, "网关端口不属于当前集群或命名空间，已停止同步");
             }
+            // HTTPS 预留记录只占用端口，同步时不为它创建监听器。
             if (leaving.test(p) || IngressPortService.HTTPS_RESERVED.equals(p.getProtocol())) {
                 continue;
             }

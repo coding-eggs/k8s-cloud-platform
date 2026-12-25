@@ -17,6 +17,7 @@ public class ClientSecrets {
     private String jwsSecret;
     private String jweSecret;
 
+    /** 创建和更新客户端时用它判断是否返回密钥对象。三项均为 null 时省略密钥内容。 */
     @JsonIgnore
     public boolean isEmpty() {
         return clientSecret == null && jwsSecret == null && jweSecret == null;

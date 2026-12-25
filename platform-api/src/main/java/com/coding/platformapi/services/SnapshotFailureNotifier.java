@@ -35,6 +35,7 @@ public class SnapshotFailureNotifier {
             try {
                 var run=records.lockRun(id);
                 var plan=records.lockPlan(run.getPlanId());
+                // 投递时重新检查渠道。租户专属渠道必须仍归计划所属租户，未绑定租户的渠道可共用。
                 var channel=channels.resolveEnabled(plan.getChannel());
                 if (channel==null || (channel.getTenantId()!=null && !channel.getTenantId().equals(plan.getTenantId()))) {
                     throw new IllegalStateException("通知渠道已停用或归属已变更");

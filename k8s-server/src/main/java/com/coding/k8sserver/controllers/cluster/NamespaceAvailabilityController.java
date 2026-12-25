@@ -6,9 +6,12 @@ import com.coding.common.utils.K8sNaming;
 import com.coding.k8sserver.components.AccessBoundary;
 import com.coding.k8sserver.components.AccessBoundaryAware;
 import com.coding.k8sserver.services.K8sProvisioningService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
+@Tag(name = "命名空间可用性")
 @RestController
 @RequiredArgsConstructor
 public class NamespaceAvailabilityController implements AccessBoundaryAware {
@@ -20,6 +23,7 @@ public class NamespaceAvailabilityController implements AccessBoundaryAware {
     }
 
     /** 仅返回名称是否可申请，platform-api 校验租户身份及目标集群。 */
+    @Operation(summary = "检查集群中的命名空间名称是否可用")
     @PostMapping("/namespace-availability")
     public ResponseData<Boolean> available(@RequestBody AdminNamespaceKeyRequest req) {
         K8sNaming.validateRawName(req.getNamespace(), "", "namespace");

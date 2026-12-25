@@ -324,6 +324,7 @@ public class RegistryService {
                 if (s.managed()) {
                     harborInstalls.requireEndpoint(s.endpoint());
                 }
+                // 查询成功但没有更新时直接返回 null，只有抛出异常才尝试下一条连接。
                 return dialects.of(s.type()).newerTag(toRef(s), repository, liveTag).orElse(null);
             } catch (RuntimeException e) {
                 last = e;

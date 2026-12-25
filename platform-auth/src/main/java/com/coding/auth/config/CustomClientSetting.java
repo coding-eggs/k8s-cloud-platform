@@ -26,17 +26,17 @@ public class CustomClientSetting {
     //客户端提供的 内容加密算法
     public static String CLIENT_SETTING_JWE_ENC_METHOD_KEY = "oauth2.jwe.enc-method";
 
-    //客户端需要签发jwe
+    // 外部客户端的 JWE 密钥由服务端加密后存入此配置项。
     public static String CLIENT_SETTING_JWE_SECRET_KEY = "oauth2.jwe.secret";
-    //前端传入后端存储时使用加密的kid
+    // 服务端写入新 JWE 密钥时生成新的 UUID 作为 kid。
     public static String CLIENT_SETTING_JWE_SECRET_KID_KEY = "oauth2.jwe.secret.key-id";
 
     //jws签名算法，只有对称加密时才由客户端指定
     public static String CLIENT_SETTING_JWS_SIG_ALG = "oauth2.jws.alg";
 
-    //只有 oauth2.jwt.type 为 jws 且 客户端指定了必须要用 对称算法时，需要客户端提供对称密钥
+    // 外部客户端的 JWS 对称密钥由服务端加密后存入此配置项。
     public static String CLIENT_SETTING_JWS_SECRET_KEY = "oauth2.jws.secret";
-    //前端传入后端存储时使用加密的kid
+    // 重置 JWS 密钥时一并更新 kid，保留其他客户端设置。
     public static String CLIENT_SETTING_JWS_SECRET_KID_KEY = "oauth2.jws.secret.key-id";
 
 

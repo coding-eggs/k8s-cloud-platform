@@ -117,6 +117,7 @@ public class SnapshotAutomationService {
         if (plan.isPaused()==q.paused()) {
             return;
         }
+        // 恢复前同时核对 PVC 名称和 UID，同名重建的 PVC 不能沿用旧计划。
         if (!q.paused()) {
             var query = new PersistentVolumeClaimDTO();
             query.setName(plan.getPvcName());
@@ -131,6 +132,7 @@ public class SnapshotAutomationService {
         }
         plan.setPaused(q.paused());
         long now=System.currentTimeMillis();
+        // 恢复时从当前时间计算下一次调度，不补排暂停期间的执行时间。
         plan.setSkipBefore(now);
         if (!plan.isPaused()) {
             plan.setNextAt(new SnapshotSchedule(plan.getLocalTime(),plan.getZoneId()).next(now));
@@ -141,7 +143,7 @@ public class SnapshotAutomationService {
     @Transactional
     public void verify(Request q) {
         var scope = scope(q,"tenant:volumesnapshot:verify");
-        // Serialize verification admission with retention in this allocation.
+        // 按空间分配记录加锁，串行处理该空间的恢复验证申请和快照保留清理。
         if (allocations.lock(scope.getId())==null) {
             throw invalid("空间分配已变更");
         }
@@ -173,6 +175,7 @@ public class SnapshotAutomationService {
         records.insertRun(run);
     }
 
+    /** 按当前登录视图检查操作权限，再按请求中的租户、集群和命名空间查找有效分配。 */
     private PlatformTenantNamespace scope(Request q,String permission) {
         String hat=auth.hatTenantId();
         if (auth.current()==null || !has(auth.current().getUsername()) || !has(q.tenantId()) ||

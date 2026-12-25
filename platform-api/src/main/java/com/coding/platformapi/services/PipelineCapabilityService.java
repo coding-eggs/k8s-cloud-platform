@@ -150,6 +150,7 @@ public class PipelineCapabilityService {
     private String workspaceUnavailableReason(String clusterId, List<String> warnings) {
         try {
             var classes = storageClasses.provisioners(clusterId);
+            // 所有默认标记都缺失时才兼容旧数据。只要有显式标记，就只检查标为默认的存储类。
             boolean legacy = classes.stream().allMatch(sc -> sc.getIsDefault() == null);
             boolean available = false;
             String reason = null;

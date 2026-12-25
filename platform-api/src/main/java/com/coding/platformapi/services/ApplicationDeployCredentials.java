@@ -80,6 +80,7 @@ public class ApplicationDeployCredentials {
         if (executionId == null) {
             return null;
         }
+        // 先查本实例，未命中时才查 Redis。取到共享凭据后写回本地，后续读取优先使用本地副本。
         String local = byExecution.get(executionId);
         if (local != null || redis == null) {
             return local;

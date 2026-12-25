@@ -193,7 +193,7 @@ public class PodMonitorService {
         }
     }
 
-    /** TargetRef → 精确 match[] selector：{@code {job="J",instance="I"}}（值做 label-value 转义）。 */
+    /** 指标查询始终限定 instance。目标带有非空 job 时再同时匹配 job，标签值均按 Prometheus 语法转义。 */
     private String toMatcher(PromDiscoveryClient.TargetRef r) {
         StringBuilder sb = new StringBuilder("{");
         if (StringUtils.hasText(r.job())) {

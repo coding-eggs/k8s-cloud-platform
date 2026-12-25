@@ -88,6 +88,7 @@ public class NodePortAllocator {
         Integer wanted = desired.get("nodePort") instanceof Number n ? n.intValue() : null;
         if (wanted != null) {
             BusinessResourcePolicy.checkNodePort(wanted, retained(reservations, app, name, wanted));
+            // 显式指定的端口冲突时直接报错，只有未指定端口时才从空闲集合中选择。
             if (used.contains(wanted)) {
                 throw conflict("NodePort " + wanted + " 已被占用或预留，请更换端口或留空由平台分配");
             }
@@ -233,6 +234,7 @@ public class NodePortAllocator {
                 out.add(new Reservation(u.getNodePort(), u.getNamespace(), u.getName(), null, null));
             }
         }
+        // 集群实际占用之外，还要计入应用期望配置和中间件暴露记录中预留的端口。
         for (var s : services.selectNodePortServicesInCluster(clusterId)) {
             Integer p = AppServiceDesired.nodePort(AppSnapshot.parseMap(s.getDesiredJson()));
             if (p != null) {

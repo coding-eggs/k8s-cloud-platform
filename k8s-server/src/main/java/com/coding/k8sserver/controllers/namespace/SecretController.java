@@ -1,5 +1,6 @@
 package com.coding.k8sserver.controllers.namespace;
 
+import io.swagger.v3.oas.annotations.Operation;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import com.coding.k8sserver.components.ExecutionIdentity;
@@ -46,6 +47,7 @@ public class SecretController extends AbstractNamespacedResourceController<Secre
         return ((CoreV1SecretOperations) super.ops(ctx, clusterId)).withPolicy(scope::purpose);
     }
 
+    @Operation(summary = "查看 Secret 原值", description = "需要 tenant:secret:reveal 权限。响应包含敏感数据。")
     @PostMapping("/{name}/reveal")
     public ResponseData<SecretDTO> reveal(@PathVariable String name, @RequestParam(required = false) String tenantId,
                                           @RequestParam String clusterId, @RequestParam String namespace) {

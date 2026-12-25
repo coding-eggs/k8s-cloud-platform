@@ -47,6 +47,7 @@ final class ReleaseNotes {
             if (relevant || run.getCanvasJson() == null) {
                 shas.add(sha);
             }
+            // | !SourcePreviewService.isFullSha|提交说明只收录镜像节点上游的完整 SHA，同一提交的说明只保留一份。
             if (!relevant || !SourcePreviewService.isFullSha(sha) || commits.containsKey(sha)) {
                 continue;
             }

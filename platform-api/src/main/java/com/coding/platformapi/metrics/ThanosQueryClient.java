@@ -65,7 +65,7 @@ public class ThanosQueryClient {
         return unwrap(post(restClient, "/api/v1/query", p, sql, labels));
     }
 
-    /** 区间查询 → matrix */
+    /** 区间查询返回矩阵，默认允许部分响应。需要完整结果的调用方使用 {@link #queryCompleteRange}。 */
     public <T> List<PromResult<T>> queryRange(String sql, long start, long end, int step, Class<T> labels) {
         return range(sql, start, end, step, labels, true);
     }

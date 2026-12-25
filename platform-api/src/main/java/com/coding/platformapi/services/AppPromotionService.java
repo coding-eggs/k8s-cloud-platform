@@ -116,6 +116,7 @@ public class AppPromotionService {
         int max = Objects.requireNonNullElse(releases.selectMaxNo(appId), 0);
         List<?> rowVersions = rows.stream().map(r -> Arrays.asList(r.getId(), r.getServiceKey(), r.getVersion(),
                 r.getPendingDelete())).toList();
+        // 预览令牌覆盖目标发布号、草稿版本和依赖配置。提交时重新计算，检测预览后的变化。
         String token = hash(Arrays.asList(requestHash, target.getClusterId(), target.getNamespace(), target.getStatus(),
                 target.getLiveReleaseNo(), target.getSettingsVersion(), max, rowVersions,
                 new AppSnapshot(Map.of(), current).toJson()));
@@ -198,6 +199,7 @@ public class AppPromotionService {
         }
         Selection selected = selection(request, tenantId);
         String appId = selected.target().getId();
+        // 同一目标应用下，预览令牌和晋级选择共同确定去重键。重复提交直接返回已有执行 ID。
         String promotionKey = hash(List.of(request.previewToken(), selected.requestHash()));
         Long existing = releases.selectPromotionExecution(appId, promotionKey);
         if (existing != null) {

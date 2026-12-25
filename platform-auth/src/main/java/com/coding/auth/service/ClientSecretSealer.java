@@ -45,6 +45,7 @@ public class ClientSecretSealer {
             if (keys == null || keys.isEmpty()) {
                 throw new IllegalStateException("auth 未配置加密用 JWK，无法保存对称密钥");
             }
+            // 使用密钥源返回的第一把加密密钥，将其标识写入本次封装的头部。
             JWK jwk = keys.getFirst();
             JWEHeader header = new JWEHeader.Builder(JWEAlgorithm.parse(jwk.getAlgorithm().getName()),
                     EncryptionMethod.parse(jwtProperties.getEncryption().getContentAlgorithm()))

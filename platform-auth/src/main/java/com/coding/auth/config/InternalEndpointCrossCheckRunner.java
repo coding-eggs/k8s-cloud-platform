@@ -67,6 +67,7 @@ public class InternalEndpointCrossCheckRunner implements SmartInitializingSingle
         for (RequestMappingInfo info : handlerMapping.getHandlerMethods().keySet()) {
             var methods = info.getMethodsCondition().getMethods();
             for (String p : info.getPatternValues()) {
+                // 映射未限定 HTTP 方法时，以通配方法参与权限覆盖检查。
                 if (methods.isEmpty()) {
                     eps.add(new Endpoint("*", p));
                 } else {

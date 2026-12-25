@@ -90,6 +90,7 @@ public final class OtelInjection {
         }
 
         Map<String, String> annotations = new LinkedHashMap<>();
+        // 链路追踪和文件日志同时启用时，分别注入追踪探针和日志边车，文件日志不使用应用日志探针。
         if (agentEnabled) {
             String instrumentation = tracing && logs && !fileLogs
                     ? "platform-instrumentation-all"

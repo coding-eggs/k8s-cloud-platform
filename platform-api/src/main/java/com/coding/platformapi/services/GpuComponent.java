@@ -94,6 +94,7 @@ final class GpuComponent {
             }
             values.putAll(user);
         }
+        // 检测到外部 NFD 时，即使用户没传开关，也要显式关闭此次安装中的 NFD。
         if ("EXTERNAL".equals(p.getNfdOwnership())) {
             if (Boolean.TRUE.equals(values.get("nfd.enabled"))) {
                 reject("已有外部 NFD，请选择复用现有 NFD");

@@ -4,6 +4,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 
+/** name 用于匹配请求的权限范围，description 用于授权确认页的展示。 */
 @Schema(title = "OAuth2 权限范围")
 @Data
 @AllArgsConstructor

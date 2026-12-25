@@ -37,6 +37,7 @@ public class SessionRenewalAuthenticationToken extends OAuth2AuthorizationGrantA
                                              @Nullable Authentication endUserPrincipal,
                                              Authentication clientPrincipal,
                                              @Nullable String tenantId) {
+        // 父类的 principal 保存客户端身份。签发令牌时使用的登录用户单独保存在 endUserPrincipal。
         super(SessionRenewalGrantType.INSTANCE, clientPrincipal, Collections.emptyMap());
         this.sessionId = sessionId;
         this.endUserPrincipal = endUserPrincipal;

@@ -7,6 +7,7 @@ import org.springframework.stereotype.Component;
 import java.util.List;
 import java.util.Map;
 
+/** 转发节点扩容请求。创建、复查、取消和列表查询都返回节点状态列表。 */
 @Component
 @RequiredArgsConstructor
 public class K8sWorkerExpansionClient {

@@ -145,6 +145,7 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
                 keep.add(key);
             }
         });
+        // 除发布快照使用的端口外，尚未发布且未标记删除的网关配置也要保留端口。
         for (PlatformAppService row : services.selectByApp(app.getId())) {
             if (!Boolean.TRUE.equals(row.getPendingDelete())
                     && AppServiceDesired.gatewayProtocol(AppSnapshot.parseMap(row.getDesiredJson())) != null) {

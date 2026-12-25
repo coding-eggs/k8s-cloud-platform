@@ -77,12 +77,14 @@ public class WorkloadController extends AbstractNamespacedResourceController<Wor
                         (old, next) -> checkGpu(() -> gpu.validateUpdate(clusterId, old, next)));
     }
 
+    @Operation(summary = "查询工作负载可用的 GPU 规格")
     @PostMapping("/gpu-options")
     public ResponseData<GpuWorkloadOptions> gpuOptions(@RequestBody WorkloadDTO body) {
         resolve(body.getTenantId(),body.getClusterId(),body.getNamespace());
         return new ResponseData<>(gpu.options(body.getClusterId(),body.getNamespace()));
     }
 
+    @Operation(summary = "预览工作负载 GPU 调度结果")
     @PostMapping("/gpu-preview")
     public ResponseData<GpuSchedulingPreview> gpuPreview(@RequestBody WorkloadDTO body) {
         resolve(body.getTenantId(),body.getClusterId(),body.getNamespace());
@@ -110,6 +112,7 @@ public class WorkloadController extends AbstractNamespacedResourceController<Wor
         return ResourceType.WORKLOAD;
     }
 
+    @Operation(summary = "更新工作负载配置或仅调整副本数", description = "replicasOnly 为 true 时仅调整副本数。")
     @Override
     @PutMapping("/{name}")
     public ResponseData<WorkloadDTO> update(@PathVariable String name, @RequestParam(required = false) String tenantId,

@@ -237,7 +237,7 @@ public class AppServiceConfigService {
         return new AppSettingsView(after, null, current + 1);
     }
 
-    /** 从未发布过的直接删行；已发布过的标记待删除，下次发布勾选后才真正移除。 */
+    /** 线上或进行中的发布仍包含该服务时只标记待删除。两者都不包含时直接删除记录并尝试释放端口。 */
     @org.springframework.transaction.annotation.Transactional
     public void remove(AppServiceRequest req, String tenantId) {
         PlatformApplication app = AppGuard.require(apps, req.getAppId(), tenantId);
@@ -247,6 +247,7 @@ public class AppServiceConfigService {
         if (req.getVersion() == null || !req.getVersion().equals(row.getVersion())) {
             throw conflict();
         }
+        // 删除前只检查仍要保留的服务，已标记待删除的服务不再阻止删除其引用目标。
         for (PlatformAppService other : services.selectByApp(app.getId())) {
             if (other.getServiceKey().equals(key) || Boolean.TRUE.equals(other.getPendingDelete())) {
                 continue;

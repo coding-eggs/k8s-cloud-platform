@@ -37,6 +37,7 @@ public record AppSnapshot(Map<String, Map<String, Object>> services, List<Platfo
     }
 
     public Set<String> retainedNodes() {
+        // 保留服务对应的灰度节点也要加入集合，节点名由原服务键派生。
         var nodes = new java.util.LinkedHashSet<>(retained);
         for (String key : retained) {
             if (AppCanary.of(services.get(key)) != null) {

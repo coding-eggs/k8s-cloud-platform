@@ -61,6 +61,7 @@ class AppExecutionAuthorization {
                         PermissionAuthorityNames.perm("tenant:application:write").equals(a.getAuthority()))) {
                 throw new Denied("当前账号已无权发布此应用");
             }
+            // 分配 ID 和命名空间 UID 必须同时匹配，重新分配或同名重建后都不能沿用原发布授权。
             var allocation = allocations.selectByTenantClusterNs(app.getTenantId(), app.getClusterId(), app.getNamespace());
             if (allocation == null || !StringUtils.hasText(app.getAllocationId()) || !StringUtils.hasText(app.getNamespaceUid())
                     || !app.getAllocationId().equals(allocation.getId()) || !app.getNamespaceUid().equals(allocation.getNamespaceUid())) {

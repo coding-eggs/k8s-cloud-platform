@@ -243,6 +243,10 @@ public class NamespaceRequestService {
         return withQuotaItems(r);
     }
 
+    /**
+     * 审批事务先锁定申请并记录决定，提交后才按执行批次处理资源。
+     * 事务回调返回的批次号仅用于本次执行。对外返回的是重新读取的申请记录。
+     */
     public NamespaceRequest review(Review decision) {
         requireAdmin();
         String actor = auth.current().getUsername();
@@ -251,6 +255,7 @@ public class NamespaceRequestService {
             if (r == null) {
                 throw new IllegalArgumentException("申请不存在");
             }
+            // 重试沿用原审批结果。此处 approve=false 表示结束失败的 GPU 执行，不会把申请改为驳回。
             if (decision.retry()) {
                 if (!decision.approve()) {
                     if (!"EXEC_FAILED".equals(r.getStatus()) || !hasGpu(withQuotaItems(r))) {
@@ -324,9 +329,13 @@ public class NamespaceRequestService {
         return transaction.execute(tx -> withQuotaItems(requests.lock(decision.id())));
     }
 
+    /**
+     * 仅在 GPU 配额等待集群确认时返回 true，通知调用方继续轮询。
+     * 返回 false 也可能是执行失败或批次已过期，最终状态以申请记录为准。
+     */
     private boolean executeAttempt(String id,int attempt,String actor) {
         try {
-            // Commit the identity of a newly created namespace before any external quota writes.
+            // 新建空间的 GPU 申请先单独提交命名空间 UID，后续配额写入失败时仍可核对原空间。
             transaction.executeWithoutResult(tx -> {
                 var r = requests.lock(id);
                 if (!executable(r) || r.getExecutionAttempt() != attempt || !"OPEN".equals(r.getKind()) || !hasGpu(withQuotaItems(r)) || r.getGpuNamespaceUid() != null) {
@@ -391,6 +400,7 @@ public class NamespaceRequestService {
             }
             transaction.executeWithoutResult(tx -> {
                 var r = requests.lock(id);
+                // 人工重试会递增批次号，旧轮询超时后不能把新批次标为失败。
                 if (r != null && "PROVISIONING".equals(r.getStatus()) && r.getExecutionAttempt() == attempt) {
                     r.setStatus("EXEC_FAILED");
                     r.setExecutionError("等待集群确认超时，请核对当前额度后重试");
@@ -605,6 +615,7 @@ public class NamespaceRequestService {
                 preview.endpoints(), preview.ownershipWarnings(), resources);
     }
 
+    /** 重试空间回收或恢复任务，按分配记录的生命周期校验，与申请审批的执行批次独立。 */
     public void retry(Recovery request) {
         requireAdmin();
         if (auth.hatTenantId() != null) {

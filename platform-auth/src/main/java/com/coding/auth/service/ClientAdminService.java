@@ -33,7 +33,7 @@ import static com.coding.auth.config.CustomClientSetting.*;
 import static com.coding.auth.service.ClientTokenForms.invalid;
 
 /**
- * OAuth 客户端管理（spec §4）。只经 {@code /internal/clients/**} 被 platform-api 调用。
+ * OAuth 客户端管理（spec §4）。网关将 {@code /api/oauth-clients/**} 转发到 {@code /internal/clients/**}。
  *
  * <p>注入的是原始 JDBC 仓库而不是主仓库：主仓库对停用的客户端返回 null，管理侧要能看到并启用它们。
  */
@@ -155,6 +155,7 @@ public class ClientAdminService {
         return out;
     }
 
+    /** 未传的地址集合保留原值。登录回调至少留一个，登出回调可传空集合清除。 */
     private RegisteredClient updateBuiltin(RegisteredClient existing, ClientAdminRequest req) {
         RegisteredClient.Builder b = RegisteredClient.from(existing);
         if (req.getRedirectUris() != null) {
@@ -193,6 +194,7 @@ public class ClientAdminService {
         return c;
     }
 
+    /** 仅返回本次生成的密钥。沿用已有密钥时，管理视图只提供密钥是否存在等信息。 */
     private static ClientCreated result(RegisteredClient client, ClientSecrets out) {
         return new ClientCreated(ClientViews.toView(client), out.isEmpty() ? null : out);
     }

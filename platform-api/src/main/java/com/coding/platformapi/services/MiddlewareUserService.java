@@ -185,6 +185,7 @@ public class MiddlewareUserService {
         if (!NEEDS_AUTH.contains(instance.getCode())) {
             return;
         }
+        // 规格缺失或解析失败时按空配置处理，只有明确开启鉴权的实例才通过此项检查。
         if (!Boolean.TRUE.equals(parseSpec(instance.getSpecJson()).get("authEnabled"))) {
             throw new CloudPlatformException(EnumResponseType.ERROR,
                     "实例没有开启鉴权，请重建并在创建时勾选「开启鉴权」");

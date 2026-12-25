@@ -8,8 +8,11 @@ import com.coding.k8sserver.controllers.base.AbstractCertificateController;
 import com.coding.k8sserver.services.CertificateAccess;
 import com.coding.k8sserver.services.CertificateManagement;
 import com.coding.k8sserver.services.CertificateReferences;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.*;
 
+@Tag(name = "租户证书")
 @RestController
 @RequestMapping("/certificates")
 public class TenantCertificateController extends AbstractCertificateController {
@@ -18,6 +21,7 @@ public class TenantCertificateController extends AbstractCertificateController {
         super(access, management, references, AccessBoundary.TENANT);
     }
 
+    @Operation(summary = "列出可挂载的证书")
     @PostMapping("/mount-options")
     public ResponseData<java.util.List<Mountable>> mountOptions(@RequestBody MountQuery request) {
         var s = access.mounts(request);

@@ -668,6 +668,7 @@ public class MetricsService {
                 continue;
             }
             double v = parseDouble(sample.get(1));
+            // 跳过非有限值，保留采样缺口，避免把缺失数据当成零用量。
             if (Double.isNaN(v) || Double.isInfinite(v)) {
                 continue;
             }

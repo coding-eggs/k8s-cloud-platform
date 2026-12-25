@@ -156,6 +156,7 @@ public final class AppEnvResolver {
                 env.add(AppInjectDTO.value(name, value));
                 continue;
             }
+            // 整段引用 Secret 时直接绑定到目标变量。拼接文本时才创建隐藏变量，按 Secret 名和键复用。
             boolean whole = refs.size() == 1 && spans.get(0)[0] == 0 && spans.get(0)[1] == value.length();
             if (whole) {
                 Resolved r = refs.get(0);

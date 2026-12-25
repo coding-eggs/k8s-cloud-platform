@@ -21,6 +21,7 @@ enum CalicoApi {
         var crd = groups.get("crd.projectcalico.org");
         boolean hasV3 = v3 != null && v3.contains("v3");
         boolean hasCrd = crd != null && crd.contains("v1");
+        // 策略接口只需探测到任一版本，IPAM 则要求两个 API 组的对应版本都可用。
         String missing = switch (this) {
             case V3 -> hasV3 ? null : "projectcalico.org/v3";
             case POLICY -> hasV3 || hasCrd ? null : "projectcalico.org/v3 或 crd.projectcalico.org/v1";

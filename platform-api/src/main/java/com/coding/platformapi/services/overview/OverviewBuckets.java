@@ -129,6 +129,7 @@ public final class OverviewBuckets {
         return new CountBreakdown(total, by);
     }
 
+    /** 只把映射到分组的记录计入总数，映射结果为 null 的状态不参与统计。 */
     private static CountBreakdown bucket(List<StatusCount> rows, List<String> order, Function<String, String> map) {
         Map<String, Long> by = keys(order);
         long total = 0;

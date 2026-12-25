@@ -383,6 +383,7 @@ public class SourcePreviewService {
         String sha;
         String kind;
         try {
+            // 指定提交后直接使用该 SHA，跳过分支和标签解析。前面的连接检查仍然执行。
             if (StringUtils.hasText(pin)) {
                 sha = pin.trim();
                 kind = "pinned";
@@ -424,6 +425,7 @@ public class SourcePreviewService {
                 try {
                     diff = session.diff(base.sha(), sha, maxFiles);
                 } catch (Exception e) {
+                    // 差异计算失败仍返回提交和基线。此时文件数为零，调用方需结合 warning 判断变更清单是否可用。
                     warning = "变更清单不可用：" + messageOf(e);
                 }
             }

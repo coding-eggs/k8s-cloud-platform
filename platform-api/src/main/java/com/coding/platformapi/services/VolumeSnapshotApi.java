@@ -24,6 +24,7 @@ enum VolumeSnapshotApi {
         this.kind = kind;
     }
 
+    /** 发现结果为 null 表示状态未确认，空列表则由 require 按缺少快照 API 处理。 */
     boolean served(List<String> resources) {
         if (resources == null) {
             throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED,

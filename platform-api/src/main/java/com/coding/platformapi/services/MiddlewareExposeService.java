@@ -109,6 +109,7 @@ public class MiddlewareExposeService {
         String target = mode == null ? NONE : mode.trim().toUpperCase();
         PlatformMiddlewareExpose current = byKey(instance.getId()).get(ep.key());
         boolean wasGateway = current != null && PlatformMiddlewareExpose.GATEWAY.equals(current.getMode());
+        // 从网关切走时，先应用新的暴露方式，成功后再释放原网关端口。
         switch (target) {
             case PlatformMiddlewareExpose.GATEWAY -> toGateway(instance, ep);
             case PlatformMiddlewareExpose.NODEPORT -> {
@@ -175,6 +176,7 @@ public class MiddlewareExposeService {
             r.setSectionName(IngressListenerSync.sectionName(port));
             client.exposeApply(r);
         } catch (RuntimeException e) {
+            // 这里只回收本次新占用的端口。复用已有端口时，应用失败仍保留原分配。
             if (created) {
                 ports.release(instance.getId(), ep.key());
             }

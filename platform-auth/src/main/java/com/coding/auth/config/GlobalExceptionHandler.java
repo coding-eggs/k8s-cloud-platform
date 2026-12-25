@@ -89,6 +89,7 @@ public class GlobalExceptionHandler {
         log.error("【json入参转换异常】：",notReadableException);
         log.error(ERROR_STRING,notReadableException.getClass().getName(), EnumResponseType.INVALID_FORMAT_FAIL.getCode(),notReadableException.getMessage());
         InvalidFormatException invalidFormatException = (InvalidFormatException) notReadableException.getCause();
+        // 错误信息中的字段路径按异常携带的引用顺序拼接，随后附上输入值和目标类型。
         List<String> referenceList = invalidFormatException.getPath().stream().map(JacksonException.Reference::getPropertyName).collect(Collectors.toList());
         return new ResponseData<>(EnumResponseType.INVALID_FORMAT_FAIL.getCode(),
                 EnumResponseType.INVALID_FORMAT_FAIL.getMsg() +

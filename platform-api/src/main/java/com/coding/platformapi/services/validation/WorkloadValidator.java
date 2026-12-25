@@ -189,6 +189,7 @@ public class WorkloadValidator {
         if (r == null) {
             return;
         }
+        // 合并两侧的资源名再校验，避免漏掉只在 requests 或 limits 一侧声明的 GPU 资源。
         Set<String> keys = new HashSet<>();
         if (r.getRequests() != null) {
             keys.addAll(r.getRequests().keySet());

@@ -124,6 +124,7 @@ public class RoleService {
             resolved.put(code, perms);
         }
         invalidation.role(roleId);
+        // 这里全量替换角色权限。传入 null 或空集合都会清空已有的权限关联。
         rpMapper.deleteByRoleId(roleId);
         Date now = new Date();
         for (List<PlatformPermission> perms : resolved.values()) {

@@ -29,6 +29,7 @@ public class CurrentUserQuery {
     public TokenUserInfo me() {
         TokenUserInfo t = currentOrThrow();
         t.setPermissions(permissionResolver.resolve(t.getUsername(), hatTenantId(t)));
+        // 切回平台的资格单独按平台角色查询，当前权限列表仍按令牌中的租户上下文解析。
         if (t.getTenantInfo() != null) {
             var user = userMapper.selectByUsername(t.getUsername());
             t.setCanSwitchToPlatform(user != null && !platformRoles.selectRoleCodesByUser(user.getId()).isEmpty());
@@ -43,6 +44,7 @@ public class CurrentUserQuery {
         if (u == null) {
             throw new CloudPlatformException(EnumResponseType.USER_UN_LOGIN);
         }
+        // 持有平台角色的用户可选择全部启用租户，其余用户按成员关系查询。
         if (!platformRoles.selectRoleCodesByUser(u.getId()).isEmpty()) {
             return tenantMapper.listAll().stream().filter(x -> Byte.valueOf((byte) 1).equals(x.getStatus())).toList();
         }

@@ -96,6 +96,7 @@ public class SessionRenewalAuthenticationConverter implements AuthenticationConv
             throw new OAuth2AuthenticationException(new OAuth2Error(OAuth2ErrorCodes.INVALID_CLIENT));
         }
         RegisteredClient registeredClient = this.registeredClientRepository.findByClientId(clientId);
+        // 这里检查注册的认证方式是否包含 none，允许同时登记其他方式。续期授权由 provider 另行校验。
         if (registeredClient == null
                 || !registeredClient.getClientAuthenticationMethods().contains(ClientAuthenticationMethod.NONE)) {
             throw new OAuth2AuthenticationException(new OAuth2Error(OAuth2ErrorCodes.INVALID_CLIENT));

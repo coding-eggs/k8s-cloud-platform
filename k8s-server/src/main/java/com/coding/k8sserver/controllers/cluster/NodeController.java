@@ -81,6 +81,7 @@ public class NodeController implements AccessBoundaryAware {
         return new ResponseData<>(items);
     }
 
+    @Operation(summary = "查询集群 GPU 资源清单")
     @PostMapping("/gpu-inventory")
     public ResponseData<GpuDeviceClass.Inventory> gpuInventory(@RequestParam String clusterId) {
         accessResolver.assertClusterAccess(clusterId);
@@ -89,6 +90,7 @@ public class NodeController implements AccessBoundaryAware {
         return new ResponseData<>(inventory);
     }
 
+    @Operation(summary = "查询 GPU DeviceClass 详情")
     @PostMapping("/gpu-device-class/detail")
     public ResponseData<GpuDeviceClass.Detail> deviceClass(@RequestBody GpuDeviceClass.Query query) {
         accessResolver.assertClusterAccess(query.clusterId());
@@ -96,6 +98,7 @@ public class NodeController implements AccessBoundaryAware {
         return new ResponseData<>(GpuDeviceClassOperations.detail(client, GpuQuotaRules.observe(client), query.specId()));
     }
 
+    @Operation(summary = "检查 GPU DeviceClass 是否可以删除")
     @PostMapping("/gpu-device-class/check")
     public ResponseData<GpuDeviceClass.Check> checkDeviceClass(@RequestBody GpuDeviceClass.Query query) {
         accessResolver.assertClusterAccess(query.clusterId());
@@ -107,6 +110,7 @@ public class NodeController implements AccessBoundaryAware {
         }
     }
 
+    @Operation(summary = "删除指定的 GPU DeviceClass")
     @PostMapping("/gpu-device-class/delete")
     public ResponseData<Void> deleteDeviceClass(@RequestBody GpuDeviceClass.Delete query) {
         accessResolver.assertClusterAccess(query.clusterId());
@@ -125,6 +129,7 @@ public class NodeController implements AccessBoundaryAware {
         return new ResponseData<>();
     }
 
+    @Operation(summary = "为 GPU 规格补建缺失的 DeviceClass")
     @PostMapping("/gpu-device-class/repair")
     public ResponseData<Void> repairDeviceClass(@RequestBody GpuDeviceClass.Query query) {
         accessResolver.assertClusterAccess(query.clusterId());

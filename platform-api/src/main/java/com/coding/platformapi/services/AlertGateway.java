@@ -45,6 +45,7 @@ final class AlertGateway {
             }
             throw new CloudPlatformException(EnumResponseType.ERROR, "请选择已配置的网关告警回调地址");
         }
+        // 本次未指定地址时，优先沿用仍在候选列表中的旧地址。仅有一个候选时可自动选择。
         if (previous != null && endpoints.contains(previous)) {
             return previous;
         }

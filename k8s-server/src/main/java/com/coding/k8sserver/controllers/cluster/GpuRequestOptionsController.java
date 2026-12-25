@@ -6,9 +6,12 @@ import com.coding.common.models.system.ResponseData;
 import com.coding.k8sserver.components.*;
 import com.coding.k8sserver.services.GpuQuotaManagement;
 import com.coding.data.mapper.auth.NamespaceRequestMapper;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
+@Tag(name = "命名空间 GPU 申请")
 @RestController
 @RequiredArgsConstructor
 public class GpuRequestOptionsController implements AccessBoundaryAware {
@@ -18,6 +21,7 @@ public class GpuRequestOptionsController implements AccessBoundaryAware {
 
     @Override public AccessBoundary accessBoundary() { return AccessBoundary.UPSTREAM; }
 
+    @Operation(summary = "查询命名空间可申请的 GPU 规格")
     @PostMapping("/namespace-gpu-options")
     public ResponseData<GpuRequestOptions> options(@RequestBody Query query) {
         if (query.namespace() == null) {

@@ -135,6 +135,7 @@ public final class RuleRuntimeMatcher {
                     PrometheusRuleDTO.RuleHealth h = new PrometheusRuleDTO.RuleHealth();
                     h.setGroup(g.getName());
                     h.setName(name);
+                    // 保留声明中尚未匹配到的规则，单条健康状态记为 unknown，整组仍返回 loaded。
                     if (v == null) {
                         h.setHealth("unknown");
                     } else {

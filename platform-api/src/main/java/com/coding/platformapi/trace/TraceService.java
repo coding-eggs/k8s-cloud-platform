@@ -66,6 +66,7 @@ public class TraceService {
         List<SpanDTO> visible = detail.getSpans().stream()
                 .filter(span -> inScope(scopes, span))
                 .toList();
+        // 同一条链路可跨多个空间。过滤后没有可见 span 时，沿用链路不存在的错误码。
         if (visible.isEmpty()) {
             throw new CloudPlatformException(EnumResponseType.TRACE_NOT_FOUND);
         }

@@ -40,6 +40,7 @@ public final class AppObjectNames {
         if (name.length() <= OBJECT_NAME_MAX) {
             return name;
         }
+        // 为连接符和完整的节点键预留长度，超长时只截取应用名前缀。
         int keep = OBJECT_NAME_MAX - nodeKey.length() - 1;
         String head = slug.substring(0, Math.max(1, keep)).replaceAll("-+$", "");
         return head + "-" + nodeKey;

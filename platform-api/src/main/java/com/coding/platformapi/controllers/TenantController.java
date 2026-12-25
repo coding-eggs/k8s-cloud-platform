@@ -92,6 +92,7 @@ public class TenantController {
 
     // ==================== 命名空间分配（给租户分配命名空间） ====================
 
+    @Operation(summary = "预览命名空间分配影响")
     @PostMapping("/namespace/allocation-preview")
     public ResponseData<NamespaceAllocationService.Adoption> previewAllocation(@RequestBody AllocationCreateRequest request) {
         return new ResponseData<>(allocationService.preview(request));
@@ -99,6 +100,7 @@ public class TenantController {
 
     public record RetryAllocation(String id) {}
 
+    @Operation(summary = "重试命名空间分配")
     @PostMapping("/namespace/retry")
     @Auditable(action="namespace:retry-allocation",target="#request.id")
     public ResponseData<PlatformTenantNamespace> retryAllocation(@RequestBody RetryAllocation request) {

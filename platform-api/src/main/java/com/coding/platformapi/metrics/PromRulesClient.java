@@ -141,6 +141,7 @@ public class PromRulesClient {
         JsonNode warnings = root.path("warnings");
         JsonNode data = root.path("data");
         JsonNode groups = data.path("groups");
+        // 有警告、仍有下一页或缺少规则组时，当前响应不能作为完整的告警快照。
         if ((root.has("warnings") && (!warnings.isArray() || !warnings.isEmpty()))
                 || (data.has("groupNextToken") && !"".equals(data.path("groupNextToken").asString(null)))
                 || !groups.isArray() || groups.isEmpty()) {

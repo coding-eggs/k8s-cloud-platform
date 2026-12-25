@@ -57,6 +57,7 @@ public record AppPromotionPlan(AppSnapshot next, List<ServiceChange> services, L
                 problems.add(key + "：来源镜像缺少有效的不可变 sha256 digest");
             }
             Map<String,Object> current = AppSnapshot.parseMap(row.getDesiredJson());
+            // 缺失变量按来源与目标线上快照的差集计算。目标草稿中未发布的变量仍需在这里确认绑定。
             Set<String> missing = names(from);
             missing.removeAll(names(target));
             Map<String,List<String>> refs = new LinkedHashMap<>();

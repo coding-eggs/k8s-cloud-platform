@@ -12,12 +12,15 @@ import com.coding.platformapi.models.AppServiceView;
 import com.coding.platformapi.models.ApplicationQueryRequest;
 import com.coding.platformapi.services.AppCopyBindings;
 import com.coding.platformapi.services.AppServiceConfigService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "应用复制")
 @RestController
 @RequiredArgsConstructor
 @RequestMapping("/application/copy")
@@ -26,11 +29,13 @@ public class AppCopyBindingsController {
     private final AppCopyBindings bindings;
     private final AppServiceConfigService serviceConfig;
 
+    @Operation(summary = "查询复制应用的资源绑定状态")
     @PostMapping("/status")
     public ResponseData<AppCopyStatus> status(@RequestBody ApplicationQueryRequest request) {
         return new ResponseData<>(bindings.status(request.getAppId(), tenant(request.getTenantId())));
     }
 
+    @Operation(summary = "为复制的应用绑定目标资源并更新服务配置")
     @PostMapping("/bind")
     @Auditable(action = AuditAction.APPLICATION_SERVICE_UPDATE, target = "#request.appId + '/' + #request.serviceKey")
     public ResponseData<AppServiceView> bind(@RequestBody AppCopyBindRequest request) {

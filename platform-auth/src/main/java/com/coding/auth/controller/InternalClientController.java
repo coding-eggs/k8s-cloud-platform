@@ -9,6 +9,8 @@ import com.coding.auth.service.ClientAdminService;
 import com.coding.common.audit.AuditAction;
 import com.coding.common.audit.Auditable;
 import com.coding.common.models.system.ResponseData;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -23,6 +25,7 @@ import java.util.List;
  * 写操作审计在这里记（action / target 与原 api 转发层一致）。规则与读写都在 auth，
  * 因为对称密钥要用 auth 自己的加密密钥落库，私钥不出 auth（spec §4.6）。
  */
+@Tag(name = "OAuth2 客户端管理")
 @RestController
 @RequestMapping("/internal/clients")
 @RequiredArgsConstructor
@@ -30,42 +33,50 @@ public class InternalClientController {
 
     private final ClientAdminService clientAdminService;
 
+    /** id 是注册记录的内部主键，与 OAuth2 请求中的 client_id 分开使用。 */
     public record IdRequest(String id) {
     }
 
     public record EnableRequest(String id, boolean enabled) {
     }
 
+    /** which 指定本次重置的密钥，client 用于客户端认证，jws 用于签名，jwe 用于加密。 */
     public record ResetSecretRequest(String id, String which) {
     }
 
+    @Operation(summary = "列出 OAuth2 客户端")
     @PostMapping("/list")
     public ResponseData<List<ClientAdminView>> list() {
         return new ResponseData<>(clientAdminService.list());
     }
 
+    @Operation(summary = "查询 OAuth2 客户端详情")
     @PostMapping("/get")
     public ResponseData<ClientAdminView> get(@RequestBody IdRequest request) {
         return new ResponseData<>(clientAdminService.get(request.id()));
     }
 
+    @Operation(summary = "列出客户端可选的授权范围")
     @PostMapping("/scopes")
     public ResponseData<List<OAuth2Scope>> scopes() {
         return new ResponseData<>(clientAdminService.scopes());
     }
 
+    @Operation(summary = "创建 OAuth2 客户端")
     @PostMapping("/create")
     @Auditable(action = AuditAction.OAUTH_CLIENT_CREATE, target = "#request.clientId")
     public ResponseData<ClientCreated> create(@RequestBody ClientAdminRequest request) {
         return new ResponseData<>(clientAdminService.create(request));
     }
 
+    @Operation(summary = "更新 OAuth2 客户端配置")
     @PostMapping("/update")
     @Auditable(action = AuditAction.OAUTH_CLIENT_UPDATE, target = "#request.id")
     public ResponseData<ClientCreated> update(@RequestBody ClientAdminRequest request) {
         return new ResponseData<>(clientAdminService.update(request));
     }
 
+    @Operation(summary = "删除 OAuth2 客户端")
     @PostMapping("/delete")
     @Auditable(action = AuditAction.OAUTH_CLIENT_DELETE, target = "#request.id")
     public ResponseData<Void> delete(@RequestBody IdRequest request) {
@@ -73,6 +84,7 @@ public class InternalClientController {
         return new ResponseData<>();
     }
 
+    @Operation(summary = "启用或停用 OAuth2 客户端")
     @PostMapping("/enable")
     @Auditable(action = AuditAction.OAUTH_CLIENT_ENABLE, target = "#request.id")
     public ResponseData<Void> enable(@RequestBody EnableRequest request) {
@@ -80,6 +92,7 @@ public class InternalClientController {
         return new ResponseData<>();
     }
 
+    @Operation(summary = "重置指定的客户端密钥")
     @PostMapping("/reset-secret")
     @Auditable(action = AuditAction.OAUTH_CLIENT_RESET_SECRET, target = "#request.id")
     public ResponseData<ClientSecrets> resetSecret(@RequestBody ResetSecretRequest request) {

@@ -1,6 +1,8 @@
 package com.coding.k8sserver.controllers;
 
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -21,9 +23,11 @@ import java.io.IOException;
  * {@code com.coding.k8sserver.components.AccessBoundaryAware}，否则会被
  * {@code BoundaryAuthorizationManager} 拒绝（fail-closed，含平台管理员一起 403）。
  */
+@Tag(name = "OAuth2 回调")
 @RestController
 public class TestController {
 
+    @Operation(summary = "接收 OAuth2 授权回调并返回临时重定向", description = "联调占位接口。请勿传入真实授权码。")
     @GetMapping("/callback")
     public void callback(@RequestParam(value = "code", required = false) String code, HttpServletResponse response) throws IOException {
 

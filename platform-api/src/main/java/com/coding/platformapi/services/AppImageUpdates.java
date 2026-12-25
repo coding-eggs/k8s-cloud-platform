@@ -73,6 +73,7 @@ public class AppImageUpdates {
             if (p == null || p.imageRepo() == null || p.liveTag() == null) {
                 continue;
             }
+            // 按租户、仓库和线上版本区分缓存。同一租户的多个服务使用相同镜像时共享查询结果。
             String key = KEY_PREFIX + (hatTenantId == null ? "-" : hatTenantId) + ":" + p.imageRepo() + ":" + p.liveTag();
             byKey.putIfAbsent(key, p);
             keyOfService.put(e.getKey(), key);

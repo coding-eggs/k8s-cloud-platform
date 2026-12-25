@@ -127,6 +127,7 @@ public record MonitoringStorage(String release, String name, String prefix, Stri
                 }
                 var before = previous.get(spec.releaseName());
                 if (before != null) {
+                    // 旧快照缺少该字段时，用发布规格中的可编辑值作为比较基准。值未变化时跳过后续校验。
                     Object old = saved(before, key);
                     if (!value.equals(old == null ? spec.editableValues().get(key) : old)) {
                         throw error(v.name + " 已有持久卷。请通过 PVC 扩容，变更存储类或固定节点需要先迁移数据");

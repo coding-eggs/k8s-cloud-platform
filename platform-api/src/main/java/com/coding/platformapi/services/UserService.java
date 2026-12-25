@@ -210,6 +210,7 @@ public class UserService {
         if (removed > 0) {
             invalidation.user(userId, null);
         }
+        // 撤销后确实失去平台管理员角色时，只对已有分配的租户复查 CA 成员资格。
         if (removed > 0 && admin && !userRoleMapper.selectRoleCodesByUser(userId).contains(ADMIN_ROLE_CODE)) {
             for (String tenant : tenants) {
                 if (userTenantMapper.hasAllocations(tenant)) {

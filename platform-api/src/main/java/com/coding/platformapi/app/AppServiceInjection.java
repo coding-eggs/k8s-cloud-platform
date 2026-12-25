@@ -44,6 +44,7 @@ public final class AppServiceInjection {
                 out.put("logMountDir", plan.logMountDir());
             }
         }
+        // 数据面模式写入 Pod 标签，Waypoint 选择写入 Service 标签。
         if (desired.get("mesh") instanceof Map<?, ?> mesh) {
             if (mesh.get("dataplaneMode") != null) {
                 out.put("podLabels", Map.of(LABEL_DATAPLANE_MODE, String.valueOf(mesh.get("dataplaneMode"))));

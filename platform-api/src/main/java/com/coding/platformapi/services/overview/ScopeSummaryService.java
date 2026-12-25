@@ -135,6 +135,7 @@ public class ScopeSummaryService {
     }
 
     private Blocks blocks(Map<String, List<String>> byCluster, String tenantId) {
+        // 各统计项独立鉴权。没有权限的项跳过查询并返回 null，以区别于有权限但没有数据。
         boolean canApps = permissions.has(APPLICATION_READ);
         boolean canMw = permissions.has(MIDDLEWARE_READ);
         boolean canCi = permissions.has(PIPELINE_READ);

@@ -103,7 +103,7 @@ public class ServiceService {
         body.setSelector(resolved);
     }
 
-    /** 绑定工作负载：取 spec.selector.matchLabels，再反查其 Pod 用实际 labels（更精确）；0 Pod 时退回 matchLabels */
+    /** 绑定工作负载时直接使用其选择器，缺少 matchLabels 时拒绝绑定。 */
     private Map<String, String> resolveFromWorkload(ServiceDTO ctx, String name) {
         WorkloadDTO wq = new WorkloadDTO();
         fill(wq, ctx);

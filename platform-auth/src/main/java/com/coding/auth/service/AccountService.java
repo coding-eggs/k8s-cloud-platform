@@ -107,6 +107,7 @@ public class AccountService {
     public AccountChangeResult updateProfile(String username, String displayName, String email,
                                              String currentSessionId) {
         PlatformUser u = require(username);
+        // 昵称和邮箱去掉首尾空白后再校验长度，空值会写成 null 并清除原字段。
         String name = trimToNull(displayName);
         String mail = trimToNull(email);
         if (name != null && name.length() > MAX_DISPLAY_NAME) {

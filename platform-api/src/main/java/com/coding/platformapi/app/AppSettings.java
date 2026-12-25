@@ -131,6 +131,7 @@ public final class AppSettings {
             // 翻译成服务级的 {dataplaneMode, useWaypoint}：注入（AppServiceInjection）与旗标判定只认这一种形状
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("dataplaneMode", "none".equals(mode) ? "none" : "ambient");
+            // L4 显式写入 none，避免继承命名空间的 Waypoint。关闭网格时则省略 useWaypoint。
             if (desired.get("port") != null && !"none".equals(mode)) {
                 m.put("useWaypoint", "l7".equals(mode) ? waypoint(s) : "none");
             }

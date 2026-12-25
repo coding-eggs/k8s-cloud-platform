@@ -34,7 +34,7 @@ public class PlatformAuthApplication {
     }
 
 
-    //暴漏给JWK Endpoint 或者给JwtEncoder 、 JwtDecoder 使用， 目前jwkSource是从配置文件里读取的
+    // 每次选择密钥时通过 JwkService 从数据库加载密钥列表，再按调用方提供的选择器筛选。
     @Bean
     public JWKSource<SecurityContext> jwkSource(JwkService jwkService) {
         return (jwkSelector, securityContext) -> {

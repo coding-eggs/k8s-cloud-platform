@@ -60,6 +60,7 @@ public class RemoteJwkSetCache {
             throw new IllegalArgumentException("jwkSetUrl 不能为空");
         }
 
+        // 外层缓存以完整 URL 为键。使用同一地址的客户端共享这份密钥集。
         return jwkSetCache.get(jwkSetUrl, this::loadJwkSetFromRemote);
     }
 

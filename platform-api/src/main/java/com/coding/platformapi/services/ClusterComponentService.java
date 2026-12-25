@@ -252,6 +252,7 @@ public class ClusterComponentService {
                 }
             }
         }
+        // 只有依赖全部可用时才返回合并后的警告，否则仅列出缺失依赖及原因。
         return new ComponentFlagDTO(missing.isEmpty(),
                 reasons.isEmpty() ? null : String.join("；", reasons), missing,
                 missing.isEmpty() ? ComponentFeatureGuard.mergeWarnings(warnings.toArray(String[]::new)) : null);
@@ -667,6 +668,7 @@ public class ClusterComponentService {
         if (releaseValues.isEmpty()) {
             return;
         }
+        // 同一字段在多个发布中都有值时，按安装配方的顺序取第一个非 null 值。
         for (EditableFieldDTO f : s.getEditableFields()) {
             for (Map<String, Object> values : releaseValues) {
                 Object current = valueAtPath(values, f.getKey());

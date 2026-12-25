@@ -24,6 +24,7 @@ public class AppExecutionAudit {
             row.setAction(action);
             row.setTargetName(execution.getAppId());
             row.setActorUsername(execution.getStartedBy() == null ? AuditRecorder.UNKNOWN_ACTOR : execution.getStartedBy());
+            // 优先沿用最近一次提交时的操作者和访问视图。找不到提交记录时保留执行记录中的发起人。
             var submission = logs.latestSubmission(row.getExecutionId());
             if (submission != null) {
                 row.setActorUsername(submission.getActorUsername());

@@ -4,9 +4,12 @@ import com.coding.common.models.k8s.dto.GpuNamespaceQuota.*;
 import com.coding.common.models.system.ResponseData;
 import com.coding.k8sserver.components.*;
 import com.coding.k8sserver.services.GpuQuotaManagement;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
+@Tag(name = "GPU 配额")
 @RestController
 @RequestMapping("/components/gpu-quotas")
 @RequiredArgsConstructor
@@ -23,12 +26,14 @@ public class GpuQuotaController implements AccessBoundaryAware {
                 failure.getMessage(),null);
     }
 
+    @Operation(summary = "查询命名空间各 GPU 规格的配额")
     @PostMapping
     public ResponseData<View> read(@RequestBody Query query) {
         access.assertClusterAccess(query.clusterId());
         return new ResponseData<>(management.read(query));
     }
 
+    @Operation(summary = "应用命名空间 GPU 配额变更")
     @PostMapping("/apply")
     public ResponseData<View> apply(@RequestBody Change change) {
         access.assertClusterAccess(change.clusterId());

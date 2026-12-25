@@ -39,6 +39,7 @@ public class NamespaceAdminController implements AccessBoundaryAware {
 
     private final com.coding.k8sserver.services.NamespaceAllocationLabels allocationLabels;
 
+    @Operation(summary = "补齐命名空间的分配标识")
     @PostMapping("/allocation-label")
     public ResponseData<Void> label(@org.springframework.web.bind.annotation.RequestParam String allocationId) {
         allocationLabels.ensure(allocationId);
@@ -47,23 +48,27 @@ public class NamespaceAdminController implements AccessBoundaryAware {
 
     public record Retry(String allocationId, String lifecycle) {}
 
+    @Operation(summary = "重试命名空间回收或恢复操作")
     @PostMapping("/recovery-retry")
     public ResponseData<Void> retry(@RequestBody Retry request) {
         recovery.retry(request.allocationId(), request.lifecycle());
         return new ResponseData<>();
     }
 
+    @Operation(summary = "检查命名空间是否存放 CA 签名密钥")
     @PostMapping("/check-ca-storage")
     public ResponseData<Void> checkCaStorage(@RequestBody AdminNamespaceKeyRequest req) {
         caGuard.checkNamespace(req.getClusterId(), req.getNamespace());
         return new ResponseData<>();
     }
 
+    @Operation(summary = "查询命名空间 UID")
     @PostMapping("/uid")
     public ResponseData<String> uid(@RequestBody AdminNamespaceKeyRequest req) {
         return new ResponseData<>(provisioning.namespaceUid(req.getClusterId(), req.getNamespace()));
     }
 
+    @Operation(summary = "预览回收命名空间涉及的资源")
     @PostMapping("/recovery-preview")
     public ResponseData<com.coding.common.models.k8s.dto.admin.NamespaceRecoveryPreview> preview(@RequestBody AdminNamespaceKeyRequest req) {
         return new ResponseData<>(provisioning.recoveryPreview(req.getClusterId(), req.getNamespace()));
@@ -71,6 +76,7 @@ public class NamespaceAdminController implements AccessBoundaryAware {
 
     public record RequestNamespace(String clusterId, String namespace, String requestId, String expectedUid) {}
 
+    @Operation(summary = "按申请创建命名空间并返回 UID")
     @PostMapping("/create-for-request")
     public ResponseData<String> createForRequest(@RequestBody RequestNamespace req) {
         return new ResponseData<>(provisioning.ensureRequestedNamespace(req.clusterId(), req.namespace(), req.requestId(), req.expectedUid()));

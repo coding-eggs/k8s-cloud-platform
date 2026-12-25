@@ -73,12 +73,14 @@ public class ListenerSetService {
                 ListenerSetDTO.ListenerOwner o = new ListenerSetDTO.ListenerOwner();
                 o.setListenerName(l.getName());
                 o.setPort(l.getPort());
+                // 按所在集群、命名空间和端口查找归属。没有分配记录的监听器仍保留名称和端口。
                 PlatformIngressPort r = l.getPort() == null ? null : byPort.get(l.getPort());
                 if (r != null) {
                     o.setAppId(r.getAppId());
                     o.setServiceKey(r.getServiceKey());
                     boolean mw = PlatformIngressPort.OWNER_MIDDLEWARE.equals(r.getOwnerKind());
                     o.setOwnerKind(mw ? PlatformIngressPort.OWNER_MIDDLEWARE : PlatformIngressPort.OWNER_APP);
+                    // 中间件端口的 appId 存放实例 ID，按归属类型选择名称查询入口。
                     nameCache.computeIfAbsent(r.getAppId(), id -> Optional.ofNullable(mw
                                     ? middlewareName(id) : appName(id)))
                             .ifPresent(o::setAppName);

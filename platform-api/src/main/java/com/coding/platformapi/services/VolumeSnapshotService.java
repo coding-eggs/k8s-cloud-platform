@@ -89,6 +89,7 @@ public class VolumeSnapshotService {
         }
         VolumeSnapshotApi.requireWrite(options);
         var classes = options.getClasses() == null ? List.<VolumeSnapshotClassOptionDTO>of() : options.getClasses();
+        // 恢复时按快照类查来源驱动，再与目标存储类的 provisioner 比较。快照类缺失时无法验证兼容性。
         String driver = classes.stream()
                 .filter(c -> Objects.equals(c.getName(), snapshot.getVolumeSnapshotClassName()))
                 .map(VolumeSnapshotClassOptionDTO::getDriver).filter(Objects::nonNull)

@@ -72,6 +72,7 @@ public class RuleNotifyBinder {
             return;                                  // 不完整的定位：不是可绑定的对象
         }
         if (!StringUtils.hasText(channelCode)) {
+            // 定位信息完整时，清空渠道表示解除已有绑定。
             unbind(clusterId, namespace, ruleName);
             return;
         }

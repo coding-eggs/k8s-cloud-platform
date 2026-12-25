@@ -14,6 +14,7 @@ final class AppGuard {
     static PlatformApplication require(PlatformApplicationMapper apps, String appId, String tenantId) {
         PlatformApplication row = appId == null ? null : tenantId == null
                 ? apps.selectById(appId) : apps.selectAccessibleById(appId, tenantId);
+        // 应用不存在、已删除或不属于当前租户时，统一返回 APP_NOT_FOUND。
         if (row == null || row.getDeletedAt() != null
                 || (tenantId != null && !tenantId.equals(row.getTenantId()))) {
             throw new CloudPlatformException(EnumResponseType.APP_NOT_FOUND);

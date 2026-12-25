@@ -228,6 +228,7 @@ public class SecurityConfig {
         //    这就是"单测绿 ≠ 装得起来"：8 条单测全过，启动才发现。
         authenticationProvider.setPasswordEncoder(new InitialAdminPasswordEncoder(passwordEncoder));
         authenticationProvider.setUserDetailsPasswordService((user, encoded) -> {
+            // 更新条件包含登录时读到的旧密码和账号状态。并发改密、停用或删除后不再覆盖。
             if (userMapper.upgradeInitialPassword(user.getUsername(), user.getPassword(), encoded) != 1) {
                 throw new BadCredentialsException("账号状态已变更，请重新登录");
             }

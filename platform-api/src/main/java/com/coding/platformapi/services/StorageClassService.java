@@ -179,6 +179,7 @@ public class StorageClassService {
     }
 
     static StorageClassProvisionerDTO requireClass(List<StorageClassProvisionerDTO> rows, String name, String action) {
+        // 未指定名称时逐个校验默认类，返回最后一个匹配项。没有默认类时由调用方处理 null。
         boolean byName = StringUtils.hasText(name);
         StorageClassProvisionerDTO selected = null;
         for (var sc : rows) {

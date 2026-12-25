@@ -31,6 +31,7 @@ public final class K8sQuantity {
             throw new CloudPlatformException(EnumResponseType.ERROR, "无法解析资源量: " + raw);
         }
         BigDecimal base = new BigDecimal(s.substring(start, i));
+        // 单位区分大小写。m 代表千分之一，M 和 Mi 分别按十进制和二进制换算。
         String suffix = s.substring(i).trim();
         BigDecimal factor;
         if (suffix.isEmpty()) {

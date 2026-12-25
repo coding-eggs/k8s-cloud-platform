@@ -70,6 +70,7 @@ public class AlertIngestService {
         for (AlertWebhookRequest.Alert a : alerts) {
             PlatformAlertEvent row = toRow(clusterId, a);
             if (row != null) {
+                // 同批次按指纹和开始时间合并。已有恢复记录时，迟到的 firing 或缺少结束时间的消息不能覆盖它。
                 episodes.merge(new Episode(row.getFingerprint(), row.getStartsAt()), row, (previous, incoming) ->
                         "resolved".equals(previous.getStatus()) && ("firing".equals(incoming.getStatus())
                                 || incoming.getEndsAt() == null) ? previous : incoming);

@@ -9,7 +9,7 @@ import org.springframework.security.oauth2.core.AuthorizationGrantType;
  * SPA 以有效的 HttpOnly 会话 Cookie 作为根凭证，在 access_token 过期后通过本 grant 重新签发
  * access_token，而无需重新走 authorization_code 授权流程。
  *
- * <p>grant_type 值使用唯一 URI，避免与标准/第三方 grant 冲突。
+ * <p>公共客户端和机密客户端均可登记此授权类型。续期时同时校验客户端的授权类型列表和会话中的登录身份。
  */
 public final class SessionRenewalGrantType {
 

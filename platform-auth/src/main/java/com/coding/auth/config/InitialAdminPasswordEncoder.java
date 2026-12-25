@@ -28,6 +28,7 @@ final class InitialAdminPasswordEncoder implements PasswordEncoder {
         if (encodedPassword == null || !encodedPassword.startsWith(PREFIX)) {
             return delegate.matches(rawPassword, encodedPassword);
         }
+        // 安装凭据和去掉前缀的摘要都必须匹配 64 位小写十六进制格式。
         String digest = encodedPassword.substring(PREFIX.length());
         if (rawPassword == null || !TOKEN.matcher(rawPassword).matches() || !TOKEN.matcher(digest).matches()) {
             return false;

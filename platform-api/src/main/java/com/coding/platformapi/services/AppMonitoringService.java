@@ -127,6 +127,7 @@ public class AppMonitoringService {
         boolean allowed = permissions.has(OverviewPermissions.MIDDLEWARE_READ);
         var queries = new ArrayList<String>();
         var known = new LinkedHashMap<String, Dependency>();
+        // 同一应用的依赖共享 20 秒的发现时限。超时后仍可复用已查过的实例结果。
         long discoveryDeadline = System.nanoTime() + java.time.Duration.ofSeconds(20).toNanos();
         for (var dep : dependencies.selectByApp(app.getId())) {
             String id = dep.getInstanceId();
@@ -164,6 +165,7 @@ public class AppMonitoringService {
                 || !Objects.equals(instance.getClusterId(), app.getClusterId())) {
             return new Dependency(dep.getDepKey(), "UNAVAILABLE", null, List.of());
         }
+        // 租户跨命名空间查看依赖时，还要核对依赖所在空间的分配记录。
         if (tenantId != null && !Objects.equals(instance.getNamespace(), app.getNamespace())
                 && namespaces.selectByTenantClusterNs(tenantId, app.getClusterId(), instance.getNamespace()) == null) {
             return new Dependency(dep.getDepKey(), "FORBIDDEN", null, List.of());

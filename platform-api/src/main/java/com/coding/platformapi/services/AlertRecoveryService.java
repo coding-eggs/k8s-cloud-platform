@@ -109,6 +109,7 @@ public class AlertRecoveryService {
                     continue;
                 }
                 Key key = new Key(target, event.id());
+                // 首次观察只记录时间。确认恢复还要求等待期已过，且规则已有更新的评估结果。
                 var first = previous.get(key);
                 if (first == null || !first.stillApplies(event, now)) {
                     pending.put(key, new Observation(event.receivedAt(), event.nextStart(), rule.evaluatedAt(), now));

@@ -142,6 +142,7 @@ public class NamespaceAllocationService {
         // 否则用户撞上的是 SQL 的 Duplicate entry，既看不懂、也定位不到是哪一步。
         List<PlatformTenantNamespace> holders =
                 allocationMapper.selectByClusterAndNs(req.getClusterId(), req.getNamespace());
+        // 只有同一租户的唯一占用记录与传入的分配 ID 一致时，才按原分配继续执行。
         boolean resuming = allocationId != null && holders.size() == 1 && allocationId.equals(holders.getFirst().getId())
                 && tenant.getId().equals(holders.getFirst().getTenantId());
         if (!requested && !resuming && allocationId != null) {
@@ -232,12 +233,14 @@ public class NamespaceAllocationService {
                     K8sNaming.templateClusterRole(template.getName()), provisioning.parseRules(template.getRules()));
             adminClient.ensureTenantSa(req.getClusterId(), tenant.getServiceAccount());
             new org.springframework.transaction.support.TransactionTemplate(transactions).executeWithoutResult(status -> {
+                // 授权前重新锁定分配记录。执行时间戳标识本轮分配，UID 标识本轮使用的命名空间。
                 var current = allocationMapper.lock(row.getId());
                 if (current == null || !"ALLOCATING".equals(current.getLifecycle())
                         || !java.util.Objects.equals(current.getLifecycleAttemptAt(), attemptAt)
                         || !row.getNamespaceUid().equals(current.getNamespaceUid())) {
                     throw new IllegalStateException("本次分配已被其他任务接替，请刷新");
                 }
+                // 数据库记录通过校验后，再向集群确认同名空间没有被替换。
                 if (!row.getNamespaceUid().equals(adminClient.namespaceUid(row.getClusterId(), row.getNamespace()))) {
                     throw new IllegalStateException("授权前空间已改变，请核实原空间 UID");
                 }

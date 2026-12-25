@@ -791,6 +791,7 @@ public class AppDependencyService {
             return;
         }
         try (var ignored = executionAuthorization.open(authorization, app)) {
+            // 排队期间同名依赖可能已重建或改绑。执行前重新核对依赖 ID、实例 ID 和应用所在的集群与空间。
             var current = AppGuard.require(apps, app.getId(), app.getTenantId());
             var dependency = dependencies.selectByKey(app.getId(), original.getDepKey());
             if (dependency == null || !id.equals(dependency.getId())

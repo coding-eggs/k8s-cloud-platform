@@ -5,6 +5,8 @@ import com.coding.common.models.system.ResponseData;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8sserver.components.*;
 import io.fabric8.kubernetes.api.model.*;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 import java.util.ArrayList;
@@ -12,6 +14,7 @@ import java.util.List;
 import java.util.Locale;
 import static com.coding.common.models.k8s.dto.ResourceSearch.order;
 
+@Tag(name = "资源检索")
 @RestController
 @RequestMapping("/resource-lookup")
 @RequiredArgsConstructor
@@ -20,6 +23,7 @@ public class ResourceLookupController implements AccessBoundaryAware {
     private final KubernetesClientFactory clients;
     public AccessBoundary accessBoundary() { return AccessBoundary.TENANT; }
 
+    @Operation(summary = "按名称检索命名空间内的资源")
     @PostMapping("/names")
     public ResponseData<Results> names(@RequestBody Query q) {
         String term = q.term();

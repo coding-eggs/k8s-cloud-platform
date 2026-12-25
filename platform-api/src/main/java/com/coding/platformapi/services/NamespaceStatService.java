@@ -92,6 +92,7 @@ public class NamespaceStatService {
     private List<NamespaceSnapshotDTO> collect(String tenantId, String clusterId, Map<String, String> keys,
                                                Map<String, String> errors) {
         Map<String, NamespaceSnapshotDTO> hits = cache.getMany(keys.values(), TYPE);
+        // 以本批缓存中最新的采样时间为基准。即使缓存仍命中，落后超过容差的空间也要重新采样。
         long newest = hits.values().stream().mapToLong(NamespaceSnapshotDTO::getSampledAt).max().orElse(0L);
         Map<String, NamespaceSnapshotDTO> toWrite = new LinkedHashMap<>();
         List<NamespaceSnapshotDTO> out = new ArrayList<>();

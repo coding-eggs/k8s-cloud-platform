@@ -81,6 +81,7 @@ public class AppExecutionWorker {
                 continue;
             }
             Long id = execution.getId();
+            // inFlight 只排除本实例内重复排队的执行，跨实例互斥由任务启动后的租约认领负责。
             if (!inFlight.add(id)) {
                 continue;
             }

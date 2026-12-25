@@ -355,6 +355,7 @@ public class MiddlewareService {
                     PlatformMiddlewareInstance::getName, PlatformMiddlewareInstance::getId, (a, b) -> a)));
             req.setTenantId(first.getTenantId());
             var result = client.status(first.getCode(), req);
+            // 空响应仍视为调用成功，保留原状态。只有捕获到运行时异常才返回 false。
             if (result == null || result.isEmpty()) {
                 return true;
             }
@@ -381,6 +382,7 @@ public class MiddlewareService {
     }
 
     private static String mapK8sStatus(String current, String k8s) {
+        // 删除中的实例保留本地状态，避免被集群返回的运行状态覆盖。
         if ("DELETING".equals(current)) {
             return current;
         }
@@ -1190,6 +1192,7 @@ public class MiddlewareService {
             op.setMessage("操作超时（进程重启或 worker 丢失）");
             op.setFinishedAt(new Date());
             operations.updateById(op);
+            // 超时操作统一记为 UNKNOWN，关联实例只有在尚未就绪时才改为 FAILED。
             PlatformMiddlewareInstance instance = instances.selectByPrimaryKey(op.getInstanceId());
             if (instance != null && !"READY".equals(instance.getStatus())) {
                 instance.setStatus("FAILED");

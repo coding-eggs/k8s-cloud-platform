@@ -68,6 +68,7 @@ public final class AppServiceFeatures {
                 || ("ambient".equals(dataplaneMode(after)) && !"ambient".equals(dataplaneMode(before)))) {
             out.add(AMBIENT_MESH);
         }
+        // 即使服务之前已使用路由，切换网关协议时也要重新检查路由能力。
         String protocol = AppServiceDesired.gatewayProtocol(after);
         if (after.get("port") != null && protocol != null && !protocol.equals(AppServiceDesired.gatewayProtocol(before))) {
             out.add(ROUTES);

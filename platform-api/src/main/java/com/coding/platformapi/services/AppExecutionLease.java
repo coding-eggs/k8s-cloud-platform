@@ -48,6 +48,7 @@ public class AppExecutionLease {
     }
 
     private static String defaultInstanceId() {
+        // 未显式配置实例标识时依次尝试 HOSTNAME、POD_NAME，两者都为空时生成随机标识。
         for (String key : new String[]{"HOSTNAME", "POD_NAME"}) {
             String value = System.getenv(key);
             if (value != null && !value.isBlank()) {

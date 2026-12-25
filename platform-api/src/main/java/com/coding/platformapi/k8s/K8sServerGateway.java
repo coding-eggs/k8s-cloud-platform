@@ -260,6 +260,7 @@ public class K8sServerGateway {
                         int status = response.getStatusCode().value();
                         MediaType contentType = response.getHeaders().getContentType();
                         boolean json = contentType != null && contentType.isCompatibleWith(MediaType.APPLICATION_JSON);
+                        // | json)|流式接口收到 HTTP 200 也要检查内容类型。JSON 按错误响应解析，不能写进下载流。
                         if (status != 200 || json) {
                             String body = org.springframework.util.StreamUtils.copyToString(response.getBody(), StandardCharsets.UTF_8);
                             ErrorInfo err = parseError(body, status);
@@ -316,6 +317,7 @@ public class K8sServerGateway {
      * 典型用法：`executor.submit(() -> runAs(auth, () -> run(...)))`。
      */
     public static void runAs(String authorization, Runnable body) {
+        // 嵌套调用时保存外层凭据，退出时恢复。最外层退出后移除线程变量。
         String previous = DELEGATED_AUTHORIZATION.get();
         DELEGATED_AUTHORIZATION.set(authorization);
         try {

@@ -11,6 +11,7 @@ import com.coding.k8sserver.components.AccessBoundary;
 import com.coding.k8sserver.components.AccessBoundaryAware;
 import com.coding.k8sserver.components.ResourceAccessResolver;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -21,6 +22,7 @@ import java.util.List;
 import java.util.Set;
 
 /** 节点名与 Pod 归属只提供给平台管理侧，不扩展 UPSTREAM 工作负载探测的可见范围。 */
+@Tag(name = "集群组件健康检查")
 @RestController
 @RequestMapping("/components/health")
 public class ComponentHealthController implements AccessBoundaryAware {

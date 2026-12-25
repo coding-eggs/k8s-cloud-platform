@@ -20,6 +20,7 @@ public class AppExecutionLogService {
 
     public List<AppExecutionLogView> list(String appId, Integer releaseNo, String tenantId) {
         AppGuard.require(apps, appId, tenantId);
+        // 未指定发布号时返回空列表，不自动选择最新发布。应用访问校验仍然执行。
         if (releaseNo == null) {
             return List.of();
         }

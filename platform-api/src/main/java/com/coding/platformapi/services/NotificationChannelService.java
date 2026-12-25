@@ -189,6 +189,7 @@ public class NotificationChannelService {
         c.setType(req.getType());
         c.setConfig(json.writeValueAsString(cfg));
         c.setTenantId(req.getTenantId());
+        // 创建和更新共用这些默认值。未传 isDefault 时按非默认处理，未传 enabled 时按启用处理。
         c.setIsDefault(Boolean.TRUE.equals(req.getIsDefault()));
         c.setEnabled(req.getEnabled() == null || req.getEnabled());
         return c;

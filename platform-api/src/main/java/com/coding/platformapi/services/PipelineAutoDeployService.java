@@ -214,6 +214,7 @@ public class PipelineAutoDeployService {
     }
 
     void advance(PlatformPipelineRun candidate) {
+        // 失败记录若已关联发布执行，继续跟踪原执行。该执行恢复运行时，部署状态也会回到 DEPLOYING。
         if ("DEPLOYING".equals(candidate.getDeployStatus())
                 || ("FAILED".equals(candidate.getDeployStatus()) && candidate.getDeployExecutionId() != null)) {
             followExecution(candidate);
@@ -239,6 +240,7 @@ public class PipelineAutoDeployService {
             if (message != null && message.length() > 500) {
                 message = message.substring(0, 500);
             }
+            // 授权或归属校验抛出 DeployDenied 时记为跳过，其他启动异常记为失败。
             runs.updateDeployment(run.getId(), "WAITING", e instanceof DeployDenied ? "SKIPPED" : "FAILED", message, null);
             log.warn("自动部署未启动，运行 {}，原因 {}", run.getRunName(), e.getClass().getSimpleName());
         }
@@ -262,6 +264,7 @@ public class PipelineAutoDeployService {
             throw error(EXPIRED);
         }
 
+        // 后台执行前用保存的令牌重建身份，重新检查发起人的权限和应用当前所在的空间。
         var previous = SecurityContextHolder.getContext();
         var context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(new PlatformJwtAuthenticationConverter(dataKey, permissions).convert(jwt));

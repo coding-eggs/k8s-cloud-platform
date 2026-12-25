@@ -465,8 +465,8 @@ public class NamespaceService {
     static final String RESERVED_INGRESS_LABEL_PREFIX = "ingress.platform.coding/";
 
     /**
-     * 去掉平台保留标签：它们由应用端口池用独立的 field manager 维护。表单回传时若一并提交，
-     * 平台的 field manager 会共同持有这个键，端口池之后摘标签就摘不掉（Gateway 仍放行该命名空间）。
+     * 表单回传时排除命名空间归属标签和入口放行标签。放行标签由端口池独立维护，
+     * 若编辑命名空间时也声明这些放行标签，端口池移除标签后仍可能保留网关访问权限。
      * 不报错：编辑表单本来就会把现有标签原样带回来，报错会让这类命名空间根本没法编辑。
      */
     static Map<String, String> withoutReservedLabels(Map<String, String> labels) {

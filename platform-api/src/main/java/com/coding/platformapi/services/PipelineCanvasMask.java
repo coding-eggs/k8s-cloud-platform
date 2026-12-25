@@ -83,6 +83,7 @@ final class PipelineCanvasMask {
                 continue;
             }
             JsonNode copy = n.deepCopy();
+            // 在画布副本中把指定的重试节点转为普通任务，其他收尾节点保留原来的运行条件。
             if (id.equals(retryTargetId) && copy instanceof ObjectNode obj) {
                 obj.remove("finallyTask");
                 obj.remove("finallyWhen");
@@ -96,6 +97,7 @@ final class PipelineCanvasMask {
         for (JsonNode e : root.path("edges")) {
             String from = text(e, "from");
             String to = text(e, "to");
+            // 只保留两端节点都存在的边，裁剪后不跨过被移除的节点重新连线。
             if (keepIds.contains(from) && keepIds.contains(to)) {
                 edges.add(e.deepCopy());
             }

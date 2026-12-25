@@ -123,6 +123,7 @@ public class PersistentVolumeService {
                 && owned.contains(pv.getClaimNamespace());
     }
 
+    /** 同名 PVC 可能已重建。除名称和空间外，还要核对 PVC 的 UID、绑定状态及其指向的 PV 名称。 */
     private boolean bound(PersistentVolumeDTO pv, PersistentVolumeClaimDTO claim) {
         return claim != null && "Bound".equals(claim.getPhase())
                 && pv.getClaimUid().equals(claim.getUid()) && pv.getName().equals(claim.getVolumeName())

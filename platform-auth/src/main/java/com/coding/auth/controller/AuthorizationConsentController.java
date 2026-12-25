@@ -2,6 +2,8 @@ package com.coding.auth.controller;
 
 import com.coding.auth.client.OAuth2Scope;
 import com.coding.auth.client.PlatformScopes;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.oauth2.core.endpoint.OAuth2ParameterNames;
 import org.springframework.security.oauth2.core.oidc.OidcScopes;
@@ -20,6 +22,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.Principal;
 import java.util.*;
 
+@Tag(name = "OAuth2 授权确认")
 @RequiredArgsConstructor
 @Controller
 public class AuthorizationConsentController {
@@ -29,6 +32,7 @@ public class AuthorizationConsentController {
     private final RegisteredClientRepository registeredClientRepository;
     private final OAuth2AuthorizationConsentService authorizationConsentService;
 
+    @Operation(summary = "跳转到 OAuth2 授权确认页面")
     @GetMapping(value = "/oauth2/consent")
     public String consent(Principal principal,
                           @RequestParam(OAuth2ParameterNames.CLIENT_ID) String clientId,
@@ -46,6 +50,7 @@ public class AuthorizationConsentController {
         return "redirect:" + url;
     }
 
+    @Operation(summary = "查询已授权和待确认的权限范围")
     @GetMapping("/consent/details")
     @ResponseBody
     public ScopeList getConsentDetails(
@@ -55,6 +60,7 @@ public class AuthorizationConsentController {
 
         RegisteredClient registeredClient = this.registeredClientRepository.findByClientId(clientId);
 
+        // 请求携带的是 client_id，查询授权记录用的是注册表内部 ID 和用户名。
         OAuth2AuthorizationConsent currentAuthorizationConsent =
                 this.authorizationConsentService.findById(registeredClient.getId(), principalName);
 
@@ -65,7 +71,7 @@ public class AuthorizationConsentController {
         // 解析请求的 scopes
         Set<String> requestedScopes = new HashSet<>(List.of(StringUtils.delimitedListToStringArray(scope, " ")));
 
-        // 分离需要审批的 scopes 和 已经批准过的 scopes
+        // 只对本次请求的范围分组，历史已批准但本次未请求的范围不返回。
         Set<String> scopesToApprove = new HashSet<>();
 
         Set<String> previouslyApprovedScopes = new HashSet<>();
@@ -78,8 +84,7 @@ public class AuthorizationConsentController {
             }
         }
 
-        // ==================== 关键修改部分 ====================
-        // 准备带有描述的 Scope 对象列表
+        // 两组权限共用作用域目录，目录外的值由 PlatformScopes.describe 提供通用说明。
         List<OAuth2Scope> scopesToApproveList = scopesToApprove.stream()
                 .map(this::toScopeDTO)
                 .toList();
@@ -91,6 +96,7 @@ public class AuthorizationConsentController {
         return new ScopeList(scopesToApproveList, previouslyApprovedList);
     }
 
+    /** unChoseScopeList 为本次待确认的范围，choseScopeList 为本次请求中此前已批准的范围。 */
     public record ScopeList(List<OAuth2Scope> unChoseScopeList, List<OAuth2Scope> choseScopeList) {}
 
 

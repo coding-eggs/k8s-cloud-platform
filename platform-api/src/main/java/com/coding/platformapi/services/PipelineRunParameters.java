@@ -47,6 +47,7 @@ public record PipelineRunParameters(Map<String, String> revisionOverrides,
                 config.put("revision", revision);
             });
         }
+        // 预览分支在应用源码版本覆盖后返回，后面的 Maven、镜像标签和自动部署参数不参与这一步。
         if (preview) {
             return JSON.writeValueAsString(root);
         }

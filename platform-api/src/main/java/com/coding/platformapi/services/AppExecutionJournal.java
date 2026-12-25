@@ -49,6 +49,7 @@ public class AppExecutionJournal {
      */
     public void infoIfChanged(PlatformAppExecution e, String stage, String message) {
         try {
+            // 比较前按落库长度截断消息，超出上限的尾部差异不会触发新日志。
             PlatformAppExecutionLog last = e.getId() == null ? null : logs.selectLastByExecution(e.getId());
             if (last != null && Objects.equals(last.getMessage(), clip(message)) && Objects.equals(last.getStage(), stage)) {
                 return;

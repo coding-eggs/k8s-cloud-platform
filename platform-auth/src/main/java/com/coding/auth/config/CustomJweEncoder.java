@@ -67,6 +67,7 @@ public class CustomJweEncoder {
                 }
 
                 JWKSet jwkSet = remoteJwkSetCache.getJwkSet(jwkUrl);
+                // 保留用途为 enc 或未声明用途的密钥，按远端返回顺序选取第一把。
                 List<JWK> encryptionKeys = jwkSet.getKeys().stream()
                         .filter(key -> KeyUse.ENCRYPTION.equals(key.getKeyUse())
                                 || key.getKeyUse() == null)

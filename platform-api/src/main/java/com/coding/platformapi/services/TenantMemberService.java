@@ -79,6 +79,7 @@ public class TenantMemberService {
         if (exists) {
             return;
         }
+        // 租户已有空间分配，且当前没有非平台管理员成员时，先校验 CA 成员资格再写入新成员。
         if (utMapper.hasAllocations(tenantId) && !utMapper.hasNonAdminMember(tenantId)) {
             adminClient.checkCaMembership(tenantId);
         }

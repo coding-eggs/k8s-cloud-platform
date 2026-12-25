@@ -22,6 +22,7 @@ public class EnabledOnlyRegisteredClientRepository implements RegisteredClientRe
 
     @Override
     public void save(RegisteredClient registeredClient) {
+        // 启用状态只影响两个查询入口，保存仍直接委托给底层仓库。
         delegate.save(registeredClient);
     }
 

@@ -15,6 +15,8 @@ import com.nimbusds.jose.jwk.Curve;
 import com.nimbusds.jose.jwk.ECKey;
 import com.nimbusds.jose.jwk.JWK;
 import com.nimbusds.jose.jwk.KeyUse;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -32,6 +34,7 @@ import java.util.UUID;
  * JWK 生成（签名 / 加密密钥按优先级入库）。网关和 Auth 均检查 {@code platform:jwk:manage}。
  * 以前在 {@code /jwk} 下走会话鉴权，任何登录用户都能调（2026-11-04 随网关收口）。
  */
+@Tag(name = "JWK 密钥管理")
 @RestController
 @RequestMapping("/internal/jwk")
 @RequiredArgsConstructor
@@ -42,6 +45,7 @@ public class JwkController {
     /**
      * 生成密钥对并保存到数据库
      */
+    @Operation(summary = "生成并保存签名或加密密钥对")
     @PostMapping("/generate")
     @Auditable(action = AuditAction.JWK_GENERATE)
     public ResponseData<Oauth2Jwk> generateKeyPair(
@@ -104,6 +108,7 @@ public class JwkController {
             // ⚠️ 强烈建议这里加密存储
             entity.setJwkJson(jwkJson);
 
+            // 新记录从生成时启用，有效期按日历年计算，优先级沿用请求值。
             entity.setStatus("ENABLED");
             entity.setValidFrom(new Date());
 

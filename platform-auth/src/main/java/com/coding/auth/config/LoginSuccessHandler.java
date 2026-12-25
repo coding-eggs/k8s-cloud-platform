@@ -66,6 +66,7 @@ public class LoginSuccessHandler extends SavedRequestAwareAuthenticationSuccessH
             }
         }
 
+        // 登录成功后把跳转地址放进 JSON 的 requestURI 字段，由调用方处理跳转。
         ResponseData<Map<String,Object>> responseData = new ResponseData<>(map);
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());

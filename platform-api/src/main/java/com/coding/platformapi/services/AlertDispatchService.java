@@ -237,6 +237,7 @@ public class AlertDispatchService {
                 : bindings.selectByRule(clusterId, rule.namespace(), rule.ruleName());
         List<String> userIds = binding == null ? List.of()
                 : userService.boundRecipientIds(rule.tenantId(), parseIds(binding.getUserIds()));
+        // 租户规则没有有效收件人时先选租户管理员。最终邮箱列表仍为空时才取平台管理员邮箱。
         if (userIds.isEmpty() && rule.tenantId() != null) {
             userIds = userService.tenantAdminUserIds(rule.tenantId());
         }

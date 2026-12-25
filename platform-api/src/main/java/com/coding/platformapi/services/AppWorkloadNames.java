@@ -25,6 +25,7 @@ final class AppWorkloadNames {
             if (claim.serviceKey() != null) {
                 check(requested, AppObjectNames.objectName(claim.slug(), claim.serviceKey()));
             }
+            // 线上快照里的服务名和灰度工作负载名也参与冲突检查。
             if (claim.snapshotJson() != null) {
                 AppSnapshot live = AppSnapshot.parse(claim.snapshotJson());
                 live.services().forEach((key, desired) -> {

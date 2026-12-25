@@ -64,6 +64,7 @@ final class ClientTokenForms {
         if (!ENC_BYTES.containsKey(enc)) {
             throw invalid("不支持的内容加密算法 " + enc);
         }
+        // 对称模式在此结束校验。只有后面的非对称模式要求提供对方的公钥地址。
         if (isSymmetricJwe(keyAlg)) {
             return;
         }

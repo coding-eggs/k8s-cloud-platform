@@ -579,6 +579,7 @@ public class AppReleaseService {
             String key = e.getKey();
             String desiredJson = JSON.writeValueAsString(e.getValue());
             PlatformAppService row = byKey.get(key);
+            // 已不在线上、但仍标记待删除的记录可以复用。恢复前按新增服务检查名称是否已被依赖占用。
             boolean leftover = row != null && Boolean.TRUE.equals(row.getPendingDelete())
                     && !live.services().containsKey(key);
             if ((row == null || leftover) && depKeys.contains(key)) {
@@ -626,6 +627,7 @@ public class AppReleaseService {
         if (executions.supersedeInterrupted(active.getId(), "被新发布取代", new Date()) == 0) {
             throw error("执行状态已变化，请刷新后重试");
         }
+        // 只有成功取代中断执行后才清理其凭据，并把对应的旧发布标记为失败。
         credentials.forgetExecution(active.getId());
         PlatformAppRelease old = releases.selectByNo(appId, active.getReleaseNo());
         if (old != null) {

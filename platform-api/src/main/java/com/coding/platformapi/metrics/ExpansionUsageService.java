@@ -53,6 +53,7 @@ public class ExpansionUsageService {
         if (request == null || !"EXPAND".equals(request.getKind()) || request.getAllocationId() == null) {
             throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST, "扩容申请不存在");
         }
+        // 审批用量按申请中的分配 ID 查询，再核对租户、集群和空间，避免使用同名空间的新分配。
         var allocation = allocations.selectByPrimaryKey(request.getAllocationId());
         if (allocation == null || !Objects.equals(request.getTenantId(), allocation.getTenantId())
                 || !Objects.equals(request.getClusterId(), allocation.getClusterId())
@@ -78,6 +79,7 @@ public class ExpansionUsageService {
         // The rate window and Prometheus lookback must also fall within this allocation's lifetime.
         long eligible = allocation.getCreateTime() == null ? start
                 : Math.max(start, allocation.getCreateTime().toInstant().getEpochSecond() + 301);
+        // 向上对齐到第一个可用采样点。窗口内没有可用点时直接聚合空样本，不请求 Thanos。
         long from = Math.ceilDiv(eligible, STEP) * STEP;
         if (from > end) {
             return new Comparison(null, null, ExpansionUsage.aggregate(start, end, STEP, List.of()));

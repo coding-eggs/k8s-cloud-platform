@@ -235,6 +235,7 @@ public class HarborDialect implements RegistryDialect {
      *                 此时直接提示最新那个；页没满而找不到 = 线上 tag 确已被删，仍不提示。
      */
     public static String newerTagOf(List<Pushed> artifacts, String liveTag, boolean pageFull) {
+        // 引用中带 @ 时按摘要定位线上制品，避免同名标签被重新推送后误判线上版本。
         int at = liveTag.indexOf('@');
         java.time.Instant live = artifacts.stream()
                 .filter(a -> at < 0 ? a.tags().contains(liveTag) : liveTag.substring(at + 1).equals(a.digest()))

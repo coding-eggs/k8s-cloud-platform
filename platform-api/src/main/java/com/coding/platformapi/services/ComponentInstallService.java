@@ -177,6 +177,7 @@ public class ComponentInstallService {
         }
         boolean gpu = GpuOperatorPolicy.CODE.equals(req.getComponentCode());
         GpuOperatorPreflightDTO preflight = gpu ? client.gpuPreflight(req.getClusterId()) : null;
+        // 复用外部 GPU 组件时只记录预检快照和成功状态，不进入后面的 Helm 安装流程。
         if ("REUSE".equals(req.getAction())) {
             if (!gpu || !GpuOperatorPolicy.reusable(preflight)) {
                 GpuComponent.reject("当前探测结果无法确认可复用的外部 GPU 组件");
@@ -196,6 +197,7 @@ public class ComponentInstallService {
         // 表单预填用的是「最近一次提交」（成功或失败，见 ClusterComponentService），这里的兜底必须同源：
         // 前端对「没改动」的字段（Harbor 整组、webhook 等）是**不下发**的，没有成功记录时后端若还
         // 只看成功记录，就会拿不到值 —— 原封不动点确定被拒成「请填写 Harbor 访问地址」（2026-10-27 撞到）。
+        // Longhorn 卸载成功后不再沿用该记录作为成功基线，表单值仍可回退到最近一次尝试。
         if ("longhorn".equals(req.getComponentCode()) && last != null && "UNINSTALL".equals(last.getAction())) {
             last = null;
         }
@@ -310,6 +312,7 @@ public class ComponentInstallService {
             previousValues = Map.of(GpuOperatorPolicy.RELEASE, GpuComponent.savedSwitches(saved));
         }
         if ("prometheus-operator".equals(req.getComponentCode())) {
+            // 没有成功记录时按首次安装校验存储选项，合并前再从重试快照中移除本次显式清空的节点和存储类。
             MonitoringStorage.check(recipe.releases(), editable,
                     last == null ? Map.of() : previousValues, req.getClusterId(), k8s);
             if (last == null && baseline != null) {
@@ -2007,6 +2010,7 @@ public class ComponentInstallService {
             String existing = bound.get(e.getValue());
             Object requested = readPath(values, e.getKey());
             String wanted = requested instanceof String s ? s.trim() : "";
+            // 查不到 PVC 记录时按新卷校验存储类。查到记录但存储类为空时跳过对齐。
             if (existing == null) {
                 newVolumes.add(wanted);
                 continue;

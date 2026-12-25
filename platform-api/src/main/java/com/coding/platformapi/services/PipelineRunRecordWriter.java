@@ -19,6 +19,7 @@ public class PipelineRunRecordWriter {
     @Transactional
     public void insertRetry(String parentName, PlatformPipelineRun child) {
         PlatformPipelineRun parent = runs.lockForArchive(parentName);
+        // 按运行名锁定后再核对父记录 ID，避免把重试关联到同名的另一条记录。
         if (parent == null || !child.getParentRunId().equals(parent.getId())) {
             throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST, "重试来源已删除：" + parentName);
         }

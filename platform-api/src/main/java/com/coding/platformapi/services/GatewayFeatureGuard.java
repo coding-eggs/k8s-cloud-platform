@@ -62,6 +62,7 @@ public class GatewayFeatureGuard {
 
     // 常规平台入口不额外列出集群资源。只有 Istio 不可用时才核实外部控制器。
     private void requireRoutes(String id, String action, BooleanSupplier external) {
+        // 外部控制器也必须通过 Gateway API 检查。只有路由能力返回“不支持”时才尝试判定是否豁免。
         requireApi(id);
         try {
             features.require(id, "routes", action);

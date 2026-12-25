@@ -650,6 +650,7 @@ public class WorkloadService {
                     .filter(v -> !OTEL_LOG_VOLUME.equals(v.getName())).toList();
             spec.setVolumes(volumes.isEmpty() ? null : volumes);
         }
+        // 移除日志卷时同时清理普通容器和初始化容器的挂载，避免留下对已删除卷的引用。
         List<ContainerDTO> all = new ArrayList<>();
         if (spec.getContainers() != null) {
             all.addAll(spec.getContainers());

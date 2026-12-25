@@ -99,6 +99,7 @@ public class AlertWebhookController {
         try {
             stored = ingest.ingest(clusterId, alerts);
         } catch (AlertIngestService.IngestFailure e) {
+            // 部分落库失败时仍分发已保存的事件，最终返回 503 和已接收数量。
             stored = e.stored();
             retry = true;
         } catch (Exception e) {

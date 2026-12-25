@@ -58,6 +58,7 @@ final class GpuMemorySamples {
         }
         List<DeviceMemory> result = new ArrayList<>();
         samples.forEach((uuid, values) -> {
+            // 按 GPU 取最新采样时刻。该时刻缺失的显存指标保留为空，不从旧采样补值。
             var last = values.lastEntry();
             var v = last.getValue().metrics;
             result.add(new DeviceMemory(uuid, v.get("DCGM_FI_DEV_FB_TOTAL"), v.get("DCGM_FI_DEV_FB_USED"),

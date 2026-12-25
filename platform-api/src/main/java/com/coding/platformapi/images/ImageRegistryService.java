@@ -105,6 +105,7 @@ public class ImageRegistryService {
         if (!enabled) {
             return null;
         }
+        // 依次查找集群指定仓库、本集群 Harbor、管理集群 Harbor 和平台默认仓库，首个非空地址优先。
         String host = clusterService.imageRegistryHost(clusterId);
         if (host != null && !host.isBlank()) {
             return Source.of(host, "集群指定的镜像仓库");

@@ -52,6 +52,7 @@ public class TenantOverviewService {
             c.setNamespaceCount(e.getValue().size());
             var batch = statService.rowsForAllocations(tenantId, e.getKey(), e.getValue());
             c.setNamespaceErrors(batch.errors());
+            // 至少一个空间采样成功就将集群标为可用。汇总只计成功的快照，失败的空间单独列出。
             c.setAvailable(!batch.rows().isEmpty());
             if (c.isAvailable()) {
                 c.setTotal(NamespaceStatMerge.total(batch.rows()));
@@ -140,6 +141,7 @@ public class TenantOverviewService {
             String namespace = st.getNamespace();
             if (namespace != null) {
                 QuotaState state = QuotaClassifier.state(st);
+                // 受保护空间缺少配额时也会影响覆盖完整性，但不列入缺少配额的空间名单。
                 requestsQuotaCoverageIncomplete |= state != QuotaState.OK;
                 if (state == QuotaState.MISSING && !protection.isProtected(namespace)) {
                     withoutQuota.add(namespace);

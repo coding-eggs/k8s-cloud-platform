@@ -25,6 +25,7 @@ public final class TokenClaimsPolicy {
     }
 
     public static Kind classify(RegisteredClient client, Object principal) {
+        // 这里按主体类型分类。即使是内置客户端，主体不是 User 时也走 NO_USER 分支。
         if (!(principal instanceof User)) {
             return Kind.NO_USER;
         }

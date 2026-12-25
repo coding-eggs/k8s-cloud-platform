@@ -21,6 +21,7 @@ public class AuthorizationInvalidation {
     private final AuthorizationTargetMapper targets;
     private final RedisJsonCache cache;
 
+    /** 账号变更同时清除平台视图和调用方列出的租户视图缓存。 */
     void account(String username, List<String> tenants) {
         var keys = new java.util.ArrayList<String>();
         keys.add(CachedPermissionClosureResolver.key(username, null));
@@ -49,6 +50,7 @@ public class AuthorizationInvalidation {
                 .distinct().toList();
     }
 
+    /** 启用事务同步时仅在提交后清缓存，回滚不触发。没有事务同步时立即清理。 */
     private void schedule(List<String> keys) {
         if (keys.isEmpty()) {
             return;
@@ -67,6 +69,7 @@ public class AuthorizationInvalidation {
             cache.evict(keys);
         } catch (RuntimeException failure) {
             log.error("授权缓存失效失败 count={} retry={}", keys.size(), retry, failure);
+            // 首次失败后延迟两秒重试同一批键，第二次失败只记录日志。
             if (retry) {
                 CompletableFuture.delayedExecutor(2, TimeUnit.SECONDS).execute(() -> evict(keys, false));
             }

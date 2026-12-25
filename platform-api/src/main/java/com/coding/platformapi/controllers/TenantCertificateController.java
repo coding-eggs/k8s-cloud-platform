@@ -4,6 +4,8 @@ import com.coding.common.models.k8s.dto.ManagedTlsCertificate.MountQuery;
 import com.coding.common.models.k8s.dto.ManagedTlsCertificate.Mountable;
 import com.coding.common.models.system.ResponseData;
 import com.coding.platformapi.services.CertificateService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -11,6 +13,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
+@Tag(name = "租户证书")
 @RestController
 @RequestMapping("/certificates")
 public class TenantCertificateController extends AbstractCertificateController {
@@ -19,6 +22,7 @@ public class TenantCertificateController extends AbstractCertificateController {
     }
 
     /** 工作负载编辑器共用的 Secret 挂载候选，权限与 Secret 列表保持一致。 */
+    @Operation(summary = "列出可挂载的证书")
     @PostMapping("/mount-options")
     public ResponseData<List<Mountable>> mountOptions(@RequestBody MountQuery body) {
         return new ResponseData<>(service.mountOptions(body));

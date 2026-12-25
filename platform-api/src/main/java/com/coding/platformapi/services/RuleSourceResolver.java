@@ -88,6 +88,7 @@ public class RuleSourceResolver {
             return null;
         }
         List<AlertSource> hits = index.get(key(e.getNamespace(), e.getAlertname()));
+        // 同一空间内多个规则组声明同名告警时，单条反查取索引中最先加入的来源。
         return hits == null || hits.isEmpty() ? null : hits.get(0).cr();
     }
 

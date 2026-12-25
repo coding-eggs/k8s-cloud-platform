@@ -185,6 +185,7 @@ public class ObjectStorageService {
                 // 凭据清理失败不阻断删桶（桶已经删了），但要留痕
                 log.warn("删桶 {} 时吊销凭据 {} 失败: {}", bucket.getBucket(), credential.getId(), e.getMessage());
             }
+            // 即使远端清理抛出异常，平台仍将该凭据标记为已吊销。
             credentials.revoke(credential.getId(), new Date());
         }
         // 桶删了就把匿名读也摘掉：否则同名桶重建后会莫名其妙地是公开的

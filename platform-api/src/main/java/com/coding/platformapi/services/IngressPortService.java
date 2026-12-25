@@ -228,6 +228,7 @@ public class IngressPortService {
     private Claim reclaimPrevious(Map<Integer, PlatformIngressPort> byPort, Set<Integer> declared, PortRange pool,
                                   String namespace, String ownerKind, String appId, String serviceKey,
                                   String protocol, Date now) {
+        // 只在当前端口池内且入口 Service 仍声明的端口中，选择该服务最近释放的一个。
         PlatformIngressPort last = byPort.values().stream()
                 .filter(r -> PlatformIngressPort.RELEASED.equals(r.getStatus()))
                 .filter(r -> appId.equals(r.getAppId()) && serviceKey.equals(r.getServiceKey()))

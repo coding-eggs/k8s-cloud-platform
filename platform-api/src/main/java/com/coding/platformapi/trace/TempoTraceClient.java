@@ -407,6 +407,7 @@ public class TempoTraceClient {
         String prefix = base.isEmpty() ? "{ (" : "{ " + base + " && (";
         String suffix = ") }";
         String separator = " || ";
+        // 按 UTF-8 字节数分批，先为公共条件和返回字段预留空间。单条分配条件超限时直接拒绝。
         int capacity = MAX_TRACEQL_BYTES - utf8Bytes(prefix + suffix + projection);
         List<TraceQuery> out = new ArrayList<>();
         List<String> batch = new ArrayList<>();
@@ -418,6 +419,7 @@ public class TempoTraceClient {
             if (StringUtils.hasText(namespace) && !namespace.equals(scope.namespace())) {
                 continue;
             }
+            // 每个分支同时匹配集群、命名空间和分配 ID，避免同名空间重新分配后混入旧链路。
             String clause = "(resource.cluster.name = \"" + escape(scope.clusterName())
                     + "\" && resource.k8s.namespace.name = \"" + escape(scope.namespace())
                     + "\" && resource.platform.allocation.id = \"" + escape(scope.allocationId()) + "\")";

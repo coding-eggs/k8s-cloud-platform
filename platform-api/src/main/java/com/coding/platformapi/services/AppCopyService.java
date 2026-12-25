@@ -46,6 +46,7 @@ public class AppCopyService {
             throw new CloudPlatformException(EnumResponseType.NAMESPACE_NOT_ACCESSIBLE,
                     "该租户在目标集群没有可用的命名空间分配，请重新选择");
         }
+        // 同一源应用和请求号命中历史记录时，先核对来源版本、目标名称、集群和命名空间，再返回已有应用。
         PlatformAppCopy previous = copies.selectByRequest(source.getId(), request.requestId());
         if (previous != null) {
             PlatformApplication target = AppGuard.require(apps, previous.getTargetAppId(), tenantId);
@@ -88,6 +89,7 @@ public class AppCopyService {
         return created;
     }
 
+    /** 复制内容取自已确认的线上发布快照。当前版本变化或仍有灰度服务时拒绝复制。 */
     private AppSnapshot liveSnapshot(PlatformApplication source, Integer confirmedNo) {
         if ("OFFLINE".equals(source.getStatus())) {
             throw error("来源应用已下线");

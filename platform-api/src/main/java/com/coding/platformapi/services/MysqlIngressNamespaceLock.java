@@ -33,6 +33,7 @@ public class MysqlIngressNamespaceLock implements IngressNamespaceLock {
     @Override
     public void run(String clusterId, String namespace, Runnable body) {
         String name = lockName(clusterId, namespace);
+        // 获取和释放命名锁使用同一条连接，业务回调抛出异常时也会执行释放操作。
         try (Connection c = dataSource.getConnection()) {
             if (!acquire(c, name)) {
                 throw new CloudPlatformException(EnumResponseType.ERROR,

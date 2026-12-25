@@ -118,6 +118,7 @@ public class RbacTemplateService {
 
         PlatformRbacTemplate reloaded = templateMapper.selectByPrimaryKey(existing.getId());
         var result = toVO(reloaded);
+        // 是否向启用的集群同步取决于请求中是否携带规则。仅修改描述时跳过同步。
         if (req.getRules() != null) {
             result.setSyncFailedClusters(provisioning.syncTemplateToAllEnabledClusters(reloaded));
         }

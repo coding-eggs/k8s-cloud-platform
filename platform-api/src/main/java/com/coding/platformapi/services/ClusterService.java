@@ -540,6 +540,7 @@ public class ClusterService {
     private void saveLifecycleChange(K8sCluster patch) {
         tx.executeWithoutResult(status -> {
             String id = patch.getClusterId();
+            // 先加锁再读取当前角色和启用状态，后续校验与更新在同一事务中完成。
             clusterMapper.lockLifecycle(id);
             var current = require(id);
             String role = normalizeRole(current.getClusterRole());
@@ -646,6 +647,7 @@ public class ClusterService {
                 continue;
             }
             String key = row.getCode() + "Version";
+            // 明确未安装时写入空版本。健康或不健康状态下有版本号才更新，其他状态保留旧值。
             if (ClusterComponentService.NOT_INSTALLED.equals(row.getState())) {
                 patch.put(key, new Observation(null, sampledAt));
             }
@@ -660,6 +662,7 @@ public class ClusterService {
         // 所有网络请求结束后再锁行。并发重探时逐项保留较新的结果。
         return tx.execute(ignored -> {
             var current = clusterMapper.lockProbedVersions(id);
+            // 探测期间连接配置的版本号若已变化，整批结果都不写回。
             if (current == null || current.getConnectionRevision() != revision) {
                 return List.of();
             }

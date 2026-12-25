@@ -137,6 +137,7 @@ public class ComponentInstallController implements AccessBoundaryAware {
         return new ResponseData<>(CalicoHostEndpoints.status(clientFactory.getAdminClient(clusterId)));
     }
 
+    @Operation(summary = "检查 Longhorn 安装前置条件")
     @PostMapping("/longhorn/preflight")
     public ResponseData<LonghornPlan.Report> longhornPreflight(@RequestBody LonghornPlan.Probe request) {
         accessResolver.assertClusterAccess(request.clusterId());

@@ -91,6 +91,7 @@ public class SessionRenewalAuthenticationProvider implements AuthenticationProvi
         }
 
         String principalName = endUserPrincipal.getName();
+        // 本次续期采用客户端登记的全部 scope，后续是否签发 ID Token 也由这组 scope 决定。
         Set<String> authorizedScopes = registeredClient.getScopes();
 
         // 4. token context —— principal 必须是端用户，保证 sub / data claim 正确

@@ -136,6 +136,7 @@ public final class AppServiceDesired {
         if (gpu != null) {
             out.put("gpuSpecId", gpu.specId());
             out.put("gpuCards", gpu.cards());
+            // 启用持久化时不保留 GPU 的 ReleaseFirst 策略。
             if (gpu.releaseFirst() && !Boolean.TRUE.equals(raw.get("persistenceEnabled"))) {
                 out.put("gpuUpdateStrategy", "ReleaseFirst");
             }
@@ -1004,6 +1005,7 @@ public final class AppServiceDesired {
         }
     }
 
+    /** 按路径段判断相同或父子关系。例如 /data 与 /data/log 冲突，与 /data2 不冲突。 */
     private static boolean overlaps(String a, String b) {
         return a.equals(b) || a.startsWith(b + "/") || b.startsWith(a + "/");
     }

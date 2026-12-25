@@ -249,6 +249,7 @@ public class HarborAdminClient {
 
     private List<Long> robotIds(String baseUrl, String user, String pass, long projectId,
                                 String harborRobotName) {
+        // 仅在指定项目返回的这一页中精确匹配机器人名称，此处没有继续翻页。
         String url = baseUrl + "/api/v2.0/robots?page_size=100&q=Level%3Dproject,ProjectID%3D" + projectId;
         try {
             String raw = restClient.get().uri(URI.create(url))

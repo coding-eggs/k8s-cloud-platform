@@ -150,6 +150,7 @@ final class ExternalClientAssembler {
                         .reuseRefreshTokens(false)
                         .build());
         if (needsSecret(methods)) {
+            // 更新时沿用已保存的 client_secret 摘要。仅在缺少摘要时生成新密钥并返回明文。
             String hashed = existing == null ? null : existing.getClientSecret();
             if (!StringUtils.hasText(hashed)) {
                 out.setClientSecret(newClientSecret());
@@ -202,6 +203,7 @@ final class ExternalClientAssembler {
                 if (isPublic) {
                     throw invalid("公共客户端无处保管对称密钥，不能用对称 JWE");
                 }
+                // dir 的密钥长度由内容加密算法 enc 决定，复用时还要核对 enc。其他对称模式按 keyAlg 判断。
                 boolean keep = keyAlg.equals(str(old, CLIENT_SETTING_JWE_KEY_ALG_KEY))
                         && (!"dir".equals(keyAlg) || enc.equals(str(old, CLIENT_SETTING_JWE_ENC_METHOD_KEY)))
                         && str(old, CLIENT_SETTING_JWE_SECRET_KEY) != null;

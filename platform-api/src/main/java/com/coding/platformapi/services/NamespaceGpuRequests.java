@@ -64,6 +64,7 @@ public class NamespaceGpuRequests {
         return result;
     }
 
+    /** 审批时重新核对申请基线和规格。保留提交时的用量，执行时使用本次核对的配额版本。 */
     static List<GpuItem> confirm(List<GpuItem> submitted,GpuRequestOptions current) {
         var checked = snapshot(submitted,current);
         var result = new ArrayList<GpuItem>();
@@ -104,6 +105,7 @@ public class NamespaceGpuRequests {
                 throw new IllegalStateException("GPU 规格、执行能力或空间身份已变化：" + item.specId());
             }
             long target = cards(item.targetValue());
+            // 重试时已达到目标的规格无需再次写入，只有待变更项才要求版本和原上限未变。
             if (Objects.equals(spec.hard(), target)) {
                 continue;
             }
@@ -113,6 +115,7 @@ public class NamespaceGpuRequests {
             GpuCapacity.checkLimit(spec.specId(), target, spec.allocatable());
             changes.put(item.specId(),item.targetValue());
         }
+        // 没有待写入项也要回读，逐项确认同一命名空间中的配额已经生效。
         var effective = changes.isEmpty() ? client.gpuQuotas(query) : client.applyGpuQuotas(
                 new GpuNamespaceQuota.Change(cluster,ns,uid,current.revision(),changes,List.of()));
         if (uid.equals(effective.namespaceUid()) && "PENDING".equals(effective.state())) {

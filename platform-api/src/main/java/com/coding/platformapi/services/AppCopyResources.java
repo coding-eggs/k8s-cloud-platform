@@ -39,6 +39,7 @@ final class AppCopyResources {
                 case "persistentVolumeClaim" -> field(result, source, "claimName", path + ".claimName", "PVC");
                 case "csi" -> field(result, map(source.get("nodePublishSecretRef")), "name",
                         path + ".nodePublishSecretRef.name", "SECRET");
+                // 同一个投射卷可有多个来源，字段路径保留来源下标以区分各处引用。
                 case "projected" -> {
                     var sources = rows(source.get("sources"));
                     for (int i = 0; i < sources.size(); i++) {

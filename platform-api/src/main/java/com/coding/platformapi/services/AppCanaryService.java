@@ -129,6 +129,7 @@ public class AppCanaryService {
         if (req.getDesired() != null) {
             volumeGuard.assertAllowed(desired);
         }
+        // 显式关闭请求头匹配优先于同次提交的名称和值。未传开关和匹配字段时沿用当前配置。
         AppCanary.Header header = cur.header();
         if (Boolean.FALSE.equals(req.getHeaderEnabled())) {
             header = null;
@@ -216,6 +217,7 @@ public class AppCanaryService {
 
     private Long launch(Ctx c, Map<String, Object> service, String type, String note, String operator,
                         Runnable writes) {
+        // 从线上快照只替换目标服务，其他服务、依赖和应用设置继续使用线上版本，避免带入未发布的编辑。
         Map<String, Map<String, Object>> services = new TreeMap<>(c.live.services());
         services.put(c.key, service);
         AppSnapshot next = new AppSnapshot(services, c.live.dependencies(), c.live.app());

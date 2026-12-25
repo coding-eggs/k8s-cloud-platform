@@ -72,6 +72,7 @@ public class AppCopyBindings {
             if (!usesStorageClass(draft)) {
                 draft.remove("storageClass");
             }
+            // 每个资源引用位置单独生成占位符，原名称和字段路径留在待绑定清单中。
             for (var field : AppCopyResources.fields(draft)) {
                 String token = PREFIX + UUID.randomUUID();
                 resources.put(token, new Resource(key, field.path(), field.kind(), field.value()));
@@ -153,6 +154,7 @@ public class AppCopyBindings {
         if (copy == null || !retire.test(metadata(copy))) {
             return;
         }
+        // 移除操作会修改传入的待绑定集合。加锁后在最新数据上重做一次，避免覆盖其他服务刚提交的修改。
         var locked = copies.selectByTargetForUpdate(appId);
         if (locked == null) {
             return;

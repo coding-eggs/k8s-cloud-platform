@@ -34,6 +34,7 @@ public class MiddlewareOwnership {
                 ? NamespaceOwnership.verify(allocations.selectByClusterAndNs(cluster, ns), m.getTenantId(),
                     () -> AuditTrail.verifying(() -> lifecycle.namespaceUid(cluster, ns)))
                 : allocations.selectByTenantClusterNs(tenant, cluster, ns);
+        // 空间重新分配后名称可能不变，实例记录的租户和分配 ID 都必须与当前分配一致。
         if (row == null ? tenant != null || m.getTenantId() != null || m.getAllocationId() != null
                 : !Objects.equals(row.getTenantId(),m.getTenantId()) || !row.getId().equals(m.getAllocationId())) {
             throw NamespaceOwnership.mismatch();

@@ -55,6 +55,7 @@ public class EmailSender implements NotificationSender {
         if (StringUtils.hasText(from)) {
             helper.setFrom(from);
         }
+        // 同一批告警生成一封纯文本邮件，所有收件人都列在收件人栏中。
         helper.setTo(recipients.toArray(new String[0]));
         helper.setSubject(subject(channel, events));
         helper.setText(body(events, context), false);

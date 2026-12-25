@@ -61,6 +61,7 @@ public class TokenExtrasService {
             return null;
         }
 
+        // 平台角色校验通过后只为本次签发构造租户上下文，不写入租户成员关系。
         UserTenantInfo info = new UserTenantInfo();
         info.setUserId(user.getId());
         info.setTenantId(tenant.getId());

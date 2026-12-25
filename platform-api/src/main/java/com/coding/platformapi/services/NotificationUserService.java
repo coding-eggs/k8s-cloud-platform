@@ -86,7 +86,7 @@ public class NotificationUserService {
         return requested.stream().filter(allowed::contains).distinct().toList();
     }
 
-    /** 投递用：id → 邮箱，**过滤空邮箱**并去重保序。 */
+    /** 仅取启用账户的非空邮箱，按用户查询结果的顺序去重。 */
     public List<String> emailsOf(Collection<String> userIds) {
         if (userIds == null || userIds.isEmpty()) {
             return List.of();

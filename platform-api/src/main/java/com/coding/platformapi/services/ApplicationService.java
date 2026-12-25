@@ -222,6 +222,7 @@ public class ApplicationService {
             prune.setClusterId(row.getClusterId());
             prune.setContext(com.coding.common.models.app.AppExecutionContext.from(row));
             prune.setObjects(stale);
+            // 删除应用时保留持久卷声明，清理请求只删除其余待清理对象。
             prune.setDeletePvc(false);
             client.prune(prune);
         }

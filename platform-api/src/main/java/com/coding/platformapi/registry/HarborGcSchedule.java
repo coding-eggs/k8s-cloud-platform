@@ -25,6 +25,7 @@ record HarborGcSchedule(Map<String, String> schedule, Map<String, Object> parame
             throw new IllegalArgumentException("无法识别 Harbor GC 周期");
         }
         JsonNode raw = response.path("job_parameters");
+        // 兼容 job_parameters 直接返回对象和返回 JSON 字符串两种格式。
         JsonNode params = raw.isString() ? json.readTree(raw.asString()) : raw;
         if (!params.isObject() || !params.path("delete_untagged").isBoolean()) {
             throw new IllegalArgumentException("缺少 Harbor GC 清理策略");
@@ -43,6 +44,7 @@ record HarborGcSchedule(Map<String, String> schedule, Map<String, Object> parame
                     || workers.asInt() < 0 || workers.asInt() > 10) {
                 throw new IllegalArgumentException("无效的 Harbor GC 并发数");
             }
+            // 并发数为零时省略 workers，只有正数才写入策略。
             if (workers.asInt() > 0) {
                 policy.put("workers", workers.asInt());
             }

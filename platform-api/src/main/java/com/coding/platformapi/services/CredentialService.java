@@ -703,6 +703,7 @@ public class CredentialService {
                                                                                        String hatTenantId) {
         assertUsableByPipelines(id, expectedType, hatTenantId);
         PlatformCredential c = mapper.selectById(id);
+        // 解析流水线凭据时，先核对平台 Harbor 的端点状态，再读取用户名和密钥。
         if ("HARBOR".equals(c.getSource())) {
             harborInstalls.requireEndpoint(c.getEndpoint());
         }

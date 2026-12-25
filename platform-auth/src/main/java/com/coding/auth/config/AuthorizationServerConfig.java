@@ -288,11 +288,12 @@ public class AuthorizationServerConfig {
                     .build();
 
             String tenantId = extractTenantId(context);
+            // 即使用户凭平台角色进入租户，租户令牌中的 platformRoles 也置为空列表。
             tokenUserInfo.setPlatformRoles(tenantId == null ? extras.platformRoleCodes(platformUser.getId()) : java.util.List.of());
             if (tenantId != null) {
                 UserTenantInfo userTenantInfo = extras.resolveTenant(username, tenantId);
                 if (userTenantInfo == null) {
-                    //用户不属于该租户 → invalid_grant（SPA 据此清理租户上下文并回到 base）
+                    // 成员查询和平台身份校验均未得到可用租户时，拒绝本次续期。
                     throw new OAuth2AuthenticationException(new OAuth2Error(OAuth2ErrorCodes.INVALID_GRANT,
                                     "用户不属于该租户", "https://datatracker.ietf.org/doc/html/rfc6749#section-5.2"));
                 }

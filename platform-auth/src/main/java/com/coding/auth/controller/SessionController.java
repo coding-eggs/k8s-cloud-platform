@@ -39,6 +39,7 @@ public class SessionController {
     @GetMapping("/keepalive")
     @Operation(summary = "会话滑动续期（刷新会话空闲超时）")
     public ResponseData<Map<String, Object>> keepalive(HttpServletRequest request) {
+        // 只续期已有会话。没有会话时返回未登录，不创建新会话。
         HttpSession session = request.getSession(false);
         if (session == null) {
             return new ResponseData<>(EnumResponseType.USER_UN_LOGIN, null);
@@ -49,6 +50,7 @@ public class SessionController {
 
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("sessionId", session.getId());
+        // 该时间取自本次心跳写入的时间戳，单位为毫秒。下面的空闲超时单位为秒。
         data.put("lastAccessedAt", now);
         data.put("maxInactiveIntervalSeconds", session.getMaxInactiveInterval());
         return new ResponseData<>(data);

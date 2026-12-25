@@ -1,5 +1,6 @@
 package com.coding.platformapi.registry;
 
+
 /** Harbor 侧的名字规则（项目 / 机器人 / 平台凭据名）。纯函数，便于单测。 */
 public final class HarborNaming {
 
