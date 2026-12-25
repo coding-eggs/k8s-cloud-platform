@@ -57,10 +57,12 @@ public class HarborRegistryService {
     private final RegistryPullSecretService pullSecrets;
     private final HarborProjectLock projectLock;
 
+    /** 单个租户项目的同步结果。 */
     public record SyncItem(String tenantId, String tenantName, String project, String status,
                            String message) {
     }
 
+    /** 集群仓库同步结果及失败情况。 */
     public record SyncResult(String clusterId, String host, List<SyncItem> items, int failed) {
     }
 
@@ -84,10 +86,12 @@ public class HarborRegistryService {
         return harborInstalls.access(clusterId);
     }
 
+    /** 查询镜像源端点的不可用原因。 */
     public String imageSourceIssue(String host) {
         return harborInstalls.endpointIssue(host, false);
     }
 
+    /** 获取镜像源端点的可用性判定。 */
     public HarborInstallLocator.Gate imageSourceGate(String host) {
         return harborInstalls.endpointGate(host, false);
     }
@@ -156,6 +160,11 @@ public class HarborRegistryService {
         return ensureAll(clusterId, false);
     }
 
+    /**
+     * 核对并补齐仓库同步所需的配置。
+     *
+     * @param clusterId 目标集群标识
+     */
     public SyncResult ensureAll(String clusterId, boolean force) {
         return ensureAll(clusterId, requireAccess(clusterId), force);
     }
@@ -176,6 +185,11 @@ public class HarborRegistryService {
         return ensureAll(clusterId, new HarborInstallLocator.Access(host, https), force);
     }
 
+    /**
+     * 核对并补齐仓库同步所需的配置。
+     *
+     * @param clusterId 目标集群标识
+     */
     private SyncResult ensureAll(String clusterId, HarborInstallLocator.Access access, boolean force) {
         Basic auth = adminOf(clusterId);
         List<SyncItem> items = new ArrayList<>();
@@ -186,6 +200,7 @@ public class HarborRegistryService {
             try {
                 items.add(ensureProject(clusterId, tenant, access, auth, force));
             } catch (RuntimeException e) {
+                // 线程已收到中断信号，向上层传播失败，不再沿用普通失败的处理路径。
                 if (Thread.currentThread().isInterrupted()) {
                     throw e;
                 }
@@ -209,6 +224,12 @@ public class HarborRegistryService {
         return ensureProject(clusterId, tenant, access, adminOf(clusterId), force);
     }
 
+    /**
+     * 重新建立目标项目的仓库关联。
+     *
+     * @param clusterId 目标集群标识
+     * @param tenantId 租户标识
+     */
     public SyncItem rebuild(String clusterId, String tenantId) {
         return ensureTenant(clusterId, tenantId, true);
     }
@@ -281,6 +302,7 @@ public class HarborRegistryService {
                     return null;
                 });
             } catch (RuntimeException e) {
+                // 线程已收到中断信号，向上层传播失败，不再沿用普通失败的处理路径。
                 if (Thread.currentThread().isInterrupted()) {
                     throw e;
                 }
@@ -290,6 +312,11 @@ public class HarborRegistryService {
         }
     }
 
+    /**
+     * 查询 Harbor 仓库信息。
+     *
+     * @param clusterId 目标集群标识
+     */
     public List<RegistryProjectView> list(String clusterId) {
         return list(clusterId, null);
     }
@@ -320,9 +347,11 @@ public class HarborRegistryService {
 
     // ==================== 内部 ====================
 
+    /** 访问 Harbor 使用的用户名和口令。 */
     private record Basic(String user, String pass) {
     }
 
+    /** 核对目标项目并在需要时创建。 */
     private SyncItem ensureProject(String clusterId, PlatformTenant tenant, HarborInstallLocator.Access access,
                                    Basic auth, boolean force) {
         String tenantId = tenant == null ? null : tenant.getId();
@@ -350,6 +379,7 @@ public class HarborRegistryService {
         });
     }
 
+    /** 在项目锁保护下同步 Harbor 项目和机器人凭据。 */
     private SyncItem syncLocked(PlatformRegistryProject row, String tenantName,
                                 HarborInstallLocator.Access access, Basic auth, boolean force) {
         String clusterId = row.getClusterId();

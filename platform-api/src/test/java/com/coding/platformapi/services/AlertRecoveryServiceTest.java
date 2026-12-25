@@ -17,6 +17,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
+/** 验证规则暂时缺失及恢复可见时的事件处理。 */
 class AlertRecoveryServiceTest {
     private static final Instant NOW = Instant.parse("2026-12-23T01:00:00Z");
     private static final RecoveryTarget TARGET = new RecoveryTarget("c1", "http://prom/");

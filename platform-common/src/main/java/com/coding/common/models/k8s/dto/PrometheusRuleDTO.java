@@ -49,6 +49,7 @@ public class PrometheusRuleDTO extends BaseResources {
     /** 平台侧字段：收件人用户 id 列表（只进绑定表，不下发） */
     private List<String> notifyUserIds;
 
+    /** 返回该资源在平台 API 中的路径。 */
     @Override
     public String getApiPath() {
         return "/prometheusrules";

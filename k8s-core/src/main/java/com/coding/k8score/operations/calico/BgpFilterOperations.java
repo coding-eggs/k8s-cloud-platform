@@ -39,11 +39,19 @@ public class BgpFilterOperations implements ClusterOperations<BgpFilterDTO> {
 
     private final BgpFilterConverter converter;
 
+    /** 返回当前资源操作使用的 Kubernetes API 版本。 */
     @Override
     public String apiVersion() {
         return apiVersion;
     }
 
+    /**
+     * 按查询条件列出 BgpFilter 资源。
+     *
+     * @param labelSelector 标签选择条件
+     * @param fieldSelector 字段选择条件
+     * @return 符合条件的资源列表
+     */
     @Override
     public List<BgpFilterDTO> list(String labelSelector, String fieldSelector) {
         ListOptions options = new ListOptions();
@@ -58,6 +66,12 @@ public class BgpFilterOperations implements ClusterOperations<BgpFilterDTO> {
         return items.stream().map(converter::revert).toList();
     }
 
+    /**
+     * 按名称读取 BgpFilter 资源。
+     *
+     * @param name 目标名称
+     * @return 查得的资源信息
+     */
     @Override
     public BgpFilterDTO get(String name) {
         if (!StringUtils.hasText(name)) {
@@ -69,6 +83,12 @@ public class BgpFilterOperations implements ClusterOperations<BgpFilterDTO> {
         return converter.revert(res);
     }
 
+    /**
+     * 导出 YAML 格式的 BgpFilter 资源，序列化前移除 managedFields。
+     *
+     * @param name 目标名称
+     * @return 资源清单文本
+     */
     @Override
     public String yaml(String name) {
         if (!StringUtils.hasText(name)) {
@@ -83,6 +103,11 @@ public class BgpFilterOperations implements ClusterOperations<BgpFilterDTO> {
         return Serialization.asYaml(res);
     }
 
+    /**
+     * 创建 BgpFilter 资源，通过 Server-Side Apply 提交变更。
+     *
+     * @return 创建操作的返回结果
+     */
     @Override
     public BgpFilterDTO create(BgpFilterDTO resource) {
         String name = resource.getName();
@@ -96,6 +121,11 @@ public class BgpFilterOperations implements ClusterOperations<BgpFilterDTO> {
         return converter.revert(created);
     }
 
+    /**
+     * 更新 BgpFilter 资源，通过 Server-Side Apply 提交变更。
+     *
+     * @return 更新操作的返回结果
+     */
     @Override
     public BgpFilterDTO update(BgpFilterDTO resource) {
         String name = resource.getName();
@@ -113,6 +143,12 @@ public class BgpFilterOperations implements ClusterOperations<BgpFilterDTO> {
         return converter.revert(updated);
     }
 
+    /**
+     * 检查 BgpFilter 资源是否存在。
+     *
+     * @param name 目标名称
+     * @return 资源存在时为 true
+     */
     public boolean checkExist(String name) {
         GenericKubernetesResource existing = client.genericKubernetesResources(CRD)
                 .withName(name)
@@ -120,6 +156,11 @@ public class BgpFilterOperations implements ClusterOperations<BgpFilterDTO> {
         return existing != null;
     }
 
+    /**
+     * 删除指定的 BgpFilter 资源。
+     *
+     * @param name 目标名称
+     */
     @Override
     public void delete(String name) {
         if (!checkExist(name)) {

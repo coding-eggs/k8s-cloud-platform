@@ -30,6 +30,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证入口端口的预留、启用和释放。 */
 class IngressPortServiceTest {
 
     private static final String C = "c1";

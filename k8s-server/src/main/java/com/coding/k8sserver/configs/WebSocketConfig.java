@@ -18,6 +18,7 @@ import org.springframework.web.socket.server.HandshakeInterceptor;
 
 import java.util.Map;
 
+/** 注册 WebSocket 处理器及其握手配置。 */
 @Configuration
 @EnableWebSocket
 @RequiredArgsConstructor
@@ -26,6 +27,7 @@ public class WebSocketConfig implements WebSocketConfigurer {
     private final PodExecWebSocketHandler podExecWebSocketHandler;
     private final ExecutionIdentity identity;
 
+    /** 注册终端连接路径及握手处理器。 */
     @Override
     public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
         for (PodTerminalRoute route : PodTerminalRoute.values()) {
@@ -38,6 +40,7 @@ public class WebSocketConfig implements WebSocketConfigurer {
     /**握手期（HTTP 请求线程，SecurityContext 尚在）把 Authentication 存入 session attributes；
      *  afterConnectionEstablished 在 WS worker 线程执行、thread-local 已空，只能从 attributes 取身份。 */
     record SecurityContextHandshakeInterceptor(PodTerminalRoute route, ExecutionIdentity identity) implements HandshakeInterceptor {
+        /** 握手时再次核对当前认证信息，再传递给终端会话。 */
         @Override
         public boolean beforeHandshake(ServerHttpRequest request, ServerHttpResponse response,
                                        WebSocketHandler wsHandler, Map<String, Object> attributes) {

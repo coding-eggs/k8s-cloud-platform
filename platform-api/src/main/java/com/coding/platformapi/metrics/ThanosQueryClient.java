@@ -113,6 +113,7 @@ public class ThanosQueryClient {
         return data.getResult() != null ? data.getResult() : List.of();
     }
 
+    /** 检查查询语句并向 Thanos 提交指标查询，解析返回的时间序列。 */
     @SuppressWarnings("unchecked")
     private <T> PromQueryData<PromResult<T>> post(RestClient client, String path, Map<String, String> params, String sql, Class<T> labels) {
         if (sql == null || sql.isBlank()) {

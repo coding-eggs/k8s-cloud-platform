@@ -20,6 +20,12 @@ public final class TlsSecretObjects {
     private TlsSecretObjects() {
     }
 
+    /**
+     * 将证书和私钥组装为 TLS 凭据资源。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     */
     public static Secret build(String namespace, String name, String certPem, String keyPem) {
         String crt = normalize(certPem);
         String key = normalize(keyPem);

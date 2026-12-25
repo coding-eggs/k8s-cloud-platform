@@ -12,6 +12,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证应用状态与概览统计分组的对应。 */
 class OverviewBucketsTest {
 
     private static StatusCount sc(String status, long count) {

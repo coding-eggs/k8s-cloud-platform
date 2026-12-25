@@ -15,6 +15,7 @@ final class ChartObjects {
     private ChartObjects() {
     }
 
+    /** 扫描渲染清单中的资源对象。 */
     static List<ChartObjectDTO> scan(String manifest) {
         List<ChartObjectDTO> out = new ArrayList<>();
         if (manifest == null || manifest.isBlank()) {

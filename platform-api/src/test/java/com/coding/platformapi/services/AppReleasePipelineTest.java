@@ -36,6 +36,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证应用发布对流水线路由及集群信息的传递。 */
 class AppReleasePipelineTest {
 
     private static final PortRange POOL = new PortRange(20000, 20999);

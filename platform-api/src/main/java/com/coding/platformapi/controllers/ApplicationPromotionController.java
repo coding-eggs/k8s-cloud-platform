@@ -12,6 +12,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
+/** 环境晋级的管理面接口。 */
 @RestController
 @RequiredArgsConstructor
 @RequestMapping("/application/promotion")
@@ -20,18 +21,36 @@ public class ApplicationPromotionController {
     private final AppPromotionService promotion;
     private final AuthContext auth;
 
+    /**
+     * 同租户可选目标和历史发布镜像。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 AppPromotionService.Options
+     */
     @PostMapping("/options")
     @Operation(summary = "同租户可选目标和历史发布镜像")
     public ResponseData<AppPromotionService.Options> options(@RequestBody AppPromotionRequest request) {
         return new ResponseData<>(promotion.options(request, auth.effectiveTenantId(request.tenantId())));
     }
 
+    /**
+     * 预览目标环境镜像与绑定，校验和试渲染。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 AppPromotionService.Preview
+     */
     @PostMapping("/preview")
     @Operation(summary = "预览目标环境镜像与绑定，校验和试渲染")
     public ResponseData<AppPromotionService.Preview> preview(@RequestBody AppPromotionRequest request) {
         return new ResponseData<>(promotion.preview(request, auth.effectiveTenantId(request.tenantId())));
     }
 
+    /**
+     * 创建目标环境发布并返回执行 ID。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 Long
+     */
     @PostMapping("/create")
     @Auditable(action = AuditAction.APPLICATION_PROMOTION, target = "#request.appId + '@' + #request.releaseNo + ' → ' + #request.targetAppId")
     @Operation(summary = "创建目标环境发布并返回执行 ID")

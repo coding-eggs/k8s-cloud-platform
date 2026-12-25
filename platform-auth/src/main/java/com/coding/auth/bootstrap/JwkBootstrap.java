@@ -18,6 +18,11 @@ public class JwkBootstrap implements InitializingBean {
         this.db = db;
     }
 
+    /**
+     * 在初始化阶段核对令牌签发所需的密钥记录。
+     *
+     * @throws JOSEException 令牌加解密或签名处理失败
+     */
     @Override
     public void afterPropertiesSet() throws JOSEException {
         // 只初始化空表。已有任意一条记录就跳过，不在启动时补齐缺少的密钥类型。

@@ -45,6 +45,7 @@ public class ChartFetcher {
         this.maxBytes = maxBytes;
     }
 
+    /** 获取供后续检查或安装使用的 Chart。 */
     public FetchedChart fetch(ChartRef ref) {
         Path dir;
         try {

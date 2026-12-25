@@ -20,6 +20,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+/** 验证新增应用功能时对依赖能力的复核。 */
 class AppFeatureGateTest {
 
     private GatewayService gateways;

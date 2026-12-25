@@ -42,6 +42,7 @@ public class GatewayDeniedAuditor {
         this.dataKey = dataKey;
     }
 
+    /** 为被网关拒绝的请求记录审计信息。 */
     public Mono<Void> record(ServerWebExchange exchange, Authentication auth) {
         return Mono.fromRunnable(() -> mapper.insert(build(exchange, auth)))
                 .subscribeOn(Schedulers.boundedElastic())
@@ -52,6 +53,7 @@ public class GatewayDeniedAuditor {
                 .then();
     }
 
+    /** 组合请求路径、访问身份和拒绝信息生成审计记录。 */
     private PlatformAuditLog build(ServerWebExchange exchange, Authentication auth) {
         ServerHttpRequest req = exchange.getRequest();
         Map<?, ?> data = dataClaim(auth);

@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证租户项目的命名约束。 */
 class HarborNamingTest {
 
     @Test

@@ -3,6 +3,7 @@ package com.coding.data.models.k8s;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.Data;
 
+/** 保存快照任务单次运行的状态和结果。 */
 @Data
 public class SnapshotRun {
     private String id;

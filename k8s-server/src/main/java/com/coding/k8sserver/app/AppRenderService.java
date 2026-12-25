@@ -60,11 +60,13 @@ public class AppRenderService {
         this.scheduling = scheduling;
     }
 
+    /** 逐节点渲染应用资源并合并清单。 */
     public AppRenderResultDTO render(AppRenderRequestDTO req) {
         List<AppProblemDTO> problems = new ArrayList<>();
         List<String> docs = new ArrayList<>();
         Set<String> seen = new LinkedHashSet<>();
         Path values = null;
+        // 退出渲染流程时清除本次生成的临时参数文件，失败路径也执行清理。
         try {
             Path chartDir = charts.chartDir("app", "workload", WORKLOAD_CHART_VERSION);
             List<AppNodeDTO> nodes = req.getSpec() == null || req.getSpec().getNodes() == null
@@ -91,6 +93,7 @@ public class AppRenderService {
                 scheduling.validateApplication(req.getClusterId(), workload);
                 values = writeValues(chartValues);
                 HelmResult rendered;
+                // 退出渲染流程时清除本次生成的临时参数文件，失败路径也执行清理。
                 try {
                     rendered = helm.renderLocal(chartDir, values, req.getNamespace());
                 } finally {

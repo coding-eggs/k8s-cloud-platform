@@ -13,6 +13,7 @@ import static com.coding.platformapi.controllers.PermissionController.Refresh.*;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+/** 验证权限修改后的刷新通知与操作结果。 */
 class PermissionRefreshTest {
     private final PermissionService service = mock();
     private final StringRedisTemplate redis = mock();

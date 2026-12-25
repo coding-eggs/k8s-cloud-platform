@@ -36,6 +36,12 @@ public class BgpFilterConverter {
     /** 建模的 spec 字段（四条规则列表；overlay 时整体替换，清空则移除）。 */
     private static final List<String> MODELED_SPEC_KEYS = List.of("exportV4", "importV4", "exportV6", "importV6");
 
+    /**
+     * 将 BgpFilterDTO 转换为 集群资源对象。
+     *
+     * @param dto 待转换的资源描述
+     * @return 转换后的 GenericKubernetesResource
+     */
     public GenericKubernetesResource convert(BgpFilterDTO dto) {
         GenericKubernetesResource res = new GenericKubernetesResource();
         res.setApiVersion(API_VERSION);
@@ -150,6 +156,12 @@ public class BgpFilterConverter {
         return out;
     }
 
+    /**
+     * 将 GenericKubernetesResource 转换为 平台资源视图。
+     *
+     * @param res 集群返回的资源对象
+     * @return 转换后的 BgpFilterDTO
+     */
     public BgpFilterDTO revert(GenericKubernetesResource res) {
         BgpFilterDTO dto = new BgpFilterDTO();
         if (res == null) {

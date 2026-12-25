@@ -33,6 +33,7 @@ public class GlobalExceptionHandler {
 
     public static final String ERROR_STRING = "{}：code:{} # msg:{}";
 
+    /** 将业务异常转换为接口错误响应。 */
     @ResponseBody
     @ExceptionHandler(value = CloudPlatformException.class)
     public ResponseData<String> handleCloudPlatformException(CloudPlatformException exception){

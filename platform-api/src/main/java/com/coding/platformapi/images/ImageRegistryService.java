@@ -59,6 +59,11 @@ public class ImageRegistryService {
     /** 管理端仅展示来源类型，不将内部仓库地址、项目或集群标识带入功能旗标。 */
     public record PlatformSource(String label, HarborInstallLocator.Gate gate) {}
 
+    /**
+     * 读取平台镜像源配置。
+     *
+     * @param clusterId 目标集群标识
+     */
     public PlatformSource platformSource(String clusterId) {
         // 仓库探测失败时，组件清单和官方源选项仍应可用。
         Source source = null;
@@ -74,10 +79,20 @@ public class ImageRegistryService {
         }
     }
 
+    /**
+     * 检查平台镜像源的可用条件。
+     *
+     * @param clusterId 目标集群标识
+     */
     public HarborInstallLocator.Gate platformGate(String clusterId) {
         return platformSource(clusterId).gate();
     }
 
+    /**
+     * 要求当前平台镜像源可供使用。
+     *
+     * @param clusterId 目标集群标识
+     */
     public void requirePlatform(String clusterId) {
         String reason = platformIssue(clusterId);
         if (reason != null) {
@@ -95,6 +110,7 @@ public class ImageRegistryService {
         return new ImageRegistry(source.host(), project == null ? "" : project);
     }
 
+    /** 镜像源的主机地址和展示名称。 */
     private record Source(String host, String label) {
         static Source of(String raw, String label) {
             String host = stripScheme(raw);

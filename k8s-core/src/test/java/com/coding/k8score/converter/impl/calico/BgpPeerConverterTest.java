@@ -12,6 +12,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+/** 验证对等体自治系统号等字段的数值表示。 */
 class BgpPeerConverterTest {
 
     private final BgpPeerConverter c = new BgpPeerConverter();

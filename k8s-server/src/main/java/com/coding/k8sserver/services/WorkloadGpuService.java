@@ -17,6 +17,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.springframework.stereotype.Service;
 
+/** 提供工作负载的 GPU 选项，校验创建与更新请求并生成预览。 */
 @Service
 @RequiredArgsConstructor
 public class WorkloadGpuService {
@@ -28,6 +29,7 @@ public class WorkloadGpuService {
     private final GpuReadSnapshots snapshots;
     private static boolean hasText(String s) { return s != null && !s.isBlank(); }
 
+    /** 获取工作负载可选的 GPU 配置。 */
     public GpuWorkloadOptions options(String cluster,String ns) {
         GpuReadSnapshots.Snapshot observation = snapshots.catalog(cluster,clients.getAdminClient(cluster));
         GpuNamespaceQuota.View view = quotas.read(new GpuNamespaceQuota.Query(cluster,ns),observation.rules());
@@ -106,6 +108,7 @@ public class WorkloadGpuService {
         return keys;
     }
 
+    /** 校验工作负载的 GPU 请求。 */
     public void validate(WorkloadDTO body,String cluster) {
         if (body.getPodTemplate() == null) {
             return;
@@ -130,6 +133,11 @@ public class WorkloadGpuService {
         }
     }
 
+    /**
+     * 校验目标节点和设备是否符合工作负载要求。
+     *
+     * @param namespace 资源所属的命名空间
+     */
     private void validateTarget(String cluster, String namespace, Pod pod, Integer requested,
                                 Deployment old, Deployment next) {
         String id = pod.getMetadata() == null ? null : pod.getMetadata().getLabels().get(GpuQuotaRules.SPEC_LABEL);
@@ -183,6 +191,7 @@ public class WorkloadGpuService {
         return key.startsWith(GpuNamespaceQuota.RESOURCE_PREFIX) || key.startsWith("nvidia.com/");
     }
 
+    /** 解析工作负载选择的设备规格。 */
     private static GpuNamespaceQuota.Row selection(GpuNamespaceQuota.View view,Pod pod) {
         String id = pod.getMetadata() == null ? null : pod.getMetadata().getLabels().get(GpuQuotaRules.SPEC_LABEL);
         if (!hasText(id)) {
@@ -216,6 +225,7 @@ public class WorkloadGpuService {
         return row;
     }
 
+    /** 预览工作负载的 GPU 调度结果。 */
     public GpuSchedulingPreview preview(WorkloadDTO body) {
         KubernetesClient client = clients.getAdminClient(body.getClusterId());
         GpuReadSnapshots.Snapshot observation = snapshots.catalog(body.getClusterId(),client);

@@ -8,6 +8,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+/** 验证指标查询对完整租户范围信息的要求。 */
 class TenantMetricScopeTest {
     private final AuthContext auth = mock();
     private final PlatformTenantNamespaceMapper allocations = mock();

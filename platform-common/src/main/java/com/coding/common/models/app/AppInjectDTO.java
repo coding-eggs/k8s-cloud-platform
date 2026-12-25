@@ -21,6 +21,11 @@ public class AppInjectDTO {
     /** true：{@code value} 含 {@code $(_REF_n)}，渲染时必须直接写进容器 env（不进 ConfigMap）。 */
     private boolean inline;
 
+    /**
+     * 构造直接提供值的注入项。
+     *
+     * @param name 目标名称
+     */
     public static AppInjectDTO value(String name, String value) {
         AppInjectDTO d = new AppInjectDTO();
         d.setName(name);
@@ -28,6 +33,11 @@ public class AppInjectDTO {
         return d;
     }
 
+    /**
+     * 构造从 Secret 读取值的注入项。
+     *
+     * @param name 目标名称
+     */
     public static AppInjectDTO secret(String name, String secretName, String secretKey) {
         AppInjectDTO d = new AppInjectDTO();
         d.setName(name);

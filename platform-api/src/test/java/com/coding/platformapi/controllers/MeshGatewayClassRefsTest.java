@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 
+/** 验证网格使用的网关类引用。 */
 class MeshGatewayClassRefsTest {
     @Test
     void requiresEitherPlatformViewOrAnActiveAllocationInRequestedCluster() {

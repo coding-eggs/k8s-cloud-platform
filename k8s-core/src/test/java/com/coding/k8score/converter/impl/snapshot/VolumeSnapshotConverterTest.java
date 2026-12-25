@@ -11,6 +11,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证卷快照状态和错误信息的读取。 */
 class VolumeSnapshotConverterTest {
 
     private final VolumeSnapshotConverter converter = new VolumeSnapshotConverter();

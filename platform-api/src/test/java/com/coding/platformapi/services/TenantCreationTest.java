@@ -24,6 +24,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+/** 验证租户负责人不合法时创建事务的回滚。 */
 class TenantCreationTest {
     private final PlatformTenantNamespaceMapper spaces = mock(PlatformTenantNamespaceMapper.class);
     private final K8sLifecycleClient kube = mock(K8sLifecycleClient.class);
@@ -32,6 +33,7 @@ class TenantCreationTest {
     private PlatformTenantMapper tenants;
     private TenantService service;
 
+    /** 为本组查询构造 H2 测试表和所需的持久化环境，表结构只服务于这里覆盖的场景。 */
     @BeforeEach void setUp() throws Exception {
         DriverManagerDataSource ds =
                 new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");

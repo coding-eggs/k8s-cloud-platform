@@ -25,6 +25,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证采集目标引用到标签选择器的解析。 */
 class PodMonitorServiceTest {
 
     private final K8sClient k8s = mock(K8sClient.class);

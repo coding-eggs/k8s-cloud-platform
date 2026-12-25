@@ -6,6 +6,7 @@ import lombok.Data;
 import java.math.BigDecimal;
 import java.util.List;
 
+/** StatefulSet 卷声明模板。 */
 @Data
 @Schema(description = "StatefulSet 卷声明模板")
 public class PvcTemplateDTO {

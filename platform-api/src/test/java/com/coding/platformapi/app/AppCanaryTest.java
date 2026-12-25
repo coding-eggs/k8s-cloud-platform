@@ -9,6 +9,7 @@ import java.util.TreeMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证灰度配置写入快照并重新解析后的字段保留。 */
 class AppCanaryTest {
 
     private static Map<String, Object> svc(String tag) {

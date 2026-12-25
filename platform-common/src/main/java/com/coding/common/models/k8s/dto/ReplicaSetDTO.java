@@ -14,6 +14,7 @@ import lombok.EqualsAndHashCode;
 @Schema(description = "K8s ReplicaSet 资源定义（只读）")
 public class ReplicaSetDTO extends BaseResources {
 
+    /** 返回该资源在平台 API 中的路径。 */
     @Override
     public String getApiPath() {
         return "/replicasets";

@@ -6,6 +6,7 @@ import lombok.Data;
 import java.util.List;
 import java.util.Map;
 
+/** Pod 规格（完整 PodSpec）。 */
 @Data
 @Schema(description = "Pod 规格（完整 PodSpec）")
 public class PodSpecDTO {

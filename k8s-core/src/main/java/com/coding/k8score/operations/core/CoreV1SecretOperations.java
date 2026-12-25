@@ -41,6 +41,7 @@ public class CoreV1SecretOperations implements NamespacedOperations<SecretDTO> {
         this(client, converter, secret -> "BLOCKED");
     }
 
+    /** 指定读取 Secret 时所用的策略。 */
     public CoreV1SecretOperations withPolicy(Function<Secret, String> policy) {
         return new CoreV1SecretOperations(client, converter, policy);
     }
@@ -60,11 +61,20 @@ public class CoreV1SecretOperations implements NamespacedOperations<SecretDTO> {
         return result;
     }
 
+    /** 返回当前资源操作使用的 Kubernetes API 版本。 */
     @Override
     public String apiVersion() {
         return apiVersion;
     }
 
+    /**
+     * 按查询条件列出 Secret 资源。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param labelSelector 标签选择条件
+     * @param fieldSelector 字段选择条件
+     * @return 符合条件的资源列表
+     */
     @Override
     public List<SecretDTO> list(String namespace, String labelSelector, String fieldSelector) {
         String ns = StringUtils.hasText(namespace) ? namespace : "";
@@ -79,6 +89,13 @@ public class CoreV1SecretOperations implements NamespacedOperations<SecretDTO> {
         return items.stream().map(this::summary).toList();
     }
 
+    /**
+     * 按名称读取 Secret 资源。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     * @return 查得的资源信息
+     */
     @Override
     public SecretDTO get(String namespace, String name) {
         if (!StringUtils.hasText(namespace) || !StringUtils.hasText(name)) {
@@ -91,6 +108,12 @@ public class CoreV1SecretOperations implements NamespacedOperations<SecretDTO> {
         return describe(secret);
     }
 
+    /**
+     * 按名称读取凭据，仅允许显式查看分类为 GENERAL 的对象。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     */
     public SecretDTO reveal(String namespace, String name) {
         Secret live = required(namespace, name);
         if (!"GENERAL".equals(classify.apply(live))) {
@@ -132,6 +155,11 @@ public class CoreV1SecretOperations implements NamespacedOperations<SecretDTO> {
         }
     }
 
+    /**
+     * 创建 Secret 资源。
+     *
+     * @return 创建操作的返回结果
+     */
     @Override
     public SecretDTO create(SecretDTO secret) {
         checkInput(secret);
@@ -174,6 +202,11 @@ public class CoreV1SecretOperations implements NamespacedOperations<SecretDTO> {
                 .withData(data).withStringData(delta.getData()).build();
     }
 
+    /**
+     * 更新 Secret 资源。
+     *
+     * @return 更新操作的返回结果
+     */
     @Override
     public SecretDTO update(SecretDTO secret) {
         Secret live = required(secret.getNamespace(), secret.getName());
@@ -189,6 +222,12 @@ public class CoreV1SecretOperations implements NamespacedOperations<SecretDTO> {
         }
     }
 
+    /**
+     * 删除指定的 Secret 资源。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     */
     @Override
     public void delete(String namespace, String name) {
         Secret live = required(namespace, name);
@@ -197,6 +236,13 @@ public class CoreV1SecretOperations implements NamespacedOperations<SecretDTO> {
                 .lockResourceVersion(live.getMetadata().getResourceVersion()).delete();
     }
 
+    /**
+     * 导出 YAML 格式的 Secret 资源。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     * @return 资源清单文本
+     */
     @Override
     public String yaml(String namespace, String name) {
         if (!StringUtils.hasText(namespace) || !StringUtils.hasText(name)) {

@@ -34,6 +34,12 @@ public class NotificationUserController {
     private final NotificationUserService userService;
     private final AuthContext authContext;
 
+    /**
+     * 本租户用户候选。
+     *
+     * @param request 请求参数
+     * @return 封装在统一响应中的 NotificationUserView 列表
+     */
     @Operation(summary = "本租户用户候选", description = "email 可能为空 —— 前端要给「无邮箱」提示")
     @PostMapping("/list")
     public ResponseData<List<NotificationUserView>> list(

@@ -40,6 +40,7 @@ import com.coding.common.models.k8s.dto.UdpRouteDTO;
 import com.coding.common.models.k8s.dto.WorkloadDTO;
 import lombok.AllArgsConstructor;
 
+/** 标识平台支持的 Kubernetes 资源种类。 */
 @AllArgsConstructor
 public enum ResourceType {
 

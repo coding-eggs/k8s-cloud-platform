@@ -30,6 +30,7 @@ public class PlatformHealthProbe {
     private static final Duration TIMEOUT = Duration.ofSeconds(2);
     private static final ObjectMapper JSON = JsonMapper.builder().build();
 
+    /** 平台服务的可用数量和故障信息。 */
     public record ServiceHealth(int up, int total, List<String> down) {
     }
 
@@ -45,6 +46,7 @@ public class PlatformHealthProbe {
         this.targets = targets == null ? Map.of() : targets;
     }
 
+    /** 探测平台服务健康状态。 */
     public ServiceHealth probe() {
         Map<String, CompletableFuture<Boolean>> calls = new LinkedHashMap<>();
         targets.forEach((name, url) -> {

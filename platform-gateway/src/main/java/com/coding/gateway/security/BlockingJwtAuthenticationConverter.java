@@ -18,6 +18,11 @@ public class BlockingJwtAuthenticationConverter implements Converter<Jwt, Mono<A
         this.delegate = delegate;
     }
 
+    /**
+     * 将 Jwt 转换为 集群资源对象。
+     *
+     * @return 转换后的 Mono&lt;AbstractAuthenticationToken&gt
+     */
     @Override
     public Mono<AbstractAuthenticationToken> convert(Jwt jwt) {
         return Mono.fromCallable(() -> delegate.convert(jwt)).subscribeOn(Schedulers.boundedElastic());

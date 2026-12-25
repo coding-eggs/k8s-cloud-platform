@@ -18,6 +18,7 @@ public class GpuValidationJobDTO {
     private String jobUid;
     private Boolean archived;
 
+    /** 单次 GPU 验收任务的执行结果。 */
     @Data
     public static class Result {
         private String status;

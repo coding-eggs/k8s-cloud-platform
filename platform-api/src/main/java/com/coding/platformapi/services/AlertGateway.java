@@ -7,6 +7,7 @@ import java.net.URI;
 import java.util.Arrays;
 import java.util.List;
 
+/** 校验告警网关配置并解析目标端点。 */
 final class AlertGateway {
     private AlertGateway() {}
 

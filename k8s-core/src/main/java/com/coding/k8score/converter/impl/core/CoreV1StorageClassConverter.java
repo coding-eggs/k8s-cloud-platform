@@ -16,6 +16,12 @@ public class CoreV1StorageClassConverter implements CommonConverter<StorageClass
     /** 集群默认存储类注解：PVC 未指定 {@code storageClassName} 时用它。一个集群至多一个（平台设置时清掉其它）。 */
     public static final String DEFAULT_CLASS_ANNOTATION = "storageclass.kubernetes.io/is-default-class";
 
+    /**
+     * 将 StorageClassDTO 转换为 集群资源对象。
+     *
+     * @param dto 待转换的资源描述
+     * @return 转换后的 StorageClass
+     */
     @Override
     public StorageClass convert(StorageClassDTO dto) {
         StorageClass sc = new StorageClass();
@@ -29,6 +35,12 @@ public class CoreV1StorageClassConverter implements CommonConverter<StorageClass
         return sc;
     }
 
+    /**
+     * 将 StorageClass 转换为 平台资源视图。
+     *
+     * @param sc 集群返回的资源对象
+     * @return 转换后的 StorageClassDTO，输入为空时返回 null
+     */
     @Override
     public StorageClassDTO revert(StorageClass sc) {
         if (sc == null) {

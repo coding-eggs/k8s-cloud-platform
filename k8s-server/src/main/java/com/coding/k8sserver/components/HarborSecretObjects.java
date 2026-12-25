@@ -34,6 +34,12 @@ public final class HarborSecretObjects {
                 && data.get(SECRET_KEY) != null && !data.get(SECRET_KEY).isBlank();
     }
 
+    /**
+     * 构造 Harbor 使用的 Secret 资源。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     */
     public static Secret build(String namespace, String name) {
         return new SecretBuilder()
                 .withNewMetadata()

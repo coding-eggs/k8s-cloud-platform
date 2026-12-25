@@ -48,16 +48,19 @@ public class PostgresqlMiddlewareAdapter implements MiddlewareAdapter {
             .withKind("Cluster").withPlural("clusters")
             .withScope("Namespaced").build();
 
+    /** 返回关联的中间件类型编码。 */
     @Override
     public String code() {
         return "postgresql";
     }
 
+    /** 声明实例是否使用平台提供的口令。 */
     @Override
     public boolean usesPlatformPassword() {
         return false;   // CNPG 生成 <cr>-app
     }
 
+    /** 将实例创建参数转换为待提交的资源定义。 */
     @Override
     public List<CrSpec> buildCreate(MiddlewareCreateRequestDTO req) {
         Map<String, Object> spec = new LinkedHashMap<>();
@@ -80,11 +83,13 @@ public class PostgresqlMiddlewareAdapter implements MiddlewareAdapter {
         return new MetricsSpec(9187, "/metrics", "http", statusSelector(name, kind));
     }
 
+    /** 声明实例操作使用的自定义资源上下文。 */
     @Override
     public List<CustomResourceDefinitionContext> contexts() {
         return List.of(CRD);
     }
 
+    /** 将目标规模写入实例资源配置。 */
     @Override
     public void applyScale(GenericKubernetesResource live, CustomResourceDefinitionContext context,
                            MiddlewareScaleRequestDTO req) {
@@ -104,6 +109,11 @@ public class PostgresqlMiddlewareAdapter implements MiddlewareAdapter {
         spec.put("resources", resources);
     }
 
+    /**
+     * 生成查询实例状态使用的资源选择条件。
+     *
+     * @param name 目标名称
+     */
     @Override
     public String statusSelector(String name, String kind) {
         // 只数实例 Pod：initdb/join 等 Job Pod 也带 cnpg.io/cluster 标签，
@@ -111,12 +121,18 @@ public class PostgresqlMiddlewareAdapter implements MiddlewareAdapter {
         return "cnpg.io/cluster=" + name + ",cnpg.io/podRole=instance";
     }
 
+    /** 计算实例期望的 Pod 数量。 */
     @Override
     public Integer desiredPods(GenericKubernetesResource live, String kind) {
         Object instances = specOf(live).get("instances");
         return instances instanceof Number n ? n.intValue() : null;
     }
 
+    /**
+     * 生成识别实例持久卷声明的选择条件。
+     *
+     * @param name 目标名称
+     */
     @Override
     public String pvcSelector(String name, String instanceId) {
         return "cnpg.io/cluster=" + name;

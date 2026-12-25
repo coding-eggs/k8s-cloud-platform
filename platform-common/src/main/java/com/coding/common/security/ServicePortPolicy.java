@@ -14,15 +14,18 @@ import java.util.Set;
 public final class ServicePortPolicy {
     private ServicePortPolicy() {}
 
+    /** 判断当前服务类型是否需要端口配置。 */
     public static boolean needsPorts(ServiceDTO s) {
         return "NodePort".equals(s.getType()) || ("LoadBalancer".equals(s.getType())
                 && !Boolean.FALSE.equals(s.getAllocateLoadBalancerNodePorts()));
     }
 
+    /** 判断是否需要健康检查端口。 */
     public static boolean needsHealthPort(ServiceDTO s) {
         return "LoadBalancer".equals(s.getType()) && "Local".equals(s.getExternalTrafficPolicy());
     }
 
+    /** 统一读取服务端口列表，处理服务或端口配置缺失的情况。 */
     public static List<ServicePortDTO> ports(ServiceDTO s) {
         return s == null || s.getPorts() == null ? List.of() : s.getPorts();
     }
@@ -31,6 +34,7 @@ public final class ServicePortPolicy {
         return p.getProtocol() == null || p.getProtocol().isBlank() ? "TCP" : p.getProtocol();
     }
 
+    /** 按端口和协议匹配已有服务端口，读取可沿用的 NodePort。 */
     public static Integer previous(ServiceDTO live, ServicePortDTO next) {
         for (ServicePortDTO p : ports(live)) {
             if (Objects.equals(p.getPort(), next.getPort()) && protocol(p).equals(protocol(next))) {
@@ -40,6 +44,7 @@ public final class ServicePortPolicy {
         return null;
     }
 
+    /** 校验服务端口组合。 */
     public static Set<Integer> validate(ServiceDTO s, ServiceDTO live, boolean allowAllocation) {
         boolean lb = "LoadBalancer".equals(s.getType());
         boolean nodePort = "NodePort".equals(s.getType());

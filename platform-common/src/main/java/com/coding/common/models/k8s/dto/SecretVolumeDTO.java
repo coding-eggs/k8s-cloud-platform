@@ -5,6 +5,7 @@ import lombok.Data;
 
 import java.util.List;
 
+/** secret 卷配置。 */
 @Data
 @Schema(description = "secret 卷配置")
 public class SecretVolumeDTO {

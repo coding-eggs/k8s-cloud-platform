@@ -10,6 +10,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.*;
 
+/** 验证主容器与初始化容器的 GPU 配置校验。 */
 class WorkloadValidatorGpuTest {
     private static final String GPU = "deviceclass.resource.kubernetes.io/rtx-4090-24gb";
 

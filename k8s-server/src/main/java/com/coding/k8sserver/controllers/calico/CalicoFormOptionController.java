@@ -43,6 +43,12 @@ public class CalicoFormOptionController implements AccessBoundaryAware {
         this.accessResolver = accessResolver;
     }
 
+    /**
+     * BGP 编辑器下拉候选（namespaces / workloads）。
+     *
+     * @param clusterId 目标集群标识
+     * @return 统一响应，数据类型为 CalicoFormOptionDTO
+     */
     @PostMapping
     @Operation(summary = "BGP 编辑器下拉候选（namespaces / workloads）")
     public ResponseData<CalicoFormOptionDTO> formOptions(@RequestParam String clusterId) {
@@ -50,6 +56,13 @@ public class CalicoFormOptionController implements AccessBoundaryAware {
         return new ResponseData<>(ops(clusterId).listOptions());
     }
 
+    /**
+     * 某命名空间下的 Secret 引用候选（name + data keys；级联第二级）。
+     *
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 封装在统一响应中的 SecretRefOptionDTO 列表
+     */
     @GetMapping("/secrets")
     @Operation(summary = "某命名空间下的 Secret 引用候选（name + data keys；级联第二级）")
     public ResponseData<List<SecretRefOptionDTO>> secretOptions(@RequestParam String clusterId,

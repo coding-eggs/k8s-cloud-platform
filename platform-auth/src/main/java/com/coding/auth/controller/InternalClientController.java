@@ -37,6 +37,7 @@ public class InternalClientController {
     public record IdRequest(String id) {
     }
 
+    /** 指定待变更客户端和目标启用状态。 */
     public record EnableRequest(String id, boolean enabled) {
     }
 
@@ -44,24 +45,46 @@ public class InternalClientController {
     public record ResetSecretRequest(String id, String which) {
     }
 
+    /**
+     * 列出 OAuth2 客户端。
+     *
+     * @return 封装在统一响应中的 ClientAdminView 列表
+     */
     @Operation(summary = "列出 OAuth2 客户端")
     @PostMapping("/list")
     public ResponseData<List<ClientAdminView>> list() {
         return new ResponseData<>(clientAdminService.list());
     }
 
+    /**
+     * 查询 OAuth2 客户端详情。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 ClientAdminView
+     */
     @Operation(summary = "查询 OAuth2 客户端详情")
     @PostMapping("/get")
     public ResponseData<ClientAdminView> get(@RequestBody IdRequest request) {
         return new ResponseData<>(clientAdminService.get(request.id()));
     }
 
+    /**
+     * 列出客户端可选的授权范围。
+     *
+     * @return 封装在统一响应中的 OAuth2Scope 列表
+     */
     @Operation(summary = "列出客户端可选的授权范围")
     @PostMapping("/scopes")
     public ResponseData<List<OAuth2Scope>> scopes() {
         return new ResponseData<>(clientAdminService.scopes());
     }
 
+    /**
+     * 创建 OAuth2 客户端。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 ClientCreated
+     */
     @Operation(summary = "创建 OAuth2 客户端")
     @PostMapping("/create")
     @Auditable(action = AuditAction.OAUTH_CLIENT_CREATE, target = "#request.clientId")
@@ -69,6 +92,12 @@ public class InternalClientController {
         return new ResponseData<>(clientAdminService.create(request));
     }
 
+    /**
+     * 更新 OAuth2 客户端配置。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 ClientCreated
+     */
     @Operation(summary = "更新 OAuth2 客户端配置")
     @PostMapping("/update")
     @Auditable(action = AuditAction.OAUTH_CLIENT_UPDATE, target = "#request.id")
@@ -76,6 +105,12 @@ public class InternalClientController {
         return new ResponseData<>(clientAdminService.update(request));
     }
 
+    /**
+     * 删除 OAuth2 客户端。
+     *
+     * @param request 请求参数
+     * @return 操作状态，不携带业务数据
+     */
     @Operation(summary = "删除 OAuth2 客户端")
     @PostMapping("/delete")
     @Auditable(action = AuditAction.OAUTH_CLIENT_DELETE, target = "#request.id")
@@ -84,6 +119,12 @@ public class InternalClientController {
         return new ResponseData<>();
     }
 
+    /**
+     * 启用或停用 OAuth2 客户端。
+     *
+     * @param request 请求参数
+     * @return 操作状态，不携带业务数据
+     */
     @Operation(summary = "启用或停用 OAuth2 客户端")
     @PostMapping("/enable")
     @Auditable(action = AuditAction.OAUTH_CLIENT_ENABLE, target = "#request.id")
@@ -92,6 +133,12 @@ public class InternalClientController {
         return new ResponseData<>();
     }
 
+    /**
+     * 重置指定的客户端密钥。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 ClientSecrets
+     */
     @Operation(summary = "重置指定的客户端密钥")
     @PostMapping("/reset-secret")
     @Auditable(action = AuditAction.OAUTH_CLIENT_RESET_SECRET, target = "#request.id")

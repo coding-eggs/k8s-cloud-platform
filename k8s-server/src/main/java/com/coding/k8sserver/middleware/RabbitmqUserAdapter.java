@@ -43,11 +43,17 @@ public class RabbitmqUserAdapter implements MiddlewareUserAdapter {
     private static final HttpClient CLIENT = HttpClient.newBuilder().connectTimeout(TIMEOUT).build();
     private static final ObjectMapper JSON = new ObjectMapper();
 
+    /** 返回适用的中间件编码。 */
     @Override
     public String code() {
         return "rabbitmq";
     }
 
+    /**
+     * 读取实例内的用户列表。
+     *
+     * @param client 访问目标集群的客户端
+     */
     @Override
     public List<MiddlewareUserView> list(KubernetesClient client, MiddlewareUserRef ref) {
         Secret usersSecret = UsersSecret.read(client, ref.namespace(), ref.instanceName());
@@ -67,6 +73,11 @@ public class RabbitmqUserAdapter implements MiddlewareUserAdapter {
         return builtin;
     }
 
+    /**
+     * 创建实例内的用户。
+     *
+     * @param client 访问目标集群的客户端
+     */
     @Override
     public String create(KubernetesClient client, MiddlewareUserRef ref, String username, String password, String role) {
         requireNotBuiltin(username);
@@ -76,12 +87,22 @@ public class RabbitmqUserAdapter implements MiddlewareUserAdapter {
         return password;
     }
 
+    /**
+     * 移除实例内的用户。
+     *
+     * @param client 访问目标集群的客户端
+     */
     @Override
     public void drop(KubernetesClient client, MiddlewareUserRef ref, String username) {
         requireNotBuiltin(username);
         call(client, ref, "DELETE", "/api/users/" + username, null);
     }
 
+    /**
+     * 更新实例用户的口令。
+     *
+     * @param client 访问目标集群的客户端
+     */
     @Override
     public String changePassword(KubernetesClient client, MiddlewareUserRef ref, String username, String newPassword) {
         // 保留原有 tag（内置账号是 administrator，丢了会丢管理权限）
@@ -97,6 +118,11 @@ public class RabbitmqUserAdapter implements MiddlewareUserAdapter {
         return newPassword;
     }
 
+    /**
+     * 查询可用的用户角色。
+     *
+     * @param client 访问目标集群的客户端
+     */
     @Override
     public List<String> roles(KubernetesClient client, MiddlewareUserRef ref) {
         return ROLES;

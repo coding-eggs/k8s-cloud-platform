@@ -35,6 +35,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证单个执行任务阻塞时其他任务的推进。 */
 class AppExecutionWorkerTest {
 
     private static final long WAIT = 3000;
@@ -80,6 +81,7 @@ class AppExecutionWorkerTest {
         return e;
     }
 
+    /** 让一个应用的调用保持阻塞，检查其他应用是否仍能取得执行机会。 */
     @Test
     void appStuckInACallDoesNotBlockOtherAppOrTheSchedulerThread() throws Exception {
         PlatformAppExecution a = stored(1, "RUNNING");
@@ -100,6 +102,7 @@ class AppExecutionWorkerTest {
         verify(executor, timeout(WAIT)).advance(a);
     }
 
+    /** 在首个执行尚未结束时再次触发调度，检查是否重复入队。 */
     @Test
     void executionStillInFlightIsNotQueuedAgain() throws Exception {
         PlatformAppExecution a = stored(1, "RUNNING");

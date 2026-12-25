@@ -194,6 +194,7 @@ public class LogQueryService {
         return Map.of("bool", Map.of("should", should, "minimum_should_match", 1));
     }
 
+    /** 把日志查询命中项整理为客户端使用的日志行。 */
     @SuppressWarnings("unchecked")
     private static List<LogEntryDTO> toRows(JsonNode hits) {
         List<LogEntryDTO> out = new ArrayList<>();

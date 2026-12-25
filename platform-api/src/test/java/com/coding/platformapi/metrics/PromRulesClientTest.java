@@ -22,6 +22,7 @@ import static org.springframework.test.web.client.match.MockRestRequestMatchers.
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
+/** 验证多实例告警规则结果的合并及异常响应处理。 */
 class PromRulesClientTest {
 
     private static final String BASE = "http://prom.example:9090";

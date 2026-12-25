@@ -11,6 +11,7 @@ import java.util.Date;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证租户选择性更新对软删除状态的保存。 */
 class PlatformTenantMapperXmlTest {
 
     @Test

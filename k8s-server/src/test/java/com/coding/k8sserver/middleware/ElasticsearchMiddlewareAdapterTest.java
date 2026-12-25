@@ -10,6 +10,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证 Elasticsearch 实例配置到中间件资源定义的映射。 */
 class ElasticsearchMiddlewareAdapterTest {
 
     private final ElasticsearchMiddlewareAdapter adapter = new ElasticsearchMiddlewareAdapter();

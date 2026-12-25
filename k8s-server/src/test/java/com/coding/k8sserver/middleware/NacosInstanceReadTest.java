@@ -17,6 +17,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+/** 验证从现有集群资源读取 Nacos 实例。 */
 class NacosInstanceReadTest {
     private static final String NAME = "mw-nacos-abc12345";
     private static final String CORE = "/api/v1/namespaces/demo/";

@@ -68,12 +68,15 @@ public record PipelineCanvas(List<CanvasNode> nodes, List<CanvasEdge> edges) {
     /** 画布坐标。整数像素，前端 Vue Flow 的坐标系。 */
     public record Position(double x, double y) { }
 
+    /** 画布中从起始节点指向目标节点的连线。 */
     public record CanvasEdge(String from, String to) { }
 
+    /** 将画布结构序列化为 JSON。 */
     public static String toJson(PipelineCanvas c) {
         return JSON.writeValueAsString(c);
     }
 
+    /** 从 JSON 还原流水线画布。 */
     public static PipelineCanvas fromJson(String json) {
         try {
             PipelineCanvas c = JSON.readValue(json, PipelineCanvas.class);

@@ -18,6 +18,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+/** 验证获取 Chart 时对内容摘要的核验。 */
 class ChartFetcherTest {
 
     @TempDir

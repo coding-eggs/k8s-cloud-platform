@@ -27,6 +27,7 @@ public class CurrentUserQuery {
 
     private final PlatformUserRoleMapper platformRoles;
 
+    /** 读取当前登录用户的信息。 */
     public TokenUserInfo me() {
         TokenUserInfo t = currentOrThrow();
         t.setPermissions(permissionResolver.resolve(t.getUsername(), hatTenantId(t)));
@@ -39,6 +40,7 @@ public class CurrentUserQuery {
     }
 
 
+    /** 查询当前用户关联的租户。 */
     public List<PlatformTenant> myTenants() {
         TokenUserInfo t = currentOrThrow();
         PlatformUser u = userMapper.selectByUsername(t.getUsername());

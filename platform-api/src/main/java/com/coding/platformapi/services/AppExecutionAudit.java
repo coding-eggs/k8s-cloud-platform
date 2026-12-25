@@ -8,6 +8,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
+/** 记录应用执行过程的审计信息。 */
 @Component
 @Slf4j
 @RequiredArgsConstructor
@@ -15,6 +16,7 @@ public class AppExecutionAudit {
     private final PlatformAuditLogMapper logs;
     private final AuditRecorder recorder;
 
+    /** 将执行身份和应用操作结果写入审计信息。 */
     void record(PlatformAppExecution execution, String action) {
         try {
             PlatformAuditLog row = new PlatformAuditLog();

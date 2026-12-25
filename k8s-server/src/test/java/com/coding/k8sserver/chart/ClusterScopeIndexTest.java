@@ -10,6 +10,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证集群作用域索引的构造和未知资源分类。 */
 class ClusterScopeIndexTest {
 
     @Test

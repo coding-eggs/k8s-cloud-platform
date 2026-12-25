@@ -32,6 +32,7 @@ import java.util.*;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
+/** 管理 GPU 验收 Job 的创建、状态判定和清理。 */
 @Service
 public class GpuValidationJobs {
     static final String NAMESPACE = "platform-gpu-validation";
@@ -50,6 +51,11 @@ public class GpuValidationJobs {
     private static final Pattern UUID = Pattern.compile("GPU-[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}");
     private static final String COMMAND = probeCommand();
 
+    /**
+     * 核对并准备 GPU 验收任务。
+     *
+     * @param client 访问目标集群的客户端
+     */
     public Result ensure(KubernetesClient client, GpuValidationJobDTO req) {
         Result existing = observe(client, req);
         if (!"ABSENT".equals(existing.getStatus())) {
@@ -92,6 +98,11 @@ public class GpuValidationJobs {
         return observe(client, req);
     }
 
+    /**
+     * 读取验收任务的当前状态。
+     *
+     * @param client 访问目标集群的客户端
+     */
     public Result observe(KubernetesClient client, GpuValidationJobDTO req) {
         Result result = base(req);
         Job job = client.batch().v1().jobs().inNamespace(NAMESPACE).withName(result.getJobName()).get();
@@ -142,6 +153,11 @@ public class GpuValidationJobs {
                 && ("Succeeded".equals(pod.getStatus().getPhase()) || "Failed".equals(pod.getStatus().getPhase())));
     }
 
+    /**
+     * 清理验收任务相关资源。
+     *
+     * @param client 访问目标集群的客户端
+     */
     public Result cleanup(KubernetesClient client, GpuValidationJobDTO req) {
         if (!Boolean.TRUE.equals(req.getArchived()) || !present(req.getJobUid())) {
             throw new IllegalArgumentException("清理需要已归档记录和原 Job UID");
@@ -166,6 +182,7 @@ public class GpuValidationJobs {
             try {
                 client.raw(path, "DELETE", options);
             } catch (KubernetesClientException e) {
+                // 只容忍目标不存在的情况，其他错误原样抛出。
                 if (e.getCode() != 404) {
                     throw e;
                 }
@@ -174,6 +191,7 @@ public class GpuValidationJobs {
         return status(result, "CLEANING", "等待原 Job 与 Pod 删除完成");
     }
 
+    /** 核对并准备验收任务使用的基础资源。 */
     private static String ensureInfrastructure(KubernetesClient client) {
         NonNamespaceOperation<Namespace, NamespaceList, Resource<Namespace>> namespaces = client.namespaces();
         Namespace ns = namespaces.withName(NAMESPACE).get();
@@ -207,6 +225,7 @@ public class GpuValidationJobs {
         try {
             create.get();
         } catch (KubernetesClientException e) {
+            // 仅对资源冲突执行后续处理，不掩盖其他请求错误。
             if (e.getCode() != 409) {
                 throw e;
             }
@@ -227,6 +246,7 @@ public class GpuValidationJobs {
         return Objects.requireNonNullElse(req.getCudaRepository(), "docker.io/nvidia/cuda") + "@" + DIGEST.get(arch);
     }
 
+    /** 构造在集群中执行设备验收的 Job。 */
     Job build(GpuValidationJobDTO req, String arch) {
         TreeMap<String, String> selectors = new TreeMap<>(selectors(req));
         selectors.put("kubernetes.io/os", "linux");
@@ -285,6 +305,7 @@ public class GpuValidationJobs {
     }
 
 
+    /** 根据验收任务和 Pod 的实际状态判定结果。 */
     Result evaluate(GpuValidationJobDTO req, Job job, Pod pod, RuntimeClass runtime) {
         Result r = base(req);
         PodSpec desired = verifiedTemplate(req,job);

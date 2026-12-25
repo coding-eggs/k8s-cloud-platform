@@ -45,6 +45,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证复用已有网关证书时的校验。 */
 @SuppressWarnings("unchecked")
 class IstioGatewayCertificateTest {
     private final KubernetesClient client = mock(KubernetesClient.class);

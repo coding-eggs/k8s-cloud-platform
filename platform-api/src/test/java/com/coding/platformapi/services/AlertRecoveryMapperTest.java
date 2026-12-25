@@ -30,12 +30,14 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+/** 验证延迟到达的告警对已恢复事件的影响。 */
 class AlertRecoveryMapperTest {
     private static final RecoveryTarget TARGET = new RecoveryTarget("c", "http://prometheus:9090");
     private static final Date CUTOFF = at(900);
     private JdbcTemplate db;
     private PlatformAlertEventMapper alerts;
 
+    /** 为本组查询构造 H2 测试表和所需的持久化环境，表结构只服务于这里覆盖的场景。 */
     @BeforeEach
     void setup() throws Exception {
         DriverManagerDataSource ds =

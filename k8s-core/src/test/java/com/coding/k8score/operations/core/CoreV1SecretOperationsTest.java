@@ -23,6 +23,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
+/** 验证列表、详情及 YAML 中证书内容的隐藏。 */
 class CoreV1SecretOperationsTest {
     private static final String OWNER = "platform.coding/managed-by";
     private static final String CERT = "cert-manager.io/certificate-name";

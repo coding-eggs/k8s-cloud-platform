@@ -47,11 +47,20 @@ public class TcpRouteOperations implements NamespacedOperations<TcpRouteDTO> {
                 .build();
     }
 
+    /** 返回当前资源操作使用的 Kubernetes API 版本。 */
     @Override
     public String apiVersion() {
         return converter.apiVersion();
     }
 
+    /**
+     * 按查询条件列出 TcpRoute 资源。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param labelSelector 标签选择条件
+     * @param fieldSelector 字段选择条件
+     * @return 符合条件的资源列表
+     */
     @Override
     public List<TcpRouteDTO> list(String namespace, String labelSelector, String fieldSelector) {
         String ns = StringUtils.hasText(namespace) ? namespace : "";
@@ -85,6 +94,13 @@ public class TcpRouteOperations implements NamespacedOperations<TcpRouteDTO> {
         return items.stream().map(converter::revert).toList();
     }
 
+    /**
+     * 按名称读取 TcpRoute 资源。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     * @return 查得的资源信息
+     */
     @Override
     public TcpRouteDTO get(String namespace, String name) {
         if (!StringUtils.hasText(namespace) || !StringUtils.hasText(name)) {
@@ -97,6 +113,11 @@ public class TcpRouteOperations implements NamespacedOperations<TcpRouteDTO> {
         return converter.revert(res);
     }
 
+    /**
+     * 创建 TcpRoute 资源，通过 Server-Side Apply 提交变更。
+     *
+     * @return 创建操作的返回结果
+     */
     @Override
     public TcpRouteDTO create(TcpRouteDTO route) {
         String namespace = route.getNamespace();
@@ -112,6 +133,11 @@ public class TcpRouteOperations implements NamespacedOperations<TcpRouteDTO> {
         return converter.revert(created);
     }
 
+    /**
+     * 更新 TcpRoute 资源，通过 Server-Side Apply 提交变更。
+     *
+     * @return 更新操作的返回结果
+     */
     @Override
     public TcpRouteDTO update(TcpRouteDTO route) {
         String namespace = route.getNamespace();
@@ -132,6 +158,13 @@ public class TcpRouteOperations implements NamespacedOperations<TcpRouteDTO> {
         return converter.revert(updated);
     }
 
+    /**
+     * 检查 TcpRoute 资源是否存在。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     * @return 资源存在时为 true
+     */
     public boolean checkExist(String namespace, String name) {
         GenericKubernetesResource existing = client.genericKubernetesResources(crd)
                 .inNamespace(namespace)
@@ -140,6 +173,12 @@ public class TcpRouteOperations implements NamespacedOperations<TcpRouteDTO> {
         return existing != null;
     }
 
+    /**
+     * 删除指定的 TcpRoute 资源。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     */
     @Override
     public void delete(String namespace, String name) {
         if (!checkExist(namespace, name)) {
@@ -150,6 +189,13 @@ public class TcpRouteOperations implements NamespacedOperations<TcpRouteDTO> {
                 .delete();
     }
 
+    /**
+     * 导出 YAML 格式的 TcpRoute 资源，序列化前移除 managedFields。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     * @return 资源清单文本
+     */
     @Override
     public String yaml(String namespace, String name) {
         if (!StringUtils.hasText(namespace) || !StringUtils.hasText(name)) {

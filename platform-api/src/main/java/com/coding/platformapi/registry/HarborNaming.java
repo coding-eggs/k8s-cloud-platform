@@ -31,6 +31,7 @@ public final class HarborNaming {
         return "t-" + safe;
     }
 
+    /** 组装 Harbor 使用的机器人账号名称。 */
     public static String robotNameInHarbor(String projectName) {
         return "robot$" + projectName + "+" + ROBOT_NAME;
     }

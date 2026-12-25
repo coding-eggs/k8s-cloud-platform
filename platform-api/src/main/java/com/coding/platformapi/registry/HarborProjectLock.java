@@ -29,6 +29,11 @@ public class HarborProjectLock {
         }
     }
 
+    /**
+     * 确认当前执行方仍持有项目锁。
+     *
+     * @param clusterId 目标集群标识
+     */
     public void requireOwnership(String clusterId, String project) {
         try {
             locks.requireOwnership(key(clusterId, project));

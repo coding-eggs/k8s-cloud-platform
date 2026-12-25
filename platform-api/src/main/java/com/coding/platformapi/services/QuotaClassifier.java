@@ -16,6 +16,7 @@ public final class QuotaClassifier {
     private QuotaClassifier() {
     }
 
+    /** 结合配额上限与用量判断配额状态，单独处理未配置上限的情况。 */
     public static QuotaState state(NamespaceStatDTO stat) {
         if (stat == null || (stat.getQuotaCpuHard() == null && stat.getQuotaMemHard() == null)) {
             return QuotaState.MISSING;

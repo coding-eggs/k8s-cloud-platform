@@ -22,6 +22,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
+/** 维护通知渠道配置，解析可用渠道及其凭据。 */
 @Slf4j
 @Service
 public class NotificationChannelService {
@@ -46,6 +47,7 @@ public class NotificationChannelService {
         this.aesKey = aesKey;
     }
 
+    /** 通知方式列表。 */
     public List<NotificationChannel> list() {
         return mapper.selectAll().stream().map(this::masked).toList();
     }
@@ -61,6 +63,7 @@ public class NotificationChannelService {
                 .toList();
     }
 
+    /** 新建通知方式。 */
     public NotificationChannel create(NotificationChannelRequest req) {
         validate(req);
         if (mapper.selectByCode(req.getCode()) != null) {
@@ -77,6 +80,7 @@ public class NotificationChannelService {
         return masked(c);
     }
 
+    /** 修改通知方式。 */
     public NotificationChannel update(String code, NotificationChannelRequest req) {
         NotificationChannel existing = mapper.selectByCode(code);
         if (existing == null) {
@@ -94,6 +98,7 @@ public class NotificationChannelService {
         return masked(c);
     }
 
+    /** 删除通知方式。 */
     public void delete(String code) {
         int used = bindings.countByChannel(code);
         if (used > 0) {

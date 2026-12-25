@@ -19,6 +19,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证集群探测与连接版本变化的关系。 */
 class ClusterConnectionRevisionMapperTest {
     @Test
     void normalProbeKeepsClientsWhileRotationDisableAndDeletionInvalidateThem() throws Exception {

@@ -11,6 +11,7 @@ import org.springframework.util.ClassUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证网关以响应式应用启动时的类路径依赖。 */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class PlatformGatewayApplicationTest {
 

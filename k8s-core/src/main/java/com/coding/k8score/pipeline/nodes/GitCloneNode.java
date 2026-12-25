@@ -29,36 +29,43 @@ public class GitCloneNode implements PipelineNode {
      */
     static final String WS = "/workspace";
 
+    /** 返回画布用于标识节点类型的编码。 */
     @Override
     public String type() {
         return "git";
     }
 
+    /** 提供节点在画布上的展示名称。 */
     @Override
     public String label() {
         return "git 克隆";
     }
 
+    /** 提供节点用途说明。 */
     @Override
     public String description() {
         return "把仓库拉进所有节点共用的工作区";
     }
 
+    /** 指定画布节点使用的图标。 */
     @Override
     public String icon() {
         return "FolderOpened";
     }
 
+    /** 指定节点在画布上的强调色。 */
     @Override
     public String accent() {
         return "success";
     }
 
+    /** 列出节点摘要中显示的字段。 */
     @Override
     public List<String> summaryFields() {
         return List.of("repo", "revision");
     }
 
+    /** 定义节点配置表单的字段和选项。 */
     @Override
     public NodeSchema formSchema() {
         // ⚠️ connectionId 的 key 名是**跨模块契约**：platform-api 会照它扫画布、
@@ -87,6 +94,7 @@ public class GitCloneNode implements PipelineNode {
                 BuildStep.memoryField()));
     }
 
+    /** 将节点配置渲染为流水线执行片段。 */
     @Override
     public RenderedStep render(NodeContext ctx) {
         String repo = ctx.value("repo");

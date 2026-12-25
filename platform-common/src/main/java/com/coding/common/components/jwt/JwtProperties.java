@@ -9,6 +9,7 @@ import org.springframework.context.annotation.Configuration;
 
 import java.time.Duration;
 
+/** 绑定令牌签发方、数据字段、前缀和加密相关配置。 */
 @Data
 @Configuration
 @ConfigurationProperties(prefix = "jwt")
@@ -69,6 +70,7 @@ public class JwtProperties {
 //    /**
 //     * 加密配置，用于JWE
 //     */
+    /** 指定加密令牌所用的内容加密算法。 */
     @Data
     public static class EncryptionConfig {
 //        /**

@@ -7,10 +7,12 @@ import java.util.function.Consumer;
 
 /** Structural references in the supported desired schema. Setters only write to this draft's JSON tree. */
 final class AppCopyResources {
+    /** 资源引用所在字段及其替换方式。 */
     record Field(String path, String kind, String value, Consumer<String> replace) {}
 
     private AppCopyResources() {}
 
+    /** 列出复制应用时需要检查的资源字段。 */
     static List<Field> fields(Map<String, Object> desired) {
         List<Field> result = new ArrayList<>();
         field(result, desired, "storageClass", "storageClass", "STORAGE_CLASS");

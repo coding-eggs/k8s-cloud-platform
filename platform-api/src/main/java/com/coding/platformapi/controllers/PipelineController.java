@@ -81,6 +81,12 @@ public class PipelineController {
         this.maxLogBytes = maxLogBytes;
     }
 
+    /**
+     * 流水线列表。
+     *
+     * @param query 查询条件
+     * @return 封装在统一响应中的 PipelineDTO 列表
+     */
     @PostMapping("/list")
     @Operation(summary = "流水线列表", description = "按可见的集群和命名空间返回流水线、上次构建分支和各阶段任务数量。"
             + "activityOnly=true 时仅返回有活动的流水线 ID、上次构建分支和活动统计。")
@@ -88,12 +94,23 @@ public class PipelineController {
         return new ResponseData<>(pipelineService.list(query));
     }
 
+    /**
+     * 流水线详情（含画布 JSON）。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 PipelineDTO
+     */
     @PostMapping("/get")
     @Operation(summary = "流水线详情（含画布 JSON）")
     public ResponseData<PipelineDTO> get(@RequestBody PipelineDTO request) {
         return new ResponseData<>(pipelineService.get(request.getId()));
     }
 
+    /**
+     * 内置节点类型与表单 schema。
+     *
+     * @return 统一响应，数据类型为 JsonNode
+     */
     @PostMapping("/node-types")
     @Operation(summary = "内置节点类型与表单 schema",
             description = "**透传 k8s-server** —— 前端据此渲染属性面板，加字段不用改前端")
@@ -101,6 +118,12 @@ public class PipelineController {
         return new ResponseData<>(pipelineService.nodeTypes());
     }
 
+    /**
+     * 把画布渲染成 Tekton YAML（预览）。
+     *
+     * @param request 请求参数
+     * @return 接口返回的文本及响应状态
+     */
     @PostMapping("/preview")
     @Operation(summary = "把画布渲染成 Tekton YAML（预览）",
             description = "**透传 k8s-server**。带环 / 未知节点类型会在这里被拒 —— 与保存时同一个入口")
@@ -156,6 +179,12 @@ public class PipelineController {
         return new ResponseData<>(credentialService.pipelineUsableConnections("GIT", auth.hatTenantId()));
     }
 
+    /**
+     * 新建流水线。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 PipelineDTO
+     */
     @PostMapping("/create")
     @Operation(summary = "新建流水线", description = "保存前先让 k8s-server 渲染一次：带环的画布当场拒掉")
     @Auditable(action = AuditAction.PIPELINE_CREATE, target = "#request.name")
@@ -163,6 +192,12 @@ public class PipelineController {
         return new ResponseData<>(pipelineService.create(request));
     }
 
+    /**
+     * 更新流水线。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 PipelineDTO
+     */
     @PostMapping("/update")
     @Operation(summary = "更新流水线", description = "归属（cluster/namespace）不可改 —— 取库里存的那一份")
     @Auditable(action = AuditAction.PIPELINE_UPDATE, target = "#request.id")
@@ -170,6 +205,12 @@ public class PipelineController {
         return new ResponseData<>(pipelineService.update(request));
     }
 
+    /**
+     * 删除流水线。
+     *
+     * @param request 请求参数
+     * @return 操作状态，不携带业务数据
+     */
     @PostMapping("/delete")
     @Operation(summary = "删除流水线", description = "硬删除。运行记录与日志**不跟着删** —— 那是历史")
     @Auditable(action = AuditAction.PIPELINE_DELETE, target = "#request.id")
@@ -209,6 +250,12 @@ public class PipelineController {
         }
     }
 
+    /**
+     * 触发一次运行。
+     *
+     * @param request 请求参数
+     * @return 接口返回的文本及响应状态
+     */
     @PostMapping("/run")
     @Operation(summary = "触发一次运行",
             description = "先生成 run 名并落库、再创建集群对象（幂等键从源头就有）。"
@@ -225,8 +272,15 @@ public class PipelineController {
                 request.pinnedShas(), request.parameters()));
     }
 
+    /** 定位流水线节点及其租户的引用查询请求。 */
     public record RefsRequest(String id, String nodeId, String tenantId) { }
 
+    /**
+     * 查询已保存 Git 节点的远程分支和标签。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 SourcePreviewService.RemoteRefs
+     */
     @PostMapping("/run/refs")
     @Operation(summary = "查询已保存 Git 节点的远程分支和标签")
     @Auditable(action = AuditAction.PIPELINE_PREVIEW_SOURCE, target = "#request.id")
@@ -248,6 +302,12 @@ public class PipelineController {
                                  Boolean withDiff, PipelineRunParameters parameters) {
     }
 
+    /**
+     * 触发前预览源码（分支/标签对应的 commit，可选文件级变更）。
+     *
+     * @param request 请求参数
+     * @return 封装在统一响应中的 PipelineSourceRefDTO 列表
+     */
     @PostMapping("/run/preview")
     @Operation(summary = "触发前预览源码（分支/标签对应的 commit，可选文件级变更）",
             description = "复用触发那条连接授权与裁剪规则；仓库不可达/分支不存在时该节点带 error，不影响运行。"
@@ -269,6 +329,12 @@ public class PipelineController {
     public record RunDiffRequest(String runName, String nodeId, String tenantId) {
     }
 
+    /**
+     * 一次历史运行的变更文件清单。
+     *
+     * @param request 请求参数
+     * @return 流水线 git 节点的源码信息（预览与运行详情共用）
+     */
     @PostMapping("/run/diff")
     @Operation(summary = "一次历史运行的变更文件清单",
             description = "按运行行里记录的 sha/baseSha 现算（清单不落库）；"
@@ -294,6 +360,12 @@ public class PipelineController {
                                    String sha, String baseSha, String tenantId) {
     }
 
+    /**
+     * 变更文件的补丁正文（unified diff）。
+     *
+     * @param request 请求参数
+     * @return 单个文件的补丁正文
+     */
     @PostMapping("/run/diff/file")
     @Operation(summary = "变更文件的补丁正文（unified diff）",
             description = "runName=历史运行，pipelineId=触发前预览。超长截断/二进制都会明确标出来")
@@ -316,6 +388,12 @@ public class PipelineController {
     public record RetryPlanRequest(String runName, String tenantId) {
     }
 
+    /**
+     * 从断点继续重跑。
+     *
+     * @param request 请求参数
+     * @return 接口返回的文本及响应状态
+     */
     @PostMapping("/run/retry")
     @Operation(summary = "从断点继续重跑",
             description = "只能从**断点**开始（自己没成功、且全部上游都成功）；范围 = 所有断点的子树之并，"
@@ -327,6 +405,12 @@ public class PipelineController {
                 contextOf(run, request.tenantId())));
     }
 
+    /**
+     * 一次运行的重试计划。
+     *
+     * @param request 请求参数
+     * @return 一次运行的重试计划
+     */
     @PostMapping("/run/retry/plan")
     @Operation(summary = "一次运行的重试计划",
             description = "哪些节点能点、点了会跑哪些、每个不可点节点的原因。前端据此决定按钮与确认框")
@@ -338,6 +422,12 @@ public class PipelineController {
     public record RetryWorkspacesRequest(String clusterId, String namespace, String tenantId) {
     }
 
+    /**
+     * 待重试工作区。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 PipelineRetryWorkspacesDTO
+     */
     @PostMapping("/retry-workspaces")
     @Operation(summary = "待重试工作区",
             description = "本命名空间里保留中的平台工作区 PVC（失败运行留下来的）；给列表页显示数量与占用")
@@ -347,6 +437,12 @@ public class PipelineController {
                 auth.effectiveTenantId(request.tenantId())));
     }
 
+    /**
+     * 清理待重试工作区。
+     *
+     * @param request 请求参数
+     * @return 操作状态，不携带业务数据
+     */
     @PostMapping("/retry-workspaces/clear")
     @Operation(summary = "清理待重试工作区",
             description = "**不可恢复地**删掉这些卷：之后对应运行不能再从断点继续，只能整条重跑")
@@ -357,6 +453,12 @@ public class PipelineController {
         return new ResponseData<>();
     }
 
+    /**
+     * 取消一次运行。
+     *
+     * @param request 请求参数
+     * @return 操作状态，不携带业务数据
+     */
     @PostMapping("/run/cancel")
     @Operation(summary = "取消一次运行",
             description = "**先抓日志、再取消** —— Tekton 取消时会自己删 Pod，顺序反了那次运行的日志就没了")
@@ -379,6 +481,12 @@ public class PipelineController {
         return new ResponseData<>();
     }
 
+    /**
+     * 运行历史。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 PageResult&lt;PlatformPipelineRun&gt
+     */
     @PostMapping("/run/list")
     @Operation(summary = "运行历史", description = "**只读库** —— 集群里的对象归档后已经删了。"
             + "带 page/size 走 PageHelper 分页，都不给 = 返回全量（详情页按 id 找 parent 名靠它）")
@@ -389,6 +497,12 @@ public class PipelineController {
                 request.getPage(), request.getSize()));
     }
 
+    /**
+     * 一次运行的详情。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 PlatformPipelineRun
+     */
     @PostMapping("/run/get")
     @Operation(summary = "一次运行的详情", description = "含每个节点的状态与耗时；日志另走 /run/logs")
     public ResponseData<PlatformPipelineRun> runGet(@RequestBody PipelineRunDTO request) {

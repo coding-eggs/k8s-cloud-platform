@@ -25,6 +25,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证历史运行的保留期限及功能可用性限制。 */
 class PipelineRetentionAndCapabilityTest {
 
     // ---- 保留清理 ----

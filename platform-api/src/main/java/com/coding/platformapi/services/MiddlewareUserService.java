@@ -62,14 +62,21 @@ public class MiddlewareUserService {
         this.jsonMapper = jsonMapper;
     }
 
+    /** 检查中间件用户名的格式。 */
     public static boolean validUsername(String username) {
         return MiddlewareUserRules.validUsername(username);
     }
 
+    /** 检查中间件口令长度限制。 */
     public static void requirePasswordLength(String password) {
         MiddlewareUserRules.requirePasswordLength(password);
     }
 
+    /**
+     * 列出中间件实例的用户。
+     *
+     * @param tenantId 租户标识
+     */
     public List<MiddlewareUserView> list(MiddlewareUserListRequestDTO req, String tenantId) {
         PlatformMiddlewareInstance instance = require(req.getInstanceId(), tenantId);
         requireSupported(instance);
@@ -77,12 +84,22 @@ public class MiddlewareUserService {
         return client.listUsers(instance.getCode(), listDto(instance));
     }
 
+    /**
+     * 查询实例支持的角色。
+     *
+     * @param tenantId 租户标识
+     */
     public List<String> roles(String instanceId, String tenantId) {
         PlatformMiddlewareInstance instance = require(instanceId, tenantId);
         requireSupported(instance);
         return client.userRoles(instance.getCode(), listDto(instance));
     }
 
+    /**
+     * 为目标中间件实例创建用户。
+     *
+     * @param tenantId 租户标识
+     */
     public MiddlewareUserCredentialDTO create(MiddlewareUserCreateRequestDTO req, String tenantId) {
         PlatformMiddlewareInstance instance = require(req.getInstanceId(), tenantId);
         requireCreatable(instance);
@@ -104,6 +121,11 @@ public class MiddlewareUserService {
         return client.createUser(instance.getCode(), dto);
     }
 
+    /**
+     * 变更中间件用户口令。
+     *
+     * @param tenantId 租户标识
+     */
     public MiddlewareUserCredentialDTO changePassword(MiddlewareUserPasswordRequestDTO req, String tenantId) {
         PlatformMiddlewareInstance instance = require(req.getInstanceId(), tenantId);
         requireSupported(instance);
@@ -124,6 +146,11 @@ public class MiddlewareUserService {
         return client.changeUserPassword(instance.getCode(), dto);
     }
 
+    /**
+     * 删除中间件实例中的指定用户。
+     *
+     * @param tenantId 租户标识
+     */
     public void drop(MiddlewareUserDeleteRequestDTO req, String tenantId) {
         PlatformMiddlewareInstance instance = require(req.getInstanceId(), tenantId);
         requireDeletable(instance);

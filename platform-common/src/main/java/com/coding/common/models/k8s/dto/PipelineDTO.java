@@ -74,6 +74,7 @@ public class PipelineDTO extends BaseResources {
     @Schema(description = "只读")
     private Date updatedAt;
 
+    /** 该类型不提供独立的 API 路径，返回 null。 */
     @Override
     public String getApiPath() {
         return null;               // 不是 K8s 资源：没有 k8s-server 端点

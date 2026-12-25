@@ -21,6 +21,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+/** 验证告警规则与所选渠道的绑定。 */
 class RuleNotifyBinderTest {
 
     private NotificationChannelService channels;

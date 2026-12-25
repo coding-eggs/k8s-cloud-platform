@@ -15,6 +15,7 @@ public class ClusterAvailabilityProber {
 
     private final KubernetesClientFactory clientFactory;
 
+    /** 逐集群探测可访问状态。 */
     @Scheduled(initialDelay = 0, fixedDelayString = "${platform.cluster.probe.interval:2m}")
     public void probeAll() {
         clientFactory.probeAllClusters();

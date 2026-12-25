@@ -18,6 +18,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 
+/** 验证关联资源对证书的使用情况。 */
 class CertificateUsageServiceTest {
     private static final String APPS = "/apis/apps/v1/namespaces/app/";
     private static final String BATCH = "/apis/batch/v1/namespaces/app/";

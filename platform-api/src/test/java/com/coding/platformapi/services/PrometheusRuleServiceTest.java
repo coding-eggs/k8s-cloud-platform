@@ -23,6 +23,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证规则写入时命名空间等归属信息的设置。 */
 class PrometheusRuleServiceTest {
 
     private K8sClient k8s;

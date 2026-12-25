@@ -28,6 +28,7 @@ public final class BrowseFormat {
 
     /** 一个 tag 行（响应映射的中间形态，便于单测）。 */
     public record TagInfo(String name, String pushedAt, long size, String digest) {
+        /** 用标签名称和摘要构造镜像引用。 */
         public String reference() {
             return tagReference(name, digest);
         }

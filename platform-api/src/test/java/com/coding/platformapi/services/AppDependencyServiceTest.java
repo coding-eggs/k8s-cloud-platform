@@ -59,6 +59,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证创建依赖时占位记录的写入顺序。 */
 class AppDependencyServiceTest {
 
     PlatformApplicationMapper apps;

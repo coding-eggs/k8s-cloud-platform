@@ -9,6 +9,7 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+/** 验证画布敏感字段的局部遮蔽。 */
 class PipelineCanvasMaskTest {
 
     /** a → b → c，外加一个收尾节点 fin（不参与连线）。 */

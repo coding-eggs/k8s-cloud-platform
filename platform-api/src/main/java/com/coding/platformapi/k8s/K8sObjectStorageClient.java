@@ -47,6 +47,11 @@ public class K8sObjectStorageClient {
                 gateway.responseType(Void.class));
     }
 
+    /**
+     * 通过执行面列出存储桶。
+     *
+     * @param clusterId 目标集群标识
+     */
     public List<ObjectBucketDTO> listBuckets(String clusterId, String endpoint) {
         return gateway.exchange(HttpMethod.POST, "/object-storage/buckets/list", null,
                 new ObjectBucketRequestDTO(clusterId, endpoint, null),
@@ -68,22 +73,42 @@ public class K8sObjectStorageClient {
                 gateway.responseType(Void.class));
     }
 
+    /**
+     * 通过执行面设置存储桶配额。
+     *
+     * @param clusterId 目标集群标识
+     */
     public void setBucketQuota(String clusterId, String endpoint, String bucket, Long quotaBytes) {
         gateway.exchange(HttpMethod.POST, "/object-storage/buckets/quota", null,
                 new ObjectBucketQuotaRequestDTO(clusterId, endpoint, bucket, quotaBytes),
                 gateway.responseType(Void.class));
     }
 
+    /**
+     * 创建指定范围内的存储桶。
+     *
+     * @param clusterId 目标集群标识
+     */
     public void createBucket(String clusterId, String endpoint, String bucket) {
         gateway.exchange(HttpMethod.POST, "/object-storage/buckets/create", null,
                 new ObjectBucketRequestDTO(clusterId, endpoint, bucket), gateway.responseType(Void.class));
     }
 
+    /**
+     * 删除指定存储桶。
+     *
+     * @param clusterId 目标集群标识
+     */
     public void deleteBucket(String clusterId, String endpoint, String bucket) {
         gateway.exchange(HttpMethod.POST, "/object-storage/buckets/delete", null,
                 new ObjectBucketRequestDTO(clusterId, endpoint, bucket), gateway.responseType(Void.class));
     }
 
+    /**
+     * 通过执行面列出桶内对象。
+     *
+     * @param clusterId 目标集群标识
+     */
     public ObjectListResultDTO listObjects(String clusterId, String endpoint, String bucket,
                                            String prefix, String after, Integer maxKeys, String delimiter) {
         return gateway.exchange(HttpMethod.POST, "/object-storage/objects/list", null,
@@ -91,6 +116,11 @@ public class K8sObjectStorageClient {
                 gateway.responseType(ObjectListResultDTO.class));
     }
 
+    /**
+     * 查询对象元数据。
+     *
+     * @param clusterId 目标集群标识
+     */
     public ObjectStatDTO statObject(String clusterId, String endpoint, String bucket, String key) {
         return gateway.exchange(HttpMethod.POST, "/object-storage/objects/stat", null,
                 new ObjectStatRequestDTO(clusterId, endpoint, bucket, key),
@@ -135,6 +165,11 @@ public class K8sObjectStorageClient {
                 gateway.responseType(Void.class));
     }
 
+    /**
+     * 通过执行面创建访问凭据。
+     *
+     * @param clusterId 目标集群标识
+     */
     public String createCredential(String clusterId, String endpoint, String identityName,
                                    String secretName, List<String> actions) {
         return gateway.exchange(HttpMethod.POST, "/object-storage/credentials/create", null,
@@ -142,12 +177,22 @@ public class K8sObjectStorageClient {
                 gateway.responseType(String.class));
     }
 
+    /**
+     * 通过执行面获取访问凭据。
+     *
+     * @param clusterId 目标集群标识
+     */
     public ObjectCredentialDTO getCredential(String clusterId, String secretName) {
         return gateway.exchange(HttpMethod.POST, "/object-storage/credentials/get", null,
                 new ObjectCredentialGetRequestDTO(clusterId, secretName),
                 gateway.responseType(ObjectCredentialDTO.class));
     }
 
+    /**
+     * 撤销对象存储访问凭据。
+     *
+     * @param clusterId 目标集群标识
+     */
     public void revokeCredential(String clusterId, String endpoint, String identityName, String secretName) {
         gateway.exchange(HttpMethod.POST, "/object-storage/credentials/revoke", null,
                 new ObjectCredentialRevokeRequestDTO(clusterId, endpoint, identityName, secretName),

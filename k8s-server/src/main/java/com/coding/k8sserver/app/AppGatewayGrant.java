@@ -72,10 +72,12 @@ final class AppGatewayGrant {
         }
     }
 
+    /** 检查网关授权归属并准备应用访问所需的授权。 */
     static Change ensure(KubernetesClient client, String ns, Namespace namespace, AppGatewayHttps.Settings settings) {
         if (AppGatewayHttps.SECRET_NAMESPACE.equals(ns)) {
             return null;
         }
+        // 使用实际命名空间的身份信息建立授权，缺失 UID 时不能仅按名称继续。
         if (namespace == null || namespace.getMetadata() == null || !ns.equals(namespace.getMetadata().getName())
                 || namespace.getMetadata().getUid() == null || namespace.getMetadata().getUid().isBlank()
                 || namespace.getMetadata().getDeletionTimestamp() != null) {
@@ -92,6 +94,7 @@ final class AppGatewayGrant {
         }
         Object previousSpec = existing.getAdditionalProperties().get("spec");
         Object nextSpec = grant.getAdditionalProperties().get("spec");
+        // 同名授权还需核对所有者引用，不能覆盖正在删除或归属不符的资源。
         if (!owned(existing, ns) || existing.getMetadata().getDeletionTimestamp() != null
                 || !grant.getMetadata().getOwnerReferences().equals(existing.getMetadata().getOwnerReferences())
                 || !sameScope(previousSpec, ns, uid, settings)) {

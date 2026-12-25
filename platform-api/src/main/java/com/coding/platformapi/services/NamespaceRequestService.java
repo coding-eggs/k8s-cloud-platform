@@ -38,6 +38,7 @@ import java.util.stream.Collectors;
 import java.util.Objects;
 import java.util.Set;
 
+/** 处理命名空间申请、审核、扩容和回收，关联租户与实际分配记录。 */
 @Service
 @RequiredArgsConstructor
 public class NamespaceRequestService {
@@ -52,8 +53,10 @@ public class NamespaceRequestService {
     private final TransactionTemplate transaction;
 
     private final NamespaceGpuRequests gpu;
+    /** 查询 GPU 选项的集群与分配范围。 */
     public record GpuScope(String clusterId, String allocationId) {}
 
+    /** 查询命名空间申请可选的 GPU 规格。 */
     public GpuRequestOptions gpuOptions(GpuScope scope) {
         String tenant = auth.hatTenantId();
         if (tenant == null) {
@@ -76,6 +79,7 @@ public class NamespaceRequestService {
         return options;
     }
 
+    /** 查询待审批申请的 GPU 配置选项。 */
     public GpuRequestOptions reviewGpu(String id) {
         requireAdmin();
         NamespaceRequest r = requests.findForComparison(id);
@@ -90,17 +94,25 @@ public class NamespaceRequestService {
         return result;
     }
 
+    /** 申请审核结论及原因。 */
     public record Review(String id, boolean approve, String reason, boolean retry) {}
 
+    /** 查询可供申请的集群。 */
     public List<NamespaceRequestMapper.ClusterChoice> clusterChoices() {
         if (auth.hatTenantId() == null) {
             throw new IllegalArgumentException("需要租户身份");
         }
         return requests.clusterChoices();
     }
+    /** 命名空间回收操作的目标标识和确认信息。 */
     public record Recovery(String allocationId, String uid, String confirmation,
                            String lifecycle, Long expiresAt) {}
 
+    /**
+     * 校验申请人和目标范围，重新提交时还要核对原申请的归属与状态。
+     *
+     * @param r 待提交的命名空间申请
+     */
     @Transactional
     public void submit(NamespaceRequest r) {
         String tenant = auth.hatTenantId();
@@ -117,6 +129,7 @@ public class NamespaceRequestService {
         }
         if (r.getSourceRequestId() != null) {
             NamespaceRequest source = requests.lock(r.getSourceRequestId());
+            // 重新提交只接受本人在同一租户下符合关闭或驳回条件的原申请。
             if (source == null || !tenant.equals(source.getTenantId()) || !r.getApplicant().equals(source.getApplicant())
                     || !Set.of("REJECTED","EXEC_CLOSED").contains(source.getStatus()) || !Objects.equals(r.getKind(), source.getKind())) {
                 throw new IllegalArgumentException("只能根据本人已驳回的申请重新提交");
@@ -212,10 +225,12 @@ public class NamespaceRequestService {
         }
     }
 
+    /** 查询我提交的命名空间申请。 */
     public List<NamespaceRequest> mine() {
         return requests.mine(auth.hatTenantId(), auth.current().getUsername()).stream().map(this::withQuotaItems).toList();
     }
 
+    /** 查询即将到期的命名空间。 */
     @Transactional
     public List<PlatformTenantNamespace> reminders() {
         String tenant = auth.hatTenantId();
@@ -228,16 +243,23 @@ public class NamespaceRequestService {
                 row.getExpiresAt() - now <= 86_400_000L ? 1 : 7, recipient) == 1).toList();
     }
 
+    /**
+     * 列出命名空间申请。
+     *
+     * @param tenantId 租户标识
+     */
     public List<NamespaceRequest> list(String tenantId) {
         requireAdmin();
         return requests.list(tenantId).stream().map(this::withQuotaItems).toList();
     }
 
+    /** 查询等待审核的申请。 */
     public List<NamespaceRequest> reviewQueue(boolean pendingOnly) {
         requireAdmin();
         return requests.reviewQueue(pendingOnly).stream().map(this::withQuotaItems).toList();
     }
 
+    /** 撤回命名空间申请。 */
     @Transactional
     public NamespaceRequest withdraw(String id) {
         NamespaceRequest r = requests.lock(id);
@@ -312,6 +334,7 @@ public class NamespaceRequestService {
                     GpuRequestOptions options = reviewGpu(r.getId());
                     if (!"OPEN".equals(r.getKind())) {
                         PlatformTenantNamespace allocation = allocations.selectByPrimaryKey(r.getAllocationId());
+                        // 继续处理申请前核实原分配仍然生效且租户、集群和空间均未变更。
                         if (allocation == null || !Objects.equals(allocation.getTenantId(),r.getTenantId())
                                 || !Objects.equals(allocation.getClusterId(),r.getClusterId()) || !Objects.equals(allocation.getNamespace(),r.getNamespace())
                                 || !"ACTIVE".equals(allocation.getLifecycle()) || expired(allocation)
@@ -425,6 +448,7 @@ public class NamespaceRequestService {
         return Set.of("PROVISIONING", "EXEC_FAILED").contains(r.getStatus());
     }
 
+    /** 执行审核通过的申请并处理实际分配结果。 */
     private void applyApproved(NamespaceRequest r) {
         PlatformTenantNamespace row;
         if ("OPEN".equals(r.getKind())) {
@@ -515,6 +539,7 @@ public class NamespaceRequestService {
         }
     }
 
+    /** 按审批结果提交配额变更。 */
     void applyQuota(NamespaceRequest r) {
         List<QuotaItem> items = quotaItems(r);
         ResourceQuotaDTO quota = namespaces.quotaGet(r.getClusterId(), r.getNamespace());
@@ -588,11 +613,13 @@ public class NamespaceRequestService {
         }
     }
 
+    /** 查询回收队列中的分配记录。 */
     public List<NamespaceRequestMapper.RecoveryRow> recoveryQueue() {
         requireAdmin();
         return requests.recoveryQueue();
     }
 
+    /** 预览命名空间回收影响。 */
     public NamespaceRecoveryPreview preview(Recovery request) {
         requireAdmin();
         PlatformTenantNamespace row = allocations.selectByPrimaryKey(request.allocationId());
@@ -632,6 +659,7 @@ public class NamespaceRequestService {
             throw new IllegalArgumentException("请切换到平台视图操作");
         }
         PlatformTenantNamespace row = allocations.selectByPrimaryKey(request.allocationId());
+        // 重试请求须与当前生命周期一致，防止已完成或已切换阶段的任务被重复推进。
         if (row == null || row.getLifecycle() == null || !row.getLifecycle().equals(request.lifecycle())
                 || !(Set.of("STOPPING","RESTORING","DELETING").contains(row.getLifecycle())
                      || ("ACTIVE".equals(row.getLifecycle()) && expired(row)))) {
@@ -641,6 +669,7 @@ public class NamespaceRequestService {
         lifecycle.retryRecovery(row.getId(),row.getLifecycle());
     }
 
+    /** 恢复已停用的命名空间。 */
     @Transactional
     public void restore(Recovery request) {
         requireAdmin();
@@ -655,6 +684,7 @@ public class NamespaceRequestService {
         allocations.transition(row.getId(), "RESTORING", null);
     }
 
+    /** 发起命名空间回收。 */
     @Transactional
     public void reclaim(Recovery request, boolean delete) {
         requireAdmin();

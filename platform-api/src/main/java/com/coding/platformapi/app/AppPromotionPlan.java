@@ -11,9 +11,11 @@ import java.util.stream.Collectors;
 /** 晋级基于目标线上快照合并镜像，并对目标草稿做逐字段三方合并。 */
 public record AppPromotionPlan(AppSnapshot next, List<ServiceChange> services, List<PlatformAppService> patches,
                                List<String> problems) {
+    /** 按服务键记录晋级前后的镜像变化。 */
     public record ServiceChange(String key, String fromImage, String toImage, List<String> missingEnv,
                                 boolean draftPending, Map<String,List<String>> sourceReferences) {}
 
+    /** 计算用于比对计划内容的摘要。 */
     public static String digest(Map<String,Object> desired) {
         String image = AppServiceDesired.image(desired);
         int at = image.lastIndexOf('@');
@@ -24,6 +26,7 @@ public record AppPromotionPlan(AppSnapshot next, List<ServiceChange> services, L
         return artifact == null ? null : artifact.digest();
     }
 
+    /** 对照源环境与目标环境的配置，生成晋级计划。 */
     public static AppPromotionPlan build(AppSnapshot source, AppSnapshot live, List<PlatformAppService> rows,
                                          List<String> keys, Map<String,List<Map<String,Object>>> bindings,
                                          List<PlatformAppDependency> currentDependencies) {

@@ -36,17 +36,30 @@ public class ChartInstallController implements AccessBoundaryAware {
         this.accessResolver = accessResolver;
     }
 
+    /** 声明本控制器采用 PLATFORM 访问边界，供端点授权检查使用。 */
     @Override
     public AccessBoundary accessBoundary() {
         return AccessBoundary.PLATFORM;
     }
 
+    /**
+     * 读取 Helm Chart 元数据和配置。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 ChartInspectResultDTO
+     */
     @Operation(summary = "读取 Helm Chart 元数据和配置")
     @PostMapping("/inspect")
     public ResponseData<ChartInspectResultDTO> inspect(@RequestBody ChartInspectRequestDTO request) {
         return new ResponseData<>(service.inspect(request));
     }
 
+    /**
+     * 预览 Helm Chart 部署内容。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 ChartPreviewResultDTO
+     */
     @Operation(summary = "预览 Helm Chart 部署内容")
     @PostMapping("/preview")
     public ResponseData<ChartPreviewResultDTO> preview(@RequestBody ChartPreviewRequestDTO request) {
@@ -54,6 +67,12 @@ public class ChartInstallController implements AccessBoundaryAware {
         return new ResponseData<>(service.preview(request));
     }
 
+    /**
+     * 执行 Helm Chart 部署。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 ChartApplyResultDTO
+     */
     @Operation(summary = "执行 Helm Chart 部署")
     @PostMapping("/apply")
     public ResponseData<ChartApplyResultDTO> apply(@RequestBody ChartApplyRequestDTO request) {
@@ -61,6 +80,12 @@ public class ChartInstallController implements AccessBoundaryAware {
         return new ResponseData<>(service.apply(request));
     }
 
+    /**
+     * 卸载 Helm Release。
+     *
+     * @param request 请求参数
+     * @return 布尔值及接口响应状态
+     */
     @Operation(summary = "卸载 Helm Release")
     @PostMapping("/uninstall")
     public ResponseData<Boolean> uninstall(@RequestBody ChartUninstallRequestDTO request) {

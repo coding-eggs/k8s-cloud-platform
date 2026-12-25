@@ -16,6 +16,7 @@ import java.util.stream.Collectors;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+/** 验证内置节点表单、资源约束和渲染结果。 */
 class BuiltinNodesTest {
 
     private static NodeContext ctx(String type, Map<String, String> config) {

@@ -18,6 +18,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证多个执行方竞争与过期结果回写的边界。 */
 class AppDependencyInitClaimTest {
     @Test
     void peerStartupAndLateWorkerDoNotOverwriteAnotherAttempt() throws Exception {

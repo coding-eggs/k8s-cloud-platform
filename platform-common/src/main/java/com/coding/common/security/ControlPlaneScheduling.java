@@ -15,6 +15,7 @@ public final class ControlPlaneScheduling {
     private ControlPlaneScheduling() {
     }
 
+    /** 检查业务调度配置对控制平面节点的影响。 */
     public static void validate(Map<String, ?> spec) {
         if (spec == null || !(spec.get("tolerations") instanceof List<?> tolerations)) {
             return;
@@ -26,6 +27,7 @@ public final class ControlPlaneScheduling {
         }
     }
 
+    /** 检查容忍项是否可能匹配控制平面污点。 */
     public static void validateToleration(String key, String operator) {
         String name = Objects.toString(key, "").trim();
         if (ROLE_KEYS.contains(name)) {

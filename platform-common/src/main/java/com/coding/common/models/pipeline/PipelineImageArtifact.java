@@ -1,6 +1,8 @@
 package com.coding.common.models.pipeline;
 
+/** 关联流水线节点生成的镜像地址和摘要。 */
 public record PipelineImageArtifact(String nodeName, String image, String digest) {
+    /** 将节点输出整理为镜像制品信息。 */
     public static PipelineImageArtifact from(String nodeName, String image, String digest) {
         if (image == null || digest == null) {
             return null;

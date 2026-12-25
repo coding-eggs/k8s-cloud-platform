@@ -21,6 +21,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+/** 验证手工创建和同名重建资源的归属保护。 */
 class SnapshotAutomationOperationsTest {
     final KubernetesClient tenant=mock(KubernetesClient.class,RETURNS_DEEP_STUBS);
     final KubernetesClient admin=mock(KubernetesClient.class,RETURNS_DEEP_STUBS);
@@ -171,6 +172,7 @@ class SnapshotAutomationOperationsTest {
         verify(tenant,never()).persistentVolumeClaims();
     }
 
+    /** 模拟快照已创建但响应丢失，检查重试能否识别已创建的对象。 */
     @Test void lostSnapshotCreateResponseResumesAndNeverCreatesTwice() {
         SnapshotRun r=run(); r.setSnapshotUid(null);
         SnapshotPlan plan=new SnapshotPlan(); plan.setPvcName("data"); plan.setPvcUid("pvc"); plan.setClassName("fast");

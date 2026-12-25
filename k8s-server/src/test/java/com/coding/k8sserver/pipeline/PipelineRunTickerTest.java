@@ -9,6 +9,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证流水线运行的周期性状态核对。 */
 class PipelineRunTickerTest {
 
     /** 只测「每一拍该做什么决定」——真正的终结/重投动作由它调用的对象负责。 */

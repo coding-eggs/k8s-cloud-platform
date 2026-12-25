@@ -64,6 +64,7 @@ public class ServiceDTO extends BaseResources {
     /** selector 绑定来源（平台侧）：type=workload|pod + name。后端据此解析 selector；非 K8s 字段，转发 k8s-server 前剥离、不落库 */
     private SelectorRef selectorRef;
 
+    /** 按资源类型和名称引用服务选择目标。 */
     @Data
     public static class SelectorRef {
         /** workload / pod */
@@ -75,6 +76,7 @@ public class ServiceDTO extends BaseResources {
     /** 创建时间（仅查询返回，ISO-8601 字符串） */
     private String creationTime;
 
+    /** 返回该资源在平台 API 中的路径。 */
     @Override
     public String getApiPath() {
         return "/services";

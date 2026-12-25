@@ -79,6 +79,12 @@ public class WorkloadController extends AbstractNamespacedResourceController<Wor
                         (old, next) -> checkGpu(() -> gpu.validateUpdate(clusterId, old, next)));
     }
 
+    /**
+     * 查询工作负载可用的 GPU 规格。
+     *
+     * @param body 请求体
+     * @return 统一响应，数据类型为 GpuWorkloadOptions
+     */
     @Operation(summary = "查询工作负载可用的 GPU 规格")
     @PostMapping("/gpu-options")
     public ResponseData<GpuWorkloadOptions> gpuOptions(@RequestBody WorkloadDTO body) {
@@ -86,6 +92,12 @@ public class WorkloadController extends AbstractNamespacedResourceController<Wor
         return new ResponseData<>(gpu.options(body.getClusterId(),body.getNamespace()));
     }
 
+    /**
+     * 预览工作负载 GPU 调度结果。
+     *
+     * @param body 请求体
+     * @return 统一响应，数据类型为 GpuSchedulingPreview
+     */
     @Operation(summary = "预览工作负载 GPU 调度结果")
     @PostMapping("/gpu-preview")
     public ResponseData<GpuSchedulingPreview> gpuPreview(@RequestBody WorkloadDTO body) {
@@ -114,6 +126,15 @@ public class WorkloadController extends AbstractNamespacedResourceController<Wor
         return ResourceType.WORKLOAD;
     }
 
+    /**
+     * 更新工作负载配置或仅调整副本数。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param body 请求体
+     * @return 统一响应，数据类型为 WorkloadDTO
+     */
     @Operation(summary = "更新工作负载配置或仅调整副本数", description = "replicasOnly 为 true 时仅调整副本数。")
     @Override
     @PutMapping("/{name}")
@@ -145,6 +166,15 @@ public class WorkloadController extends AbstractNamespacedResourceController<Wor
         stamp(result, clusterId, body.getNamespace(), ctx.tenantId());
         return new ResponseData<>(result);
     }
+    /**
+     * 改一个容器的镜像（直接发版）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param body 请求体
+     * @return 统一响应，数据类型为 WorkloadDTO
+     */
     @PostMapping("/{name}/image")
     @Operation(summary = "改一个容器的镜像（直接发版）",
             description = "只改该容器的 image：读回线上对象 → 改 → SSA 写回，未建模字段不丢；触发一次滚动更新")
@@ -160,6 +190,15 @@ public class WorkloadController extends AbstractNamespacedResourceController<Wor
         return new ResponseData<>(item);
     }
 
+    /**
+     * 历史版本列表（新→旧）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 封装在统一响应中的 WorkloadRevisionDTO 列表
+     */
     @GetMapping("/{name}/revisions")
     @Operation(summary = "历史版本列表（新→旧）", description = "Deployment 取 ReplicaSet 的 revision 注解；STS/DS 取 ControllerRevision")
     public ResponseData<List<WorkloadRevisionDTO>> revisions(@PathVariable String name,
@@ -171,6 +210,15 @@ public class WorkloadController extends AbstractNamespacedResourceController<Wor
                 .revisions(namespace, name));
     }
 
+    /**
+     * 回滚到指定版本。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param body 请求体
+     * @return 统一响应，数据类型为 WorkloadDTO
+     */
     @PostMapping("/{name}/rollback")
     @Operation(summary = "回滚到指定版本", description = "取该版本的 pod 模板覆盖到工作负载本身（与 kubectl rollout undo 同语义），触发滚动更新")
     public ResponseData<WorkloadDTO> rollback(@PathVariable String name,

@@ -36,11 +36,19 @@ public class VolumeSnapshotClassOperations implements ClusterOperations<VolumeSn
 
     private final VolumeSnapshotClassConverter converter;
 
+    /** 返回当前资源操作使用的 Kubernetes API 版本。 */
     @Override
     public String apiVersion() {
         return apiVersion;
     }
 
+    /**
+     * 按查询条件列出 VolumeSnapshotClass 资源。
+     *
+     * @param labelSelector 标签选择条件
+     * @param fieldSelector 字段选择条件
+     * @return 符合条件的资源列表
+     */
     @Override
     public List<VolumeSnapshotClassDTO> list(String labelSelector, String fieldSelector) {
         ListOptions options = new ListOptions();
@@ -55,6 +63,12 @@ public class VolumeSnapshotClassOperations implements ClusterOperations<VolumeSn
         return items.stream().map(converter::revert).toList();
     }
 
+    /**
+     * 按名称读取 VolumeSnapshotClass 资源。
+     *
+     * @param name 目标名称
+     * @return 查得的资源信息
+     */
     @Override
     public VolumeSnapshotClassDTO get(String name) {
         if (!StringUtils.hasText(name)) {
@@ -64,21 +78,42 @@ public class VolumeSnapshotClassOperations implements ClusterOperations<VolumeSn
         return res == null ? null : converter.revert(res);
     }
 
+    /**
+     * 创建 VolumeSnapshotClass 资源。
+     *
+     * @return 创建操作的返回结果
+     */
     @Override
     public VolumeSnapshotClassDTO create(VolumeSnapshotClassDTO resource) {
         throw readOnly();
     }
 
+    /**
+     * 更新 VolumeSnapshotClass 资源。
+     *
+     * @return 更新操作的返回结果
+     */
     @Override
     public VolumeSnapshotClassDTO update(VolumeSnapshotClassDTO resource) {
         throw readOnly();
     }
 
+    /**
+     * 删除指定的 VolumeSnapshotClass 资源。
+     *
+     * @param name 目标名称
+     */
     @Override
     public void delete(String name) {
         throw readOnly();
     }
 
+    /**
+     * 导出 YAML 格式的 VolumeSnapshotClass 资源，序列化前移除 managedFields。
+     *
+     * @param name 目标名称
+     * @return 资源清单文本
+     */
     @Override
     public String yaml(String name) {
         if (!StringUtils.hasText(name)) {

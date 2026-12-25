@@ -23,6 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.Date;
 import java.util.Objects;
 
+/** 校验应用复制请求，读取源应用快照并建立目标应用的复制关系。 */
 @Service
 @RequiredArgsConstructor
 public class AppCopyService {
@@ -33,6 +34,11 @@ public class AppCopyService {
     private final AppCopyBindings bindings;
     private final AppControlPlaneGuard controlPlane;
 
+    /**
+     * 核对源应用和目标范围，创建应用副本并处理依赖绑定。
+     *
+     * @param tenantId 租户标识
+     */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public ApplicationView create(AppCopyRequest request, String tenantId, String operator) {
         validate(request, tenantId);
@@ -50,6 +56,7 @@ public class AppCopyService {
         PlatformAppCopy previous = copies.selectByRequest(source.getId(), request.requestId());
         if (previous != null) {
             PlatformApplication target = AppGuard.require(apps, previous.getTargetAppId(), tenantId);
+            // 重放已有复制请求时核对来源版本和目标选项，不能把旧结果用于不同的复制请求。
             if (!Objects.equals(previous.getSourceReleaseNo(), request.releaseNo())
                     || !request.name().trim().equals(target.getName())
                     || !request.targetClusterId().equals(target.getClusterId())

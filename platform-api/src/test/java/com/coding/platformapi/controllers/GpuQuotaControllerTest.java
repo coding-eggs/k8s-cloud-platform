@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+/** 验证 GPU 配额接口的请求处理。 */
 class GpuQuotaControllerTest {
     @Test void protectedNamespacesRemainReadableAndMutationsAreBlocked() {
         NamespaceProtectionProperties protection = new NamespaceProtectionProperties();

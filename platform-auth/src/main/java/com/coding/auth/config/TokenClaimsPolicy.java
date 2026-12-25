@@ -19,11 +19,13 @@ import org.springframework.util.StringUtils;
  */
 public final class TokenClaimsPolicy {
 
+    /** 区分签发令牌时所用的身份类别。 */
     public enum Kind { PLATFORM_USER, EXTERNAL_USER, NO_USER }
 
     private TokenClaimsPolicy() {
     }
 
+    /** 判定当前签发场景使用的令牌声明策略。 */
     public static Kind classify(RegisteredClient client, Object principal) {
         // 这里按主体类型分类。即使是内置客户端，主体不是 User 时也走 NO_USER 分支。
         if (!(principal instanceof User)) {

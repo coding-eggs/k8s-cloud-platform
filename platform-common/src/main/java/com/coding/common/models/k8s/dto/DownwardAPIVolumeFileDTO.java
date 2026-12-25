@@ -3,6 +3,7 @@ package com.coding.common.models.k8s.dto;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
+/** downwardAPI 卷文件（fieldRef / resourceFieldRef 二选一）。 */
 @Data
 @Schema(description = "downwardAPI 卷文件（fieldRef / resourceFieldRef 二选一）")
 public class DownwardAPIVolumeFileDTO {

@@ -22,6 +22,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.Principal;
 import java.util.*;
 
+/** OAuth2 授权确认的认证服务入口。 */
 @Tag(name = "OAuth2 授权确认")
 @RequiredArgsConstructor
 @Controller
@@ -32,6 +33,12 @@ public class AuthorizationConsentController {
     private final RegisteredClientRepository registeredClientRepository;
     private final OAuth2AuthorizationConsentService authorizationConsentService;
 
+    /**
+     * 跳转到 OAuth2 授权确认页面。
+     *
+     * @param clientId 客户端标识
+     * @param scope 操作范围
+     */
     @Operation(summary = "跳转到 OAuth2 授权确认页面")
     @GetMapping(value = "/oauth2/consent")
     public String consent(Principal principal,
@@ -50,6 +57,12 @@ public class AuthorizationConsentController {
         return "redirect:" + url;
     }
 
+    /**
+     * 查询已授权和待确认的权限范围。
+     *
+     * @param clientId 客户端标识
+     * @param scope 操作范围
+     */
     @Operation(summary = "查询已授权和待确认的权限范围")
     @GetMapping("/consent/details")
     @ResponseBody

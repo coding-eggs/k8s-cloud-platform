@@ -11,6 +11,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证网关类的集群作用域和资源定义。 */
 class GatewayClassConverterTest {
 
     private final GatewayClassConverter c = new GatewayClassConverter();

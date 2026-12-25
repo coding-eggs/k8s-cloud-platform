@@ -135,6 +135,7 @@ public final class CalicoHostEndpoints {
                 Map.of("autoCreate", "Enabled", "createDefaultHostEndpoint", createDefault), null));
     }
 
+    /** 向集群提交主机端点配置。 */
     public void apply() {
         try {
             String version = expectedVersion;

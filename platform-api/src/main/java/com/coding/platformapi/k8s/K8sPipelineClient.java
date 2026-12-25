@@ -122,6 +122,14 @@ public class K8sPipelineClient {
                 .map(K8sPipelineClient::retryWorkspaceOf).toList();
     }
 
+    /**
+     * 通过执行面核对重试使用的工作区。
+     *
+     * @param clusterId 目标集群标识
+     * @param tenantId 租户标识
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     */
     public PipelineRetryWorkspaceDTO retryWorkspace(String clusterId, String tenantId, String namespace, String name) {
         PersistentVolumeClaimDTO query = workspaceQuery(clusterId, tenantId, namespace);
         query.setFieldSelector("metadata.name=" + name);
@@ -334,6 +342,7 @@ public class K8sPipelineClient {
             this.cap = cap;
         }
 
+        /** 累计实际写入量，缓冲区只保留容量上限以内的字节。 */
         @Override
         public void write(int b) {
             total++;
@@ -342,6 +351,7 @@ public class K8sPipelineClient {
             }
         }
 
+        /** 累计实际写入量，缓冲区只保留容量上限以内的字节。 */
         @Override
         public void write(byte[] b, int off, int len) {
             total += len;

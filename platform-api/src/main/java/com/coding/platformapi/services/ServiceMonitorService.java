@@ -39,28 +39,55 @@ public class ServiceMonitorService {
     /** 新建要求 Prometheus Operator 可用（功能码 servicemonitor）；编辑已有对象不拦 */
     private final ComponentFeatureGuard featureGuard;
 
+    /** 列出 ServiceMonitor。 */
     public List<ServiceMonitorDTO> list(ServiceMonitorDTO query) {
         return k8s.list(query);
     }
 
+    /**
+     * 查询 ServiceMonitor。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public ServiceMonitorDTO get(String name, String tenantId, String clusterId, String namespace) {
         return k8s.get(dto(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 查询 ServiceMonitor YAML（只读展示）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public String yaml(String name, String tenantId, String clusterId, String namespace) {
         return k8s.yaml(dto(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 删除 ServiceMonitor。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public void delete(String name, String tenantId, String clusterId, String namespace) {
         k8s.delete(dto(name, tenantId, clusterId, namespace));
     }
 
+    /** 创建 ServiceMonitor。 */
     public ServiceMonitorDTO create(ServiceMonitorDTO body) {
         featureGuard.require(body.getClusterId(), ComponentFeatureGuard.SERVICE_MONITOR, "创建 ServiceMonitor");
         resolveSelector(body);
         return k8s.create(body);
     }
 
+    /** 更新 ServiceMonitor。 */
     public ServiceMonitorDTO update(ServiceMonitorDTO body) {
         resolveSelector(body);
         return k8s.update(body);

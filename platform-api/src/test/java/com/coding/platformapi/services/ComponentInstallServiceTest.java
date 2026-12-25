@@ -89,6 +89,7 @@ import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证安装参数、镜像来源和组件操作的状态反馈。 */
 class ComponentInstallServiceTest {
 
     private final PlatformComponentOperationMapper mapper = mock(PlatformComponentOperationMapper.class);
@@ -920,6 +921,7 @@ class ComponentInstallServiceTest {
         verify(mapper, never()).insert(any());
     }
 
+    /** 验证安装运行成功后的状态写入与后续刷新。 */
     @Test
     void aSuccessfulRunMarksSuccessAndRefreshesTheProbe() throws Exception {
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");

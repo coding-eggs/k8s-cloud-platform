@@ -15,6 +15,7 @@ import java.util.stream.Collectors;
 final class AppWorkloadNames {
     private AppWorkloadNames() {}
 
+    /** 检查目标范围内的工作负载命名冲突。 */
     static void requireAvailable(PlatformAppServiceMapper services, String clusterId, String namespace,
                                  String appId, String slug, Collection<String> keys) {
         Set<String> requested = keys.stream().map(key -> AppObjectNames.objectName(slug, key)).collect(Collectors.toSet());

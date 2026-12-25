@@ -10,6 +10,7 @@ import tools.jackson.databind.json.JsonMapper;
 import java.util.List;
 import static org.mockito.Mockito.*;
 
+/** 验证多执行方并发认领快照失败通知时的行为。 */
 class SnapshotFailureNotifierTest {
     @Test void concurrentDeliveryClaimsSendOnlyOnceAndRecheckChannelOwnership() throws Exception {
         SnapshotAutomationMapper rows=mock(SnapshotAutomationMapper.class);

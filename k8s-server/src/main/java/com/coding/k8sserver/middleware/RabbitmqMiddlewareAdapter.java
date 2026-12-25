@@ -31,16 +31,19 @@ public class RabbitmqMiddlewareAdapter implements MiddlewareAdapter {
             .withKind("RabbitmqCluster").withPlural("rabbitmqclusters")
             .withScope("Namespaced").build();
 
+    /** 返回关联的中间件类型编码。 */
     @Override
     public String code() {
         return "rabbitmq";
     }
 
+    /** 声明实例是否使用平台提供的口令。 */
     @Override
     public boolean usesPlatformPassword() {
         return false;   // Operator 生成 <cr>-default-user
     }
 
+    /** 将实例创建参数转换为待提交的资源定义。 */
     @Override
     public List<CrSpec> buildCreate(MiddlewareCreateRequestDTO req) {
         Map<String, Object> spec = new LinkedHashMap<>();
@@ -50,11 +53,13 @@ public class RabbitmqMiddlewareAdapter implements MiddlewareAdapter {
         return List.of(new CrSpec(CRD, resource(req, "RabbitmqCluster", spec)));
     }
 
+    /** 声明实例操作使用的自定义资源上下文。 */
     @Override
     public List<CustomResourceDefinitionContext> contexts() {
         return List.of(CRD);
     }
 
+    /** 将目标规模写入实例资源配置。 */
     @Override
     public void applyScale(GenericKubernetesResource live, CustomResourceDefinitionContext context,
                            MiddlewareScaleRequestDTO req) {
@@ -74,18 +79,29 @@ public class RabbitmqMiddlewareAdapter implements MiddlewareAdapter {
         spec.put("resources", resources);
     }
 
+    /**
+     * 生成查询实例状态使用的资源选择条件。
+     *
+     * @param name 目标名称
+     */
     @Override
     public String statusSelector(String name, String kind) {
         // Cluster Operator 给 StatefulSet/Pod/PVC 打的是 name=<集群名>（真集群验证：不是 <名称>-rabbitmq）
         return "app.kubernetes.io/name=" + name + ",app.kubernetes.io/component=rabbitmq";
     }
 
+    /** 计算实例期望的 Pod 数量。 */
     @Override
     public Integer desiredPods(GenericKubernetesResource live, String kind) {
         Object replicas = specOf(live).get("replicas");
         return replicas instanceof Number n ? n.intValue() : null;
     }
 
+    /**
+     * 生成识别实例持久卷声明的选择条件。
+     *
+     * @param name 目标名称
+     */
     @Override
     public String pvcSelector(String name, String instanceId) {
         return "app.kubernetes.io/name=" + name;

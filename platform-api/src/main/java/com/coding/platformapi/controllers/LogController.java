@@ -30,6 +30,12 @@ public class LogController {
     private final LogQueryService logs;
     private final AuthContext auth;
 
+    /**
+     * 查询日志（ES 按天索引；search_after 翻页）。
+     *
+     * @param body 请求体
+     * @return 封装在统一响应中的 LogEntryDTO 列表
+     */
     @PostMapping("/search")
     @Operation(summary = "查询日志（ES 按天索引；search_after 翻页）",
             description = "缺省最近 1 小时；时间范围最多 31 天；limit ≤ 200")

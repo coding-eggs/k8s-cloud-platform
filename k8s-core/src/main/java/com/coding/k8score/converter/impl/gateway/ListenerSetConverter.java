@@ -18,6 +18,12 @@ public class ListenerSetConverter {
     public static final String API_VERSION = "gateway.networking.k8s.io/v1";
     public static final String KIND = "ListenerSet";
 
+    /**
+     * 将 GenericKubernetesResource 转换为 平台资源视图。
+     *
+     * @param res 集群返回的资源对象
+     * @return 转换后的 ListenerSetDTO
+     */
     public ListenerSetDTO revert(GenericKubernetesResource res) {
         ListenerSetDTO dto = new ListenerSetDTO();
         if (res == null) {

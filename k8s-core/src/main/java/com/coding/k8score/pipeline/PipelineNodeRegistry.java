@@ -27,6 +27,7 @@ public class PipelineNodeRegistry {
         }
     }
 
+    /** 按类型查找已注册的节点实现。 */
     public PipelineNode of(String type) {
         PipelineNode n = byType.get(type);
         if (n == null) {
@@ -36,10 +37,12 @@ public class PipelineNodeRegistry {
         return n;
     }
 
+    /** 判断节点类型是否已注册。 */
     public boolean supports(String type) {
         return type != null && byType.containsKey(type);
     }
 
+    /** 列出已注册的节点实现。 */
     public List<PipelineNode> all() {
         return List.copyOf(byType.values());
     }

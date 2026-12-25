@@ -32,6 +32,12 @@ import java.util.TreeSet;
  */
 public class CoreV1NodeConverter implements CommonConverter<Node, NodeDTO> {
 
+    /**
+     * 将 NodeDTO 转换为 集群资源对象。
+     *
+     * @param dto 待转换的资源描述
+     * @return 转换后的 Node
+     */
     @Override
     public Node convert(NodeDTO dto) {
         return new NodeBuilder()
@@ -39,6 +45,12 @@ public class CoreV1NodeConverter implements CommonConverter<Node, NodeDTO> {
                 .build();
     }
 
+    /**
+     * 将 Node 转换为 平台资源视图。
+     *
+     * @param n 集群返回的资源对象
+     * @return 转换后的 NodeDTO，输入为空时返回 null
+     */
     @Override
     public NodeDTO revert(Node n) {
         if (n == null) {

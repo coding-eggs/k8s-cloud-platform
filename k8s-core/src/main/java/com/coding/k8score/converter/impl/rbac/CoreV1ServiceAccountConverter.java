@@ -16,6 +16,12 @@ import java.util.Map;
  */
 public class CoreV1ServiceAccountConverter implements CommonConverter<ServiceAccount, ServiceAccountDTO> {
 
+    /**
+     * 将 ServiceAccountDTO 转换为 集群资源对象。
+     *
+     * @param dto K8s ServiceAccount 资源定义，服务账户
+     * @return 转换后的 ServiceAccount
+     */
     @Override
     public ServiceAccount convert(ServiceAccountDTO dto) {
         ServiceAccount sa = new ServiceAccount();
@@ -43,6 +49,12 @@ public class CoreV1ServiceAccountConverter implements CommonConverter<ServiceAcc
         return sa;
     }
 
+    /**
+     * 将 ServiceAccount 转换为 平台资源视图。
+     *
+     * @param sa 集群返回的资源对象
+     * @return 转换后的 ServiceAccountDTO，输入为空时返回 null
+     */
     @Override
     public ServiceAccountDTO revert(ServiceAccount sa) {
         if (sa == null) {

@@ -11,6 +11,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证外部网关与对应服务的绑定。 */
 class ExternalGatewayObjectsTest {
 
     private static GatewayListenerDTO listener(String name, int port, String protocol, String secret) {

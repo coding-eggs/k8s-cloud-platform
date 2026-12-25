@@ -6,6 +6,7 @@ import lombok.Data;
 import java.math.BigDecimal;
 import java.util.Map;
 
+/** 容器资源定义。 */
 @Data
 @Schema(description = "容器资源定义")
 public class ResourcesDTO {

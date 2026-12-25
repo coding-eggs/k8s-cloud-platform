@@ -3,6 +3,7 @@ package com.coding.common.models.k8s.dto;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
+/** 更新策略（kind 感知）。 */
 @Data
 @Schema(description = "更新策略（kind 感知）")
 public class StrategyDTO {

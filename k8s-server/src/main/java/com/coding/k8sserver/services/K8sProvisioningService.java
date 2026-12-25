@@ -157,6 +157,12 @@ public class K8sProvisioningService {
         }
     }
 
+    /**
+     * 按申请内容准备命名空间。
+     *
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public String ensureRequestedNamespace(String clusterId, String namespace, String requestId, String expectedUid) {
         if (requestId == null || requestId.isBlank()) {
             throw new IllegalArgumentException("申请标识不能为空");
@@ -184,11 +190,23 @@ public class K8sProvisioningService {
         return meta.getUid();
     }
 
+    /**
+     * 读取命名空间当前的 UID。
+     *
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public String namespaceUid(String clusterId, String namespace) {
         Namespace ns = clientFactory.getAdminClient(clusterId).namespaces().withName(namespace).get();
         return ns == null ? null : ns.getMetadata().getUid();
     }
 
+    /**
+     * 汇总回收前的命名空间资源与归属信息。
+     *
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public NamespaceRecoveryPreview recoveryPreview(String clusterId, String namespace) {
         KubernetesClient client = clientFactory.getAdminClient(clusterId);
         Namespace live = client.namespaces().withName(namespace).get();

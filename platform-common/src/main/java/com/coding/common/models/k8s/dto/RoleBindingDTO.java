@@ -7,6 +7,7 @@ import lombok.EqualsAndHashCode;
 
 import java.util.List;
 
+/** K8s RoleBinding 资源定义，将角色绑定到主体。 */
 @EqualsAndHashCode(callSuper = true)
 @Data
 @Schema(description = "K8s RoleBinding 资源定义，将角色绑定到主体")
@@ -18,6 +19,7 @@ public class RoleBindingDTO extends BaseResources {
     @Schema(description = "绑定主体列表（User、Group 或 ServiceAccount）", requiredMode = Schema.RequiredMode.REQUIRED)
     private List<SubjectDTO> subjects;
 
+    /** 返回该资源在平台 API 中的路径。 */
     @Override
     public String getApiPath() {
         return "/rolebindings";

@@ -12,6 +12,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 @SpringBootApplication
 public class PlatformGatewayApplication {
 
+    /** 启动 platform-gateway 服务并初始化 Spring 应用上下文。 */
     public static void main(String[] args) {
         SpringApplication.run(PlatformGatewayApplication.class, args);
     }

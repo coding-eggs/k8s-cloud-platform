@@ -388,6 +388,7 @@ public class NamespaceService {
         return d;
     }
 
+    /** 分配记录及对应租户的展示名称。 */
     private record AllocationInfo(PlatformTenantNamespace row, String tenantName) {}
 
     /** clusterId → (namespace → 租户名) 分配表叠加 */
@@ -400,6 +401,7 @@ public class NamespaceService {
         return allocatedTenant;
     }
 
+    /** 合并集群命名空间和平台分配信息。 */
     private NamespaceView toView(NamespaceDTO ns, Map<String, AllocationInfo> allocatedTenant) {
         NamespaceView v = new NamespaceView();
         v.setName(ns.getName());

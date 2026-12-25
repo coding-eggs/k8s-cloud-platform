@@ -5,6 +5,7 @@ import com.coding.common.exception.EnumResponseType;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
+/** 解析请求所需的租户上下文。 */
 @Component
 public class TenantContextResolver {
 

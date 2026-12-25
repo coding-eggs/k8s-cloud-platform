@@ -21,6 +21,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+/** 应用复制的管理面接口。 */
 @Tag(name = "应用复制")
 @RestController
 @RequiredArgsConstructor
@@ -29,6 +30,13 @@ public class ApplicationCopyController {
     private final AppCopyService copy;
     private final AuthContext auth;
 
+    /**
+     * 从当前线上快照复制为同租户的目标应用草稿。
+     *
+     * @param request 请求参数
+     * @param authentication 当前认证信息
+     * @return 统一响应，数据类型为 ApplicationView
+     */
     @PostMapping("/create")
     @Auditable(action = AuditAction.APPLICATION_COPY, target = "#request.appId + '@' + #request.releaseNo + ' → ' + #request.name")
     @Operation(summary = "从当前线上快照复制为同租户的目标应用草稿")

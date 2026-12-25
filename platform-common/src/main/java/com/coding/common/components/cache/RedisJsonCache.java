@@ -90,6 +90,7 @@ public class RedisJsonCache {
         }
     }
 
+    /** 移除指定缓存项。 */
     public void evict(Collection<String> keys) {
         if (!keys.isEmpty()) {
             redis.delete(keys.stream().map(key -> PREFIX + key).toList());

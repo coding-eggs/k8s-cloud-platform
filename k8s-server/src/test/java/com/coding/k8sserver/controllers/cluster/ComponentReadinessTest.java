@@ -21,6 +21,7 @@ import java.util.Objects;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证不同发布类型的就绪检查路径。 */
 class ComponentReadinessTest {
     private static final String DS = """
             apiVersion: apps/v1

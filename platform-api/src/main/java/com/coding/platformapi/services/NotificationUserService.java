@@ -44,6 +44,11 @@ public class NotificationUserService {
         this.users = users;
     }
 
+    /**
+     * 按租户查找可用的通知接收人。
+     *
+     * @param tenantId 租户标识
+     */
     public List<NotificationUserView> listByTenant(String tenantId) {
         List<String> ids = members.selectByTenantId(tenantId).stream()
                 .map(PlatformUserTenant::getUserId).distinct().toList();

@@ -57,6 +57,7 @@ public class ApplicationDeployCredentials {
         this.redis = redis;
     }
 
+    /** 保存本次执行使用的部署凭据。 */
     public void rememberExecution(Long executionId, String authorization) {
         if (executionId == null || authorization == null || authorization.isBlank()) {
             return;
@@ -76,6 +77,7 @@ public class ApplicationDeployCredentials {
         }
     }
 
+    /** 读取指定执行关联的部署凭据。 */
     public String getExecution(Long executionId) {
         if (executionId == null) {
             return null;
@@ -97,6 +99,7 @@ public class ApplicationDeployCredentials {
         }
     }
 
+    /** 清理执行关联的部署凭据。 */
     public void forgetExecution(Long executionId) {
         if (executionId == null) {
             return;

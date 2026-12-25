@@ -49,12 +49,15 @@ public class SnapshotAutomationOperations {
                 .withKind(kind).withPlural(plural).withScope(scope).build();
     }
 
+    /** 区分快照已就绪、仍需等待和跳过三种结果。 */
     public enum SnapshotProgress { READY, WAITING, SKIPPED }
 
+    /** 推进快照创建并返回当前进度。 */
     public SnapshotProgress snapshot(SnapshotRun run, SnapshotPlan plan) {
         return snapshot(run,plan,false);
     }
 
+    /** 推进快照创建并返回当前进度。 */
     public SnapshotProgress snapshot(SnapshotRun run,SnapshotPlan plan,boolean observeOnly) {
         NonNamespaceOperation<GenericKubernetesResource,
                 GenericKubernetesResourceList, Resource<GenericKubernetesResource>> resources =
@@ -113,10 +116,12 @@ public class SnapshotAutomationOperations {
         return Boolean.TRUE.equals(snap.getReadyToUse()) ? SnapshotProgress.READY : SnapshotProgress.WAITING;
     }
 
+    /** 核对快照恢复验证的进度。 */
     public boolean verify(SnapshotRun run,String image) {
         return verify(run,image,false);
     }
 
+    /** 核对快照恢复验证的进度。 */
     public boolean verify(SnapshotRun run,String image,boolean observeOnly) {
         GenericKubernetesResource source =
                 tenant.genericKubernetesResources(SNAPSHOT).inNamespace(namespace).withName(run.getSnapshotName()).get();
@@ -284,6 +289,7 @@ public class SnapshotAutomationOperations {
 
     private static String verificationName(SnapshotRun run) { return "sv-"+run.getId(); }
 
+    /** 清理快照任务关联资源。 */
     public boolean cleanup(SnapshotRun run) {
         String name = verificationName(run);
         PodResource pods=tenant.pods().inNamespace(namespace).withName(name);
@@ -302,6 +308,7 @@ public class SnapshotAutomationOperations {
         return !deleteOwned(pvc,run,run.getPvcUid());
     }
 
+    /** 按保留规则清理历史快照。 */
     public boolean prune(SnapshotRun run) {
         if (run.getSnapshotUid()==null) {
             throw new IllegalStateException("缺少快照 UID，不能轮转");
@@ -377,6 +384,7 @@ public class SnapshotAutomationOperations {
         tenant.resource(live).patch(PatchContext.of(PatchType.JSON),patch);
     }
 
+    /** 无法核实目标资源身份时中止当前操作的异常。 */
     public static final class UnprovenIdentity extends IllegalStateException {
         public UnprovenIdentity(String detail) { super(detail); }
     }

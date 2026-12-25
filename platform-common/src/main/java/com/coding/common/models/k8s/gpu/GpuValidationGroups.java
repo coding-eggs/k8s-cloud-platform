@@ -22,14 +22,21 @@ public final class GpuValidationGroups {
 
     private GpuValidationGroups() {}
 
+    /** 同组设备的验收信息。 */
     public record Group(String groupKey, String pool, String specId, String product, String architecture,
                         String resourceKey, String officialStatus, String officialSource, List<String> nodes,
                         String representative, Map<String, String> selector, Map<String, String> baseline,
                         String scope, String blockedReason) {}
 
+    /** 参与验收分组的候选设备。 */
     private record Candidate(NodeDTO node, Map<String, String> selector, Map<String, String> baseline,
                              String scope, String blocked, boolean free) {}
 
+    /**
+     * 按设备特征组织 GPU 验收分组。
+     *
+     * @param clusterId 目标集群标识
+     */
     public static List<Group> build(String clusterId, List<NodeDTO> nodes, GpuOperatorPreflightDTO preflight) {
         if (clusterId == null || clusterId.isBlank()) {
             throw new IllegalArgumentException("缺少集群标识");
@@ -59,6 +66,7 @@ public final class GpuValidationGroups {
         return groups.entrySet().stream().map(e -> finish(e.getKey(), e.getValue())).toList();
     }
 
+    /** 评估设备是否能作为验收候选并收集判定信息。 */
     private static Candidate candidate(String cluster, NodeDTO node, NodeEvidence evidence, GpuOperatorPreflightDTO preflight, String resourceKey) {
         NodeGpuDTO gpu = node.getGpu();
         Map<String, String> labels = node.getLabels() == null ? Map.<String,String>of() : node.getLabels();

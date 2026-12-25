@@ -86,6 +86,19 @@ public class PodController extends AbstractNamespacedResourceController<PodDTO> 
         // 有意留空：删除 Pod 恒放行
     }
 
+    /**
+     * 获取 Pod 日志（增量轮询 sinceTime；初始化回看 tailLines/sinceSeconds + timestamps；previous=true 取上一次终止的容器实例）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @param container 容器名称
+     * @param sinceSeconds 相对当前时间回溯的秒数
+     * @param sinceTime 日志起始时间
+     * @param tailLines 读取的尾部日志行数
+     * @param previous 是否读取上一容器实例的日志
+     */
     @GetMapping(value = "/{name}/logs")
     @Operation(summary = "获取 Pod 日志（增量轮询 sinceTime；初始化回看 tailLines/sinceSeconds + timestamps；"
             + "previous=true 取上一次终止的容器实例）")

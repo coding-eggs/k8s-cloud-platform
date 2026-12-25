@@ -48,11 +48,17 @@ public class PostgresqlUserAdapter implements MiddlewareUserAdapter {
             .withPlural("databaseroles").withKind("DatabaseRole").withScope("Namespaced")
             .build();
 
+    /** 返回适用的中间件编码。 */
     @Override
     public String code() {
         return "postgresql";
     }
 
+    /**
+     * 读取实例内的用户列表。
+     *
+     * @param client 访问目标集群的客户端
+     */
     @Override
     public List<MiddlewareUserView> list(KubernetesClient client, MiddlewareUserRef ref) {
         Map<String, String> roles = UsersSecret.roles(
@@ -74,6 +80,11 @@ public class PostgresqlUserAdapter implements MiddlewareUserAdapter {
         return out;
     }
 
+    /**
+     * 创建实例内的用户。
+     *
+     * @param client 访问目标集群的客户端
+     */
     @Override
     public String create(KubernetesClient client, MiddlewareUserRef ref, String username, String password, String role) {
         requireRole(role);
@@ -132,6 +143,11 @@ public class PostgresqlUserAdapter implements MiddlewareUserAdapter {
         return secret;
     }
 
+    /**
+     * 移除实例内的用户。
+     *
+     * @param client 访问目标集群的客户端
+     */
     @Override
     public void drop(KubernetesClient client, MiddlewareUserRef ref, String username) {
         if (appUsername(client, ref).equals(username)) {
@@ -181,6 +197,7 @@ public class PostgresqlUserAdapter implements MiddlewareUserAdapter {
             try {
                 Thread.sleep(500);
             } catch (InterruptedException e) {
+                // 恢复当前线程的中断标记，让外层任务仍能感知取消信号。
                 Thread.currentThread().interrupt();
                 throw new CloudPlatformException(EnumResponseType.ERROR, "等待账号删除时中断，已保留凭据");
             }
@@ -189,6 +206,11 @@ public class PostgresqlUserAdapter implements MiddlewareUserAdapter {
                 "等待 PostgreSQL 删除账号 " + username + " 超时，已保留凭据，请检查 DatabaseRole 状态");
     }
 
+    /**
+     * 更新实例用户的口令。
+     *
+     * @param client 访问目标集群的客户端
+     */
     @Override
     public String changePassword(KubernetesClient client, MiddlewareUserRef ref, String username, String newPassword) {
         boolean builtin = appUsername(client, ref).equals(username);
@@ -212,6 +234,11 @@ public class PostgresqlUserAdapter implements MiddlewareUserAdapter {
         return newPassword;
     }
 
+    /**
+     * 查询可用的用户角色。
+     *
+     * @param client 访问目标集群的客户端
+     */
     @Override
     public List<String> roles(KubernetesClient client, MiddlewareUserRef ref) {
         return ROLES;

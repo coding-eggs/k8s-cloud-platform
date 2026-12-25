@@ -77,14 +77,27 @@ public class ManifestApplier {
         return apply(client, manifest, namespace, false, ServerSideApply.FIELD_MANAGER);
     }
 
+    /**
+     * 通过 Server-Side Apply 写入清单中的资源。
+     *
+     * @param client 访问目标集群的客户端
+     * @param namespace 资源所属的命名空间
+     */
     public HelmResult applyServerSide(KubernetesClient client, String manifest, String namespace, String manager) {
         return apply(client, manifest, namespace, false, manager);
     }
 
+    /**
+     * 在实际写入前预览清单。
+     *
+     * @param client 访问目标集群的客户端
+     * @param namespace 资源所属的命名空间
+     */
     public HelmResult preview(KubernetesClient client, String manifest, String namespace) {
         return apply(client, manifest, namespace, true, ServerSideApply.FIELD_MANAGER);
     }
 
+    /** 通过 Server-Side Apply 写入清单中的资源。 */
     public HelmResult applyServerSide(String kubeconfig, String manifest, String defaultNamespace) {
         return apply(kubeconfig, manifest, defaultNamespace, false, ServerSideApply.FIELD_MANAGER);
     }
@@ -101,6 +114,13 @@ public class ManifestApplier {
         }
     }
 
+    /**
+     * 读取集群中工作负载当前的副本数。
+     *
+     * @param client 访问目标集群的客户端
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     */
     public Integer liveReplicas(KubernetesClient client, String apiVersion, String kind, String namespace, String name) {
         GenericKubernetesResource live = client.genericKubernetesResources(apiVersion, kind)
                 .inNamespace(namespace).withName(name).get();
@@ -119,6 +139,7 @@ public class ManifestApplier {
         return apply(kubeconfig, manifest, defaultNamespace, dryRun, ServerSideApply.FIELD_MANAGER);
     }
 
+    /** 解析清单并按资源提交变更。 */
     private HelmResult apply(String kubeconfig, String manifest, String defaultNamespace, boolean dryRun,
                              String fieldManager) {
         try (KubernetesClient owned = open(kubeconfig)) {
@@ -128,6 +149,7 @@ public class ManifestApplier {
         }
     }
 
+    /** 解析清单并按资源提交变更。 */
     private HelmResult apply(KubernetesClient client, String manifest, String defaultNamespace, boolean dryRun,
                              String fieldManager) {
         List<GenericKubernetesResource> objects;
@@ -168,6 +190,11 @@ public class ManifestApplier {
         }
     }
 
+    /**
+     * 按清单定位并删除资源。
+     *
+     * @param client 访问目标集群的客户端
+     */
     public HelmResult deleteManifest(KubernetesClient client, String manifest, String defaultNamespace) {
         List<GenericKubernetesResource> objects;
         try {
@@ -228,6 +255,12 @@ public class ManifestApplier {
         }
     }
 
+    /**
+     * 等待 Job 进入结束状态。
+     *
+     * @param client 访问目标集群的客户端
+     * @param namespace 资源所属的命名空间
+     */
     public HelmResult waitJob(KubernetesClient client, String job, String namespace, Duration timeout) {
         try {
             Job done = client.batch().v1().jobs().inNamespace(namespace).withName(job)
@@ -253,6 +286,12 @@ public class ManifestApplier {
         }
     }
 
+    /**
+     * 读取 Job 关联的日志。
+     *
+     * @param client 访问目标集群的客户端
+     * @param namespace 资源所属的命名空间
+     */
     public String jobLogs(KubernetesClient client, String job, String namespace) {
         try {
             List<Pod> pods = client.pods().inNamespace(namespace).withLabel("job-name", job).list().getItems();
@@ -308,6 +347,7 @@ public class ManifestApplier {
 
     /** 去掉时间戳隐式解析的 Resolver（其余 YAML 1.1 规则不变）。 */
     static final class NoTimestampResolver extends Resolver {
+        /** 过滤时间戳的隐式类型解析规则，保留清单中的时间文本。 */
         @Override
         public void addImplicitResolver(Tag tag, Pattern regexp, String first, int limit) {
             if (Tag.TIMESTAMP.equals(tag)) {

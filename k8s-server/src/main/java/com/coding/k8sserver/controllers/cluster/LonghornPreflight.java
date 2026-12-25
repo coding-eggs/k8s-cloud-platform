@@ -94,6 +94,7 @@ final class LonghornPreflight {
                 .endContainer().endSpec().build();
     }
 
+    /** 收集目标节点的安装前检查结果。 */
     static Report inspect(KubernetesClient client, LonghornPlan plan, String host, String project) {
         plan.validate();
         String image = ImageReference.parse(PROBE_IMAGE).mirror(host, project);
@@ -120,6 +121,7 @@ final class LonghornPreflight {
                 results.add(check.get());
             }
         } catch (InterruptedException e) {
+            // 恢复当前线程的中断标记，让外层任务仍能感知取消信号。
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Longhorn 预检被中断", e);
         } catch (ExecutionException e) {
@@ -160,10 +162,17 @@ final class LonghornPreflight {
         return null;
     }
 
+    /**
+     * 核对 Longhorn 安装计划及各节点的准备条件。
+     *
+     * @param client 访问目标集群的客户端
+     * @param name 目标名称
+     */
     private static Result check(KubernetesClient client, String name, String diskPath, Pod pod) {
         NonNamespaceOperation<Pod, PodList, PodResource> pods = client.pods().inNamespace(PROBE_NS);
         Pod created = pods.resource(pod).create();
         PodResource resource = pods.withName(created.getMetadata().getName());
+        // 探测 Pod 仅供本轮检查使用，读取观测结果失败也要删除。
         try {
             // 挂载失败时容器根本不会启动，Pod 可能一直 Pending。按 UID 查事件，避免等到超时。
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(65);
@@ -199,6 +208,7 @@ final class LonghornPreflight {
                 delay = Math.min(5, delay * 2);
             }
         } catch (InterruptedException e) {
+            // 恢复当前线程的中断标记，让外层任务仍能感知取消信号。
             Thread.currentThread().interrupt();
             return new Result(name, false, "预检已中断，请重试");
         } finally {

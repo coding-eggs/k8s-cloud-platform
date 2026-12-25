@@ -5,6 +5,7 @@ import lombok.Data;
 
 import java.util.List;
 
+/** Exec 动作。 */
 @Data
 @Schema(description = "Exec 动作")
 public class ExecActionDTO {

@@ -353,10 +353,12 @@ public class MiddlewareCatalog {
         return "nacos".equals(code);
     }
 
+    /** 列出中间件目录项。 */
     public List<Item> items() {
         return ITEMS;
     }
 
+    /** 按编码查找中间件定义。 */
     public Item require(String code) {
         return ITEMS.stream().filter(i -> i.code().equals(code)).findFirst()
                 .orElseThrow(() -> new CloudPlatformException(EnumResponseType.ERROR,
@@ -368,6 +370,7 @@ public class MiddlewareCatalog {
         return item.versions().isEmpty() || item.versions().contains(version);
     }
 
+    /** 核对中间件支持的部署模式。 */
     public Mode requireMode(Item item, String mode) {
         return item.modes().stream().filter(m -> m.mode().equals(mode)).findFirst()
                 .orElseThrow(() -> new CloudPlatformException(EnumResponseType.ERROR,

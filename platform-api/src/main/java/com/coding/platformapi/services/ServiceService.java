@@ -32,22 +32,48 @@ public class ServiceService {
     /** 与 WorkloadService.LABEL_USE_WAYPOINT 同值 */
     private static final String LABEL_USE_WAYPOINT = "istio.io/use-waypoint";
 
+    /** 列出 Service。 */
     public List<ServiceDTO> list(ServiceDTO query) {
         return k8s.list(query);
     }
 
+    /**
+     * 查询 Service。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public ServiceDTO get(String name, String tenantId, String clusterId, String namespace) {
         return k8s.get(dto(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 查询 Service YAML（只读展示）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public String yaml(String name, String tenantId, String clusterId, String namespace) {
         return k8s.yaml(dto(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 删除 Service。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public void delete(String name, String tenantId, String clusterId, String namespace) {
         k8s.delete(dto(name, tenantId, clusterId, namespace));
     }
 
+    /** 创建 Service。 */
     public ServiceDTO create(ServiceDTO body) {
         BusinessResourcePolicy.checkExposure(body.getType(), body.getExternalIps());
         requireMeshFor(body, null);
@@ -56,6 +82,7 @@ public class ServiceService {
         return k8s.create(body);
     }
 
+    /** 更新 Service。 */
     public ServiceDTO update(ServiceDTO body) {
         // 只有新值是「具体 waypoint 名」时才读线上现值比对：原值不变 = 不是开启，放行
         BusinessResourcePolicy.checkExposure(body.getType(), body.getExternalIps());

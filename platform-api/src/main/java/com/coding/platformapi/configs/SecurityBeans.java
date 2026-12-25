@@ -27,6 +27,7 @@ import java.time.Duration;
 @Configuration(proxyBeanMethods = false)
 public class SecurityBeans {
 
+    /** 提供口令编码与匹配所用的编码器。 */
     @Bean
     public PasswordEncoder passwordEncoder() {
         return new BCryptPasswordEncoder();

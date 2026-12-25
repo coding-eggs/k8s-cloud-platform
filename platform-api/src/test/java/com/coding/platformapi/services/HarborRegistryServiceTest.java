@@ -33,6 +33,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证已有安装记录与仓库当前可用性的区分。 */
 class HarborRegistryServiceTest {
 
     private final PlatformComponentOperationMapper operations = mock(PlatformComponentOperationMapper.class);

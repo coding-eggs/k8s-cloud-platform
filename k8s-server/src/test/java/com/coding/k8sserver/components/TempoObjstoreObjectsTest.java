@@ -10,6 +10,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证传递给链路存储的对象存储凭据范围。 */
 class TempoObjstoreObjectsTest {
 
     @Test

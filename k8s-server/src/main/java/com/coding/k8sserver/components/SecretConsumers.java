@@ -198,6 +198,7 @@ public final class SecretConsumers {
                 || containersUseSecret(spec.getContainers(), secretName);
     }
 
+    /** 检查容器配置是否引用目标凭据。 */
     private static boolean containersUseSecret(List<Container> containers, String secretName) {
         if (containers == null) {
             return false;

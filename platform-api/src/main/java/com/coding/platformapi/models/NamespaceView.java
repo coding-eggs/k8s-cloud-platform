@@ -6,6 +6,7 @@ import lombok.Data;
 import java.util.List;
 import java.util.Map;
 
+/** 命名空间视图：K8s 命名空间 + 分配信息合并（api 侧业务加工）。 */
 @Data
 @Schema(description = "命名空间视图：K8s 命名空间 + 分配信息合并（api 侧业务加工）")
 public class NamespaceView {

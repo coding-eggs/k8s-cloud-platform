@@ -206,6 +206,7 @@ public class NodePortAllocator {
                 && app.getNamespace().equals(r.namespace()));
     }
 
+    /** 节点端口的预留及其归属信息。 */
     private record Reservation(int port, String namespace, String service, String owner, String key) {
         boolean matches(String ns, String name, String id, String endpoint) {
             return (name != null && name.equals(service) && Objects.equals(ns, namespace))
@@ -223,6 +224,7 @@ public class NodePortAllocator {
         return used;
     }
 
+    /** 收集目标集群中已预留的节点端口及其归属。 */
     private List<Reservation> reservations(String clusterId) {
         List<Reservation> out = new ArrayList<>();
         List<NodePortUseDTO> live;

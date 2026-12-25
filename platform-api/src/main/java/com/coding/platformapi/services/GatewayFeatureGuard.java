@@ -27,10 +27,12 @@ public class GatewayFeatureGuard {
     private final K8sMeshClient mesh;
     private final K8sClient k8s;
 
+    /** 校验网关类的功能前提。 */
     public void requireClass(GatewayClassDTO body) {
         requireRoutes(body.getClusterId(), "保存 GatewayClass", () -> external(body));
     }
 
+    /** 校验网关操作的组件依赖。 */
     public void requireGateway(GatewayDTO body) {
         String id = body.getClusterId();
         if (GatewayService.isWaypointGateway(body)) {
@@ -42,10 +44,16 @@ public class GatewayFeatureGuard {
                 && externalClasses(id).contains(body.getGatewayClassName()));
     }
 
+    /** 根据路由及其父级引用检查依赖条件。 */
     public void requireRoute(BaseResources body, List<ParentRefDTO> parents) {
         requireRoutes(body.getClusterId(), "保存路由", () -> usesExternalGateways(body, parents));
     }
 
+    /**
+     * 校验链路追踪功能的使用条件。
+     *
+     * @param clusterId 目标集群标识
+     */
     public void requireTracing(String clusterId) {
         features.require(clusterId, ComponentFeatureGuard.AMBIENT_MESH, "开启 Waypoint 链路追踪");
         features.require(clusterId, ComponentFeatureGuard.OTEL_COLLECTION, "开启 Waypoint 链路追踪");

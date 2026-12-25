@@ -12,6 +12,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+/** 验证期望配置中的工作负载名称冲突。 */
 class AppWorkloadNamesTest {
     private final PlatformAppServiceMapper services = mock(PlatformAppServiceMapper.class);
 

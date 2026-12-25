@@ -42,6 +42,7 @@ public final class AppSettings {
     private AppSettings() {
     }
 
+    /** 校验并统一应用设置的表示。 */
     public static Map<String, Object> normalize(Map<String, Object> raw) {
         Map<String, Object> out = new LinkedHashMap<>();
         if (raw == null) {

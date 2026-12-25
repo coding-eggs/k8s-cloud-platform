@@ -10,6 +10,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证监听器集合的父级引用和状态读取。 */
 class ListenerSetConverterTest {
 
     private final ListenerSetConverter c = new ListenerSetConverter();

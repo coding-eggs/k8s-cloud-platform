@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import java.util.*;
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证设备分组及空闲代表设备的选择。 */
 class GpuValidationGroupsTest {
     private static final String ADMIN = "platform.node-restriction.kubernetes.io/gpu-";
     private static final String PRODUCT = "nvidia.com/gpu.product";

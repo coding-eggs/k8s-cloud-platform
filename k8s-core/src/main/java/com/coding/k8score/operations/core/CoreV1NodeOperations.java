@@ -58,12 +58,20 @@ public class CoreV1NodeOperations {
         this.converter = converter;
     }
 
+    /**
+     * 按查询条件列出 Node 资源。
+     *
+     * @param labelSelector 标签选择条件
+     * @param fieldSelector 字段选择条件
+     * @return 符合条件的资源列表
+     */
     public List<NodeDTO> list(String labelSelector, String fieldSelector) {
         List<NodeDTO> nodes = readNodes(labelSelector, fieldSelector);
         DraInventory.populate(client, nodes);
         return nodes;
     }
 
+    /** 读取节点与设备切片，并将切片读取是否完整传给设备清单构造逻辑。 */
     public GpuDeviceClass.Inventory gpuInventory() {
         List<NodeDTO> nodes = readNodes(null, null);
         boolean complete = DraInventory.populate(client, nodes);
@@ -83,6 +91,12 @@ public class CoreV1NodeOperations {
         return nodes;
     }
 
+    /**
+     * 按名称读取 Node 资源。
+     *
+     * @param name 目标名称
+     * @return 查得的资源信息
+     */
     public NodeDTO get(String name) {
         requireName(name);
         NodeDTO node = converter.revert(client.nodes().withName(name).get());
@@ -139,6 +153,12 @@ public class CoreV1NodeOperations {
         return out;
     }
 
+    /**
+     * 导出 YAML 格式的 Node 资源，序列化前移除 managedFields。
+     *
+     * @param name 目标名称
+     * @return 资源清单文本
+     */
     public String yaml(String name) {
         requireName(name);
         Node n = client.nodes().withName(name).get();
@@ -148,10 +168,20 @@ public class CoreV1NodeOperations {
         return Serialization.asYaml(n);
     }
 
+    /**
+     * 将节点标记为不可调度，不在此步骤驱逐现有 Pod。
+     *
+     * @param name 目标名称
+     */
     public NodeDTO cordon(String name) {
         return setUnschedulable(name, true);
     }
 
+    /**
+     * 解除节点的不可调度标记。
+     *
+     * @param name 目标名称
+     */
     public NodeDTO uncordon(String name) {
         return setUnschedulable(name, false);
     }
@@ -188,6 +218,11 @@ public class CoreV1NodeOperations {
         return converter.revert(updated);
     }
 
+    /**
+     * 预览节点驱逐影响。
+     *
+     * @param name 目标名称
+     */
     public NodeDrainPreviewDTO preview(String name, boolean deleteEmptyDir, boolean force) {
         return new DrainImpact(client).preview(nodePods(name), deleteEmptyDir, force);
     }
@@ -205,6 +240,11 @@ public class CoreV1NodeOperations {
                 .list(new ListOptionsBuilder().withFieldSelector("spec.nodeName=" + name).build()).getItems();
     }
 
+    /**
+     * 按照请求中的驱逐条件处理节点上的 Pod。
+     *
+     * @param name 目标名称
+     */
     public NodeDrainResultDTO drain(String name, boolean force, boolean deleteEmptyDir) {
         NodeDrainResultDTO result = new NodeDrainResultDTO();
         for (Pod pod : nodePods(name)) {

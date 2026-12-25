@@ -56,6 +56,12 @@ public class NodeAddressController implements AccessBoundaryAware {
         return AccessBoundary.UPSTREAM;
     }
 
+    /**
+     * 节点地址窄投影。
+     *
+     * @param clusterId 目标集群标识
+     * @return 封装在统一响应中的 NodeAddressDTO 列表
+     */
     @GetMapping("/addresses")
     @Operation(summary = "节点地址窄投影",
             description = "全部节点的 name + InternalIP/ExternalIP + Ready；不含容量/标签/污点（NodePort 直连用）")

@@ -69,6 +69,7 @@ public class PodExecRelayHandler extends AbstractWebSocketHandler {
         this.jsonMapper = jsonMapper;
     }
 
+    /** 在握手成功后接入终端会话。 */
     @Override
     public void afterConnectionEstablished(WebSocketSession session) {
         Target target = (Target) session.getAttributes().get("terminalTarget");
@@ -106,6 +107,7 @@ public class PodExecRelayHandler extends AbstractWebSocketHandler {
         upstreams.put(browserSessionId, upstream);
     }
 
+    /** 解析终端会话中的文本消息并分派处理。 */
     @Override
     protected void handleTextMessage(WebSocketSession session, TextMessage message) {
         if (isPing(message.getPayload())) {
@@ -127,6 +129,7 @@ public class PodExecRelayHandler extends AbstractWebSocketHandler {
         }
     }
 
+    /** 连接关闭后释放关联会话。 */
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) {
         browsers.remove(session.getId());
@@ -134,6 +137,7 @@ public class PodExecRelayHandler extends AbstractWebSocketHandler {
         closeUpstream(session.getId(), status);
     }
 
+    /** 处理终端传输错误并结束关联连接。 */
     @Override
     public void handleTransportError(WebSocketSession session, Throwable exception) throws Exception {
         log.debug("exec 中继浏览器侧传输错误: {}", exception.getMessage());
@@ -141,6 +145,7 @@ public class PodExecRelayHandler extends AbstractWebSocketHandler {
         closeQuietly(session, CloseStatus.SERVER_ERROR);
     }
 
+    /** 服务停止时清理终端连接。 */
     @PreDestroy
     public void shutdown() {
         upstreams.keySet().forEach(id -> closeUpstream(id, CloseStatus.GOING_AWAY));
@@ -169,12 +174,14 @@ public class PodExecRelayHandler extends AbstractWebSocketHandler {
             }
         }
 
+        /** 连接关闭后释放关联会话。 */
         @Override
         public void afterConnectionClosed(WebSocketSession session, CloseStatus status) {
             upstreams.remove(browser.getId(), session);
             closeQuietly(browser, status != null ? status : CloseStatus.NORMAL);
         }
 
+        /** 处理终端传输错误并结束关联连接。 */
         @Override
         public void handleTransportError(WebSocketSession session, Throwable exception) {
             log.debug("exec 中继上游传输错误: {}", exception.getMessage());
@@ -269,6 +276,7 @@ public class PodExecRelayHandler extends AbstractWebSocketHandler {
     }
 
     private void closeQuietly(WebSocketSession session, CloseStatus status) {
+        // 关闭会话时忽略 I/O 失败，不让清理异常覆盖原处理结果。
         try {
             if (session.isOpen()) {
                 session.close(status);

@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
+/** 加载数据库中的密钥记录并转换为 JWK。 */
 @RequiredArgsConstructor
 @Slf4j
 @Service

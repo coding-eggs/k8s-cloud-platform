@@ -11,6 +11,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 
+/** 验证命名空间写权限对服务暴露操作的适用范围。 */
 class ServiceExposureTest {
     private final KubernetesOperationsFactory factory = mock();
     private final ResourceAccessResolver access = mock();

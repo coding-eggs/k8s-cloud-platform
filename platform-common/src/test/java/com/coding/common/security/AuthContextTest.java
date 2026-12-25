@@ -15,6 +15,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证从令牌声明提取用户和租户身份。 */
 class AuthContextTest {
 
     private final AuthContext auth = new AuthContext(JsonMapper.builder().build(), "data");

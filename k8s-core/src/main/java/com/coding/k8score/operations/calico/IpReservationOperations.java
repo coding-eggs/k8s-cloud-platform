@@ -43,11 +43,19 @@ public class IpReservationOperations implements ClusterOperations<IpReservationD
 
     private final IpReservationConverter converter;
 
+    /** 返回当前资源操作使用的 Kubernetes API 版本。 */
     @Override
     public String apiVersion() {
         return apiVersion;
     }
 
+    /**
+     * 按查询条件列出 IpReservation 资源。
+     *
+     * @param labelSelector 标签选择条件
+     * @param fieldSelector 字段选择条件
+     * @return 符合条件的资源列表
+     */
     @Override
     public List<IpReservationDTO> list(String labelSelector, String fieldSelector) {
         ListOptions options = new ListOptions();
@@ -62,6 +70,12 @@ public class IpReservationOperations implements ClusterOperations<IpReservationD
         return items.stream().map(converter::revert).toList();
     }
 
+    /**
+     * 按名称读取 IpReservation 资源。
+     *
+     * @param name 目标名称
+     * @return 查得的资源信息
+     */
     @Override
     public IpReservationDTO get(String name) {
         if (!StringUtils.hasText(name)) {
@@ -73,6 +87,11 @@ public class IpReservationOperations implements ClusterOperations<IpReservationD
         return converter.revert(res);
     }
 
+    /**
+     * 创建 IpReservation 资源，通过 Server-Side Apply 提交变更。
+     *
+     * @return 创建操作的返回结果
+     */
     @Override
     public IpReservationDTO create(IpReservationDTO reservation) {
         String name = reservation.getName();
@@ -86,6 +105,11 @@ public class IpReservationOperations implements ClusterOperations<IpReservationD
         return converter.revert(created);
     }
 
+    /**
+     * 更新 IpReservation 资源，通过 Server-Side Apply 提交变更。
+     *
+     * @return 更新操作的返回结果
+     */
     @Override
     public IpReservationDTO update(IpReservationDTO reservation) {
         String name = reservation.getName();
@@ -103,6 +127,12 @@ public class IpReservationOperations implements ClusterOperations<IpReservationD
         return converter.revert(updated);
     }
 
+    /**
+     * 检查 IpReservation 资源是否存在。
+     *
+     * @param name 目标名称
+     * @return 资源存在时为 true
+     */
     public boolean checkExist(String name) {
         GenericKubernetesResource existing = client.genericKubernetesResources(CRD)
                 .withName(name)
@@ -110,6 +140,11 @@ public class IpReservationOperations implements ClusterOperations<IpReservationD
         return existing != null;
     }
 
+    /**
+     * 删除指定的 IpReservation 资源。
+     *
+     * @param name 目标名称
+     */
     @Override
     public void delete(String name) {
         if (!checkExist(name)) {
@@ -120,6 +155,12 @@ public class IpReservationOperations implements ClusterOperations<IpReservationD
                 .delete();
     }
 
+    /**
+     * 导出 YAML 格式的 IpReservation 资源，序列化前移除 managedFields。
+     *
+     * @param name 目标名称
+     * @return 资源清单文本
+     */
     @Override
     public String yaml(String name) {
         if (!StringUtils.hasText(name)) {

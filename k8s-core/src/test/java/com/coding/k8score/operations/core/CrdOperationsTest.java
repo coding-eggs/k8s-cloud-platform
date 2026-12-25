@@ -22,6 +22,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+/** 验证资源定义分页读取与实例查询的分离。 */
 class CrdOperationsTest {
     private static final String NAME = "widgets.example.org";
 

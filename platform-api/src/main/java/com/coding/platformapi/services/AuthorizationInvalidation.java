@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
+/** 按用户、租户、角色或权限定位受影响的授权缓存并安排失效。 */
 @Component
 @RequiredArgsConstructor
 @Slf4j

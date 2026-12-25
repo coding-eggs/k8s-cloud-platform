@@ -81,6 +81,7 @@ public class K8sClient {
                 gateway.responseType(Void.class));
     }
 
+    /** 通过执行面显式读取指定 Secret 的内容。 */
     public SecretDTO revealSecret(SecretDTO dto) {
         return gateway.exchange(HttpMethod.POST, namedPath(dto) + "/reveal", queryOf(dto, true), null,
                 gateway.responseType(SecretDTO.class));

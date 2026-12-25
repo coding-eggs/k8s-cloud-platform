@@ -50,6 +50,7 @@ public class AppDependencySecretService {
     private final JsonMapper json;
     private final BusinessCredentials credentials;
 
+    /** 在同步前核实来源实例与凭据引用。 */
     private Map<String, Set<String>> verifySources(AppDependencySecretRequestDTO req, List<AppDependencySecretRequestDTO.Copy> copies) {
         Map<String, Set<String>> approved = new LinkedHashMap<>();
         if (copies.isEmpty()) {
@@ -65,6 +66,7 @@ public class AppDependencySecretService {
                     && d.getDepKey().equals(copy.getDependencyKey()) && !isBlank(d.getInstanceId()))
                     .findFirst().orElseThrow(AppDependencySecretService::invalidSource);
             PlatformMiddlewareInstance instance = instances.selectByPrimaryKey(dep.getInstanceId());
+            // 复制凭据前核对源实例的存续状态、租户和集群，避免跨范围引用。
             if (instance == null || instance.getDeletedAt() != null || !tenant.equals(instance.getTenantId())
                     || !req.getClusterId().equals(instance.getClusterId()) || isBlank(instance.getNamespace())
                     || !instance.getNamespace().equals(copy.getSourceNamespace())
@@ -89,6 +91,7 @@ public class AppDependencySecretService {
         return new CloudPlatformException(EnumResponseType.NAMESPACE_NOT_ACCESSIBLE, "依赖实例或凭据来源与应用登记不符");
     }
 
+    /** 同步应用引用的依赖凭据到目标命名空间。 */
     public void sync(AppDependencySecretRequestDTO req) {
         if (isBlank(req.getClusterId()) || isBlank(req.getNamespace()) || isBlank(req.getAppId())) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "依赖 Secret 同步参数不完整");
@@ -118,6 +121,7 @@ public class AppDependencySecretService {
         }
     }
 
+    /** 复制单个引用对应的凭据资源。 */
     private void copyOne(KubernetesClient reader, KubernetesClient client, String namespace, String appId,
                          AppDependencySecretRequestDTO.Copy copy, BusinessCredentials.Scope scope, Set<String> keys) {
         String source = copy.getSourceNamespace() + "/" + copy.getSourceName();

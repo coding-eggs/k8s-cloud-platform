@@ -20,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 
+/** 验证复制来源的有效性和目标环境约束。 */
 class AppCopyServiceTest {
     private final PlatformApplicationMapper apps = mock(PlatformApplicationMapper.class);
     private final PlatformAppReleaseMapper releases = mock(PlatformAppReleaseMapper.class);

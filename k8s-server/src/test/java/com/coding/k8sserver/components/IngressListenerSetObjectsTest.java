@@ -14,6 +14,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+/** 验证监听器资源的父级引用与状态条件。 */
 class IngressListenerSetObjectsTest {
 
     private static IngressListenerDTO listener(String name, int port, String protocol) {

@@ -27,6 +27,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+/** 验证用户权限对范围摘要中可见信息的影响。 */
 class ScopeSummaryServiceTest {
 
     private final ClusterService clusters = mock(ClusterService.class);

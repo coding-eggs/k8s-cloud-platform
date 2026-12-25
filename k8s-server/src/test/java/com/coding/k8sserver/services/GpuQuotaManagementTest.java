@@ -16,6 +16,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+/** 验证命名空间 GPU 配额的查询和更新。 */
 class GpuQuotaManagementTest {
     private static final String ID = "nvidia-geforce-rtx-5090-d-32gb";
     private static final String LIMIT = "requests.deviceclass.resource.kubernetes.io/" + ID;
@@ -23,6 +24,7 @@ class GpuQuotaManagementTest {
     private static final String QUOTAS = "/api/v1/namespaces/demo/resourcequotas";
     private static final Query QUERY = new Query("cluster", "demo");
 
+    /** 贯穿设备类创建、原生配额写入和实际用量读取。 */
     @Test void createsClassAndNativeQuotaThenReadsUsageEvenWhenSupplyDisappears() throws Exception {
         try (KubernetesApiFixture api = new KubernetesApiFixture()) {
             KubernetesClientFactory clients = mock(KubernetesClientFactory.class);

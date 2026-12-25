@@ -32,14 +32,24 @@ public class ListenerSetService {
     private final PlatformApplicationMapper apps;
     private final PlatformMiddlewareInstanceMapper middleware;
 
+    /** 列出 ListenerSet。 */
     public List<ListenerSetDTO> list(ListenerSetDTO query) {
         return enrich(k8s.list(query), query.getClusterId());
     }
 
+    /** 跨全部命名空间列出 ListenerSet（平台侧）。 */
     public List<ListenerSetDTO> listAll(ListenerSetDTO query) {
         return enrich(k8s.listAll(query), query.getClusterId());
     }
 
+    /**
+     * 查询 ListenerSet。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public ListenerSetDTO get(String name, String tenantId, String clusterId, String namespace) {
         ListenerSetDTO d = k8s.get(dto(name, tenantId, clusterId, namespace));
         if (d == null) {
@@ -49,10 +59,23 @@ public class ListenerSetService {
         return d;
     }
 
+    /**
+     * 查询 ListenerSet YAML（只读）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public String yaml(String name, String tenantId, String clusterId, String namespace) {
         return k8s.yaml(dto(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 为监听器集合补充关联信息，同批查询复用名称缓存。
+     *
+     * @param clusterId 目标集群标识
+     */
     private List<ListenerSetDTO> enrich(List<ListenerSetDTO> items, String clusterId) {
         if (items == null) {
             return List.of();

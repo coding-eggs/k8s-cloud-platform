@@ -44,12 +44,15 @@ public class BusinessCredentials {
     private final PlatformTenantNamespaceMapper allocations;
     private final JsonMapper json;
 
+    /** 区分镜像拉取、文件挂载和环境变量引用。 */
     public enum Use { PULL, FILE, ENV }
 
+    /** 确定业务资源操作可用的凭据范围。 */
     public Scope scope(String cluster, AppExecutionContext app) {
         return new Scope(cluster, app, app == null ? null : app.tenantId());
     }
 
+    /** 按命名空间确定可用的业务凭据。 */
     public Scope namespaceScope(String cluster, String tenant) {
         return new Scope(cluster, null, tenant);
     }
@@ -73,9 +76,12 @@ public class BusinessCredentials {
         return data;
     }
 
+    /** 按命名空间与名称定位凭据。 */
     private record Key(String namespace, String name) {}
+    /** 关联允许使用的来源凭据信息。 */
     private record Grant(String sourceNamespace, String sourceName, String targetName) {}
 
+    /** 业务应用访问凭据时所需的集群与租户范围。 */
     @RequiredArgsConstructor
     public final class Scope {
         private final String cluster;
@@ -184,6 +190,7 @@ public class BusinessCredentials {
             return names;
         }
 
+        /** 判定业务凭据的使用场景。 */
         public String purpose(Secret secret) {
             ObjectMeta meta = secret.getMetadata();
             if (meta == null || meta.getNamespace() == null || meta.getName() == null) {
@@ -244,7 +251,14 @@ public class BusinessCredentials {
             return "GENERAL";
         }
 
+        /**
+         * 核对来源对象的元数据及删除状态。
+         *
+         * @param namespace 资源所属的命名空间
+         * @param name 目标名称
+         */
         public void requireSource(Secret source, String namespace, String name, String target) {
+            // 使用来源凭据前核对对象身份和删除状态，避免引用已失效的来源。
             if (source.getMetadata() == null || source.getMetadata().getDeletionTimestamp() != null
                     || !"DEPENDENCY".equals(purpose(source)) || !name.equals(source.getMetadata().getName())
                     || !namespace.equals(source.getMetadata().getNamespace())
@@ -253,10 +267,22 @@ public class BusinessCredentials {
             }
         }
 
+        /**
+         * 核对业务凭据的使用范围。
+         *
+         * @param client 访问目标集群的客户端
+         * @param name 目标名称
+         */
         public void require(KubernetesClient client, String ns, String name, Use use, String field) {
             require(client, ns, name, use, field, null);
         }
 
+        /**
+         * 核对业务凭据的使用范围。
+         *
+         * @param client 访问目标集群的客户端
+         * @param name 目标名称
+         */
         public void require(KubernetesClient client, String ns, String name, Use use, String field, String secretKey) {
             if (name == null || name.isBlank()) {
                 throw deny(field + " 缺少 Secret 名称");

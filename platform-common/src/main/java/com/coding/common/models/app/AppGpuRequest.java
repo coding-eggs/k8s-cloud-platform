@@ -7,6 +7,7 @@ import java.util.Map;
 
 /** Persist only the requested model and per-replica count. Resolve placement at release time. */
 public record AppGpuRequest(String specId, int cards, boolean releaseFirst) {
+    /** 从原始应用配置提取 GPU 请求。 */
     public static AppGpuRequest from(Map<String, Object> params) {
         Object id = params.get("gpuSpecId");
         Object count = params.get("gpuCards");

@@ -18,6 +18,7 @@ public final class MvcEndpoints {
 
     private MvcEndpoints() {}
 
+    /** 从当前运行的 MVC 路由提取接口信息。 */
     public static List<Endpoint> live(RequestMappingHandlerMapping handlerMapping) {
         List<Endpoint> eps = new ArrayList<>();
         for (RequestMappingInfo info : handlerMapping.getHandlerMethods().keySet()) {

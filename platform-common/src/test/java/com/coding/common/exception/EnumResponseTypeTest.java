@@ -6,6 +6,7 @@ import java.util.Arrays;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证业务响应码的唯一性。 */
 class EnumResponseTypeTest {
 
     @Test

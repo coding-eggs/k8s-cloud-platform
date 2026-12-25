@@ -65,11 +65,23 @@ public class PipelineRunWatchManager {
         return clusterId + "/" + namespace + "/" + runName;
     }
 
+    /**
+     * 登记已打开的运行监听。
+     *
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public void recordOpened(String clusterId, String namespace, String runName, Instant startedAt) {
         active.put(key(clusterId, namespace, runName),
                 new ActiveRun(clusterId, namespace, runName, startedAt));
     }
 
+    /**
+     * 移除已结束的运行监听。
+     *
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public void recordClosed(String clusterId, String namespace, String runName) {
         String k = key(clusterId, namespace, runName);
         active.remove(k);
@@ -96,6 +108,7 @@ public class PipelineRunWatchManager {
         }
     }
 
+    /** 复制当前活跃运行列表，避免调用方直接修改登记表。 */
     public List<ActiveRun> activeRuns() {
         return new ArrayList<>(active.values());
     }
@@ -107,6 +120,7 @@ public class PipelineRunWatchManager {
                 .toList();
     }
 
+    /** 复制当前待处理记录的键，调用方修改返回集合不会改动原队列。 */
     public Set<String> pending() {
         return new LinkedHashSet<>(pending.keySet());
     }

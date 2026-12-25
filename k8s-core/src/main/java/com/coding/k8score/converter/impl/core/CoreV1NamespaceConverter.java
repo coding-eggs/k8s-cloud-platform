@@ -51,6 +51,12 @@ public class CoreV1NamespaceConverter implements CommonConverter<Namespace, Name
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
+    /**
+     * 将 NamespaceDTO 转换为 集群资源对象。
+     *
+     * @param dto 命名空间
+     * @return 转换后的 Namespace
+     */
     @Override
     public Namespace convert(NamespaceDTO dto) {
         Map<String, String> labels = new LinkedHashMap<>();
@@ -90,6 +96,12 @@ public class CoreV1NamespaceConverter implements CommonConverter<Namespace, Name
         }
     }
 
+    /**
+     * 将 Namespace 转换为 平台资源视图。
+     *
+     * @param ns 集群返回的资源对象
+     * @return 转换后的 NamespaceDTO，输入为空时返回 null
+     */
     @Override
     public NamespaceDTO revert(Namespace ns) {
         if (ns == null) {

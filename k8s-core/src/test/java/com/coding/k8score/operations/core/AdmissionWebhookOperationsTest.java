@@ -25,7 +25,9 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
+/** 验证两类准入 Webhook 的配置读取与信息边界。 */
 class AdmissionWebhookOperationsTest {
+    /** 读取两类 Webhook 配置时不主动访问回调地址，并核对返回信息的边界。 */
     @Test
     void readsBothTypesWithoutCallingURLsOrDisclosingSecrets() {
         KubernetesClient client = mock(KubernetesClient.class, RETURNS_DEEP_STUBS);

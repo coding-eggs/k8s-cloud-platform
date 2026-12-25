@@ -34,12 +34,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
+/** 验证并发确认应用复制时的事务行为。 */
 class AppCopyTransactionIntegrationTest {
     private JdbcTemplate db;
     private AppCopyService service;
     private static final String LIVE_TAG = "v1@sha256:" + "a".repeat(64);
     private final AppCopyRequest request = new AppCopyRequest("test-app", "tenant", 7, "b", "prod", "orders", UUID.randomUUID().toString());
 
+    /** 为本组查询构造 H2 测试表和所需的持久化环境，表结构只服务于这里覆盖的场景。 */
     @BeforeEach
     void setup() throws Exception {
         DriverManagerDataSource ds =

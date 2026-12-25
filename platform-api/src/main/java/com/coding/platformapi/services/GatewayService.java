@@ -74,28 +74,55 @@ public class GatewayService {
     private final K8sClient k8s;
     private final GatewayFeatureGuard gatewayGuard;
 
+    /** 列出 Gateway。 */
     public List<GatewayDTO> list(GatewayDTO query) {
         return k8s.list(query);
     }
 
+    /**
+     * 查询 Gateway。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public GatewayDTO get(String name, String tenantId, String clusterId, String namespace) {
         return k8s.get(dto(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 查询 Gateway YAML（只读全保真）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public String yaml(String name, String tenantId, String clusterId, String namespace) {
         return k8s.yaml(dto(name, tenantId, clusterId, namespace));
     }
 
+    /** 创建 Gateway。 */
     public GatewayDTO create(GatewayDTO body) {
         gatewayGuard.requireGateway(body);
         return k8s.create(body);
     }
 
+    /** 更新 Gateway。 */
     public GatewayDTO update(GatewayDTO body) {
         gatewayGuard.requireGateway(body);
         return k8s.update(body);
     }
 
+    /**
+     * 删除 Gateway。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public void delete(String name, String tenantId, String clusterId, String namespace) {
         k8s.delete(dto(name, tenantId, clusterId, namespace));
     }

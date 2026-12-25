@@ -49,6 +49,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
+/** 配置认证服务的默认安全过滤链、表单登录和会话管理。 */
 @Slf4j
 @Configuration
 @EnableWebSecurity
@@ -67,6 +68,7 @@ public class SecurityConfig {
     private LoginSuccessHandler loginSuccessHandler;
 
 
+    /** 安全配置中声明的忽略路径。 */
     @Data
     @Configuration
     @ConfigurationProperties(prefix = "spring.security")
@@ -217,6 +219,7 @@ public class SecurityConfig {
         return new SpringSessionBackedSessionRegistry<>(sessionRepository);
     }
 
+    /** 配置表单登录使用的用户认证提供器。 */
     @Bean
     public DaoAuthenticationProvider formLoginProvider(UserDetailsService userDetailsService,
                                                        PasswordEncoder passwordEncoder) {
@@ -238,6 +241,7 @@ public class SecurityConfig {
     }
 
 
+    /** 配置跨域请求允许的来源和访问条件。 */
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
@@ -251,6 +255,7 @@ public class SecurityConfig {
         return source;
     }
 
+    /** 提供登录时加载用户信息的服务。 */
     @Bean
     public UserDetailsService userDetailsService() {
         return username-> {

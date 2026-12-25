@@ -27,10 +27,12 @@ public record NotifyContext(String clusterName,
         return eventId == null ? null : tenantIds.get(eventId);
     }
 
+    /** 按事件标识查找租户名称。 */
     public String tenantName(Long eventId) {
         return eventId == null ? null : tenantNames.get(eventId);
     }
 
+    /** 按事件标识查找告警表达式。 */
     public String expression(Long eventId) {
         return eventId == null ? null : expressions.get(eventId);
     }

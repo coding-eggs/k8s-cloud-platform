@@ -34,11 +34,20 @@ public class CoreV1ServiceOperations implements NamespacedOperations<ServiceDTO>
 
     private final CommonConverter<Service, ServiceDTO> converter;
 
+    /** 返回当前资源操作使用的 Kubernetes API 版本。 */
     @Override
     public String apiVersion() {
         return apiVersion;
     }
 
+    /**
+     * 按查询条件列出 Service 资源。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param labelSelector 标签选择条件
+     * @param fieldSelector 字段选择条件
+     * @return 符合条件的资源列表
+     */
     @Override
     public List<ServiceDTO> list(String namespace, String labelSelector, String fieldSelector) {
         String ns = StringUtils.hasText(namespace) ? namespace : "";
@@ -70,6 +79,13 @@ public class CoreV1ServiceOperations implements NamespacedOperations<ServiceDTO>
         return items.stream().map(converter::revert).toList();
     }
 
+    /**
+     * 按名称读取 Service 资源。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     * @return 查得的资源信息
+     */
     @Override
     public ServiceDTO get(String namespace, String name) {
         if (!StringUtils.hasText(namespace) || !StringUtils.hasText(name)) {
@@ -82,6 +98,11 @@ public class CoreV1ServiceOperations implements NamespacedOperations<ServiceDTO>
         return converter.revert(service);
     }
 
+    /**
+     * 创建 Service 资源。
+     *
+     * @return 创建操作的返回结果
+     */
     @Override
     public ServiceDTO create(ServiceDTO service) {
         String namespace = service.getNamespace();
@@ -94,6 +115,11 @@ public class CoreV1ServiceOperations implements NamespacedOperations<ServiceDTO>
                 .resource(converter.convert(service)).create());
     }
 
+    /**
+     * 更新 Service 资源。
+     *
+     * @return 更新操作的返回结果
+     */
     @Override
     public ServiceDTO update(ServiceDTO service) {
         NonNamespaceOperation<Service, ServiceList, ServiceResource<Service>> services =
@@ -136,11 +162,24 @@ public class CoreV1ServiceOperations implements NamespacedOperations<ServiceDTO>
         return desired;
     }
 
+    /**
+     * 检查 Service 资源是否存在。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     * @return 资源存在时为 true
+     */
     public boolean checkExist(String namespace, String name) {
         Service existing = client.services().inNamespace(namespace).withName(name).get();
         return existing != null;
     }
 
+    /**
+     * 删除指定的 Service 资源。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     */
     @Override
     public void delete(String namespace, String name) {
         if (!checkExist(namespace, name)) {
@@ -151,6 +190,13 @@ public class CoreV1ServiceOperations implements NamespacedOperations<ServiceDTO>
                 .delete();
     }
 
+    /**
+     * 导出 YAML 格式的 Service 资源，序列化前移除 managedFields。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     * @return 资源清单文本
+     */
     @Override
     public String yaml(String namespace, String name) {
         if (!StringUtils.hasText(namespace) || !StringUtils.hasText(name)) {

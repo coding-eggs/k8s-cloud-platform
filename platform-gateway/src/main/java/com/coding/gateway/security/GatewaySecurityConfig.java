@@ -54,11 +54,13 @@ import java.util.List;
 @EnableConfigurationProperties(OAuth2JwtProperties.class)
 public class GatewaySecurityConfig {
 
+    /** 提供路由权限判定器。 */
     @Bean
     public PermissionDecider permissionDecider(PermissionRegistry registry) {
         return new PermissionDecider(registry);
     }
 
+    /** 注册网关请求授权管理器。 */
     @Bean
     public GatewayAuthorizationManager gatewayAuthorizationManager(PlatformRouteResolver routes, PermissionDecider decider) {
         return new GatewayAuthorizationManager(routes, decider);
@@ -73,11 +75,13 @@ public class GatewaySecurityConfig {
         return new PermissionClosureService(userMapper, userRoleMapper, userTenantRoleMapper, permissionMapper);
     }
 
+    /** 创建权限缓存使用的 Redis 访问组件。 */
     @Bean
     public RedisJsonCache redisJsonCache(StringRedisTemplate redis, JsonMapper jsonMapper) {
         return new RedisJsonCache(redis, jsonMapper);
     }
 
+    /** 创建带缓存的权限集合解析器。 */
     @Bean
     @Primary
     public JwtPermissionResolver permissionClosureResolver(PermissionClosureService closureService,
@@ -86,6 +90,7 @@ public class GatewaySecurityConfig {
         return new CachedPermissionClosureResolver(closureService, cache, Duration.ofSeconds(ttlSeconds));
     }
 
+    /** 注册网关拒绝请求的审计记录器。 */
     @Bean
     public GatewayDeniedAuditor gatewayDeniedAuditor(PlatformAuditLogMapper mapper,
                                                      @Value("${jwt.data-key:data}") String dataKey) {
@@ -99,6 +104,7 @@ public class GatewaySecurityConfig {
         return GatewayJwtDecoders.build(jwkSetUri, jwtProperties);
     }
 
+    /** 组合公开路径、可选的文档入口和受保护业务路径的认证授权规则。 */
     @Bean
     public SecurityWebFilterChain gatewaySecurityChain(ServerHttpSecurity http,
                                                        @Value("${platform.gateway.docs-enabled:false}") boolean docsEnabled,

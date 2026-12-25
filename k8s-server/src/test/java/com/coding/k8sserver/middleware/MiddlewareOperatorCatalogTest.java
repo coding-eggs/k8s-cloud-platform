@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+/** 验证中间件类型与 Operator 资源定义的对应。 */
 class MiddlewareOperatorCatalogTest {
 
     private final MiddlewareOperatorCatalog catalog = new MiddlewareOperatorCatalog();

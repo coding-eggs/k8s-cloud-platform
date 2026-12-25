@@ -12,6 +12,12 @@ import java.util.Map;
  */
 public class VolumeSnapshotContentConverter {
 
+    /**
+     * 将 GenericKubernetesResource 转换为 平台资源视图。
+     *
+     * @param res 集群返回的资源对象
+     * @return 转换后的 VolumeSnapshotContentDTO
+     */
     public VolumeSnapshotContentDTO revert(GenericKubernetesResource res) {
         VolumeSnapshotContentDTO dto = new VolumeSnapshotContentDTO();
         if (res.getMetadata() != null) {

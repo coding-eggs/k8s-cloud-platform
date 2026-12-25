@@ -17,6 +17,7 @@ public class QueryParameterBearerTokenResolver implements BearerTokenResolver {
 
     public static final String QUERY_PARAM = "access_token";
 
+    /** 优先从请求头读取令牌，头部没有有效文本时再读取查询参数。 */
     @Override
     public String resolve(HttpServletRequest request) {
         String headerValue = request.getHeader(HttpHeaders.AUTHORIZATION);

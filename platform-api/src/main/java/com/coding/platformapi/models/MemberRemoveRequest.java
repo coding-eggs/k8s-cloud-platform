@@ -3,6 +3,7 @@ package com.coding.platformapi.models;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
+/** 移除租户成员请求。 */
 @Data
 @Schema(description = "移除租户成员请求")
 public class MemberRemoveRequest {

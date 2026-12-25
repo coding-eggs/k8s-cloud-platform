@@ -131,6 +131,7 @@ public class AlertService {
         throw new IllegalArgumentException("请先选择有权访问的租户或平台视图");
     }
 
+    /** 取得当前处理人并锁定告警事件，再登记处理结果。 */
     @Transactional
     public List<PlatformAlertEventMapper.HandlingEntry> handling(long id, String action, String note) {
         TokenUserInfo actor = authContext.current();
@@ -158,6 +159,7 @@ public class AlertService {
         return mapper.handling(id);
     }
 
+    /** 告警列表（租户身份自动收窄到本租户命名空间）。 */
     public List<PlatformAlertEvent> list(AlertQueryRequest req) {
         PlatformAlertEventQuery q = new PlatformAlertEventQuery();
         q.setClusterId(req.getClusterId());

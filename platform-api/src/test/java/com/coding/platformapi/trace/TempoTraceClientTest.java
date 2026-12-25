@@ -20,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
+/** 验证链路查询条件到 TraceQL 请求的转换。 */
 class TempoTraceClientTest {
 
     private final RestClient.Builder builder = RestClient.builder();

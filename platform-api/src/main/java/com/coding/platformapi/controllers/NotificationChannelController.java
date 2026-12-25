@@ -40,12 +40,23 @@ public class NotificationChannelController {
     private final NotificationChannelService channelService;
     private final AuthContext authContext;
 
+    /**
+     * 通知方式列表。
+     *
+     * @return 封装在统一响应中的 NotificationChannel 列表
+     */
     @Operation(summary = "通知方式列表", description = "全部渠道（全局 + 各租户），密码字段已摘除")
     @PostMapping("/list")
     public ResponseData<List<NotificationChannel>> list() {
         return new ResponseData<>(channelService.list());
     }
 
+    /**
+     * 规则编辑页候选。
+     *
+     * @param request 请求参数
+     * @return 封装在统一响应中的 NotificationChannelOption 列表
+     */
     @Operation(summary = "规则编辑页候选",
             description = "全局 + 本租户的**启用**渠道（窄投影：不含 SMTP 连接配置）。"
                     + "token 带租户帽时以 token 为准；平台管理员代管态用请求体里的 tenantId，"
@@ -57,6 +68,12 @@ public class NotificationChannelController {
         return new ResponseData<>(channelService.options(authContext.effectiveTenantId(requested)));
     }
 
+    /**
+     * 新建通知方式。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 NotificationChannel
+     */
     @Operation(summary = "新建通知方式", description = "code 必须 K8s label 合法且全局唯一；密码加密落库")
     @PostMapping
     @Auditable(action = AuditAction.NOTIFICATION_CHANNEL_CREATE, target = "#request.code")
@@ -64,6 +81,13 @@ public class NotificationChannelController {
         return new ResponseData<>(channelService.create(request));
     }
 
+    /**
+     * 修改通知方式。
+     *
+     * @param code 通知渠道编码
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 NotificationChannel
+     */
     @Operation(summary = "修改通知方式", description = "code 不可改；密码留空表示沿用原密码")
     @PutMapping("/{code}")
     @Auditable(action = AuditAction.NOTIFICATION_CHANNEL_UPDATE, target = "#code")
@@ -72,6 +96,12 @@ public class NotificationChannelController {
         return new ResponseData<>(channelService.update(code, request));
     }
 
+    /**
+     * 删除通知方式。
+     *
+     * @param code 通知渠道编码
+     * @return 操作状态，不携带业务数据
+     */
     @Operation(summary = "删除通知方式", description = "仍被规则绑定时拒绝")
     @DeleteMapping("/{code}")
     @Auditable(action = AuditAction.NOTIFICATION_CHANNEL_DELETE, target = "#code")

@@ -44,6 +44,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证局部编辑副本数时其他服务配置的保留。 */
 class AppServiceConfigServiceTest {
 
     static final ObjectMapper JSON = JsonMapper.builder().build();

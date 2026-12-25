@@ -77,6 +77,7 @@ public class ClusterService {
     @Value("${k8s.cloud.kubeconfig.aes-key:daXs1znnIStfQCVFyC8cvuS9OQZRTgeBJLLrrvu/hUM=}")
     private String AES_KEY;
 
+    /** 新增集群。 */
     public K8sCluster create(ClusterCreateRequest req) {
         if (!StringUtils.hasText(req.getClusterName())) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION, "集群名称不能为空");
@@ -145,6 +146,7 @@ public class ClusterService {
         return sanitize(clusterMapper.selectByPrimaryKey(cluster.getClusterId()));
     }
 
+    /** 集群列表。 */
     public List<K8sCluster> list() {
         return clusterMapper.listAll().stream().map(this::sanitize).toList();
     }
@@ -174,10 +176,12 @@ public class ClusterService {
                                 K8sCluster.IPStack ipStack) {
     }
 
+    /** 集群详情。 */
     public K8sCluster get(ClusterKeyRequest req) {
         return sanitize(require(req.getClusterId()));
     }
 
+    /** 更新集群。 */
     public K8sCluster update(ClusterUpdateRequest req) {
         K8sCluster old = require(req.getClusterId());
         K8sCluster upd = new K8sCluster();
@@ -225,6 +229,7 @@ public class ClusterService {
         return sanitize(clusterMapper.selectByPrimaryKey(req.getClusterId()));
     }
 
+    /** 启用/禁用集群。 */
     public K8sCluster toggleEnabled(ClusterToggleRequest req) {
         if (req.getEnabled() == null || (req.getEnabled() != 0 && req.getEnabled() != 1)) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION, "enabled 只能为 0 或 1");
@@ -396,46 +401,63 @@ public class ClusterService {
         return out;
     }
 
+    /** 列出集群 CRD 和转换 Webhook 状态。 */
     public List<CrdDTO> crds(CrdDTO.Query query) {
         require(query.clusterId());
         return adminClient.crds(query);
     }
 
+    /** 分页查看自定义资源实例。 */
     public CrdDTO.Page crdInstances(CrdDTO.Query query) {
         require(query.clusterId());
         return adminClient.crdInstances(query);
     }
 
+    /** 查看 CRD 或实例的脱敏 YAML。 */
     public String crdYaml(CrdDTO.Query query) {
         require(query.clusterId());
         return adminClient.crdYaml(query);
     }
 
+    /**
+     * 查询原生准入策略和绑定。
+     *
+     * @param clusterId 目标集群标识
+     */
     public NativeAdmissionDTO nativeAdmission(String clusterId) {
         require(clusterId);
         return adminClient.nativeAdmission(clusterId);
     }
 
+    /** 预检原生准入策略或绑定。 */
     public NativeAdmissionDTO.Preview previewPolicy(NativeAdmissionDTO.Request request) {
         require(request.clusterId());
         return adminClient.previewPolicy(request);
     }
 
+    /** 提交原生准入策略或绑定变更。 */
     public void changePolicy(NativeAdmissionDTO.Request request) {
         require(request.clusterId());
         adminClient.changePolicy(request);
     }
 
+    /** 查看脱敏 Webhook 配置与可能匹配的命名空间。 */
     public AdmissionWebhookDTO.Preview webhookPreview(AdmissionWebhookDTO.Request request) {
         require(request.clusterId());
         return adminClient.webhookPreview(request);
     }
 
+    /** 确认目标集群后提交准入 Webhook 变更。 */
     public String changeWebhook(AdmissionWebhookDTO.Request request) {
         require(request.clusterId());
         return adminClient.changeWebhook(request);
     }
 
+    /**
+     * 集群准入 Webhook 及后端诊断（只读）。
+     *
+     * @param clusterId 目标集群标识
+     */
     public List<AdmissionWebhookDTO> admissionWebhooks(String clusterId) {
         require(clusterId);
         return adminClient.admissionWebhooks(clusterId);
@@ -629,6 +651,7 @@ public class ClusterService {
         return state != null && Integer.valueOf(1).equals(state.getEnabled()) ? state.getConnectionRevision() : -1;
     }
 
+    /** 保存本次集群探测得到的版本信息。 */
     List<String> saveProbedVersions(String id, long revision, long sampledAt, List<ComponentStatusDTO> components) {
         if (revision < 0) {
             return List.of();

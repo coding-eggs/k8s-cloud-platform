@@ -10,6 +10,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证代管观测相关的授权范围。 */
 class DelegatedObservationMigrationTest {
     @Test
     void grantsOnlyAdminPageCorrespondingReadsAndIsIdempotent() throws Exception {

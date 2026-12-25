@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+/** 验证命名空间归属标签与分配记录的对应。 */
 class NamespaceAllocationLabelsTest {
     private final KubernetesClient client = mock(KubernetesClient.class, RETURNS_DEEP_STUBS);
     private final PlatformTenantNamespaceMapper allocations = mock();

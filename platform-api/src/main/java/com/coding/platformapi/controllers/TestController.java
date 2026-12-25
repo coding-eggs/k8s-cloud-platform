@@ -8,8 +8,10 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
+/** 通过本地 main 方法演示有序整数列表的处理。 */
 public class TestController {
 
+    /** 用两组已排序的整数演示列表合并过程。 */
     public static void main(String[] args) {
 
         List<Integer> ar = Stream.of(10, 5,12).sorted().toList();

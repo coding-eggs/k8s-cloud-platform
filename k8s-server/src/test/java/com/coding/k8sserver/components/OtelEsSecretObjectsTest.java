@@ -10,6 +10,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证遥测组件使用的搜索服务凭据映射。 */
 class OtelEsSecretObjectsTest {
 
     @Test

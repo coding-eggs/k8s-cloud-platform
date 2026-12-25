@@ -9,6 +9,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证工作区回收时的引用检查。 */
 class PipelineWorkspaceReaperTest {
 
     private static final Instant NOW = Instant.parse("2026-10-20T12:00:00Z");

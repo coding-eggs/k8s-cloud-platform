@@ -16,6 +16,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证自动伸缩目标的创建前置条件。 */
 class HpaServiceTest {
 
     private final K8sClient k8s = mock(K8sClient.class);

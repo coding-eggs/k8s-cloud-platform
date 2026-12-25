@@ -8,6 +8,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证存储组件管理凭据与 Chart 所需键名的对应。 */
 class SeaweedAdminSecretObjectsTest {
 
     @Test

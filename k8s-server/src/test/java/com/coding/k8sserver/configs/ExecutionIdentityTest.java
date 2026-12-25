@@ -23,6 +23,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+/** 验证普通请求的执行身份边界。 */
 class ExecutionIdentityTest {
     private final PermissionClosureService permissions = mock();
     private final ExecutionIdentity identity = new ExecutionIdentity("data", permissions);

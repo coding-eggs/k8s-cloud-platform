@@ -27,6 +27,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
+/** 验证删除单条规则时关联数据的清理范围。 */
 class PrometheusRuleDeletionTest {
     private final K8sClient cluster = mock(K8sClient.class);
     private final NotificationChannelMapper channelMapper = mock(NotificationChannelMapper.class);
@@ -36,6 +37,7 @@ class PrometheusRuleDeletionTest {
     private RuleNotifyBinder binder;
     private PrometheusRuleService rules;
 
+    /** 为本组查询构造 H2 测试表和所需的持久化环境，表结构只服务于这里覆盖的场景。 */
     @BeforeEach
     void setUp() throws Exception {
         JdbcDataSource db = new JdbcDataSource();

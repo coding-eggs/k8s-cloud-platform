@@ -13,6 +13,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证生成工作负载模板参数时的资源、存储与端口配置。 */
 class AppWorkloadValuesTest {
 
     private static AppNodeDTO node(Map<String, Object> params) {

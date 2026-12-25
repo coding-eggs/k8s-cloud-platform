@@ -94,6 +94,7 @@ public class PipelineRunDTO extends BaseResources {
 
     private String completionTime;
 
+    /** 返回该资源在平台 API 中的路径。 */
     @Override
     public String getApiPath() {
         return "/pipelineruns";

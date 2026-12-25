@@ -19,6 +19,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证平台入口监听器的关联信息。 */
 class ListenerSetServiceTest {
 
     private final K8sClient k8s = mock(K8sClient.class);

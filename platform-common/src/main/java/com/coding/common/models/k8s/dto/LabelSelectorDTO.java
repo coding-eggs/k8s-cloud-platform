@@ -6,6 +6,7 @@ import lombok.Data;
 import java.util.List;
 import java.util.Map;
 
+/** 标签选择器（matchLabels 与 matchExpressions 为 AND 关系）。 */
 @Data
 @Schema(description = "标签选择器（matchLabels 与 matchExpressions 为 AND 关系）")
 public class LabelSelectorDTO {

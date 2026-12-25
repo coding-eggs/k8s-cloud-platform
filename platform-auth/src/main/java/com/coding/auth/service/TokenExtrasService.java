@@ -23,10 +23,20 @@ public class TokenExtrasService {
     private final PlatformTenantMapper tenantMapper;
     private final PlatformUserMapper userMapper;
 
+    /**
+     * 读取用户的平台角色编码。
+     *
+     * @param userId 用户标识
+     */
     public List<String> platformRoleCodes(String userId) {
         return userRoleMapper.selectRoleCodesByUser(userId);
     }
 
+    /**
+     * 解析令牌中使用的租户信息。
+     *
+     * @param tenantId 租户标识
+     */
     @Nullable
     public UserTenantInfo resolveTenant(String username, String tenantId) {
         if (!StringUtils.hasText(tenantId)) {

@@ -8,7 +8,9 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.*;
 
+/** 提取设备显存的最新采样值。 */
 final class GpuMemorySamples {
+    /** 识别设备与指标序列的标签。 */
     record Labels(@JsonProperty("__name__") String metric, @JsonProperty("UUID") @JsonAlias("gpu_uuid") String uuid,
                   @JsonProperty("GPU_I_ID") @JsonAlias("gpu_i_id") String partition,
                   @JsonAlias("pod_namespace") String namespace, @JsonAlias("pod_name") String pod,
@@ -20,6 +22,7 @@ final class GpuMemorySamples {
         }
     }
 
+    /** 同一采样点的指标及关联工作负载。 */
     private static final class Sample {
         final Map<String, Long> metrics = new HashMap<>();
         final Set<String> workloads = new TreeSet<>();
@@ -27,6 +30,7 @@ final class GpuMemorySamples {
 
     private GpuMemorySamples() {}
 
+    /** 按设备与采样时间归并显存数据，筛选与绑定关系匹配的样本。 */
     static List<DeviceMemory> latest(List<PromResult<Labels>> series, Set<String> bound) {
         Map<String, NavigableMap<Long, Sample>> samples = new TreeMap<>();
         for (PromResult<Labels> row : series) {

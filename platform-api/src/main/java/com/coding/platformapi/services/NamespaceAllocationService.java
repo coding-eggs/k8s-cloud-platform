@@ -64,10 +64,12 @@ public class NamespaceAllocationService {
         return "租户「" + name + "」—— 一个命名空间只能归属一个租户，请先完成原空间回收";
     }
 
+    /** 接管已有命名空间时核对的 UID 和资源情况。 */
     public record Adoption(String uid, int pods, List<String> workloads,
                            List<String> volumes, List<String> endpoints,
                            List<String> conflicts) {}
 
+    /** 预览命名空间分配信息。 */
     public Adoption preview(AllocationCreateRequest req) {
         if (authContext.hatTenantId() != null) {
             throw new CloudPlatformException(
@@ -108,6 +110,7 @@ public class NamespaceAllocationService {
                 && (!"default".equals(tenant.getServiceAccount()) || req.getExpiresAt() != null);
     }
 
+    /** 重试命名空间分配。 */
     public PlatformTenantNamespace retry(String id) {
         if (authContext.hatTenantId() != null) {
             throw new IllegalArgumentException("请在平台视图操作");
@@ -125,21 +128,37 @@ public class NamespaceAllocationService {
         return allocate(req,id,false,row.getNamespaceUid(),null);
     }
 
+    /** 创建命名空间分配。 */
     public PlatformTenantNamespace create(AllocationCreateRequest req) {
         return allocate(req, null, false, null, null);
     }
 
+    /**
+     * 按申请记录创建命名空间分配。
+     *
+     * @param allocationId 命名空间分配记录标识
+     */
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public PlatformTenantNamespace createForRequest(AllocationCreateRequest req, String allocationId) {
         return allocate(req, allocationId, true, null, null);
     }
 
+    /**
+     * 创建带 GPU 配额的命名空间分配。
+     *
+     * @param allocationId 命名空间分配记录标识
+     */
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public PlatformTenantNamespace createWithGpuQuota(AllocationCreateRequest req, String allocationId, String namespaceUid,
                                                       Consumer<String> configureQuota) {
         return allocate(req,allocationId,true,namespaceUid,configureQuota);
     }
 
+    /**
+     * 依据分配记录推进命名空间创建、授权及配额写入，重试时核对当前执行身份。
+     *
+     * @param allocationId 命名空间分配记录标识
+     */
     private PlatformTenantNamespace allocate(AllocationCreateRequest req, String allocationId, boolean requested, String namespaceUid,
                                              Consumer<String> configureQuota) {
         PlatformTenant tenant = requireEnabledTenant(req.getTenantId());
@@ -229,6 +248,7 @@ public class NamespaceAllocationService {
         try {
             if (row.getNamespaceUid() == null) {
                 String uid = adminClient.ensureRequestedNamespace(req.getClusterId(),req.getNamespace(),row.getId(),null);
+                // 将命名空间 UID 绑定到本次分配尝试，旧任务不能覆盖后来重试的结果。
                 if (uid == null || uid.isBlank() || allocationMapper.bindUid(row.getId(), uid, attemptAt) != 1) {
                     throw new IllegalStateException("无法记录分配的空间 UID");
                 }
@@ -257,6 +277,7 @@ public class NamespaceAllocationService {
                 provisioning.ensureRoleBinding(req.getClusterId(), tenant.getId(), req.getNamespace(),
                         tenant.getServiceAccount(), template.getName());
                 pullSecrets.ensureQuietly(req.getClusterId(), tenant.getId(), req.getNamespace());
+                // 仅允许当前尝试把分配标记为生效，更新未命中时不能继续按成功处理。
                 if (allocationMapper.finishAllocation(row.getId(), attemptAt, "ACTIVE", null) != 1) {
                     throw new IllegalStateException("本次分配已被其他任务接替，请刷新");
                 }

@@ -15,6 +15,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+/** 验证中间件账号操作的实例归属。 */
 class MiddlewareUserOwnershipTest {
     private static final MiddlewareUserRef INSTANCE = new MiddlewareUserRef("orders", "demo", "instance");
     private static final String SECRETS = "/api/v1/namespaces/demo/secrets/";

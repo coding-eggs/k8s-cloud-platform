@@ -45,7 +45,9 @@ public class AlertRecoveryService {
     private final JsonMapper json = JsonMapper.builder().build();
     private final AtomicBoolean running = new AtomicBoolean();
 
+    /** 区分恢复目标与事件的组合键。 */
     private record Key(RecoveryTarget target, long id) {}
+    /** 用于核对告警恢复时序的观测时间。 */
     private record Observation(Date receivedAt, Date nextStart, Instant evaluatedAt, Instant seenAt) {
         boolean stillApplies(FiringEpisode event, Instant now) {
             return receivedAt.equals(event.receivedAt()) && Objects.equals(nextStart, event.nextStart())
@@ -56,11 +58,13 @@ public class AlertRecoveryService {
 
     @Scheduled(fixedDelayString = "${platform.alert.recovery.interval-ms:120000}")
     void tick() {
+        // 以原子标记避免同一实例重复启动扫描，这里只约束当前进程。
         if (!running.compareAndSet(false, true)) {
             return;
         }
         // Prometheus 可能跨网段，调度线程还要运行应用发布等任务。
         Thread.startVirtualThread(() -> {
+            // 每轮结束都要释放扫描标记，避免一次异常阻止以后的核对。
             try {
                 reconcile(Instant.now());
             } catch (RuntimeException e) {
@@ -72,6 +76,7 @@ public class AlertRecoveryService {
         });
     }
 
+    /** 按集群核对仍在告警中的事件。 */
     void reconcile(Instant now) {
         Date cutoff = Date.from(now.minus(GRACE));
         Map<Key, Observation> next = new HashMap<>();
@@ -95,6 +100,7 @@ public class AlertRecoveryService {
         previous = next;
     }
 
+    /** 比对单个集群的规则状态和待恢复事件。 */
     private int checkCluster(RecoveryTarget target, Map<String, AlertRuleSnapshot> rules, Instant now,
                              Map<Key, Observation> pending) {
         int resolved = 0;

@@ -40,6 +40,7 @@ public record PlatformOverviewView(
     public record Pods(long total, long running, long pending, long succeeded, long abnormal) {
     }
 
+    /** 租户启停状态和成员统计。 */
     public record Tenants(long total, long enabled, long disabled, long members, long allocatedNamespaces) {
     }
 
@@ -48,12 +49,14 @@ public record PlatformOverviewView(
                            BigDecimal cpuLimit, BigDecimal memLimit) {
     }
 
+    /** 按就绪状态汇总的节点数量。 */
     public record Nodes(long ready, long notReady) {
     }
 
     /** 可用集群中 NotReady 节点的分布，只返回有异常节点的集群。 */
     public record NodeIssue(String clusterId, String clusterName, long notReady) {}
 
+    /** 按分配状态和系统用途汇总的命名空间数量。 */
     public record Namespaces(long allocated, long unallocated, long system) {
     }
 

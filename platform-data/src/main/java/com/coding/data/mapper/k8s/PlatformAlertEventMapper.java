@@ -9,6 +9,7 @@ import org.springframework.stereotype.Repository;
 import java.util.Date;
 import java.util.List;
 
+/** 通过 MyBatis 映射访问告警事件记录。 */
 @Repository
 public interface PlatformAlertEventMapper {
     /**
@@ -17,7 +18,9 @@ public interface PlatformAlertEventMapper {
      */
     int upsert(PlatformAlertEvent event);
 
+    /** 按集群定位告警恢复查询的监控端点。 */
     record RecoveryTarget(String clusterId, String prometheusUrl) {}
+    /** 仍处于触发状态的告警周期。 */
     record FiringEpisode(long id, String alertname, String labels, Date startsAt, Date receivedAt, Date nextStart) {}
 
     /** 仅扫描已配置 Prometheus 且有待核对告警的启用集群。 */
@@ -64,6 +67,7 @@ public interface PlatformAlertEventMapper {
      */
     PlatformAlertEvent lockEvent(@Param("id") long id, @Param("tenantId") String tenantId);
 
+    /** 告警处理人、动作和备注。 */
     record HandlingEntry(String actor, String kind, String note, Date createdAt) {}
 
     /**
@@ -102,5 +106,6 @@ public interface PlatformAlertEventMapper {
                                                        @Param("namespaces") Collection<String> namespaces,
                                                        @Param("tenantId") String tenantId);
 
+    /** 按命名空间与严重程度分组的告警数量。 */
     record NamespaceSeverityCount(String namespace, String severity, long count) {}
 }

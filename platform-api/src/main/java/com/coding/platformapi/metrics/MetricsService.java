@@ -71,17 +71,20 @@ public class MetricsService {
 
     // ===== Pod 维度（占位符：cluster, ns, pod[, 方向]）=====
 
+    /** 查询 Pod 的 CPU 指标。 */
     public MetricSeriesResponse podCpu(WorkloadMetricsRequest req) {
         String sql = String.format(MetricQuery.POD_CPU_USED.sql(), clusterName(req.getClusterId()), AppMonitorQueries.literal(req.getNamespace()), AppMonitorQueries.literal(req.getName()));
         return new MetricSeriesResponse("核", List.of(toSeries("用量", query(sql, req))));
     }
 
+    /** 查询 Pod 内存指标序列。 */
     public MetricSeriesResponse podMemory(WorkloadMetricsRequest req) {
         String sql = String.format(MetricQuery.POD_MEMORY_USED.sql(),
                 clusterName(req.getClusterId()), AppMonitorQueries.literal(req.getNamespace()), AppMonitorQueries.literal(req.getName()));
         return new MetricSeriesResponse("字节", List.of(toSeries("用量", query(sql, req))));
     }
 
+    /** 查询 Pod 网络指标序列。 */
     public MetricSeriesResponse podNetwork(WorkloadMetricsRequest req) {
         String c = clusterName(req.getClusterId());
         // 本条占位符顺序：direction, cluster, ns, pod；方向 %s = receive|transmit → RX / TX（netns 在 pod 级，container="POD"）
@@ -90,6 +93,7 @@ public class MetricsService {
                 toSeries("TX", query(String.format(MetricQuery.POD_NETWORK_TRANSMIT.sql(), c, AppMonitorQueries.literal(req.getNamespace()), AppMonitorQueries.literal(req.getName())), req))));
     }
 
+    /** 查询 Pod 磁盘指标序列。 */
     public MetricSeriesResponse podDisk(WorkloadMetricsRequest req) {
         String c = clusterName(req.getClusterId());
         // 本条占位符顺序：direction, cluster, ns, pod；方向 %s = reads|writes → 读 / 写
@@ -108,12 +112,14 @@ public class MetricsService {
         return new MetricSeriesResponse("核", List.of(toSeries("用量", query(sql, req))));
     }
 
+    /** 查询工作负载内存指标序列。 */
     public MetricSeriesResponse workloadMemory(WorkloadMetricsRequest req) {
         Owner o = resolveOwner(req);
         String sql = workloadSql(MetricQuery.WORKLOAD_MEMORY_USED, req, o);
         return new MetricSeriesResponse("字节", List.of(toSeries("用量", query(sql, req))));
     }
 
+    /** 查询工作负载网络指标序列。 */
     public MetricSeriesResponse workloadNetwork(WorkloadMetricsRequest req) {
         Owner o = resolveOwner(req);
         // 方向 %s = receive|transmit（netns 在 pod 级，container="POD"），后两位 owner_kind/owner_name
@@ -124,6 +130,7 @@ public class MetricsService {
                 toSeries("TX", query(tx, req))));
     }
 
+    /** 查询工作负载磁盘指标序列。 */
     public MetricSeriesResponse workloadDisk(WorkloadMetricsRequest req) {
         Owner o = resolveOwner(req);
         String read = workloadSql(MetricQuery.WORKLOAD_DISK_READ, req, o);
@@ -166,11 +173,13 @@ public class MetricsService {
 
     // ===== 节点维度（%s = instance，形如 "<internalIp>:9100"）=====
 
+    /** 查询节点的 CPU 指标。 */
     public MetricSeriesResponse nodeCpu(NodeMetricsRequest req) {
         String sql = String.format(MetricQuery.NODE_CPU_USED.sql(), req.getInstance());
         return new MetricSeriesResponse("%", List.of(toSeries("使用率", queryNode(sql, req))));
     }
 
+    /** 查询节点内存指标序列。 */
     public MetricSeriesResponse nodeMemory(NodeMetricsRequest req) {
         String i = req.getInstance();
         return new MetricSeriesResponse("字节", List.of(
@@ -180,6 +189,7 @@ public class MetricsService {
                 toSeries("Free", queryNode(String.format(MetricQuery.NODE_MEMORY_FREE.sql(), i), req))));
     }
 
+    /** 查询节点网络指标序列。 */
     public MetricSeriesResponse nodeNetwork(NodeMetricsRequest req) {
         String i = req.getInstance();
         return new MetricSeriesResponse("字节/秒", List.of(
@@ -263,16 +273,19 @@ public class MetricsService {
 
     // ===== 命名空间维度（占位符 = clusterName, namespace；跨该 ns 全部 pod 聚合）=====
 
+    /** 查询命名空间的 CPU 指标。 */
     public MetricSeriesResponse namespaceCpu(NamespaceMetricsRequest req) {
         String sql = String.format(MetricQuery.NAMESPACE_CPU_USED.sql(), clusterName(req.getClusterId()), AppMonitorQueries.literal(req.getNamespace()));
         return new MetricSeriesResponse("核", List.of(toSeries("用量", queryNamespace(sql, req))));
     }
 
+    /** 查询命名空间内存指标序列。 */
     public MetricSeriesResponse namespaceMemory(NamespaceMetricsRequest req) {
         String sql = String.format(MetricQuery.NAMESPACE_MEMORY_USED.sql(), clusterName(req.getClusterId()), AppMonitorQueries.literal(req.getNamespace()));
         return new MetricSeriesResponse("字节", List.of(toSeries("用量", queryNamespace(sql, req))));
     }
 
+    /** 查询命名空间网络指标序列。 */
     public MetricSeriesResponse namespaceNetwork(NamespaceMetricsRequest req) {
         String c = clusterName(req.getClusterId());
         return new MetricSeriesResponse("字节/秒", List.of(
@@ -280,6 +293,7 @@ public class MetricsService {
                 toSeries("TX", queryNamespace(String.format(MetricQuery.NAMESPACE_NETWORK_TRANSMIT.sql(), c, AppMonitorQueries.literal(req.getNamespace())), req))));
     }
 
+    /** 查询命名空间磁盘指标序列。 */
     public MetricSeriesResponse namespaceDisk(NamespaceMetricsRequest req) {
         String c = clusterName(req.getClusterId());
         return new MetricSeriesResponse("字节/秒", List.of(
@@ -296,6 +310,7 @@ public class MetricsService {
         return new MetricSeriesResponse("核", List.of(toSeries("用量", queryCluster(sql, req))));
     }
 
+    /** 查询集群内存指标序列。 */
     public MetricSeriesResponse clusterMemory(ClusterMetricsRequest req) {
         String sql = String.format(MetricQuery.CLUSTER_MEMORY_USED.sql(), clusterName(req.getClusterId()));
         return new MetricSeriesResponse("字节", List.of(toSeries("用量", queryCluster(sql, req))));
@@ -709,6 +724,7 @@ public class MetricsService {
                 AppMonitorQueries.literal(owner.nameRegex()));
     }
 
+    /** 按资源种类与名称模式匹配工作负载。 */
     private record Owner(String kind, String nameRegex) { }
 
     /**
@@ -789,6 +805,12 @@ public class MetricsService {
     /** 灰度指标来源：网关进来的（本集群 ambient 下只有网关以 source 身份上报） */
     public static final String REPORTER_GATEWAY = "source";
 
+    /**
+     * 对比灰度发布的指标数据。
+     *
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public Map<String, Map<String, Double>> canaryCompare(String clusterId, String namespace, String stableSvc,
                                                           String canarySvc, String window, boolean tcp,
                                                           String reporter) {

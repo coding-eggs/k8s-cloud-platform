@@ -44,6 +44,12 @@ public final class CalicoPolicyOperations {
         context = policy ? api.globalNetworkPolicies() : api.hostEndpoints();
     }
 
+    /**
+     * 按查询条件列出 CalicoPolicy 资源。
+     *
+     * @param labelSelector 标签选择条件
+     * @return 符合条件的资源列表
+     */
     public List<CalicoPolicyResourceDTO> list(String labelSelector) {
         ListOptions options = new ListOptions();
         if (StringUtils.hasText(labelSelector)) {
@@ -52,14 +58,31 @@ public final class CalicoPolicyOperations {
         return client.genericKubernetesResources(context).list(options).getItems().stream().map(this::view).toList();
     }
 
+    /**
+     * 按名称读取 CalicoPolicy 资源。
+     *
+     * @param name 目标名称
+     * @return 查得的资源信息
+     */
     public CalicoPolicyResourceDTO get(String name) { return view(required(name)); }
 
+    /**
+     * 导出 YAML 格式的 CalicoPolicy 资源，序列化前移除 managedFields。
+     *
+     * @param name 目标名称
+     * @return 资源清单文本
+     */
     public String yaml(String name) {
         GenericKubernetesResource current = required(name);
         current.getMetadata().setManagedFields(null);
         return Serialization.asYaml(current);
     }
 
+    /**
+     * 创建 CalicoPolicy 资源。
+     *
+     * @return 创建操作的返回结果
+     */
     public CalicoPolicyResourceDTO create(CalicoPolicyResourceDTO body) {
         String name = checkedName(body.getName());
         Map<String, Object> spec = checkedSpec(body);
@@ -74,6 +97,12 @@ public final class CalicoPolicyOperations {
         return view(client.genericKubernetesResources(context).resource(resource).create());
     }
 
+    /**
+     * 更新 CalicoPolicy 资源。
+     *
+     * @param name 目标名称
+     * @return 更新操作的返回结果
+     */
     public CalicoPolicyResourceDTO update(String name, CalicoPolicyResourceDTO body) {
         GenericKubernetesResource current = editable(name, body.getResourceVersion());
         Map<String, Object> spec = checkedSpec(body);
@@ -84,6 +113,12 @@ public final class CalicoPolicyOperations {
         return view(client.genericKubernetesResources(context).resource(current).lockResourceVersion().update());
     }
 
+    /**
+     * 删除指定的 CalicoPolicy 资源。
+     *
+     * @param name 目标名称
+     * @param resourceVersion 资源版本
+     */
     public void delete(String name, String resourceVersion) {
         GenericKubernetesResource current = editable(name, resourceVersion);
         client.genericKubernetesResources(context).resource(current).lockResourceVersion().delete();
@@ -141,6 +176,7 @@ public final class CalicoPolicyOperations {
         if (labels.containsKey(AUTO_LABEL)) {
             return "Calico 自动管理的资源仅供查看";
         }
+        // 管理标签、Helm 发布标记和控制器引用任一表明外部管理时，仅允许查看。
         if (labels.containsKey(MANAGED_LABEL) || annotations.containsKey(MANAGED_LABEL)
                 || annotations.containsKey("meta.helm.sh/release-name")
                 || (meta.getOwnerReferences() != null && !meta.getOwnerReferences().isEmpty())) {
@@ -196,6 +232,7 @@ public final class CalicoPolicyOperations {
         return spec;
     }
 
+    /** 在提交前核对策略作用域及规则字段。 */
     private static void validatePolicy(Map<String, Object> spec) {
         if (!hasText(spec, "selector") && !hasText(spec, "namespaceSelector") && !hasText(spec, "serviceAccountSelector")) {
             throw invalid("请显式填写策略选择器，匹配所有端点请使用 all()");

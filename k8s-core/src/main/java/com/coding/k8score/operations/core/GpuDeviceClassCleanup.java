@@ -43,10 +43,20 @@ public final class GpuDeviceClassCleanup {
         this.key = DraInventory.PREFIX + id;
     }
 
+    /**
+     * 检查设备类的清理条件。
+     *
+     * @param client 访问目标集群的客户端
+     */
     public static Check check(KubernetesClient client, String id) {
         return new GpuDeviceClassCleanup(client, id).inspect();
     }
 
+    /**
+     * 执行设备类清理。
+     *
+     * @param client 访问目标集群的客户端
+     */
     public static void delete(KubernetesClient client, Delete command) {
         if (blank(command.uid()) || blank(command.resourceVersion())) {
             throw new IllegalArgumentException("请先检查清理依赖");
@@ -63,6 +73,7 @@ public final class GpuDeviceClassCleanup {
         client.raw(DRA + "deviceclasses/" + command.specId(), "DELETE", options);
     }
 
+    /** 在设备类清理前核查资源归属和引用。 */
     private Check inspect() {
         GenericKubernetesResource actual =
                 client.genericKubernetesResources(DraInventory.api("DeviceClass", "deviceclasses")).withName(id).get();
@@ -152,6 +163,7 @@ public final class GpuDeviceClassCleanup {
         }
     }
 
+    /** 检查工作负载对设备资源的引用。 */
     private void workload(String kind, JsonNode item) {
         if ("Pod".equals(kind) && Set.of("Succeeded", "Failed").contains(item.at("/status/phase").asText())) {
             return;
@@ -190,8 +202,10 @@ public final class GpuDeviceClassCleanup {
         return values.has(name) ? values.path(name) : values.path(DraInventory.NVIDIA + "/" + name);
     }
 
+    /** 清理检查时核对同代切片是否齐全所需的计数。 */
     private record Pool(long generation, int expected, int count) {}
 
+    /** 核对设备切片的驱动和资源池信息，收集清理判断所需的证据。 */
     private void slice(JsonNode item, Map<String, Pool> pools) {
         JsonNode spec = item.path("spec");
         if (spec.path("driver").asText().isBlank()) {

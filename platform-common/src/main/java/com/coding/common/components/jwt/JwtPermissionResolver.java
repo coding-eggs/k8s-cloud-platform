@@ -3,6 +3,7 @@ package com.coding.common.components.jwt;
 import org.springframework.lang.Nullable;
 import java.util.List;
 
+/** 定义令牌身份对应的权限集合及授权视图解析方式。 */
 @FunctionalInterface
 public interface JwtPermissionResolver {
     /**

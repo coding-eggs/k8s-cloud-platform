@@ -40,6 +40,7 @@ public class EmailSender implements NotificationSender {
         return "EMAIL";
     }
 
+    /** 按渠道配置向接收人发送告警邮件。 */
     @Override
     public void send(NotificationChannel channel, List<String> recipients,
                      List<PlatformAlertEvent> events, NotifyContext context) throws Exception {
@@ -105,6 +106,7 @@ public class EmailSender implements NotificationSender {
         }
     }
 
+    /** 将单条告警的详情追加到邮件正文。 */
     private void appendAlert(StringBuilder sb, PlatformAlertEvent e, NotifyContext context) {
         boolean firing = !"resolved".equals(e.getStatus());
         Map<String, String> annotations = parseMap(e.getAnnotations());

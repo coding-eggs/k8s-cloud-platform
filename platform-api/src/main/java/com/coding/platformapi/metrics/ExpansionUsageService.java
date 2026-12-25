@@ -21,6 +21,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Objects;
 
+/** 对照命名空间扩容申请与实际用量，分别提供租户和审核视图。 */
 @Service
 @RequiredArgsConstructor
 public class ExpansionUsageService {
@@ -32,9 +33,16 @@ public class ExpansionUsageService {
     private final NamespaceStatService stats;
     private final ThanosQueryClient thanos;
 
+    /** 区分当前用量和历史用量。 */
     public enum Part { CURRENT, HISTORY }
+    /** 申请内容与实际资源用量的对照。 */
     public record Comparison(NamespaceStatDTO current, Long sampledAt, ExpansionUsage.History history) {}
 
+    /**
+     * 按租户访问范围对照扩容申请和实际用量。
+     *
+     * @param allocationId 命名空间分配记录标识
+     */
     public Comparison tenant(String allocationId, Part part) {
         String tenant = auth.hatTenantId();
         PlatformTenantNamespace allocation = allocations.selectByPrimaryKey(allocationId);
@@ -50,6 +58,7 @@ public class ExpansionUsageService {
         return compare(active, part, tenant);
     }
 
+    /** 为审核流程提供扩容前后的用量对照。 */
     public Comparison review(String requestId, Part part) {
         if (!auth.isPlatformSide()) {
             throw new CloudPlatformException(EnumResponseType.NON_AUTH_ENTRY_POINT, "需要平台管理员权限");
@@ -60,6 +69,7 @@ public class ExpansionUsageService {
         }
         // 审批用量按申请中的分配 ID 查询，再核对租户、集群和空间，避免使用同名空间的新分配。
         PlatformTenantNamespace allocation = allocations.selectByPrimaryKey(request.getAllocationId());
+        // 以原申请关联的分配记录核对租户、集群和命名空间，不按同名空间推断用量归属。
         if (allocation == null || !Objects.equals(request.getTenantId(), allocation.getTenantId())
                 || !Objects.equals(request.getClusterId(), allocation.getClusterId())
                 || !Objects.equals(request.getNamespace(), allocation.getNamespace())) {
@@ -68,6 +78,7 @@ public class ExpansionUsageService {
         return compare(allocation, part, null);
     }
 
+    /** 核实分配记录与申请对象后生成用量对照。 */
     private Comparison compare(PlatformTenantNamespace allocation, Part part, String tenant) {
         String clusterId = allocation.getClusterId();
         String namespace = allocation.getNamespace();

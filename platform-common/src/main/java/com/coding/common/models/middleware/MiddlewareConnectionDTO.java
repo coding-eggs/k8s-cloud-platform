@@ -14,6 +14,7 @@ import java.util.Map;
 @Data
 public class MiddlewareConnectionDTO {
 
+    /** 连接信息中的展示项。 */
     public record Line(String label, String value) {
     }
 
@@ -66,6 +67,7 @@ public class MiddlewareConnectionDTO {
             return new Builder(protocol, host, port);
         }
 
+        /** 分步组装中间件连接信息。 */
         public static class Builder {
 
             private final ConnInfo info = new ConnInfo();

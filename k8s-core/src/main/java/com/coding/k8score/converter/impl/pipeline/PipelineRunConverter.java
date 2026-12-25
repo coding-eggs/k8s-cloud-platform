@@ -62,6 +62,7 @@ public class PipelineRunConverter {
         return dto;
     }
 
+    /** 将运行描述转换为 Tekton 使用的对象。 */
     public PipelineRun toTekton(PipelineRunDTO dto) {
         PipelineRun pr = new PipelineRun();
         // ⚠️ tekton-model **不初始化 metadata**（`new PipelineRun().getMetadata()` 是 null，

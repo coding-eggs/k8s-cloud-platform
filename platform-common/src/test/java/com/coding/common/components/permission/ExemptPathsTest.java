@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证公开路径与受保护路径的匹配边界。 */
 class ExemptPathsTest {
 
     @Test

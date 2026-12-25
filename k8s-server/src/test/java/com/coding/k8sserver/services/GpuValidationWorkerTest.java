@@ -28,6 +28,7 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+/** 验证 GPU 验收记录与集群任务之间的状态推进。 */
 class GpuValidationWorkerTest {
     final KubernetesClient client = mock();
     final KubernetesClientFactory clients = mock();
@@ -37,6 +38,7 @@ class GpuValidationWorkerTest {
     TransactionTemplate tx;
     GpuValidationWorker worker;
 
+    /** 为本组查询构造 H2 测试表和所需的持久化环境，表结构只服务于这里覆盖的场景。 */
     @BeforeEach void setup() throws Exception {
         DriverManagerDataSource db =
                 new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1","sa","");

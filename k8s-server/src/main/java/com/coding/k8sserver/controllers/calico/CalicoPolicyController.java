@@ -24,6 +24,7 @@ public class CalicoPolicyController implements AccessBoundaryAware {
     private final KubernetesOperationsFactory operationsFactory;
     private final ResourceAccessResolver accessResolver;
 
+    /** 声明本控制器采用 PLATFORM 访问边界，供端点授权检查使用。 */
     @Override public AccessBoundary accessBoundary() { return AccessBoundary.PLATFORM; }
 
     private CalicoPolicyOperations ops(String clusterId, String resource) {
@@ -31,6 +32,13 @@ public class CalicoPolicyController implements AccessBoundaryAware {
         return operationsFactory.getCalicoPolicyOperation(clusterId, CalicoPolicyKind.fromSegment(resource));
     }
 
+    /**
+     * 列出资源。
+     *
+     * @param resource 目标资源
+     * @param query 查询条件
+     * @return 封装在统一响应中的 CalicoPolicyResourceDTO 列表
+     */
     @PostMapping("/list")
     @Operation(summary = "列出资源")
     public ResponseData<List<CalicoPolicyResourceDTO>> list(@PathVariable String resource,
@@ -38,6 +46,14 @@ public class CalicoPolicyController implements AccessBoundaryAware {
         return new ResponseData<>(ops(query.getClusterId(), resource).list(query.getLabelSelector()));
     }
 
+    /**
+     * 查看资源详情。
+     *
+     * @param resource 目标资源
+     * @param name 目标名称
+     * @param clusterId 目标集群标识
+     * @return 统一响应，数据类型为 CalicoPolicyResourceDTO
+     */
     @GetMapping("/{name}")
     @Operation(summary = "查看资源详情")
     public ResponseData<CalicoPolicyResourceDTO> get(@PathVariable String resource,
@@ -45,6 +61,14 @@ public class CalicoPolicyController implements AccessBoundaryAware {
         return new ResponseData<>(ops(clusterId, resource).get(name));
     }
 
+    /**
+     * 查看资源 YAML。
+     *
+     * @param resource 目标资源
+     * @param name 目标名称
+     * @param clusterId 目标集群标识
+     * @return 资源的 YAML 文本
+     */
     @GetMapping("/{name}/yaml")
     @Operation(summary = "查看资源 YAML")
     public ResponseData<String> yaml(@PathVariable String resource,
@@ -52,6 +76,14 @@ public class CalicoPolicyController implements AccessBoundaryAware {
         return new ResponseData<>(ops(clusterId, resource).yaml(name));
     }
 
+    /**
+     * 创建资源。
+     *
+     * @param resource 目标资源
+     * @param clusterId 目标集群标识
+     * @param body 请求体
+     * @return 统一响应，数据类型为 CalicoPolicyResourceDTO
+     */
     @PostMapping
     @Operation(summary = "创建资源")
     public ResponseData<CalicoPolicyResourceDTO> create(@PathVariable String resource,
@@ -59,6 +91,15 @@ public class CalicoPolicyController implements AccessBoundaryAware {
         return new ResponseData<>(ops(clusterId, resource).create(body));
     }
 
+    /**
+     * 修改资源。
+     *
+     * @param resource 目标资源
+     * @param name 目标名称
+     * @param clusterId 目标集群标识
+     * @param body 请求体
+     * @return 统一响应，数据类型为 CalicoPolicyResourceDTO
+     */
     @PutMapping("/{name}")
     @Operation(summary = "修改资源")
     public ResponseData<CalicoPolicyResourceDTO> update(@PathVariable String resource, @PathVariable String name,
@@ -66,6 +107,15 @@ public class CalicoPolicyController implements AccessBoundaryAware {
         return new ResponseData<>(ops(clusterId, resource).update(name, body));
     }
 
+    /**
+     * 按版本删除手动管理的资源。
+     *
+     * @param resource 目标资源
+     * @param name 目标名称
+     * @param clusterId 目标集群标识
+     * @param resourceVersion 资源版本
+     * @return 操作状态，不携带业务数据
+     */
     @DeleteMapping("/{name}")
     @Operation(summary = "按版本删除手动管理的资源")
     public ResponseData<Void> delete(@PathVariable String resource, @PathVariable String name,

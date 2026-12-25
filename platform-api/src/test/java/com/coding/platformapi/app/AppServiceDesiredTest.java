@@ -12,6 +12,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+/** 验证期望配置中各资源字段的保留、清除与组合校验。 */
 class AppServiceDesiredTest {
 
     @Test

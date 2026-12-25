@@ -10,6 +10,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证用户凭据的资源命名和口令读取。 */
 class UsersSecretTest {
 
     @Test

@@ -42,6 +42,16 @@ public class PodController {
     private final PodService podService;
     private final MetricsService metricsService;
 
+    /**
+     * 读取当前对象的创建、调度和运行事件。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @param uid 对象唯一标识
+     * @return 统一响应，数据类型为 ObjectDiagnostics
+     */
     @GetMapping("/{name}/diagnostics")
     @Operation(summary = "读取当前对象的创建、调度和运行事件")
     public ResponseData<ObjectDiagnostics> diagnostics(@PathVariable String name,
@@ -51,6 +61,12 @@ public class PodController {
                 tenantId, clusterId, namespace, "pod", name, uid)));
     }
 
+    /**
+     * 列出 Pod。
+     *
+     * @param body 请求体
+     * @return 封装在统一响应中的 PodDTO 列表
+     */
     @PostMapping("/list")
     @Operation(summary = "列出 Pod")
     public ResponseData<List<PodDTO>> list(@RequestBody PodDTO body) {
@@ -70,6 +86,15 @@ public class PodController {
         return new ResponseData<>(podService.listAll(body));
     }
 
+    /**
+     * 查询 Pod。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 统一响应，数据类型为 PodDTO
+     */
     @GetMapping("/{name}")
     @Operation(summary = "查询 Pod")
     public ResponseData<PodDTO> get(@PathVariable String name,
@@ -79,6 +104,15 @@ public class PodController {
         return new ResponseData<>(podService.get(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 查询 Pod YAML（只读展示）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 资源的 YAML 文本
+     */
     @GetMapping("/{name}/yaml")
     @Operation(summary = "查询 Pod YAML（只读展示）")
     public ResponseData<String> yaml(@PathVariable String name,
@@ -88,6 +122,15 @@ public class PodController {
         return new ResponseData<>(podService.yaml(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 删除 Pod（由控制器重建）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 操作状态，不携带业务数据
+     */
     @DeleteMapping("/{name}")
     @Operation(summary = "删除 Pod（由控制器重建）")
     @Auditable(action = AuditAction.POD_DELETE)
@@ -99,6 +142,20 @@ public class PodController {
         return new ResponseData<>();
     }
 
+    /**
+     * 获取 Pod 日志（增量轮询 sinceTime；初始化回看 tailLines/sinceSeconds）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @param container 容器名称
+     * @param sinceSeconds 相对当前时间回溯的秒数
+     * @param sinceTime 日志起始时间
+     * @param tailLines 读取的尾部日志行数
+     * @param response 用于写入响应的 HTTP 对象
+     * @throws IOException 读写过程中发生 I/O 错误
+     */
     @GetMapping(value = "/{name}/logs", produces = MediaType.TEXT_PLAIN_VALUE)
     @Operation(summary = "获取 Pod 日志（增量轮询 sinceTime；初始化回看 tailLines/sinceSeconds）")
     public void logs(@PathVariable String name,
@@ -116,6 +173,13 @@ public class PodController {
 
     // ===== 监控指标（4 个，委托 MetricsService；clusterName 由 clusterId 查库解析）=====
 
+    /**
+     * Pod CPU 用量（核）。
+     *
+     * @param name 目标名称
+     * @param req 工作负载/Pod 指标查询请求
+     * @return 指标序列响应
+     */
     @PostMapping("/{name}/metrics/cpu")
     @Operation(summary = "Pod CPU 用量（核）")
     public ResponseData<MetricSeriesResponse> cpuMetrics(@PathVariable String name, @RequestBody WorkloadMetricsRequest req) {
@@ -123,6 +187,13 @@ public class PodController {
         return new ResponseData<>(metricsService.podCpu(req));
     }
 
+    /**
+     * Pod 内存用量（字节）。
+     *
+     * @param name 目标名称
+     * @param req 工作负载/Pod 指标查询请求
+     * @return 指标序列响应
+     */
     @PostMapping("/{name}/metrics/memory")
     @Operation(summary = "Pod 内存用量（字节）")
     public ResponseData<MetricSeriesResponse> memoryMetrics(@PathVariable String name, @RequestBody WorkloadMetricsRequest req) {
@@ -130,6 +201,13 @@ public class PodController {
         return new ResponseData<>(metricsService.podMemory(req));
     }
 
+    /**
+     * Pod 网络 IO（字节/秒，RX/TX 两条线）。
+     *
+     * @param name 目标名称
+     * @param req 工作负载/Pod 指标查询请求
+     * @return 指标序列响应
+     */
     @PostMapping("/{name}/metrics/network")
     @Operation(summary = "Pod 网络 IO（字节/秒，RX/TX 两条线）")
     public ResponseData<MetricSeriesResponse> networkMetrics(@PathVariable String name, @RequestBody WorkloadMetricsRequest req) {
@@ -137,6 +215,13 @@ public class PodController {
         return new ResponseData<>(metricsService.podNetwork(req));
     }
 
+    /**
+     * Pod 磁盘 IO（字节/秒，读/写 两条线）。
+     *
+     * @param name 目标名称
+     * @param req 工作负载/Pod 指标查询请求
+     * @return 指标序列响应
+     */
     @PostMapping("/{name}/metrics/disk")
     @Operation(summary = "Pod 磁盘 IO（字节/秒，读/写 两条线）")
     public ResponseData<MetricSeriesResponse> diskMetrics(@PathVariable String name, @RequestBody WorkloadMetricsRequest req) {

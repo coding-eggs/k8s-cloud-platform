@@ -4,6 +4,7 @@ import java.util.List;
 
 /** Tenant-facing inventory with no node names, selectors, or other namespaces' limits. */
 public record GpuRequestOptions(String namespaceUid, long revision, String state, List<Option> rows) {
+    /** 申请时可选择的 GPU 资源项。 */
     public record Option(String specId, String product, Long nominalGb, String resourceKey, String mode,
                          Long hard, Long used, Long remaining, Long allocatable) {}
 }

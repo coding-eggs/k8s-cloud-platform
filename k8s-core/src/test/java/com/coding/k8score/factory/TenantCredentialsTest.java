@@ -23,6 +23,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证租户客户端继承的连接参数和凭据边界。 */
 class TenantCredentialsTest {
     @Test void onlySaTokenAndTransportAreInherited() {
         Config admin = Config.empty();

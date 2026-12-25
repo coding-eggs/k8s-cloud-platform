@@ -11,6 +11,7 @@ public class ComponentInstallResultDTO {
     private String message;
     private List<ReleaseStatusDTO> releases;
 
+    /** 单个 Helm 发布对应的安装结果。 */
     @Data
     public static class ReleaseStatusDTO {
         private String releaseName;

@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+/** 验证创建和更新工作负载时的调度限制。 */
 class WorkloadOperationsSchedulingTest {
     private final KubernetesClient client = mock();
     private final AppsAPIGroupDSL apps = mock();

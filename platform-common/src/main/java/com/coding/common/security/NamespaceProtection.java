@@ -12,6 +12,11 @@ public final class NamespaceProtection {
             "operators", "platform-middleware-system", "platform-storage", "tekton-operator", "tekton-pipelines",
             "tigera-operator", "gpu-operator");
 
+    /**
+     * 判断命名空间是否在保护范围内。
+     *
+     * @param name 目标名称
+     */
     public static boolean protectedSpace(String name, Collection<String> additional) {
         return name == null || name.isBlank() || name.startsWith("kube-") || SYSTEM.contains(name)
                 || (additional != null && additional.contains(name));

@@ -37,6 +37,12 @@ final class AppPodDiagnosis {
     private AppPodDiagnosis() {
     }
 
+    /**
+     * 结合 Pod 及容器状态提取部署异常信息。
+     *
+     * @param client 访问目标集群的客户端
+     * @param namespace 资源所属的命名空间
+     */
     static List<String> diagnose(KubernetesClient client, String namespace, LabelSelector selector,
                                  String uid, boolean deployment) {
         try {
@@ -168,6 +174,7 @@ final class AppPodDiagnosis {
         return "";
     }
 
+    /** 从容器状态中提取异常原因。 */
     private static String containers(List<ContainerStatus> statuses, boolean init) {
         if (statuses == null) {
             return "";

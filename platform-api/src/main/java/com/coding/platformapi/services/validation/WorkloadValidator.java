@@ -24,6 +24,7 @@ public class WorkloadValidator {
     private static final String KIND_DAEMONSET = "daemonset";
     private static final Set<String> VALID_KINDS = Set.of(KIND_DEPLOYMENT, KIND_STATEFULSET, KIND_DAEMONSET);
 
+    /** 在写入前校验工作负载配置。 */
     public void validate(WorkloadDTO dto) {
         if (dto == null) {
             throw err("工作负载不能为空");
@@ -186,6 +187,7 @@ public class WorkloadValidator {
         }
     }
 
+    /** 校验工作负载中的资源请求和限制。 */
     private void checkResources(String ctx, ResourcesDTO r) {
         if (r == null) {
             return;
@@ -209,6 +211,7 @@ public class WorkloadValidator {
             boolean hasLimit = r.getLimits() != null && r.getLimits().containsKey(key);
             BigDecimal limit = hasLimit ? r.getLimits().get(key) : null;
             BigDecimal request = hasRequest ? r.getRequests().get(key) : null;
+            // 数量上限必须是可表示的正整数，显式请求量必须与上限相同。
             if (limit == null || limit.signum() <= 0 || limit.stripTrailingZeros().scale() > 0
                     || limit.compareTo(BigDecimal.valueOf(Integer.MAX_VALUE)) > 0
                     || hasRequest && (request == null || request.compareTo(limit) != 0)) {

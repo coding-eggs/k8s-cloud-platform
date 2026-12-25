@@ -34,12 +34,27 @@ public class HttpRouteController {
 
     private final HttpRouteService httpRouteService;
 
+    /**
+     * 列出 HTTPRoute。
+     *
+     * @param body 请求体
+     * @return 封装在统一响应中的 HttpRouteDTO 列表
+     */
     @PostMapping("/list")
     @Operation(summary = "列出 HTTPRoute")
     public ResponseData<List<HttpRouteDTO>> list(@RequestBody HttpRouteDTO body) {
         return new ResponseData<>(httpRouteService.list(body));
     }
 
+    /**
+     * 查询 HTTPRoute。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 统一响应，数据类型为 HttpRouteDTO
+     */
     @GetMapping("/{name}")
     @Operation(summary = "查询 HTTPRoute")
     public ResponseData<HttpRouteDTO> get(@PathVariable String name,
@@ -49,6 +64,15 @@ public class HttpRouteController {
         return new ResponseData<>(httpRouteService.get(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 查询 HTTPRoute YAML（只读全保真，未建模 filter/match 的逃生舱）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 资源的 YAML 文本
+     */
     @GetMapping("/{name}/yaml")
     @Operation(summary = "查询 HTTPRoute YAML（只读全保真，未建模 filter/match 的逃生舱）")
     public ResponseData<String> yaml(@PathVariable String name,
@@ -58,6 +82,12 @@ public class HttpRouteController {
         return new ResponseData<>(httpRouteService.yaml(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 创建 HTTPRoute。
+     *
+     * @param body 请求体
+     * @return 统一响应，数据类型为 HttpRouteDTO
+     */
     @PostMapping
     @Operation(summary = "创建 HTTPRoute")
     @Auditable(action = AuditAction.HTTPROUTE_CREATE)
@@ -65,6 +95,13 @@ public class HttpRouteController {
         return new ResponseData<>(httpRouteService.create(body));
     }
 
+    /**
+     * 更新 HTTPRoute。
+     *
+     * @param name 目标名称
+     * @param body 请求体
+     * @return 统一响应，数据类型为 HttpRouteDTO
+     */
     @PutMapping("/{name}")
     @Operation(summary = "更新 HTTPRoute")
     @Auditable(action = AuditAction.HTTPROUTE_UPDATE)
@@ -73,6 +110,15 @@ public class HttpRouteController {
         return new ResponseData<>(httpRouteService.update(body));
     }
 
+    /**
+     * 删除 HTTPRoute。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 操作状态，不携带业务数据
+     */
     @DeleteMapping("/{name}")
     @Operation(summary = "删除 HTTPRoute")
     @Auditable(action = AuditAction.HTTPROUTE_DELETE)

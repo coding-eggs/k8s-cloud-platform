@@ -2,6 +2,7 @@ package com.coding.data.models.k8s;
 
 import lombok.Data;
 
+/** 保存命名空间分配对应的快照计划。 */
 @Data
 public class SnapshotPlan {
     private String id;

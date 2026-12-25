@@ -34,6 +34,12 @@ public class TenantAdminController implements AccessBoundaryAware {
 
     private final K8sProvisioningService provisioning;
 
+    /**
+     * 补建单租户 SA（幂等）。
+     *
+     * @param req 补建单租户 ServiceAccount 请求（幂等）
+     * @return 操作状态，不携带业务数据
+     */
     @PostMapping("/sa/ensure")
     @Operation(summary = "补建单租户 SA（幂等）", description = "platform-system 下创建 tn-<serviceAccount>")
     public ResponseData<Void> ensureTenantSa(@RequestBody AdminSaEnsureRequest req) {
@@ -58,6 +64,12 @@ public class TenantAdminController implements AccessBoundaryAware {
         return new ResponseData<>();
     }
 
+    /**
+     * 租户 K8s 侧批量清理。
+     *
+     * @param req 回收完成后清理租户 SA 和连接缓存
+     * @return 操作状态，不携带业务数据
+     */
     @PostMapping("/cleanup")
     @Operation(summary = "租户 K8s 侧批量清理", description = "回收完成后清理各集群的租户 SA 和连接缓存")
     public ResponseData<Void> cleanup(@RequestBody AdminCleanupRequest req) {

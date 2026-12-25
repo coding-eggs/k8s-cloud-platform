@@ -35,6 +35,7 @@ import static tools.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROP
 import static tools.jackson.databind.SerializationFeature.FAIL_ON_EMPTY_BEANS;
 import static tools.jackson.databind.cfg.DateTimeFeature.WRITE_DATES_AS_TIMESTAMPS;
 
+/** 配置 JSON 映射器及日期、时间等字段的转换规则。 */
 @Configuration
 public class JsonMapperConfig {
 
@@ -42,6 +43,7 @@ public class JsonMapperConfig {
 
     private final String timePattern = "HH:mm:ss";
 
+    /** 创建使用平台日期和类型转换规则的 JSON 映射器。 */
     @Bean
     @Primary
     public JsonMapper jsonMapper() {

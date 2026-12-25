@@ -5,6 +5,7 @@ import lombok.Data;
 
 import java.util.Map;
 
+/** CSI 卷配置。 */
 @Data
 @Schema(description = "CSI 卷配置")
 public class CsiVolumeDTO {

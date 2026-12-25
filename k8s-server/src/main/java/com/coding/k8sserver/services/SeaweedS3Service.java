@@ -147,6 +147,11 @@ public class SeaweedS3Service {
 
     // ==================== 桶 ====================
 
+    /**
+     * 列桶（平台 admin 身份，用于对账）。
+     *
+     * @param clusterId 目标集群标识
+     */
     public List<ObjectBucketDTO> listBuckets(String clusterId, String endpoint) {
         KubernetesClient k8s = clientFactory.getAdminClient(clusterId);
         try {
@@ -342,6 +347,11 @@ public class SeaweedS3Service {
         }
     }
 
+    /**
+     * 对象元数据。
+     *
+     * @param clusterId 目标集群标识
+     */
     public ObjectStatDTO statObject(String clusterId, String endpoint, String bucket, String key) {
         KubernetesClient k8s = clientFactory.getAdminClient(clusterId);
         try {

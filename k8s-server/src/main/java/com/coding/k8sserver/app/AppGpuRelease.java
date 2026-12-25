@@ -18,6 +18,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import java.util.*;
 
+/** 在应用发布时核对 GPU 申请、已批准配额和滚动更新条件。 */
 @Service
 @RequiredArgsConstructor
 public class AppGpuRelease {
@@ -36,6 +37,7 @@ public class AppGpuRelease {
                 .orElseThrow(() -> new IllegalArgumentException("GPU 规格未获批或DRA 设备不可用：" + specId));
     }
 
+    /** 按命名空间与规格限定的 GPU 检查范围。 */
     private record Scope(String namespace, String specId) {}
 
     /** Validate declared steady-state demand. Kubernetes accounts for live Pods, including rolling updates. */
@@ -104,6 +106,7 @@ public class AppGpuRelease {
         }
         Deployment live =
                 clients.getTenantClient(cluster, tenant).apps().deployments().inNamespace(ns).withName(name).get();
+        // 仅在已有副本数和可用副本数都与目标一致时继续执行后续检查。
         if (live == null || live.getSpec() == null || live.getStatus() == null
                 || !Objects.equals(live.getSpec().getReplicas(), replicas)
                 || !Objects.equals(live.getStatus().getAvailableReplicas(), replicas)) {

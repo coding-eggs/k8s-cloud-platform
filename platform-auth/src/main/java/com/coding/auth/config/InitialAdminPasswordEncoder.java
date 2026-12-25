@@ -18,11 +18,13 @@ final class InitialAdminPasswordEncoder implements PasswordEncoder {
         this.delegate = delegate;
     }
 
+    /** 将口令编码为持久化表示。 */
     @Override
     public String encode(CharSequence rawPassword) {
         return delegate.encode(rawPassword);
     }
 
+    /** 按已存口令的标记区分常规编码与初始管理员凭据，分别执行匹配。 */
     @Override
     public boolean matches(CharSequence rawPassword, String encodedPassword) {
         if (encodedPassword == null || !encodedPassword.startsWith(PREFIX)) {
@@ -42,6 +44,7 @@ final class InitialAdminPasswordEncoder implements PasswordEncoder {
         }
     }
 
+    /** 判断已存凭据是否需要重新编码。 */
     @Override
     public boolean upgradeEncoding(String encodedPassword) {
         return encodedPassword != null && encodedPassword.startsWith(PREFIX);

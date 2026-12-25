@@ -23,6 +23,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证从告警归属解析通知所需的租户信息。 */
 class AlertNotifyContextServiceTest {
 
     private K8sClusterMapper clusters;

@@ -36,11 +36,19 @@ public class VolumeSnapshotContentOperations implements ClusterOperations<Volume
 
     private final VolumeSnapshotContentConverter converter;
 
+    /** 返回当前资源操作使用的 Kubernetes API 版本。 */
     @Override
     public String apiVersion() {
         return apiVersion;
     }
 
+    /**
+     * 按查询条件列出 VolumeSnapshotContent 资源。
+     *
+     * @param labelSelector 标签选择条件
+     * @param fieldSelector 字段选择条件
+     * @return 符合条件的资源列表
+     */
     @Override
     public List<VolumeSnapshotContentDTO> list(String labelSelector, String fieldSelector) {
         ListOptions options = new ListOptions();
@@ -55,6 +63,12 @@ public class VolumeSnapshotContentOperations implements ClusterOperations<Volume
         return items.stream().map(converter::revert).toList();
     }
 
+    /**
+     * 按名称读取 VolumeSnapshotContent 资源。
+     *
+     * @param name 目标名称
+     * @return 查得的资源信息
+     */
     @Override
     public VolumeSnapshotContentDTO get(String name) {
         if (!StringUtils.hasText(name)) {
@@ -64,21 +78,42 @@ public class VolumeSnapshotContentOperations implements ClusterOperations<Volume
         return res == null ? null : converter.revert(res);
     }
 
+    /**
+     * 创建 VolumeSnapshotContent 资源。
+     *
+     * @return 创建操作的返回结果
+     */
     @Override
     public VolumeSnapshotContentDTO create(VolumeSnapshotContentDTO resource) {
         throw readOnly();
     }
 
+    /**
+     * 更新 VolumeSnapshotContent 资源。
+     *
+     * @return 更新操作的返回结果
+     */
     @Override
     public VolumeSnapshotContentDTO update(VolumeSnapshotContentDTO resource) {
         throw readOnly();
     }
 
+    /**
+     * 删除指定的 VolumeSnapshotContent 资源。
+     *
+     * @param name 目标名称
+     */
     @Override
     public void delete(String name) {
         throw readOnly();
     }
 
+    /**
+     * 导出 YAML 格式的 VolumeSnapshotContent 资源，序列化前移除 managedFields。
+     *
+     * @param name 目标名称
+     * @return 资源清单文本
+     */
     @Override
     public String yaml(String name) {
         if (!StringUtils.hasText(name)) {

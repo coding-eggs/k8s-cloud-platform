@@ -37,6 +37,11 @@ public class CrdOperations {
     private static final int PAGE_SIZE = 50;
     private final KubernetesClient client;
 
+    /**
+     * 按查询条件列出 Crd 资源。
+     *
+     * @return 符合条件的资源列表
+     */
     public List<CrdDTO> list() {
         // schema 可能很大，每批仅保留清单投影，避免一次持有全量定义。
         NonNamespaceOperation<CustomResourceDefinition,
@@ -72,6 +77,7 @@ public class CrdOperations {
                 ? conversion.getWebhook().getClientConfig() : null;
     }
 
+    /** 整理自定义资源定义的版本和作用域等信息。 */
     static CrdDTO describe(CustomResourceDefinition crd, WebhookBackends backends) {
         ObjectMeta m = crd.getMetadata();
         CustomResourceDefinitionSpec spec = crd.getSpec();
@@ -154,6 +160,7 @@ public class CrdOperations {
                 .withKind(s.getNames().getKind()).withPlural(s.getNames().getPlural()).withScope(s.getScope()).build();
     }
 
+    /** 列出指定自定义资源定义的实例。 */
     public CrdDTO.Page instances(CrdDTO.Query q) {
         CustomResourceDefinition crd = definition(q.crdName());
         MixedOperation<GenericKubernetesResource,
@@ -176,6 +183,11 @@ public class CrdOperations {
         }
     }
 
+    /**
+     * 导出 YAML 格式的 Crd 资源。
+     *
+     * @return 资源清单文本
+     */
     public String yaml(CrdDTO.Query q) {
         CustomResourceDefinition crd = definition(q.crdName());
         if (q.name() == null) {

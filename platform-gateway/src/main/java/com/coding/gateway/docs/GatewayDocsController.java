@@ -42,11 +42,13 @@ public class GatewayDocsController {
         this.routes = routes;
     }
 
+    /** 仅匹配文档页面、静态资源和固定文档入口的 GET 请求。 */
     public static ServerWebExchangeMatcher publicResources() {
         return ServerWebExchangeMatchers.pathMatchers(HttpMethod.GET, "/doc.html", "/webjars/**",
                 CONFIG, API_DOC, AUTH_DOC);
     }
 
+    /** 获取 Knife4j 文档分组和访问地址。 */
     @Operation(summary = "获取 Knife4j 文档分组和访问地址")
     @GetMapping(CONFIG)
     public Map<String, ?> config() {
@@ -55,12 +57,14 @@ public class GatewayDocsController {
                 Map.of("name", "认证授权服务", "url", AUTH_DOC)));
     }
 
+    /** 获取平台业务服务的 OpenAPI 文档。 */
     @Operation(summary = "获取平台业务服务的 OpenAPI 文档")
     @GetMapping(API_DOC)
     public Mono<ObjectNode> api() {
         return document(API);
     }
 
+    /** 获取认证授权服务的 OpenAPI 文档。 */
     @Operation(summary = "获取认证授权服务的 OpenAPI 文档")
     @GetMapping(AUTH_DOC)
     public Mono<ObjectNode> auth() {

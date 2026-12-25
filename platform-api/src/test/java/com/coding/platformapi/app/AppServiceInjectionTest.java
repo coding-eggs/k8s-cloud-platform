@@ -8,6 +8,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证服务注入参数与观测开关的关系。 */
 class AppServiceInjectionTest {
 
     private static Map<String, Object> desired(Object... kv) {

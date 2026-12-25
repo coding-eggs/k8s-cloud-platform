@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 
+/** 验证集群对象诊断信息的读取。 */
 class ObjectDiagnosticsServiceTest {
     private KubernetesApiFixture api;
     private final String apps = "/apis/apps/v1/namespaces/ns/";

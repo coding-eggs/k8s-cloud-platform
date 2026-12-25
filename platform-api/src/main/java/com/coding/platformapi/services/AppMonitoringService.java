@@ -36,16 +36,24 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
+/** 汇总应用、发布及关联依赖的监控信息。 */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class AppMonitoringService {
+    /** 单个监控采样点的时间和值。 */
     public record Point(long ts, double value) {}
+    /** 在监控时间线上标记发布版本。 */
     public record Marker(int releaseNo, long ts) {}
+    /** 工作负载与指标的标签组合。 */
     public record Labels(String workload, String metric) {}
+    /** 监控查询中区分服务、灰度版本及入口的工作负载信息。 */
     public record Workload(String key, String name, boolean canary, boolean http, boolean ingress) {}
+    /** 监控指标的展示名称、单位和判定信息。 */
     public record Definition(String key, String label, String unit, String kind, boolean goodWhenNonZero) {}
+    /** 关联依赖实例的状态和指标。 */
     public record Dependency(String key, String status, String instanceId, List<Definition> metrics) {}
+    /** 指定时间区间内的工作负载监控数据和发布信息。 */
     public record View(long start, long end, int step, List<Workload> workloads, List<Marker> releases,
                        List<AppObjectRefDTO> objects,
                        List<Dependency> dependencies, Map<String, Map<String, List<Point>>> data, List<String> issues) {}
@@ -65,6 +73,12 @@ public class AppMonitoringService {
             "elasticsearch", List.of("health","unassigned","search"), "rabbitmq", List.of("ready","unacked","alarms"),
             "nacos", List.of("heap","http","http_rt"), "milvus", List.of("req","latency","insert_rows"));
 
+    /**
+     * 按时间范围查询应用监控数据。
+     *
+     * @param appId 应用标识
+     * @param tenantId 租户标识
+     */
     public View monitor(String appId, String tenantId, int hours) {
         PlatformApplication app = AppGuard.require(apps, appId, tenantId);
         if (hours != 1 && hours != 6 && hours != 24) {
@@ -130,6 +144,7 @@ public class AppMonitoringService {
         return view;
     }
 
+    /** 批量读取应用监控关联的依赖。 */
     private void loadDependencies(PlatformApplication app, String tenantId, String clusterName, View view) {
         boolean allowed = permissions.has(OverviewPermissions.MIDDLEWARE_READ);
         ArrayList<String> queries = new ArrayList<String>();

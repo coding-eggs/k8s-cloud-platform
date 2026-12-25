@@ -10,6 +10,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 
+/** 验证监听器集合的读写能力边界。 */
 class ListenerSetOperationsTest {
 
     private final KubernetesClient client = mock(KubernetesClient.class);

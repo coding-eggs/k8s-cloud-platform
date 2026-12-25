@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
+/** 按调度周期推进快照自动化任务。 */
 @Slf4j
 @Service
 public class SnapshotAutomationWorker {
@@ -47,6 +48,7 @@ public class SnapshotAutomationWorker {
         this.readerImage=image;
     }
 
+    /** 处理当前到期的快照自动化任务。 */
     @Scheduled(fixedDelayString="${platform.snapshot.tick-ms:10000}")
     public void tick() {
         long now=System.currentTimeMillis();
@@ -90,6 +92,7 @@ public class SnapshotAutomationWorker {
         records.schedule(plan);
     }
 
+    /** 依据已记录的快照任务阶段推进创建、验证或清理。 */
     void advance(String id,long now) {
         SnapshotRun run=records.lockRun(id);
         if (run==null || (!"PENDING".equals(run.getState()) && !run.isCleanupPending())) {
@@ -201,6 +204,7 @@ public class SnapshotAutomationWorker {
         }
     }
 
+    /** 快照任务的目标范围已不再生效。 */
     private static final class InactiveScope extends IllegalStateException {
         InactiveScope(String reason) { super(reason); }
     }

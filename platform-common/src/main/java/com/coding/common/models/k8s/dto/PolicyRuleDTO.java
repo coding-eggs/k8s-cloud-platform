@@ -5,6 +5,7 @@ import lombok.Data;
 
 import java.util.List;
 
+/** RBAC 策略规则，定义对资源的访问权限。 */
 @Data
 @Schema(description = "RBAC 策略规则，定义对资源的访问权限")
 public class PolicyRuleDTO {

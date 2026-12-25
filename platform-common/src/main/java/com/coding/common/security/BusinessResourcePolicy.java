@@ -28,12 +28,18 @@ public final class BusinessResourcePolicy {
                 && authorities.stream().anyMatch(a -> (PlatformJwtAuthenticationConverter.PLATFORM_AUTHORITY_PREFIX + "admin").equals(a.getAuthority()));
     }
 
+    /**
+     * 检查业务工作负载允许使用的卷类型。
+     *
+     * @param name 目标名称
+     */
     public static void checkVolume(Object name, String type) {
         if (type != null && RESTRICTED_VOLUMES.contains(type) && !platformAdmin()) {
             throw denied("volumes[" + name + "]." + type + " 只允许平台管理员在平台视图代管时使用，请移除该挂载或改用 PVC");
         }
     }
 
+    /** 核对服务的对外暴露方式。 */
     public static void checkExposure(String type, List<String> externalIps) {
         boolean lb = "LoadBalancer".equals(type);
         if ((lb || externalIps != null && !externalIps.isEmpty()) && !platformAdmin()) {
@@ -41,6 +47,7 @@ public final class BusinessResourcePolicy {
         }
     }
 
+    /** 检查业务服务的节点端口限制。 */
     public static void checkNodePort(int port, boolean retained) {
         if (!retained && (port < NODE_PORT_MIN || port > NODE_PORT_MAX)) {
             throw denied("新增或更换的 NodePort 必须在 " + NODE_PORT_MIN + "～" + NODE_PORT_MAX + " 之间，或留空由平台分配");

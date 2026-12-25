@@ -3,6 +3,7 @@ package com.coding.platformapi.models;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
+/** 租户更新请求（名称/状态）。 */
 @Data
 @Schema(description = "租户更新请求（名称/状态）")
 public class TenantUpdateRequest {

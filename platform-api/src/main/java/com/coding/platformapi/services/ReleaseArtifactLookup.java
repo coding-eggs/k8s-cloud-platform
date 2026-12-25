@@ -22,11 +22,13 @@ import java.util.Set;
 @RequiredArgsConstructor
 class ReleaseArtifactLookup {
 
+    /** 制品对应的流水线运行和节点。 */
     record Match(PlatformPipelineRun run, String nodeName) {}
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private final PlatformPipelineRunMapper runs;
 
+    /** 查询与发布关联的制品信息。 */
     Map<String, Match> find(PlatformApplication app, Map<String, String> images) {
         if (images == null || images.isEmpty()) {
             return Map.of();
@@ -76,6 +78,7 @@ class ReleaseArtifactLookup {
         return result;
     }
 
+    /** 源码仓库及提交标识。 */
     private record Commit(String repository, String sha) {}
 
     /** 相同提交重复构建可复用信息最完整的一份；不同提交或来源无法核实则不推断。 */

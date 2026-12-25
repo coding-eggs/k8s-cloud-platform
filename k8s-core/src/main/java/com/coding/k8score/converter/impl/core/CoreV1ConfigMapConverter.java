@@ -12,6 +12,12 @@ import io.fabric8.kubernetes.api.model.ConfigMapBuilder;
  */
 public class CoreV1ConfigMapConverter implements CommonConverter<ConfigMap, ConfigMapDTO> {
 
+    /**
+     * 将 ConfigMapDTO 转换为 集群资源对象。
+     *
+     * @param in 待转换的资源描述
+     * @return 转换后的 ConfigMap
+     */
     @Override
     public ConfigMap convert(ConfigMapDTO in) {
         return new ConfigMapBuilder()
@@ -26,6 +32,12 @@ public class CoreV1ConfigMapConverter implements CommonConverter<ConfigMap, Conf
                 .build();
     }
 
+    /**
+     * 将 ConfigMap 转换为 平台资源视图。
+     *
+     * @param cm 集群返回的资源对象
+     * @return 转换后的 ConfigMapDTO，输入为空时返回 null
+     */
     @Override
     public ConfigMapDTO revert(ConfigMap cm) {
         if (cm == null) {

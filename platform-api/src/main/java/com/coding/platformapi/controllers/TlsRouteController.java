@@ -36,12 +36,27 @@ public class TlsRouteController {
 
     private final TlsRouteService tlsRouteService;
 
+    /**
+     * 列出 TLSRoute。
+     *
+     * @param body 请求体
+     * @return 封装在统一响应中的 TlsRouteDTO 列表
+     */
     @PostMapping("/list")
     @Operation(summary = "列出 TLSRoute")
     public ResponseData<List<TlsRouteDTO>> list(@RequestBody TlsRouteDTO body) {
         return new ResponseData<>(tlsRouteService.list(body));
     }
 
+    /**
+     * 查询 TLSRoute。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 统一响应，数据类型为 TlsRouteDTO
+     */
     @GetMapping("/{name}")
     @Operation(summary = "查询 TLSRoute")
     public ResponseData<TlsRouteDTO> get(@PathVariable String name,
@@ -51,6 +66,15 @@ public class TlsRouteController {
         return new ResponseData<>(tlsRouteService.get(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 查询 TLSRoute YAML（只读全保真）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 资源的 YAML 文本
+     */
     @GetMapping("/{name}/yaml")
     @Operation(summary = "查询 TLSRoute YAML（只读全保真）")
     public ResponseData<String> yaml(@PathVariable String name,
@@ -60,6 +84,12 @@ public class TlsRouteController {
         return new ResponseData<>(tlsRouteService.yaml(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 创建 TLSRoute。
+     *
+     * @param body 请求体
+     * @return 统一响应，数据类型为 TlsRouteDTO
+     */
     @PostMapping
     @Operation(summary = "创建 TLSRoute")
     @Auditable(action = AuditAction.TLSROUTE_CREATE)
@@ -67,6 +97,13 @@ public class TlsRouteController {
         return new ResponseData<>(tlsRouteService.create(body));
     }
 
+    /**
+     * 更新 TLSRoute。
+     *
+     * @param name 目标名称
+     * @param body 请求体
+     * @return 统一响应，数据类型为 TlsRouteDTO
+     */
     @PutMapping("/{name}")
     @Operation(summary = "更新 TLSRoute")
     @Auditable(action = AuditAction.TLSROUTE_UPDATE)
@@ -75,6 +112,15 @@ public class TlsRouteController {
         return new ResponseData<>(tlsRouteService.update(body));
     }
 
+    /**
+     * 删除 TLSRoute。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 操作状态，不携带业务数据
+     */
     @DeleteMapping("/{name}")
     @Operation(summary = "删除 TLSRoute")
     @Auditable(action = AuditAction.TLSROUTE_DELETE)

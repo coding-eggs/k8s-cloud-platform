@@ -7,6 +7,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证 Harbor 所需密钥的组成和格式。 */
 class HarborSecretObjectsTest {
 
     @Test

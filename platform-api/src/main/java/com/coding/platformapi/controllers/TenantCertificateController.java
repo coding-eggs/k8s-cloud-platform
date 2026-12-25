@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
+/** 租户证书的管理面接口。 */
 @Tag(name = "租户证书")
 @RestController
 @RequestMapping("/certificates")

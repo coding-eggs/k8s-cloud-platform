@@ -30,6 +30,12 @@ public class CertificateUsageService {
     private static final String APP = "platform.coding/app";
     private static final String NODE = "platform.coding/app-node";
 
+    /**
+     * 查找引用指定证书的资源。
+     *
+     * @param client 访问目标集群的客户端
+     * @param namespace 资源所属的命名空间
+     */
     public List<Usage> find(KubernetesClient client, String namespace, Set<String> secretNames) {
         CertificateRules.namespace(namespace);
         if (secretNames == null || secretNames.isEmpty()) {
@@ -58,6 +64,7 @@ public class CertificateUsageService {
         return List.copyOf(scan.rows());
     }
 
+    /** 汇集目标空间中的凭据及其使用记录。 */
     private record Scan(String namespace, Set<String> secrets, Set<Usage> rows) {
         <T extends HasMetadata> void templates(String resource, Supplier<List<T>> list,
                                               Function<T, PodTemplateSpec> template) {

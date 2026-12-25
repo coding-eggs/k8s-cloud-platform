@@ -29,6 +29,7 @@ public class CoreV1ConfigMapOperations implements NamespacedOperations<ConfigMap
 
     private final CommonConverter<ConfigMap, ConfigMapDTO> converter;
 
+    /** 返回当前资源操作使用的 Kubernetes API 版本。 */
     @Override
     public String apiVersion() {
         return apiVersion;
@@ -83,6 +84,11 @@ public class CoreV1ConfigMapOperations implements NamespacedOperations<ConfigMap
         return converter.revert(configMap);
     }
 
+    /**
+     * 创建 ConfigMap 资源，通过 Server-Side Apply 提交变更。
+     *
+     * @return 创建操作的返回结果
+     */
     @Override
     public ConfigMapDTO create(ConfigMapDTO configMap) {
         String namespace = configMap.getNamespace();
@@ -117,11 +123,24 @@ public class CoreV1ConfigMapOperations implements NamespacedOperations<ConfigMap
         return converter.revert(updated);
     }
 
+    /**
+     * 检查 ConfigMap 资源是否存在。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     * @return 资源存在时为 true
+     */
     public boolean checkExist(String namespace, String name) {
         ConfigMap existing = client.configMaps().inNamespace(namespace).withName(name).get();
         return existing != null;
     }
 
+    /**
+     * 删除指定的 ConfigMap 资源。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     */
     @Override
     public void delete(String namespace, String name) {
         if (!checkExist(namespace, name)) {
@@ -132,6 +151,13 @@ public class CoreV1ConfigMapOperations implements NamespacedOperations<ConfigMap
                 .delete();
     }
 
+    /**
+     * 导出 YAML 格式的 ConfigMap 资源，序列化前移除 managedFields。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     * @return 资源清单文本
+     */
     @Override
     public String yaml(String namespace, String name) {
         if (!StringUtils.hasText(namespace) || !StringUtils.hasText(name)) {

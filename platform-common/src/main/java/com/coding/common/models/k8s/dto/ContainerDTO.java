@@ -5,6 +5,7 @@ import lombok.Data;
 
 import java.util.List;
 
+/** K8s 容器定义。 */
 @Data
 @Schema(description = "K8s 容器定义")
 public class ContainerDTO {

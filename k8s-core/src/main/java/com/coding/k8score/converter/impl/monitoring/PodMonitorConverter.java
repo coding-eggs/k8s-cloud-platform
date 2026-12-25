@@ -20,6 +20,12 @@ public class PodMonitorConverter {
 
     public static final String API_VERSION = "monitoring.coreos.com/v1";
 
+    /**
+     * 将 PodMonitorDTO 转换为 集群资源对象。
+     *
+     * @param dto 待转换的资源描述
+     * @return 转换后的 GenericKubernetesResource
+     */
     public GenericKubernetesResource convert(PodMonitorDTO dto) {
         GenericKubernetesResource res = new GenericKubernetesResource();
         res.setApiVersion(API_VERSION);
@@ -75,6 +81,12 @@ public class PodMonitorConverter {
         return res;
     }
 
+    /**
+     * 将 GenericKubernetesResource 转换为 平台资源视图。
+     *
+     * @param res 集群返回的资源对象
+     * @return 转换后的 PodMonitorDTO
+     */
     @SuppressWarnings("unchecked")
     public PodMonitorDTO revert(GenericKubernetesResource res) {
         PodMonitorDTO dto = new PodMonitorDTO();
@@ -257,6 +269,7 @@ public class PodMonitorConverter {
         return endpoints.stream().map(this::toEndpointMap).toList();
     }
 
+    /** 组装采集端点的资源字段，区分端口名称和端口号。 */
     private Map<String, Object> toEndpointMap(PodMonitorEndpointDTO e) {
         Map<String, Object> m = new LinkedHashMap<>();
         putPort(m, e.getPort());
@@ -304,6 +317,7 @@ public class PodMonitorConverter {
         return m;
     }
 
+    /** 解析采集端点配置并还原端口表示。 */
     private PodMonitorEndpointDTO fromEndpointMap(Map<String, Object> e) {
         PodMonitorEndpointDTO ep = new PodMonitorEndpointDTO();
         String named = asStr(e.get("port"));
@@ -463,6 +477,7 @@ public class PodMonitorConverter {
             try {
                 return Integer.parseInt(s.trim());
             } catch (NumberFormatException ignored) {
+                // 数值格式不合法时按缺失值处理，不把它当成零。
                 return null;
             }
         }
@@ -477,6 +492,7 @@ public class PodMonitorConverter {
             try {
                 return Long.parseLong(s.trim());
             } catch (NumberFormatException ignored) {
+                // 数值格式不合法时按缺失值处理，不把它当成零。
                 return null;
             }
         }

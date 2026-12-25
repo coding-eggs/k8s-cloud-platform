@@ -33,6 +33,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
+/** 验证初始化任务到达终态后才释放脚本的条件。 */
 class AppInitServiceTest {
     private final ManifestApplier manifests = mock();
     private final KubernetesClientFactory clients = mock();

@@ -3,6 +3,7 @@ package com.coding.platformapi.models;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
+/** 命名空间分配请求。 */
 @Data
 @Schema(description = "命名空间分配请求")
 public class AllocationCreateRequest {

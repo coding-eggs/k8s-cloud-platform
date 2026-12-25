@@ -21,6 +21,7 @@ import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
+/** 管理工作节点扩容任务，支持创建、复查、取消和状态核对。 */
 @Service
 @Slf4j
 @RequiredArgsConstructor
@@ -32,6 +33,7 @@ public class WorkerExpansionService {
     private final KubernetesClientFactory clients;
     private final TransactionTemplate tx;
 
+    /** 创建工作节点扩容任务。 */
     public List<WorkerExpansion.Status> create(WorkerExpansion.Request request) {
         List<WorkerExpansion.Host> hosts = request.workers();
         if (hosts == null || hosts.isEmpty() || hosts.size() > 100) {
@@ -80,10 +82,16 @@ public class WorkerExpansionService {
         }
     }
 
+    /**
+     * 查询集群的工作节点扩容记录。
+     *
+     * @param clusterId 目标集群标识
+     */
     public List<WorkerExpansion.Status> list(String clusterId) {
         return statuses(mapper.history(clusterId));
     }
 
+    /** 重新检查扩容节点的注册状态。 */
     @Transactional
     public List<WorkerExpansion.Status> recheck(WorkerExpansion.Target target) {
         WorkerRegistration job = requireJob(target);
@@ -92,6 +100,7 @@ public class WorkerExpansionService {
         return statuses(mapper.workers(job.getJobId()));
     }
 
+    /** 取消扩容任务中尚未完成的节点注册。 */
     @Transactional
     public List<WorkerExpansion.Status> cancel(WorkerExpansion.Target target) {
         WorkerRegistration job = requireJob(target);
@@ -113,6 +122,7 @@ public class WorkerExpansionService {
         return job;
     }
 
+    /** 将扩容记录与集群中的工作节点状态进行核对。 */
     @Scheduled(fixedDelayString = "${platform.worker-expansion.interval-ms:30000}")
     public void reconcile() {
         long before = System.currentTimeMillis() - 15000;
@@ -130,6 +140,7 @@ public class WorkerExpansionService {
         }
     }
 
+    /** 采集工作节点的实际扩容进度。 */
     private void observe(WorkerRegistration job, boolean recheck) {
         List<WorkerRegistration> rows = mapper.workers(job.getJobId()).stream()
                 .filter(r -> !terminal(r) && (recheck || !"TIMEOUT".equals(r.getPhase()))).toList();

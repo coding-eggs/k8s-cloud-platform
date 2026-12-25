@@ -7,6 +7,7 @@ import org.springframework.stereotype.Repository;
 import java.util.Collection;
 import java.util.List;
 
+/** 通过 MyBatis 映射访问平台权限记录。 */
 @Repository
 public interface PlatformPermissionMapper {
     /**

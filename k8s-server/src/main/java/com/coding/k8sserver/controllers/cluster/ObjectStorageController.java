@@ -65,11 +65,18 @@ public class ObjectStorageController implements AccessBoundaryAware {
         this.accessResolver = accessResolver;
     }
 
+    /** 声明本控制器采用 UPSTREAM 访问边界，供端点授权检查使用。 */
     @Override
     public AccessBoundary accessBoundary() {
         return AccessBoundary.UPSTREAM;
     }
 
+    /**
+     * 确保平台 S3 配置文件存在（含 platform-admin 身份）。
+     *
+     * @param request 请求参数
+     * @return 操作状态，不携带业务数据
+     */
     @PostMapping("/config/ensure")
     @Operation(summary = "确保平台 S3 配置文件存在（含 platform-admin 身份）",
             description = "组件安装前由 platform-api 调用；已存在则原样保留")
@@ -79,6 +86,12 @@ public class ObjectStorageController implements AccessBoundaryAware {
         return new ResponseData<>();
     }
 
+    /**
+     * 列桶（平台 admin 身份，用于对账）。
+     *
+     * @param request 请求参数
+     * @return 封装在统一响应中的 ObjectBucketDTO 列表
+     */
     @PostMapping("/buckets/list")
     @Operation(summary = "列桶（平台 admin 身份，用于对账）")
     public ResponseData<List<ObjectBucketDTO>> listBuckets(@RequestBody ObjectBucketRequestDTO request) {
@@ -86,6 +99,12 @@ public class ObjectStorageController implements AccessBoundaryAware {
         return new ResponseData<>(service.listBuckets(request.getClusterId(), request.getEndpoint()));
     }
 
+    /**
+     * 桶的当前用量（列举有上限，到顶标 truncated）。
+     *
+     * @param request 请求参数
+     * @return 封装在统一响应中的 ObjectBucketStatDTO 列表
+     */
     @PostMapping("/buckets/stats")
     @Operation(summary = "桶的当前用量（列举有上限，到顶标 truncated）")
     public ResponseData<List<ObjectBucketStatDTO>> bucketStats(@RequestBody ObjectBucketStatsRequestDTO request) {
@@ -95,6 +114,12 @@ public class ObjectStorageController implements AccessBoundaryAware {
     }
 
 
+    /**
+     * 开/关桶的匿名读（改 S3 的 anonymous 身份；会滚动网关）。
+     *
+     * @param request 请求参数
+     * @return 操作状态，不携带业务数据
+     */
     @PostMapping("/buckets/anonymous")
     @Operation(summary = "开/关桶的匿名读（改 S3 的 anonymous 身份；会滚动网关）")
     public ResponseData<Void> setAnonymousRead(@RequestBody ObjectBucketAnonymousRequestDTO request) {
@@ -104,6 +129,12 @@ public class ObjectStorageController implements AccessBoundaryAware {
         return new ResponseData<>();
     }
 
+    /**
+     * 设置桶容量上限（SeaweedFS ?seaweedfs-quota；&lt;=0 = 清除）。
+     *
+     * @param request 请求参数
+     * @return 操作状态，不携带业务数据
+     */
     @PostMapping("/buckets/quota")
     @Operation(summary = "设置桶容量上限（SeaweedFS ?seaweedfs-quota；<=0 = 清除）")
     public ResponseData<Void> setBucketQuota(@RequestBody ObjectBucketQuotaRequestDTO request) {
@@ -113,6 +144,12 @@ public class ObjectStorageController implements AccessBoundaryAware {
         return new ResponseData<>();
     }
 
+    /**
+     * 建桶（幂等）。
+     *
+     * @param request 请求参数
+     * @return 操作状态，不携带业务数据
+     */
     @PostMapping("/buckets/create")
     @Operation(summary = "建桶（幂等）")
     public ResponseData<Void> createBucket(@RequestBody ObjectBucketRequestDTO request) {
@@ -121,6 +158,12 @@ public class ObjectStorageController implements AccessBoundaryAware {
         return new ResponseData<>();
     }
 
+    /**
+     * 删桶（非空桶会被 S3 拒绝；幂等）。
+     *
+     * @param request 请求参数
+     * @return 操作状态，不携带业务数据
+     */
     @PostMapping("/buckets/delete")
     @Operation(summary = "删桶（非空桶会被 S3 拒绝；幂等）")
     public ResponseData<Void> deleteBucket(@RequestBody ObjectBucketRequestDTO request) {
@@ -129,6 +172,12 @@ public class ObjectStorageController implements AccessBoundaryAware {
         return new ResponseData<>();
     }
 
+    /**
+     * 列对象（前缀 + key 游标分页）。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 ObjectListResultDTO
+     */
     @PostMapping("/objects/list")
     @Operation(summary = "列对象（前缀 + key 游标分页）")
     public ResponseData<ObjectListResultDTO> listObjects(@RequestBody ObjectListRequestDTO request) {
@@ -158,6 +207,12 @@ public class ObjectStorageController implements AccessBoundaryAware {
         return new ResponseData<>();
     }
 
+    /**
+     * 删除单个对象。
+     *
+     * @param request 请求参数
+     * @return 操作状态，不携带业务数据
+     */
     @PostMapping("/objects/delete")
     @Operation(summary = "删除单个对象")
     public ResponseData<Void> deleteObject(@RequestBody ObjectDeleteRequestDTO request) {
@@ -167,6 +222,12 @@ public class ObjectStorageController implements AccessBoundaryAware {
         return new ResponseData<>();
     }
 
+    /**
+     * 对象元数据。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 ObjectStatDTO
+     */
     @PostMapping("/objects/stat")
     @Operation(summary = "对象元数据")
     public ResponseData<ObjectStatDTO> statObject(@RequestBody ObjectStatRequestDTO request) {
@@ -197,6 +258,12 @@ public class ObjectStorageController implements AccessBoundaryAware {
                 .body(new InputStreamResource(object));
     }
 
+    /**
+     * 发放凭据（写 bucket-scoped identity + Secret，滚动 S3 网关）。
+     *
+     * @param request 请求参数
+     * @return 接口返回的文本及响应状态
+     */
     @PostMapping("/credentials/create")
     @Operation(summary = "发放凭据（写 bucket-scoped identity + Secret，滚动 S3 网关）")
     public ResponseData<String> createCredential(@RequestBody ObjectCredentialRequestDTO request) {
@@ -205,6 +272,12 @@ public class ObjectStorageController implements AccessBoundaryAware {
                 request.getIdentityName(), request.getSecretName(), request.getActions()));
     }
 
+    /**
+     * 读取凭据（AK/SK；platform-api 校验权限后取用）。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 ObjectCredentialDTO
+     */
     @PostMapping("/credentials/get")
     @Operation(summary = "读取凭据（AK/SK；platform-api 校验权限后取用）")
     public ResponseData<ObjectCredentialDTO> getCredential(@RequestBody ObjectCredentialGetRequestDTO request) {
@@ -212,6 +285,12 @@ public class ObjectStorageController implements AccessBoundaryAware {
         return new ResponseData<>(service.readCredential(request.getClusterId(), request.getSecretName()));
     }
 
+    /**
+     * 吊销凭据（删 identity + 删 Secret + 滚动）。
+     *
+     * @param request 请求参数
+     * @return 操作状态，不携带业务数据
+     */
     @PostMapping("/credentials/revoke")
     @Operation(summary = "吊销凭据（删 identity + 删 Secret + 滚动）")
     public ResponseData<Void> revokeCredential(@RequestBody ObjectCredentialRevokeRequestDTO request) {

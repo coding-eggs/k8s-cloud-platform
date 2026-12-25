@@ -66,6 +66,11 @@ public class ScopeSummaryService {
     private final OverviewPermissions permissions;
     private final NamespaceProtectionProperties protection;
 
+    /**
+     * 汇总集群范围的数据。
+     *
+     * @param clusterId 目标集群标识
+     */
     public ScopeSummaryView cluster(String clusterId) {
         ClusterSnapshotDTO snap = clusters.snapshot(clusterId);
         Blocks b = blocks(Map.of(clusterId, ALL), null);
@@ -102,6 +107,12 @@ public class ScopeSummaryService {
         return new ScopeSummaryView(b.apps, b.mw, b.ci, b.alerts, null, null, null, nodes, namespaces, null, null);
     }
 
+    /**
+     * 汇总命名空间范围的数据。
+     *
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public ScopeSummaryView namespace(String clusterId, String namespace) {
         Blocks b = blocks(Map.of(clusterId, List.of(namespace)), null);
         Pods pods = null;
@@ -120,6 +131,11 @@ public class ScopeSummaryService {
         return new ScopeSummaryView(b.apps, b.mw, b.ci, b.alerts, pods, workloads, quota, null, null, null, null);
     }
 
+    /**
+     * 汇总租户范围的数据。
+     *
+     * @param tenantId 租户标识
+     */
     public ScopeSummaryView tenant(String tenantId) {
         Map<String, List<String>> byCluster = tenantOverview.allocationsByCluster(tenantId);
         Blocks b = blocks(byCluster, tenantId);
@@ -131,9 +147,11 @@ public class ScopeSummaryService {
     /** {@code namespaces == ALL} 表示"整个集群不按 ns 过滤"（SQL 侧传 null）。 */
     private static final List<String> ALL = List.of("\0all");
 
+    /** 汇总应用、中间件、持续集成和告警的概览分组。 */
     private record Blocks(CountBreakdown apps, CountBreakdown mw, CountBreakdown ci, AlertBreakdown alerts) {
     }
 
+    /** 按可用权限组织概览中的统计内容。 */
     private Blocks blocks(Map<String, List<String>> byCluster, String tenantId) {
         // 各统计项独立鉴权。没有权限的项跳过查询并返回 null，以区别于有权限但没有数据。
         boolean canApps = permissions.has(APPLICATION_READ);

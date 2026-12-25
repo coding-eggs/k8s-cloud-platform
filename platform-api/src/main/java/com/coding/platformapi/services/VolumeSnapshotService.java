@@ -79,6 +79,7 @@ public class VolumeSnapshotService {
         return sc.getUnavailableReason() != null ? sc.getUnavailableReason() : sc.getSnapshotUnavailableReason();
     }
 
+    /** 核对恢复所需的目标资源及约束。 */
     static void requireRestoreTarget(List<StorageClassProvisionerDTO> rows, String name, VolumeSnapshotDTO snapshot,
                                      VolumeSnapshotClassOptionsDTO options) {
         StorageClassProvisionerDTO target = StorageClassService.requireClass(rows, name, "从快照恢复");
@@ -106,16 +107,33 @@ public class VolumeSnapshotService {
         requireRestoreTarget(storageClasses.provisioners(clusterId), name, snapshot, classClient.options(clusterId));
     }
 
+    /** 列出卷快照。 */
     public List<VolumeSnapshotDTO> list(VolumeSnapshotDTO query) {
         VolumeSnapshotApi.SNAPSHOT.require(classClient.discovery(query.getClusterId()));
         return k8s.list(query);
     }
 
+    /**
+     * 查询卷快照。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public VolumeSnapshotDTO get(String name, String tenantId, String clusterId, String namespace) {
         VolumeSnapshotApi.SNAPSHOT.require(classClient.discovery(clusterId));
         return k8s.get(dto(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 查询卷快照 YAML（只读展示）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public String yaml(String name, String tenantId, String clusterId, String namespace) {
         VolumeSnapshotApi.SNAPSHOT.require(classClient.discovery(clusterId));
         return k8s.yaml(dto(name, tenantId, clusterId, namespace));
@@ -198,6 +216,14 @@ public class VolumeSnapshotService {
         throw invalid("存储类 " + scName + " 有多个可用的快照类，请选择快照类。");
     }
 
+    /**
+     * 删除卷快照。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public void delete(String name, String tenantId, String clusterId, String namespace) {
         VolumeSnapshotApi.SNAPSHOT.require(classClient.discovery(clusterId));
         k8s.delete(dto(name, tenantId, clusterId, namespace));

@@ -79,6 +79,7 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
         this.listeners = listeners;
     }
 
+    /** 核对应用发布与流水线配置的约束。 */
     @Override
     public void check(PlatformAppExecution execution) {
         PlatformApplication app = apps.selectById(execution.getAppId());
@@ -192,11 +193,13 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
         }
     }
 
+    /** 构造应用发布使用的流水线。 */
     @Override
     public AppRenderRequestDTO build(PlatformApplication app, PlatformAppRelease release) {
         return buildRequest(app, release.getReleaseNo(), AppSnapshot.parse(release.getSnapshotJson()));
     }
 
+    /** 组装触发发布流水线所需的请求。 */
     public AppRenderRequestDTO buildRequest(PlatformApplication app, int releaseNo, AppSnapshot snapshot) {
         return buildRequest(app, releaseNo, snapshot, false);
     }
@@ -471,6 +474,7 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
         return out;
     }
 
+    /** 发布流水线所用的连接和地址信息。 */
     private record Context(Map<String, ConnInfo> connections, Map<String, ServiceAddr> addrs) {
     }
 

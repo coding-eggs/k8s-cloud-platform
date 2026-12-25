@@ -39,6 +39,12 @@ public class RegistryProjectController {
     /** 租户帽：list 按它收窄（同步 / 重建仍只给管理员） */
     private final AuthContext auth;
 
+    /**
+     * 租户镜像项目列表。
+     *
+     * @param request 请求参数
+     * @return 封装在统一响应中的 RegistryProjectView 列表
+     */
     @Operation(summary = "租户镜像项目列表",
             description = "每个租户/平台共享在集群 Harbor 上的 project、凭据与上次同步结果。"
                     + "租户只看到自己那几行（V2026_10_29_4 起对租户开放）")
@@ -47,6 +53,12 @@ public class RegistryProjectController {
         return new ResponseData<>(harborRegistry.list(request.getClusterId(), auth.hatTenantId()));
     }
 
+    /**
+     * 同步全部租户的 Harbor 项目。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 HarborRegistryService.SyncResult
+     */
     @Operation(summary = "同步全部租户的 Harbor 项目",
             description = "全量对账：缺的补、host 变了的重建；返回逐租户结果（含失败原因）")
     @PostMapping("/sync")
@@ -56,6 +68,12 @@ public class RegistryProjectController {
         return new ResponseData<>(harborRegistry.ensureAll(request.getClusterId()));
     }
 
+    /**
+     * 重建某个租户的 Harbor 机器人账号。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 HarborRegistryService.SyncItem
+     */
     @Operation(summary = "重建某个租户的 Harbor 机器人账号",
             description = "tenantId 为空 = 平台共享项目。先删旧 robot 再建新的，凭据密文同步覆盖")
     @PostMapping("/rebuild")

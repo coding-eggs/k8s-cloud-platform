@@ -53,6 +53,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @RequiredArgsConstructor
 public class PipelineAutoDeployService {
 
+    /** 流水线节点与应用服务的对应关系。 */
     public record Binding(String nodeId, String serviceKey) {}
 
     /** 一次运行只发起一次应用发布。保留旧客户端、历史记录和升级前尚未归档的单服务请求。 */
@@ -148,6 +149,7 @@ public class PipelineAutoDeployService {
         run.setDeployStatus("WAITING");
     }
 
+    /** 自动部署前置条件未满足时报告的拒绝原因。 */
     private static final class DeployDenied extends CloudPlatformException {
         DeployDenied(String reason) { super(EnumResponseType.NAMESPACE_NOT_ACCESSIBLE, reason); }
     }
@@ -155,6 +157,7 @@ public class PipelineAutoDeployService {
     private void authorize(PlatformPipelineRun run) {
         TokenUserInfo user = auth.current();
         String tenant = auth.hatTenantId();
+        // 自动部署前复核流水线触发者的身份，拒绝沿用失效账号。
         if (user == null || !Objects.equals(user.getUsername(), run.getTriggeredBy())
                 || (user.getTenantInfo() != null && (tenant == null || !tenant.equals(run.getTenantId())))
                 || !permissions.permissions(user.getUsername(), tenant).contains("tenant:application:write")) {
@@ -191,6 +194,7 @@ public class PipelineAutoDeployService {
         return byService;
     }
 
+    /** 清理流水线自动部署关联信息。 */
     public void forget(String runName) {
         try {
             redis.delete(KEY + runName);
@@ -202,8 +206,10 @@ public class PipelineAutoDeployService {
     /** 发布校验可能调集群接口，不能阻塞应用发布执行器的调度线程。 */
     @Scheduled(fixedDelayString = "${platform.pipeline.deploy-delay-ms:3000}")
     void tick() {
+        // 以原子标记避免同一实例重复启动扫描，这里只约束当前进程。
         if (scanning.compareAndSet(false, true)) {
             Thread.startVirtualThread(() -> {
+                // 扫描异常结束也要复位标记，避免阻塞下一轮调度。
                 try {
                     for (PlatformPipelineRun run : runs.listPendingDeployments()) {
                         try {
@@ -221,6 +227,7 @@ public class PipelineAutoDeployService {
         }
     }
 
+    /** 根据当前运行的制品和关联应用推进自动部署。 */
     void advance(PlatformPipelineRun candidate) {
         // 失败记录若已关联发布执行，继续跟踪原执行。该执行恢复运行时，部署状态也会回到 DEPLOYING。
         if ("DEPLOYING".equals(candidate.getDeployStatus())
@@ -255,6 +262,7 @@ public class PipelineAutoDeployService {
         forget(run.getRunName());
     }
 
+    /** 根据流水线运行结果触发关联应用部署。 */
     private void deploy(PlatformPipelineRun run) {
         Target target = JSON.treeToValue(JSON.readTree(run.getParametersJson()).path("autoDeploy"), Target.class);
         String delegation = redis.opsForValue().get(KEY + run.getRunName());
@@ -268,6 +276,7 @@ public class PipelineAutoDeployService {
         } catch (JwtException e) {
             throw error(EXPIRED);
         }
+        // 过期时间缺失和已到期都不能作为继续部署的有效凭据。
         if (jwt.getExpiresAt() == null || !jwt.getExpiresAt().isAfter(Instant.now())) {
             throw error(EXPIRED);
         }
@@ -277,9 +286,11 @@ public class PipelineAutoDeployService {
         SecurityContext context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(new PlatformJwtAuthenticationConverter(dataKey, permissions).convert(jwt));
         SecurityContextHolder.setContext(context);
+        // 部署身份只用于本次操作，退出时恢复原安全上下文。
         try {
             authorize(run);
             PlatformApplication app = apps.selectAccessibleById(target.appId(), run.getTenantId());
+            // 再次核对应用与流水线的租户、集群和命名空间，防止旧运行部署到新分配。
             if (app == null || !Objects.equals(run.getTenantId(), app.getTenantId())
                     || !Objects.equals(run.getClusterId(), app.getClusterId())
                     || !Objects.equals(run.getNamespace(), app.getNamespace())

@@ -12,6 +12,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证命名空间网关与监听器的转换。 */
 class GatewayConverterTest {
 
     private final GatewayConverter c = new GatewayConverter();

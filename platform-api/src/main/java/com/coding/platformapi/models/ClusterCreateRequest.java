@@ -4,6 +4,7 @@ import com.coding.data.models.k8s.K8sCluster;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
+/** 集群纳管请求。 */
 @Data
 @Schema(description = "集群纳管请求")
 public class ClusterCreateRequest {

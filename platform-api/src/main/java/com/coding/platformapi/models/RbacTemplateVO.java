@@ -7,6 +7,7 @@ import lombok.Data;
 import java.util.Date;
 import java.util.List;
 
+/** RBAC 模板视图（rules 已解析为结构化规则）。 */
 @Data
 @Schema(description = "RBAC 模板视图（rules 已解析为结构化规则）")
 public class RbacTemplateVO {

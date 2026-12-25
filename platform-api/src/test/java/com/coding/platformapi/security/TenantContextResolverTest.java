@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+/** 验证自管租户上下文与令牌身份的匹配。 */
 class TenantContextResolverTest {
 
     private final TenantContextResolver r = new TenantContextResolver();

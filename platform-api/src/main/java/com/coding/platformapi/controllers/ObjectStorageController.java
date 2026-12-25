@@ -63,6 +63,12 @@ public class ObjectStorageController {
         this.service = service;
     }
 
+    /**
+     * 桶列表（租户按归属收窄；管理员不传 tenantId 看全部）。
+     *
+     * @param request 请求参数
+     * @return 封装在统一响应中的 ObjectStorageBucketView 列表
+     */
     @PostMapping("/buckets/list")
     @Operation(summary = "桶列表（租户按归属收窄；管理员不传 tenantId 看全部）")
     public ResponseData<List<ObjectStorageBucketView>> list(@RequestBody ObjectStorageQuery request) {
@@ -70,6 +76,12 @@ public class ObjectStorageController {
                 auth.effectiveTenantId(request.getTenantId())));
     }
 
+    /**
+     * 桶的当前用量（对象数/字节数；超列举上限时是下限）。
+     *
+     * @param request 请求参数
+     * @return 封装在统一响应中的 ObjectBucketStatDTO 列表
+     */
     @PostMapping("/buckets/stats")
     @Operation(summary = "桶的当前用量（对象数/字节数；超列举上限时是下限）")
     public ResponseData<List<ObjectBucketStatDTO>> bucketStats(
@@ -78,6 +90,12 @@ public class ObjectStorageController {
                 auth.effectiveTenantId(request.getTenantId()), request.getBuckets()));
     }
 
+    /**
+     * 建桶（仅管理员；桶名 = t-&lt;租户短码&gt;-&lt;name&gt;）。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 ObjectStorageBucketView
+     */
     @PostMapping("/buckets/create")
     @Auditable(action = AuditAction.OBJECT_BUCKET_CREATE, target = "#request.name")
     @Operation(summary = "建桶（仅管理员；桶名 = t-<租户短码>-<name>）")
@@ -85,6 +103,12 @@ public class ObjectStorageController {
         return new ResponseData<>(service.createBucket(request, operator()));
     }
 
+    /**
+     * 开/关桶的匿名读（仅管理员；只给读，不给列目录）。
+     *
+     * @param request 请求参数
+     * @return 操作状态，不携带业务数据
+     */
     @PostMapping("/buckets/anonymous")
     @Auditable(action = AuditAction.OBJECT_BUCKET_ANONYMOUS_SET, target = "#request.bucketId")
     @Operation(summary = "开/关桶的匿名读（仅管理员；只给读，不给列目录）")
@@ -94,6 +118,12 @@ public class ObjectStorageController {
         return new ResponseData<>();
     }
 
+    /**
+     * 修改桶的容量上限（null = 不限；仅管理员）。
+     *
+     * @param request 请求参数
+     * @return 操作状态，不携带业务数据
+     */
     @PostMapping("/buckets/quota")
     @Auditable(action = AuditAction.OBJECT_BUCKET_QUOTA_SET, target = "#request.bucketId")
     @Operation(summary = "修改桶的容量上限（null = 不限；仅管理员）")
@@ -103,6 +133,12 @@ public class ObjectStorageController {
         return new ResponseData<>();
     }
 
+    /**
+     * 删桶（仅管理员；非空桶会被拒）。
+     *
+     * @param request 请求参数
+     * @return 操作状态，不携带业务数据
+     */
     @PostMapping("/buckets/delete")
     @Auditable(action = AuditAction.OBJECT_BUCKET_DELETE, target = "#request.bucketId")
     @Operation(summary = "删桶（仅管理员；非空桶会被拒）")
@@ -111,6 +147,12 @@ public class ObjectStorageController {
         return new ResponseData<>();
     }
 
+    /**
+     * 某租户的桶配额与用量。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 ObjectStorageQuotaView
+     */
     @PostMapping("/quota/get")
     @Operation(summary = "某租户的桶配额与用量")
     public ResponseData<ObjectStorageQuotaView> quota(@RequestBody ObjectStorageQuery request) {
@@ -118,6 +160,12 @@ public class ObjectStorageController {
                 auth.effectiveTenantId(request.getTenantId())));
     }
 
+    /**
+     * 设置某租户的桶数上限（仅管理员）。
+     *
+     * @param request 请求参数
+     * @return 操作状态，不携带业务数据
+     */
     @PostMapping("/quota/set")
     @Auditable(action = AuditAction.OBJECT_QUOTA_SET, target = "#request.tenantId")
     @Operation(summary = "设置某租户的桶数上限（仅管理员）")
@@ -126,6 +174,12 @@ public class ObjectStorageController {
         return new ResponseData<>();
     }
 
+    /**
+     * 某个桶的有效凭据（只有 accessKey）。
+     *
+     * @param request 请求参数
+     * @return 封装在统一响应中的 ObjectStorageCredentialView 列表
+     */
     @PostMapping("/credentials/list")
     @Operation(summary = "某个桶的有效凭据（只有 accessKey）")
     public ResponseData<List<ObjectStorageCredentialView>> credentials(@RequestBody ObjectStorageBucketRef request) {
@@ -133,6 +187,12 @@ public class ObjectStorageController {
                 auth.effectiveTenantId(request.getTenantId())));
     }
 
+    /**
+     * 发放凭据（每桶一组；secretKey 只在这里返回一次）。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 ObjectCredentialDTO
+     */
     @PostMapping("/credentials/issue")
     @Auditable(action = AuditAction.OBJECT_CREDENTIAL_ISSUE, target = "#request.bucketId")
     @Operation(summary = "发放凭据（每桶一组；secretKey 只在这里返回一次）")
@@ -140,6 +200,12 @@ public class ObjectStorageController {
         return new ResponseData<>(service.issueCredential(request, operator()));
     }
 
+    /**
+     * 查看凭据（AK/SK；租户只能看自己桶的）。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 ObjectCredentialDTO
+     */
     @PostMapping("/credentials/get")
     @Auditable(action = AuditAction.OBJECT_CREDENTIAL_VIEW, target = "#request.credentialId")
     @Operation(summary = "查看凭据（AK/SK；租户只能看自己桶的）")
@@ -148,6 +214,12 @@ public class ObjectStorageController {
                 auth.effectiveTenantId(request.getTenantId())));
     }
 
+    /**
+     * 吊销凭据（仅管理员；滚动 S3 网关后生效）。
+     *
+     * @param request 请求参数
+     * @return 操作状态，不携带业务数据
+     */
     @PostMapping("/credentials/revoke")
     @Auditable(action = AuditAction.OBJECT_CREDENTIAL_REVOKE, target = "#request.credentialId")
     @Operation(summary = "吊销凭据（仅管理员；滚动 S3 网关后生效）")
@@ -156,6 +228,12 @@ public class ObjectStorageController {
         return new ResponseData<>();
     }
 
+    /**
+     * 列对象（前缀 + key 游标分页）。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 ObjectListResultDTO
+     */
     @PostMapping("/objects/list")
     @Operation(summary = "列对象（前缀 + key 游标分页）")
     public ResponseData<ObjectListResultDTO> objects(@RequestBody ObjectStorageObjectQuery request) {
@@ -163,6 +241,12 @@ public class ObjectStorageController {
                 auth.effectiveTenantId(request.getTenantId())));
     }
 
+    /**
+     * 对象详情。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 ObjectStatDTO
+     */
     @PostMapping("/objects/stat")
     @Operation(summary = "对象详情")
     public ResponseData<ObjectStatDTO> stat(@RequestBody ObjectStorageObjectRef request) {
@@ -191,6 +275,12 @@ public class ObjectStorageController {
         return new ResponseData<>();
     }
 
+    /**
+     * 删除单个对象（租户可删自己桶里的）。
+     *
+     * @param request 请求参数
+     * @return 操作状态，不携带业务数据
+     */
     @PostMapping("/objects/delete")
     @Auditable(action = AuditAction.OBJECT_DELETE, target = "#request.key", scope = "null, null")
     @Operation(summary = "删除单个对象（租户可删自己桶里的）")

@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证显存样本按设备、时间及容器的匹配。 */
 class GpuMemorySamplesTest {
     private PromResult<GpuMemorySamples.Labels> metric(String uuid, String name, String time, String value, String pod) {
         PromResult<GpuMemorySamples.Labels> result = new PromResult<GpuMemorySamples.Labels>();

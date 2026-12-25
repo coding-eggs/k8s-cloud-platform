@@ -134,6 +134,7 @@ public class PromDiscoveryClient {
 
     /** 一个 target 的标识：job + instance（拼精确 match[] 用）。 */
     public record TargetRef(String job, String instance) {
+        /** 组合目标字段作为索引键，缺失字段使用空文本。 */
         public String key() {
             return (job == null ? "" : job) + "" + instance;
         }
@@ -174,6 +175,7 @@ public class PromDiscoveryClient {
         private String error;
         private ScrapePoolsData data;
 
+        /** 采集池查询返回的名称集合。 */
         @Data
         public static class ScrapePoolsData {
             private List<String> scrapePools;
@@ -187,11 +189,13 @@ public class PromDiscoveryClient {
         private String error;
         private TargetsData data;
 
+        /** 服务发现返回的活跃采集目标。 */
         @Data
         public static class TargetsData {
             private List<Target> activeTargets;
         }
 
+        /** 采集目标的发现标签及实际标签。 */
         @Data
         public static class Target {
             /** 服务发现原始标签（__meta_* / __address__ …）→ Relabeling 的 sourceLabels 候选 */

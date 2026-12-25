@@ -6,6 +6,7 @@ import lombok.Data;
 import java.util.List;
 import java.util.Map;
 
+/** 命名空间创建/更新：集群 + 名称 + 描述 + 标签 + Calico 绑定池。 */
 @Data
 @Schema(description = "命名空间创建/更新：集群 + 名称 + 描述 + 标签 + Calico 绑定池")
 public class NamespaceUpsertRequest {

@@ -36,12 +36,27 @@ public class SecretController {
 
     private final SecretService secretService;
 
+    /**
+     * 列出 Secret。
+     *
+     * @param body 请求体
+     * @return 封装在统一响应中的 SecretDTO 列表
+     */
     @PostMapping("/list")
     @Operation(summary = "列出 Secret")
     public ResponseData<List<SecretDTO>> list(@RequestBody SecretDTO body) {
         return new ResponseData<>(secretService.list(body));
     }
 
+    /**
+     * 查询 Secret。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 统一响应，数据类型为 SecretDTO
+     */
     @GetMapping("/{name}")
     @Operation(summary = "查询 Secret")
     public ResponseData<SecretDTO> get(@PathVariable String name,
@@ -51,6 +66,16 @@ public class SecretController {
         return new ResponseData<>(secretService.get(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 查看业务 Secret 原值。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @param response 用于写入响应的 HTTP 对象
+     * @return 统一响应，数据类型为 SecretDTO
+     */
     @PostMapping("/{name}/reveal")
     @Operation(summary = "查看业务 Secret 原值")
     @Auditable(action = AuditAction.SECRET_REVEAL)
@@ -61,6 +86,15 @@ public class SecretController {
         return new ResponseData<>(secretService.reveal(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 查询 Secret YAML（只读展示）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 资源的 YAML 文本
+     */
     @GetMapping("/{name}/yaml")
     @Operation(summary = "查询 Secret YAML（只读展示）")
     public ResponseData<String> yaml(@PathVariable String name,
@@ -70,6 +104,12 @@ public class SecretController {
         return new ResponseData<>(secretService.yaml(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 创建 Secret。
+     *
+     * @param body 请求体
+     * @return 统一响应，数据类型为 SecretDTO
+     */
     @PostMapping
     @Operation(summary = "创建 Secret")
     @Auditable(action = AuditAction.SECRET_CREATE)
@@ -77,6 +117,13 @@ public class SecretController {
         return new ResponseData<>(secretService.create(body));
     }
 
+    /**
+     * 更新 Secret。
+     *
+     * @param name 目标名称
+     * @param body 请求体
+     * @return 统一响应，数据类型为 SecretDTO
+     */
     @PutMapping("/{name}")
     @Operation(summary = "更新 Secret")
     @Auditable(action = AuditAction.SECRET_UPDATE)
@@ -85,6 +132,15 @@ public class SecretController {
         return new ResponseData<>(secretService.update(body));
     }
 
+    /**
+     * 删除 Secret。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 操作状态，不携带业务数据
+     */
     @DeleteMapping("/{name}")
     @Operation(summary = "删除 Secret")
     @Auditable(action = AuditAction.SECRET_DELETE)

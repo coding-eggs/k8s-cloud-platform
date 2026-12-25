@@ -9,6 +9,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证 CPU 核数和存储字节数等基础单位的转换。 */
 class QuantityUtilTest {
 
     @Test

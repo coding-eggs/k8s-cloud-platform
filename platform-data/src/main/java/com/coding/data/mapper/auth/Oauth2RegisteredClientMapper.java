@@ -5,6 +5,7 @@ import org.springframework.stereotype.Repository;
 
 import java.util.List;
 
+/** 通过 MyBatis 映射访问 OAuth2 客户端注册记录。 */
 @Repository
 public interface Oauth2RegisteredClientMapper {
     /**

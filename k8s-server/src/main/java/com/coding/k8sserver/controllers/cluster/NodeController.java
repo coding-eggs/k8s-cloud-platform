@@ -71,6 +71,12 @@ public class NodeController implements AccessBoundaryAware {
         this.clientFactory = clientFactory;
     }
 
+    /**
+     * 列出节点（body 传 clusterId/labelSelector）。
+     *
+     * @param body 请求体
+     * @return 封装在统一响应中的 NodeDTO 列表
+     */
     @PostMapping("/list")
     @Operation(summary = "列出节点（body 传 clusterId/labelSelector）")
     public ResponseData<List<NodeDTO>> list(@RequestBody NodeDTO body) {
@@ -81,6 +87,12 @@ public class NodeController implements AccessBoundaryAware {
         return new ResponseData<>(items);
     }
 
+    /**
+     * 查询集群 GPU 资源清单。
+     *
+     * @param clusterId 目标集群标识
+     * @return 统一响应，数据类型为 GpuDeviceClass.Inventory
+     */
     @Operation(summary = "查询集群 GPU 资源清单")
     @PostMapping("/gpu-inventory")
     public ResponseData<GpuDeviceClass.Inventory> gpuInventory(@RequestParam String clusterId) {
@@ -90,6 +102,12 @@ public class NodeController implements AccessBoundaryAware {
         return new ResponseData<>(inventory);
     }
 
+    /**
+     * 查询 GPU DeviceClass 详情。
+     *
+     * @param query 查询条件
+     * @return 统一响应，数据类型为 GpuDeviceClass.Detail
+     */
     @Operation(summary = "查询 GPU DeviceClass 详情")
     @PostMapping("/gpu-device-class/detail")
     public ResponseData<GpuDeviceClass.Detail> deviceClass(@RequestBody GpuDeviceClass.Query query) {
@@ -98,6 +116,12 @@ public class NodeController implements AccessBoundaryAware {
         return new ResponseData<>(GpuDeviceClassOperations.detail(client, GpuQuotaRules.observe(client), query.specId()));
     }
 
+    /**
+     * 检查 GPU DeviceClass 是否可以删除。
+     *
+     * @param query 查询条件
+     * @return 统一响应，数据类型为 GpuDeviceClass.Check
+     */
     @Operation(summary = "检查 GPU DeviceClass 是否可以删除")
     @PostMapping("/gpu-device-class/check")
     public ResponseData<GpuDeviceClass.Check> checkDeviceClass(@RequestBody GpuDeviceClass.Query query) {
@@ -110,6 +134,12 @@ public class NodeController implements AccessBoundaryAware {
         }
     }
 
+    /**
+     * 删除指定的 GPU DeviceClass。
+     *
+     * @param query 查询条件
+     * @return 操作状态，不携带业务数据
+     */
     @Operation(summary = "删除指定的 GPU DeviceClass")
     @PostMapping("/gpu-device-class/delete")
     public ResponseData<Void> deleteDeviceClass(@RequestBody GpuDeviceClass.Delete query) {
@@ -120,6 +150,7 @@ public class NodeController implements AccessBoundaryAware {
         } catch (IllegalArgumentException e) {
             throw new CloudPlatformException(EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION, e.getMessage());
         } catch (KubernetesClientException e) {
+            // 只对冲突或资源已不存在的情况执行后续处理，其他错误向上传递。
             if (e.getCode() != 409 && e.getCode() != 404) {
                 throw e;
             }
@@ -129,6 +160,12 @@ public class NodeController implements AccessBoundaryAware {
         return new ResponseData<>();
     }
 
+    /**
+     * 为 GPU 规格补建缺失的 DeviceClass。
+     *
+     * @param query 查询条件
+     * @return 操作状态，不携带业务数据
+     */
     @Operation(summary = "为 GPU 规格补建缺失的 DeviceClass")
     @PostMapping("/gpu-device-class/repair")
     public ResponseData<Void> repairDeviceClass(@RequestBody GpuDeviceClass.Query query) {
@@ -139,6 +176,13 @@ public class NodeController implements AccessBoundaryAware {
         return new ResponseData<>();
     }
 
+    /**
+     * 查询节点。
+     *
+     * @param name 目标名称
+     * @param clusterId 目标集群标识
+     * @return 统一响应，数据类型为 NodeDTO
+     */
     @GetMapping("/{name}")
     @Operation(summary = "查询节点")
     public ResponseData<NodeDTO> get(@PathVariable String name, @RequestParam String clusterId) {
@@ -150,6 +194,13 @@ public class NodeController implements AccessBoundaryAware {
         return new ResponseData<>(item);
     }
 
+    /**
+     * 查询节点 YAML（只读）。
+     *
+     * @param name 目标名称
+     * @param clusterId 目标集群标识
+     * @return 资源的 YAML 文本
+     */
     @GetMapping("/{name}/yaml")
     @Operation(summary = "查询节点 YAML（只读）")
     public ResponseData<String> yaml(@PathVariable String name, @RequestParam String clusterId) {
@@ -157,6 +208,12 @@ public class NodeController implements AccessBoundaryAware {
         return new ResponseData<>(ops(clusterId).yaml(name));
     }
 
+    /**
+     * 标记节点不可调度。
+     *
+     * @param body 请求体
+     * @return 统一响应，数据类型为 NodeDTO
+     */
     @PostMapping("/cordon")
     @Operation(summary = "标记节点不可调度")
     public ResponseData<NodeDTO> cordon(@RequestBody NodeDTO body) {
@@ -164,6 +221,12 @@ public class NodeController implements AccessBoundaryAware {
         return new ResponseData<>(ops(body.getClusterId()).cordon(body.getName()));
     }
 
+    /**
+     * 标记节点可调度。
+     *
+     * @param body 请求体
+     * @return 统一响应，数据类型为 NodeDTO
+     */
     @PostMapping("/uncordon")
     @Operation(summary = "标记节点可调度")
     public ResponseData<NodeDTO> uncordon(@RequestBody NodeDTO body) {
@@ -171,6 +234,14 @@ public class NodeController implements AccessBoundaryAware {
         return new ResponseData<>(ops(body.getClusterId()).uncordon(body.getName()));
     }
 
+    /**
+     * 更新节点标签 + Taint（整体替换）。
+     *
+     * @param name 目标名称
+     * @param clusterId 目标集群标识
+     * @param req 节点标签 + Taint 更新请求
+     * @return 统一响应，数据类型为 NodeDTO
+     */
     @PutMapping("/{name}")
     @Operation(summary = "更新节点标签 + Taint（整体替换）")
     public ResponseData<NodeDTO> updateLabelsTaints(@PathVariable String name, @RequestParam String clusterId,
@@ -179,6 +250,12 @@ public class NodeController implements AccessBoundaryAware {
         return new ResponseData<>(ops(clusterId).updateLabelsTaints(name, req.getLabels(), req.getTaints()));
     }
 
+    /**
+     * 预览节点驱逐影响。
+     *
+     * @param req 节点 drain 请求
+     * @return 统一响应，数据类型为 NodeDrainPreviewDTO
+     */
     @PostMapping("/drain-preview")
     @Operation(summary = "预览节点驱逐影响")
     public ResponseData<NodeDrainPreviewDTO> preview(@RequestBody NodeDrainRequest req) {
@@ -187,6 +264,12 @@ public class NodeController implements AccessBoundaryAware {
                 Boolean.TRUE.equals(req.getForce())));
     }
 
+    /**
+     * 驱逐节点 Pod（保留 DaemonSet/静态/mirror）。
+     *
+     * @param req 节点 drain 请求
+     * @return 统一响应，数据类型为 NodeDrainResultDTO
+     */
     @PostMapping("/drain")
     @Operation(summary = "驱逐节点 Pod（保留 DaemonSet/静态/mirror）")
     public ResponseData<NodeDrainResultDTO> drain(@RequestBody NodeDrainRequest req) {
@@ -195,6 +278,12 @@ public class NodeController implements AccessBoundaryAware {
                 Boolean.TRUE.equals(req.getForce()), Boolean.TRUE.equals(req.getDeleteEmptyDir())));
     }
 
+    /**
+     * 按节点聚合实际 Pod 数 + requests（列表页用）。
+     *
+     * @param clusterId 目标集群标识
+     * @return 封装在统一响应中的 NodePodStatDTO 列表
+     */
     @GetMapping("/podstats")
     @Operation(summary = "按节点聚合实际 Pod 数 + requests（列表页用）")
     public ResponseData<List<NodePodStatDTO>> podstats(@RequestParam String clusterId) {
@@ -202,6 +291,13 @@ public class NodeController implements AccessBoundaryAware {
         return new ResponseData<>(ops(clusterId).listPodStats());
     }
 
+    /**
+     * 单节点 Pod 统计：数量 + requests / limits + 状态分桶（节点概览用）。
+     *
+     * @param name 目标名称
+     * @param clusterId 目标集群标识
+     * @return 统一响应，数据类型为 NodePodStatDTO
+     */
     @GetMapping("/{name}/podstat")
     @Operation(summary = "单节点 Pod 统计：数量 + requests / limits + 状态分桶（节点概览用）")
     public ResponseData<NodePodStatDTO> podstat(@PathVariable String name, @RequestParam String clusterId) {
@@ -209,6 +305,15 @@ public class NodeController implements AccessBoundaryAware {
         return new ResponseData<>(ops(clusterId).podStat(name));
     }
 
+    /**
+     * 列出节点上的 Pod（按 spec.nodeName，跨命名空间）。
+     *
+     * @param name 目标名称
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @param podName Pod 名称
+     * @return 封装在统一响应中的 PodDTO 列表
+     */
     @GetMapping("/{name}/pods")
     @Operation(summary = "列出节点上的 Pod（按 spec.nodeName，跨命名空间）")
     public ResponseData<List<PodDTO>> pods(@PathVariable String name, @RequestParam String clusterId,
@@ -226,6 +331,15 @@ public class NodeController implements AccessBoundaryAware {
         return new ResponseData<>(podOps.list(null, null, "spec.nodeName=" + name));
     }
 
+    /**
+     * 节点上某 Pod 的 YAML（只读；集群域 admin，边界=集群注册表）。
+     *
+     * @param name 目标名称
+     * @param namespace 资源所属的命名空间
+     * @param podName Pod 名称
+     * @param clusterId 目标集群标识
+     * @return 资源的 YAML 文本
+     */
     @GetMapping("/{name}/pods/{namespace}/{podName}/yaml")
     @Operation(summary = "节点上某 Pod 的 YAML（只读；集群域 admin，边界=集群注册表）")
     public ResponseData<String> podYaml(@PathVariable String name, @PathVariable String namespace,
@@ -235,6 +349,19 @@ public class NodeController implements AccessBoundaryAware {
         return new ResponseData<>(podOps.yaml(namespace, podName));
     }
 
+    /**
+     * 节点上某 Pod 的日志（增量轮询 sinceTime；初始化回看 tailLines/sinceSeconds + timestamps；previous=true 取上一次终止的容器实例）。
+     *
+     * @param name 目标名称
+     * @param namespace 资源所属的命名空间
+     * @param podName Pod 名称
+     * @param clusterId 目标集群标识
+     * @param container 容器名称
+     * @param sinceSeconds 相对当前时间回溯的秒数
+     * @param sinceTime 日志起始时间
+     * @param tailLines 读取的尾部日志行数
+     * @param previous 是否读取上一容器实例的日志
+     */
     @GetMapping(value = "/{name}/pods/{namespace}/{podName}/logs")
     @Operation(summary = "节点上某 Pod 的日志（增量轮询 sinceTime；初始化回看 tailLines/sinceSeconds + timestamps；"
             + "previous=true 取上一次终止的容器实例）")
@@ -256,6 +383,13 @@ public class NodeController implements AccessBoundaryAware {
         return outputStream -> PodLogQuery.stream(loggable, sinceTime, tailLines, sinceSeconds, outputStream);
     }
 
+    /**
+     * 节点事件（involvedObject.kind=Node）。
+     *
+     * @param name 目标名称
+     * @param clusterId 目标集群标识
+     * @return 封装在统一响应中的 NodeEventDTO 列表
+     */
     @GetMapping("/{name}/events")
     @Operation(summary = "节点事件（involvedObject.kind=Node）")
     public ResponseData<List<NodeEventDTO>> events(@PathVariable String name, @RequestParam String clusterId) {

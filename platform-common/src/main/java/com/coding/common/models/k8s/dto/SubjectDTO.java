@@ -3,6 +3,7 @@ package com.coding.common.models.k8s.dto;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
+/** 绑定主体，定义角色绑定到的对象或用户身份。 */
 @Data
 @Schema(description = "绑定主体，定义角色绑定到的对象或用户身份")
 public class SubjectDTO {

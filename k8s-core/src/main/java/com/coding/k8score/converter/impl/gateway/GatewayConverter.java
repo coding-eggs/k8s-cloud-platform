@@ -50,6 +50,12 @@ public class GatewayConverter {
 
     // ==================== 正向：DTO → CRD ====================
 
+    /**
+     * 将 GatewayDTO 转换为 集群资源对象。
+     *
+     * @param dto 待转换的资源描述
+     * @return 转换后的 GenericKubernetesResource
+     */
     public GenericKubernetesResource convert(GatewayDTO dto) {
         GenericKubernetesResource res = new GenericKubernetesResource();
         res.setApiVersion(API_VERSION);
@@ -73,6 +79,12 @@ public class GatewayConverter {
 
     // ==================== 反向：CRD → DTO ====================
 
+    /**
+     * 将 GenericKubernetesResource 转换为 平台资源视图。
+     *
+     * @param res 集群返回的资源对象
+     * @return 转换后的 GatewayDTO
+     */
     public GatewayDTO revert(GenericKubernetesResource res) {
         GatewayDTO dto = new GatewayDTO();
         if (res == null) {
@@ -221,6 +233,7 @@ public class GatewayConverter {
         return out;
     }
 
+    /** 合并网关已有配置与平台已建模字段时使用的回调。 */
     @FunctionalInterface
     private interface NestedOverlay {
         /**
@@ -455,6 +468,7 @@ public class GatewayConverter {
         return out.isEmpty() ? null : out;
     }
 
+    /** 还原各监听器的集群状态。 */
     private List<GatewayDTO.ListenerStatus> fromListenerStatusMaps(Object raw) {
         if (!(raw instanceof List)) {
             return null;

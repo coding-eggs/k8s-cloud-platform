@@ -28,6 +28,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
+/** 验证 GPU 组件安装前对已有发布和集群条件的核对。 */
 class GpuOperatorPreflightTest {
     private static final String NS = "gpu-operator";
     private static final String RELEASE = "platform-gpu-operator";

@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.*;
 
+/** 验证不完整观测对统计均值和覆盖率的影响。 */
 class ExpansionUsageTest {
     private PromResult<ExpansionUsage.Labels> row(String metric, String pod, String kind, String name, String... points) {
         PromResult<ExpansionUsage.Labels> row = new PromResult<ExpansionUsage.Labels>();

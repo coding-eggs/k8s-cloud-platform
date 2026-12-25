@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import java.time.Instant;
 import static org.junit.jupiter.api.Assertions.*;
 
+/** 验证错过计划时间和夏令时切换时的触发次数。 */
 class SnapshotScheduleTest {
     @Test void downtimeOnlyCatchesLatestAndResumeSkipsPastOccurrences() {
         SnapshotSchedule clock = new SnapshotSchedule("09:00","Asia/Shanghai");

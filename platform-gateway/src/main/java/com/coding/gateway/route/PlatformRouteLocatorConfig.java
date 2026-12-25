@@ -22,11 +22,13 @@ import java.util.UUID;
 @EnableConfigurationProperties(PlatformRouteProperties.class)
 public class PlatformRouteLocatorConfig {
 
+    /** 按网关配置创建服务路径解析器。 */
     @Bean
     public PlatformRouteResolver platformRouteResolver(PlatformRouteProperties props) {
         return new PlatformRouteResolver(props.routes());
     }
 
+    /** 将外部请求路径映射到配置的上游服务。 */
     @Bean
     public RouteLocator platformRoutes(RouteLocatorBuilder builder, PlatformRouteResolver resolver) {
         RouteLocatorBuilder.Builder routes = builder.routes();

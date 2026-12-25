@@ -41,6 +41,12 @@ public class RegistryController {
     /** 租户帽：把「别人家的 Harbor 凭据」过滤掉（管理员 base token 为 null = 全量） */
     private final AuthContext auth;
 
+    /**
+     * 镜像候选值。
+     *
+     * @param request 请求参数
+     * @return 镜像候选值
+     */
     @Operation(summary = "镜像候选值",
             description = "入参是输入框里的整串。返回**要填进去的完整字符串**，前端整段替换。"
                     + "匹配不到已配连接时返回空且不发请求；对端失败静默降级为空，不弹错")
@@ -49,6 +55,12 @@ public class RegistryController {
         return new ResponseData<>(registryService.suggest(request.getImagePrefix(), auth.hatTenantId()));
     }
 
+    /**
+     * 浏览一层。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 BrowseResult
+     */
     @Operation(summary = "浏览一层",
             description = "path 为空 = 第一层。面包屑与层级深度由方言决定，前端不认识层级名。"
                     + "失败**会报错**（与 suggest 姿态不同）")
@@ -57,6 +69,11 @@ public class RegistryController {
         return new ResponseData<>(registryService.browse(request, auth.hatTenantId()));
     }
 
+    /**
+     * 可浏览的连接。
+     *
+     * @return 封装在统一响应中的 RegistryConnectionView 列表
+     */
     @Operation(summary = "可浏览的连接",
             description = "窄投影：只回 id/name/type/endpoint，只列启用的镜像仓库类连接。"
                     + "不复用 /credential/list —— 那个要平台管理员的码，租户进页面就会 403")
@@ -65,6 +82,11 @@ public class RegistryController {
         return new ResponseData<>(registryService.connections(auth.hatTenantId()));
     }
 
+    /**
+     * 仓库清单。
+     *
+     * @return 封装在统一响应中的 RegistryWarehouseView 列表
+     */
     @Operation(summary = "仓库清单",
             description = "按 host 聚合的只读视图：安装记录 ∪ 凭据行 ∪ 内置 Docker Hub。"
                     + "租户只看得到自己可见的那些（与 /registry/connections 同一套可见性规则）")

@@ -20,14 +20,29 @@ public class CachedPermissionClosureResolver implements JwtPermissionResolver {
         this.ttl = ttl;
     }
 
+    /**
+     * 构造权限缓存键。
+     *
+     * @param tenantId 租户标识
+     */
     public static String key(String username, String tenantId) {
         return "perm:view:" + username.length() + ":" + username + (tenantId == null ? ":platform" : ":tenant:" + tenantId);
     }
 
+    /**
+     * 构造租户范围的权限缓存键。
+     *
+     * @param tenantId 租户标识
+     */
     public static String tenantKey(String tenantId) {
         return "perm:tenant-enabled:" + tenantId;
     }
 
+    /**
+     * 读取当前身份对应的授权视图。
+     *
+     * @param tenantId 租户标识
+     */
     @Override
     public AuthorizationView view(String username, String tenantId) {
         if (!StringUtils.hasText(username)) {
@@ -47,6 +62,11 @@ public class CachedPermissionClosureResolver implements JwtPermissionResolver {
         return enabled ? AuthorizationView.delegated(view(username, null)) : null;
     }
 
+    /**
+     * 解析当前身份的权限集合。
+     *
+     * @param tenantId 租户标识
+     */
     @Override
     public List<String> resolve(String username, String tenantId) {
         AuthorizationView current = view(username, tenantId);

@@ -28,6 +28,7 @@ public final class IstioMonitors {
     private static final String GATEWAY = "external-gateway";
     private static final String API_VERSION = "monitoring.coreos.com/v1";
 
+    /** 区分不同网格组件使用的采集规则。 */
     enum Rule {
         INGRESS("istio-external-gateway", "app.kubernetes.io/instance", GATEWAY, "http-envoy-prom", "/stats/prometheus"),
         CNI("istio-cni", "k8s-app", "istio-cni-node", "metrics", "/metrics"),
@@ -63,6 +64,11 @@ public final class IstioMonitors {
 
     private IstioMonitors() {}
 
+    /**
+     * 核对并同步服务网格的监控采集对象。
+     *
+     * @param client 访问目标集群的客户端
+     */
     public static String reconcile(KubernetesClient client, boolean installingIstio) {
         Deployment gateway = client.apps().deployments().inNamespace(NS).withName(GATEWAY).get();
         if (!belongsTo(gateway, GATEWAY)) {
@@ -133,6 +139,7 @@ public final class IstioMonitors {
                 }
                 return;
             } catch (KubernetesClientException e) {
+                // 仅在写入冲突时继续重试，达到尝试上限后向调用方报告原始失败。
                 if (e.getCode() != 409 || attempt >= 3) {
                     throw e;
                 }
@@ -140,6 +147,7 @@ public final class IstioMonitors {
         }
     }
 
+    /** 构造服务网格使用的目标采集配置。 */
     static GenericKubernetesResource desired(Rule rule, GenericKubernetesResource existing, OwnerReference owner) {
         GenericKubernetesResource result = new GenericKubernetesResource();
         result.setApiVersion(API_VERSION);
@@ -153,6 +161,7 @@ public final class IstioMonitors {
         if (existing != null) {
             ObjectMeta meta = existing.getMetadata();
             Object raw = existing.getAdditionalProperties().get("spec");
+            // 同名监控对象可能由 Helm 或其他所有者维护，核对归属后才能继续写入。
             if (meta.getAnnotations().containsKey("meta.helm.sh/release-name")
                     || meta.getOwnerReferences().stream().anyMatch(ref -> !owner.getUid().equals(ref.getUid()))
                     || !(raw instanceof Map<?, ?> old) || !rule.matchesSelector(old.get("selector"))

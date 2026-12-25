@@ -29,6 +29,12 @@ public final class GpuRuntimeInventory {
     static final String NS = "gpu-operator";
     private static final String RELEASE = "platform-gpu-operator";
 
+    /**
+     * 从集群观测 GPU 运行环境。
+     *
+     * @param client 访问目标集群的客户端
+     * @param clusterId 目标集群标识
+     */
     public static GpuOperatorPreflightDTO observe(KubernetesClient client, String clusterId, List<NodeDTO> listed) {
         GpuOperatorPreflightDTO result = new GpuOperatorPreflightDTO();
         collect(result, client, clusterId, listed);
@@ -71,6 +77,7 @@ public final class GpuRuntimeInventory {
         }
     }
 
+    /** 结合发布记录和资源元数据判断组件由谁管理。 */
     private static String releaseOwnership(String cluster, List<Secret> revisions) {
         if (revisions == null) {
             return "UNKNOWN";
@@ -84,6 +91,7 @@ public final class GpuRuntimeInventory {
             ObjectMeta md = secret.getMetadata();
             Map<String, String> labels = md.getLabels();
             String revision = labels.get("version");
+            // 发布类型、版本或归属信息不符合预期时，将其视为外部安装。
             if (!"helm.sh/release.v1".equals(secret.getType()) || revision == null
                     || !revision.matches("[1-9][0-9]{0,8}") || !NS.equals(md.getNamespace())
                     || !("sh.helm.release.v1." + RELEASE + ".v" + revision).equals(md.getName())) {
@@ -124,6 +132,7 @@ public final class GpuRuntimeInventory {
         return "ABSENT";
     }
 
+    /** 从集群工作负载提取 GPU 运行环境的观测信息。 */
     private static void collectWorkloads(GpuOperatorPreflightDTO result, List<Deployment> deployments,
                                          List<DaemonSet> daemonSets, List<Pod> pods) {
         String release = result.getReleaseOwnership();

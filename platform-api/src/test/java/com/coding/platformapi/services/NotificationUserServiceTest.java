@@ -17,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+/** 验证按租户列出可通知用户的范围。 */
 class NotificationUserServiceTest {
 
     private PlatformUserTenantMapper members;

@@ -5,6 +5,7 @@ import lombok.Data;
 
 import java.math.BigDecimal;
 
+/** emptyDir 卷配置。 */
 @Data
 @Schema(description = "emptyDir 卷配置")
 public class EmptyDirVolumeDTO {

@@ -11,6 +11,7 @@ import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证权限查询端点声明。 */
 class PermissionQueryEndpointTest {
 
     @Test

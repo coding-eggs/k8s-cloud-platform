@@ -35,6 +35,11 @@ public class K8sLifecycleClient {
 
     private final K8sServerGateway gateway;
 
+    /**
+     * 通过执行面获取集群环境信息。
+     *
+     * @param clusterId 目标集群标识
+     */
     public ClusterEnvironment environment(String clusterId) {
         AdminClusterKeyRequest req = new AdminClusterKeyRequest();
         req.setClusterId(clusterId);
@@ -42,21 +47,29 @@ public class K8sLifecycleClient {
                 gateway.responseType(ClusterEnvironment.class));
     }
 
+    /** 通过执行面列出自定义资源定义。 */
     public List<CrdDTO> crds(CrdDTO.Query query) {
         return gateway.exchange(HttpMethod.POST, "/cluster/crds", null, query,
                 gateway.listResponseType(CrdDTO.class));
     }
 
+    /** 通过执行面查询自定义资源实例。 */
     public CrdDTO.Page crdInstances(CrdDTO.Query query) {
         return gateway.exchange(HttpMethod.POST, "/cluster/crds/instances", null, query,
                 gateway.responseType(CrdDTO.Page.class));
     }
 
+    /** 通过执行面导出自定义资源清单。 */
     public String crdYaml(CrdDTO.Query query) {
         return gateway.exchange(HttpMethod.POST, "/cluster/crds/yaml", null, query,
                 gateway.responseType(String.class));
     }
 
+    /**
+     * 通过执行面读取原生准入配置。
+     *
+     * @param clusterId 目标集群标识
+     */
     public NativeAdmissionDTO nativeAdmission(String clusterId) {
         AdminClusterKeyRequest req = new AdminClusterKeyRequest();
         req.setClusterId(clusterId);
@@ -64,26 +77,35 @@ public class K8sLifecycleClient {
                 gateway.responseType(NativeAdmissionDTO.class));
     }
 
+    /** 通过执行面预览策略调整。 */
     public NativeAdmissionDTO.Preview previewPolicy(NativeAdmissionDTO.Request request) {
         return gateway.exchange(HttpMethod.POST, "/cluster/admission-policies/preview", null, request,
                 gateway.responseType(NativeAdmissionDTO.Preview.class));
     }
 
+    /** 通过执行面提交策略调整。 */
     public void changePolicy(NativeAdmissionDTO.Request request) {
         gateway.exchange(HttpMethod.POST, "/cluster/admission-policies/change", null, request,
                 gateway.responseType(Void.class));
     }
 
+    /** 通过执行面预览 Webhook 变更。 */
     public AdmissionWebhookDTO.Preview webhookPreview(AdmissionWebhookDTO.Request request) {
         return gateway.exchange(HttpMethod.POST, "/cluster/admission-webhooks/preview", null, request,
                 gateway.responseType(AdmissionWebhookDTO.Preview.class));
     }
 
+    /** 通过执行面提交 Webhook 变更。 */
     public String changeWebhook(AdmissionWebhookDTO.Request request) {
         return gateway.exchange(HttpMethod.POST, "/cluster/admission-webhooks/change", null, request,
                 gateway.responseType(String.class));
     }
 
+    /**
+     * 通过执行面查询准入 Webhook。
+     *
+     * @param clusterId 目标集群标识
+     */
     public List<AdmissionWebhookDTO> admissionWebhooks(String clusterId) {
         AdminClusterKeyRequest req = new AdminClusterKeyRequest();
         req.setClusterId(clusterId);
@@ -166,12 +188,25 @@ public class K8sLifecycleClient {
         gateway.exchange(HttpMethod.POST, "/namespace/create", null, req, gateway.responseType(Void.class));
     }
 
+    /**
+     * 通过执行面核对并准备申请的命名空间。
+     *
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public String ensureRequestedNamespace(String clusterId, String namespace, String requestId, String expectedUid) {
+        /** 传递到执行面的集群和命名空间操作参数。 */
         record Request(String clusterId, String namespace, String requestId, String expectedUid) {}
         return gateway.exchange(HttpMethod.POST, "/namespace/create-for-request", null,
                 new Request(clusterId, namespace, requestId, expectedUid), gateway.responseType(String.class));
     }
 
+    /**
+     * 通过执行面检测命名空间名称是否可用。
+     *
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public boolean namespaceNameAvailable(String clusterId, String namespace) {
         AdminNamespaceKeyRequest req = new AdminNamespaceKeyRequest();
         req.setClusterId(clusterId);
@@ -179,6 +214,12 @@ public class K8sLifecycleClient {
         return Boolean.TRUE.equals(gateway.exchange(HttpMethod.POST, "/namespace-availability", null, req, gateway.responseType(Boolean.class)));
     }
 
+    /**
+     * 通过执行面检查 CA 存储。
+     *
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public void checkCaStorage(String clusterId, String namespace) {
         AdminNamespaceKeyRequest req = new AdminNamespaceKeyRequest();
         req.setClusterId(clusterId);
@@ -186,21 +227,38 @@ public class K8sLifecycleClient {
         gateway.exchange(HttpMethod.POST, "/namespace/check-ca-storage", null, req, gateway.responseType(Void.class));
     }
 
+    /**
+     * 通过执行面检查 CA 操作涉及的成员关系。
+     *
+     * @param tenantId 租户标识
+     */
     public void checkCaMembership(String tenantId) {
         gateway.exchange(HttpMethod.POST, "/namespace/check-ca-membership", Map.of("tenantId", tenantId),
                 null, gateway.responseType(Void.class));
     }
 
+    /** 通过执行面核对命名空间分配标签。 */
     public void ensureAllocationLabel(String id) {
         gateway.exchange(HttpMethod.POST, "/namespace/allocation-label", Map.of("allocationId",id),
                 null, gateway.responseType(Void.class));
     }
 
+    /**
+     * 通过执行面重试回收操作。
+     *
+     * @param allocationId 命名空间分配记录标识
+     */
     public void retryRecovery(String allocationId, String lifecycle) {
         gateway.exchange(HttpMethod.POST, "/namespace/recovery-retry", null,
                 Map.of("allocationId",allocationId,"lifecycle",lifecycle), gateway.responseType(Void.class));
     }
 
+    /**
+     * 通过执行面读取命名空间 UID。
+     *
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public String namespaceUid(String clusterId, String namespace) {
         AdminNamespaceKeyRequest req = new AdminNamespaceKeyRequest();
         req.setClusterId(clusterId);
@@ -208,6 +266,12 @@ public class K8sLifecycleClient {
         return gateway.exchange(HttpMethod.POST, "/namespace/uid", null, req, gateway.responseType(String.class));
     }
 
+    /**
+     * 通过执行面预览资源回收影响。
+     *
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public NamespaceRecoveryPreview recoveryPreview(String clusterId, String namespace) {
         AdminNamespaceKeyRequest req = new AdminNamespaceKeyRequest();
         req.setClusterId(clusterId);

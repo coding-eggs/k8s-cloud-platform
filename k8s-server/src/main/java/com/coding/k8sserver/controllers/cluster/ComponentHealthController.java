@@ -37,6 +37,7 @@ public class ComponentHealthController implements AccessBoundaryAware {
         this.namespaces = namespaces;
     }
 
+    /** 声明本控制器采用 PLATFORM 访问边界，供端点授权检查使用。 */
     @Override
     public AccessBoundary accessBoundary() {
         return AccessBoundary.PLATFORM;
@@ -65,6 +66,12 @@ public class ComponentHealthController implements AccessBoundaryAware {
         return t.name().matches("[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?");
     }
 
+    /**
+     * 批量读取组件工作负载就绪情况，诊断未就绪原因。
+     *
+     * @param query 查询条件
+     * @return 封装在统一响应中的 ComponentHealth 列表
+     */
     @PostMapping
     @Operation(summary = "批量读取组件工作负载就绪情况，诊断未就绪原因")
     public ResponseData<List<ComponentHealth>> diagnose(@RequestBody ComponentHealth.Query query) {

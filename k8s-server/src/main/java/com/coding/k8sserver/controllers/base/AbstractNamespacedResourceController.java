@@ -102,6 +102,12 @@ public abstract class AbstractNamespacedResourceController<T extends BaseResourc
         return new ResponseData<>(items);
     }
 
+    /**
+     * 列出命名空间内资源（body 传 clusterId/namespace/labelSelector；租户模式 tenantId 以 JWT claim 为准）。
+     *
+     * @param body 请求体
+     * @return 封装在统一响应中的 T 列表
+     */
     @PostMapping("/list")
     @Operation(summary = "列出命名空间内资源（body 传 clusterId/namespace/labelSelector；租户模式 tenantId 以 JWT claim 为准）")
     public ResponseData<List<T>> list(@RequestBody T body) {
@@ -116,6 +122,15 @@ public abstract class AbstractNamespacedResourceController<T extends BaseResourc
         return new ResponseData<>(items);
     }
 
+    /**
+     * 查询单个资源。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 统一响应，数据类型为 T
+     */
     @GetMapping("/{name}")
     @Operation(summary = "查询单个资源")
     public ResponseData<T> get(@PathVariable String name,
@@ -129,6 +144,15 @@ public abstract class AbstractNamespacedResourceController<T extends BaseResourc
         return new ResponseData<>(item);
     }
 
+    /**
+     * 查询资源 YAML（只读展示）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 资源的 YAML 文本
+     */
     @GetMapping("/{name}/yaml")
     @Operation(summary = "查询资源 YAML（只读展示）")
     public ResponseData<String> yaml(@PathVariable String name,
@@ -139,6 +163,14 @@ public abstract class AbstractNamespacedResourceController<T extends BaseResourc
         return new ResponseData<>(ops(ctx, clusterId).yaml(namespace, name));
     }
 
+    /**
+     * 创建资源（namespace 取 body）。
+     *
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param body 请求体
+     * @return 统一响应，数据类型为 T
+     */
     @PostMapping
     @Operation(summary = "创建资源（namespace 取 body）")
     public ResponseData<T> create(@RequestParam(required = false) String tenantId,
@@ -178,6 +210,15 @@ public abstract class AbstractNamespacedResourceController<T extends BaseResourc
     protected void beforeUpdate(T body, String clusterId) {
     }
 
+    /**
+     * 更新资源（namespace 取 body）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param body 请求体
+     * @return 统一响应，数据类型为 T
+     */
     @PutMapping("/{name}")
     @Operation(summary = "更新资源（namespace 取 body）")
     public ResponseData<T> update(@PathVariable String name,
@@ -198,6 +239,15 @@ public abstract class AbstractNamespacedResourceController<T extends BaseResourc
         return new ResponseData<>(item);
     }
 
+    /**
+     * 删除资源。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 操作状态，不携带业务数据
+     */
     @DeleteMapping("/{name}")
     @Operation(summary = "删除资源")
     public ResponseData<Void> delete(@PathVariable String name,

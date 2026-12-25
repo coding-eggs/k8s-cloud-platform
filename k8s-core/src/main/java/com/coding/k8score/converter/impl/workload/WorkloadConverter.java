@@ -28,6 +28,12 @@ public class WorkloadConverter {
 
     // ==================== revert（K8s 对象 → DTO） ====================
 
+    /**
+     * 将 Deployment 转换为 平台资源视图。
+     *
+     * @param d 集群返回的资源对象
+     * @return 转换后的 WorkloadDTO
+     */
     public WorkloadDTO revert(Deployment d) {
         WorkloadDTO dto = base(d.getMetadata(), KIND_DEPLOYMENT, d.getSpec() != null ? d.getSpec().getTemplate() : null);
         if (d.getSpec() != null) {
@@ -47,6 +53,12 @@ public class WorkloadConverter {
         return dto;
     }
 
+    /**
+     * 将 StatefulSet 转换为 平台资源视图。
+     *
+     * @param s 集群返回的资源对象
+     * @return 转换后的 WorkloadDTO
+     */
     public WorkloadDTO revert(StatefulSet s) {
         WorkloadDTO dto = base(s.getMetadata(), KIND_STATEFULSET, s.getSpec() != null ? s.getSpec().getTemplate() : null);
         if (s.getSpec() != null) {
@@ -69,6 +81,12 @@ public class WorkloadConverter {
         return dto;
     }
 
+    /**
+     * 将 DaemonSet 转换为 平台资源视图。
+     *
+     * @param ds 集群返回的资源对象
+     * @return 转换后的 WorkloadDTO
+     */
     public WorkloadDTO revert(DaemonSet ds) {
         WorkloadDTO dto = base(ds.getMetadata(), KIND_DAEMONSET, ds.getSpec() != null ? ds.getSpec().getTemplate() : null);
         if (ds.getSpec() != null) {
@@ -85,6 +103,7 @@ public class WorkloadConverter {
         return dto;
     }
 
+    /** 汇总不同工作负载共用的元数据和 Pod 模板配置。 */
     private WorkloadDTO base(ObjectMeta meta, String kind, PodTemplateSpec template) {
         WorkloadDTO dto = new WorkloadDTO();
         if (meta != null) {
@@ -153,6 +172,7 @@ public class WorkloadConverter {
         return d;
     }
 
+    /** 从 Pod 定义读取工作负载模板字段。 */
     private PodSpecDTO fromPodSpec(PodSpec s) {
         PodSpecDTO d = new PodSpecDTO();
         if (s.getContainers() != null) {
@@ -186,6 +206,7 @@ public class WorkloadConverter {
         return d;
     }
 
+    /** 从集群容器还原平台配置。 */
     private ContainerDTO fromContainer(Container c) {
         ContainerDTO d = new ContainerDTO();
         d.setName(c.getName());
@@ -468,6 +489,7 @@ public class WorkloadConverter {
         return d;
     }
 
+    /** 将 Kubernetes 卷及其来源配置还原为平台卷描述。 */
     private VolumeDTO fromVolume(Volume v) {
         VolumeDTO d = new VolumeDTO();
         d.setName(v.getName());
@@ -529,6 +551,7 @@ public class WorkloadConverter {
         return d;
     }
 
+    /** 转换投射卷中的单个数据来源。 */
     private ProjectedSourceDTO fromProjectedSource(VolumeProjection p) {
         ProjectedSourceDTO d = new ProjectedSourceDTO();
         if (p.getServiceAccountToken() != null) {
@@ -586,6 +609,7 @@ public class WorkloadConverter {
         return d;
     }
 
+    /** 在资源转换中将 LabelSelector 映射为 LabelSelectorDTO，输入为 null 时返回 null。 */
     private LabelSelectorDTO fromLabelSelector(LabelSelector ls) {
         if (ls == null) {
             return null;
@@ -670,6 +694,7 @@ public class WorkloadConverter {
         return value.getIntVal() == null ? value.getStrVal() : value.getIntVal().toString();
     }
 
+    /** 在资源转换中将 DeploymentStrategy 映射为 StrategyDTO，输入为 null 时返回 null。 */
     private StrategyDTO fromDeploymentStrategy(DeploymentStrategy s) {
         if (s == null) {
             return null;
@@ -685,6 +710,7 @@ public class WorkloadConverter {
         return d;
     }
 
+    /** 在资源转换中将 StatefulSetUpdateStrategy 映射为 StrategyDTO，输入为 null 时返回 null。 */
     private StrategyDTO fromStatefulSetUpdateStrategy(StatefulSetUpdateStrategy s) {
         if (s == null) {
             return null;
@@ -701,6 +727,7 @@ public class WorkloadConverter {
         return d;
     }
 
+    /** 在资源转换中将 DaemonSetUpdateStrategy 映射为 StrategyDTO，输入为 null 时返回 null。 */
     private StrategyDTO fromDaemonSetUpdateStrategy(DaemonSetUpdateStrategy s) {
         if (s == null) {
             return null;
@@ -736,6 +763,7 @@ public class WorkloadConverter {
         }).toList();
     }
 
+    /** 在资源转换中将 StatefulSetPersistentVolumeClaimRetentionPolicy 映射为 PersistentVolumeClaimRetentionPolicyDTO，输入为 null 时返回 null。 */
     private PersistentVolumeClaimRetentionPolicyDTO fromPvcRetentionPolicy(StatefulSetPersistentVolumeClaimRetentionPolicy in) {
         if (in == null) {
             return null;
@@ -746,6 +774,7 @@ public class WorkloadConverter {
         return d;
     }
 
+    /** 在资源转换中将 StatefulSetOrdinals 映射为 OrdinalsDTO，输入为 null 时返回 null。 */
     private OrdinalsDTO fromOrdinals(StatefulSetOrdinals in) {
         if (in == null) {
             return null;
@@ -757,6 +786,7 @@ public class WorkloadConverter {
 
     // ==================== convert（DTO → K8s 对象，按 kind 分发） ====================
 
+    /** 将平台工作负载配置转换为 Deployment。 */
     public Deployment convertDeployment(WorkloadDTO dto) {
         return new DeploymentBuilder()
                 .withNewMetadata()
@@ -774,6 +804,7 @@ public class WorkloadConverter {
                 .build();
     }
 
+    /** 构建有状态工作负载的资源定义。 */
     public StatefulSet convertStatefulSet(WorkloadDTO dto) {
         return new StatefulSetBuilder()
                 .withNewMetadata()
@@ -797,6 +828,7 @@ public class WorkloadConverter {
                 .build();
     }
 
+    /** 构建按节点运行的工作负载定义。 */
     public DaemonSet convertDaemonSet(WorkloadDTO dto) {
         return new DaemonSetBuilder()
                 .withNewMetadata().withName(dto.getName()).withNamespace(dto.getNamespace())
@@ -810,6 +842,7 @@ public class WorkloadConverter {
                 .build();
     }
 
+    /** 从工作负载配置组装 Pod 模板。 */
     public PodTemplateSpec buildTemplate(WorkloadDTO dto) {
         PodTemplateDTO pt = dto.getPodTemplate() != null ? dto.getPodTemplate() : new PodTemplateDTO();
         Map<String, String> tplLabels = effectiveLabels(dto); // app=name + 用户 labels
@@ -878,6 +911,7 @@ public class WorkloadConverter {
         return r;
     }
 
+    /** 将工作负载模板转换为集群的 Pod 定义。 */
     private PodSpec buildPodSpec(PodSpecDTO s) {
         PodSpecBuilder b = new PodSpecBuilder();
         if (notEmpty(s.getContainers())) {
@@ -912,6 +946,7 @@ public class WorkloadConverter {
         return b.build();
     }
 
+    /** 转换容器定义及其关联配置。 */
     private Container toContainer(ContainerDTO c) {
         ContainerBuilder b = new ContainerBuilder();
         if (hasText(c.getName())) {
@@ -980,6 +1015,7 @@ public class WorkloadConverter {
         return b.build();
     }
 
+    /** 生成环境变量的外部引用。 */
     private EnvVarSource toValueFrom(ValueFromDTO v) {
         EnvVarSourceBuilder b = new EnvVarSourceBuilder();
         if (v.getConfigMapKeyRef() != null) {
@@ -1094,6 +1130,7 @@ public class WorkloadConverter {
         return b.build();
     }
 
+    /** 组装容器探针及其执行方式。 */
     private Probe toProbe(ProbeDTO p) {
         ProbeBuilder b = new ProbeBuilder();
         if (p.getHttpGet() != null) {
@@ -1283,6 +1320,7 @@ public class WorkloadConverter {
         return b.build();
     }
 
+    /** 转换工作负载卷定义及对应的数据来源。 */
     private Volume toVolume(VolumeDTO v) {
         VolumeBuilder b = new VolumeBuilder().withName(v.getName());
         if (v.getEmptyDir() != null) {
@@ -1339,6 +1377,7 @@ public class WorkloadConverter {
         return b.build();
     }
 
+    /** 转换投射卷中的单个数据来源。 */
     private VolumeProjection toProjectedSource(ProjectedSourceDTO d) {
         VolumeProjectionBuilder b = new VolumeProjectionBuilder();
         if (d.getServiceAccountToken() != null) {
@@ -1472,6 +1511,7 @@ public class WorkloadConverter {
         return b.build();
     }
 
+    /** 描述需要投射到文件的资源字段。 */
     private DownwardAPIVolumeFile toDownwardAPIFile(DownwardAPIVolumeFileDTO d) {
         DownwardAPIVolumeFileBuilder b = new DownwardAPIVolumeFileBuilder();
         if (hasText(d.getPath())) {
@@ -1548,6 +1588,7 @@ public class WorkloadConverter {
                 .toList();
     }
 
+    /** 在资源转换中将 StrategyDTO 映射为 DeploymentStrategy，输入为 null 时返回 null。 */
     private DeploymentStrategy toDeploymentStrategy(StrategyDTO s) {
         if (s == null) {
             return null;
@@ -1570,6 +1611,7 @@ public class WorkloadConverter {
         return b.build();
     }
 
+    /** 在资源转换中将 StrategyDTO 映射为 StatefulSetUpdateStrategy，输入为 null 时返回 null。 */
     private StatefulSetUpdateStrategy toStatefulSetUpdateStrategy(StrategyDTO s) {
         if (s == null) {
             return null;
@@ -1592,6 +1634,7 @@ public class WorkloadConverter {
         return b.build();
     }
 
+    /** 在资源转换中将 StrategyDTO 映射为 DaemonSetUpdateStrategy，输入为 null 时返回 null。 */
     private DaemonSetUpdateStrategy toDaemonSetUpdateStrategy(StrategyDTO s) {
         if (s == null) {
             return null;

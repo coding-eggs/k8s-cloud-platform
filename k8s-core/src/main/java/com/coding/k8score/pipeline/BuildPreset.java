@@ -21,6 +21,7 @@ public record BuildPreset(String key, String label, String image, String command
             new BuildPreset("node-test", "Node · 测试", PipelineBaseImages.NODE, "npm test"),
             new BuildPreset("custom", "自定义", "", ""));
 
+    /** 列出构建预设。 */
     public static List<BuildPreset> all() {
         return ALL;
     }
@@ -31,14 +32,17 @@ public record BuildPreset(String key, String label, String image, String command
                 .orElse(ALL.get(ALL.size() - 1));
     }
 
+    /** 提供可选的构建预设。 */
     public static List<NodeField.Option> options() {
         return ALL.stream().map(p -> new NodeField.Option(p.key(), p.label())).toList();
     }
 
+    /** 读取预设中显式配置的镜像。 */
     public Optional<String> imageIfSet() {
         return image.isBlank() ? Optional.empty() : Optional.of(image);
     }
 
+    /** 读取预设中显式配置的构建命令。 */
     public Optional<String> commandIfSet() {
         return command.isBlank() ? Optional.empty() : Optional.of(command);
     }

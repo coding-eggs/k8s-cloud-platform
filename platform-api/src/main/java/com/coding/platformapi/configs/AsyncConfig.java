@@ -20,6 +20,7 @@ import java.util.concurrent.Executor;
 @EnableAsync
 public class AsyncConfig {
 
+    /** 创建用于异步分发告警的执行器。 */
     @Bean("alertDispatchExecutor")
     public Executor alertDispatchExecutor() {
         ThreadPoolTaskExecutor ex = new ThreadPoolTaskExecutor();

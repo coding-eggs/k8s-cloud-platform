@@ -138,6 +138,7 @@ public class K8sProvisioningService {
 
     // ==================== 平台侧数据（DB 读取保留在本服务） ====================
 
+    /** 列出已启用的集群。 */
     public List<K8sCluster> enabledClusters() {
         return clusterMapper.listAll().stream()
                 .filter(c -> c.getEnabled() == 1)

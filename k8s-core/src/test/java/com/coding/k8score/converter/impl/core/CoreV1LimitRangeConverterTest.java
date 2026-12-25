@@ -16,6 +16,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证限制项和基础数量单位的转换。 */
 class CoreV1LimitRangeConverterTest {
 
     private final CoreV1LimitRangeConverter c = new CoreV1LimitRangeConverter();

@@ -27,6 +27,7 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+/** 验证应用清单提交及 Helm 失败的传播。 */
 class AppApplyServiceTest {
 
     private static ManifestApplier helm(boolean ok) {

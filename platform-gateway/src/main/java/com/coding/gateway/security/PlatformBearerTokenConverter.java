@@ -31,6 +31,11 @@ public class PlatformBearerTokenConverter implements ServerAuthenticationConvert
         headerOrQuery.setAllowUriQueryParameter(true);
     }
 
+    /**
+     * 将 ServerWebExchange 转换为 集群资源对象。
+     *
+     * @return 转换后的 Mono&lt;Authentication&gt
+     */
     @Override
     public Mono<Authentication> convert(ServerWebExchange exchange) {
         return publicPaths.matches(exchange).flatMap(m -> {

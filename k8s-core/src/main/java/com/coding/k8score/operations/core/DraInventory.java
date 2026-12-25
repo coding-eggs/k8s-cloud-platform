@@ -23,11 +23,21 @@ public final class DraInventory {
     private static final String MANAGER = "platform-gpu";
     private DraInventory() {}
 
+    /** 构造集群级 resource.k8s.io/v1 资源的操作上下文。 */
     static CustomResourceDefinitionContext api(String kind, String plural) {
         return new CustomResourceDefinitionContext.Builder().withGroup("resource.k8s.io").withVersion("v1")
                 .withKind(kind).withPlural(plural).withScope("Cluster").build();
     }
 
+    /**
+     * 读取集群的 ResourceSlice，按节点名将 NVIDIA DRA 设备信息合并到传入的节点对象中。
+     *
+     * @param client 目标集群的 Kubernetes 客户端
+     * @param nodes 待补充 GPU 信息的节点列表
+     * @return 列表读取完整并完成合并时返回 {@code true}，即使没有匹配的设备；
+     *         无法获取操作对象、响应缺失、仍有下一页或收到 403、404 时返回 {@code false}
+     * @throws KubernetesClientException 集群请求发生 403、404 以外的错误时原样抛出
+     */
     public static boolean populate(KubernetesClient client, List<NodeDTO> nodes) {
         try {
             MixedOperation<GenericKubernetesResource,
@@ -37,6 +47,7 @@ public final class DraInventory {
                 return false;
             }
             GenericKubernetesResourceList result = slices.list();
+            // 非空的 continue 令牌表示还有下一页。仅凭当前页无法判断资源池最新一代的切片是否齐全。
             if (result == null || result.getItems() == null || result.getMetadata() != null
                     && result.getMetadata().getContinue() != null && !result.getMetadata().getContinue().isBlank()) {
                 return false;
@@ -44,6 +55,7 @@ public final class DraInventory {
             merge(nodes, result.getItems());
             return true;
         } catch (KubernetesClientException error) {
+            // 仅对无权访问或资源不存在的情况降级，在已有 GPU 信息的节点上记录读取失败原因。
             if (error.getCode() != 404 && error.getCode() != 403) {
                 throw error;
             }
@@ -63,6 +75,7 @@ public final class DraInventory {
         try {
             GenericKubernetesResourceList result =
                     client.genericKubernetesResources(api("ResourceSlice","resourceslices")).list();
+            // 存在下一页时不能把本页当作完整设备清单，详情状态需要体现这次读取不完整。
             if (result == null || result.getItems() == null || result.getMetadata() != null
                     && result.getMetadata().getContinue() != null && !result.getMetadata().getContinue().isBlank()) {
                 state = "INCOMPLETE";
@@ -87,17 +100,22 @@ public final class DraInventory {
         return value instanceof Map<?,?> m ? m : Map.of();
     }
 
+    /** 优先读取不带前缀的属性；只有对应键不存在时才查找带驱动名的键。 */
     private static Object attribute(Map<?,?> values, String driver, String name) {
         return values.containsKey(name) ? values.get(name) : values.get(driver + "/" + name);
     }
 
+    /** 同一驱动下按名称区分的设备资源池。 */
     private record Pool(String driver, String name) {}
+    /** 同一资源池某一代的声明切片数与已收集切片。 */
     private record Generation(long id, int count, List<GenericKubernetesResource> slices) {}
 
+    /** 按驱动和资源池分组，使用最新一代未删除的切片核对完整性，再汇总节点设备。 */
     static void merge(List<NodeDTO> nodes, List<GenericKubernetesResource> slices) {
         merge(nodes, slices, null);
     }
 
+    /** 仅汇总每个资源池最新一代的有效设备，详情模式还记录切片完整性。 */
     private static void merge(List<NodeDTO> nodes, List<GenericKubernetesResource> slices, List<DraView.Slice> detail) {
         Map<String,NodeDTO> byName = new HashMap<>();
         nodes.forEach(n -> byName.put(n.getName(),n));
@@ -114,6 +132,7 @@ public final class DraInventory {
             }
             Pool key = new Pool(driver,name);
             Generation current = pools.get(key);
+            // 更高代次出现后重新收集切片，不能用上一代的切片补足新一代的数量。
             if (current == null || current.id < gen.longValue()) {
                 current = new Generation(gen.longValue(),size.intValue(),new ArrayList<>());
                 pools.put(key,current);
@@ -125,6 +144,7 @@ public final class DraInventory {
         for (Map.Entry<Pool, Generation> entry : pools.entrySet()) {
             Generation generation = entry.getValue();
             boolean complete = generation.slices.size() == generation.count;
+            // 详情请求仍展示不完整切片，但其中的设备不计入节点可分配量。
             if (!complete && detail == null) {
                 continue;
             }
@@ -140,6 +160,7 @@ public final class DraInventory {
                 String driver = entry.getKey().driver;
                 for (Object value : devices) {
                     Map<?, ?> device = map(value);
+                    // 同一资源池的多张切片可能包含同名设备，本代只计一次。
                     if (!(device.get("name") instanceof String name) || !seen.add(name)) {
                         continue;
                     }
@@ -163,12 +184,22 @@ public final class DraInventory {
         return map(attribute(attrs, driver, key)).get("string") instanceof String value ? value : null;
     }
 
+    /**
+     * 仅将满足整卡条件的设备计入节点容量，返回设备在详情中的分类状态。
+     *
+     * @param node 接收设备统计的节点
+     * @param driver 设备所属驱动
+     * @param device 切片中单个设备的原始字段
+     * @return EXCLUDED 表示未计入容量，TAINTED 表示只计容量，WHOLE 表示同时计入可分配量
+     * @throws IllegalStateException 同一规格标识对应不同产品或驱动时抛出
+     */
     private static String observe(NodeDTO node, String driver, Map<?,?> device) {
         Map<?, ?> attrs = map(device.get("attributes"));
         Object type = map(attribute(attrs,driver,"type")).get("string");
         if (!"gpu".equals(type)) {
             return "EXCLUDED";
         }
+        // 只统计独占整卡，支持多次分配或消耗共享计数器的设备不计入。
         if (Boolean.TRUE.equals(device.get("allowMultipleAllocations")) || device.containsKey("consumesCounters")) {
             return "EXCLUDED";
         }
@@ -189,6 +220,7 @@ public final class DraInventory {
         if (bytes <= 0) {
             return "EXCLUDED";
         }
+        // 显存按 GiB 向上取整，与设备选择表达式的左开右闭区间一致。
         long gb = 1 + (bytes - 1) / (1L << 30);
         String id = specId(product, gb);
         if (id.length() > 63) {
@@ -200,6 +232,7 @@ public final class DraInventory {
             gpu.setObservedAt(Instant.now().toString());
             node.setGpu(gpu);
         }
+        // 第一种规格提供节点摘要；出现不同规格时清空单一规格的显存和标识。
         if (gpu.getResources().isEmpty()) {
             gpu.getReasons().clear();
             gpu.setDiscovery("REPORTED");
@@ -223,18 +256,21 @@ public final class DraInventory {
         r.setMemoryMiB(bytes >> 20);
         r.setNominalGb(gb);
         r.setCapacity(Objects.requireNonNullElse(r.getCapacity(),0L)+1);
+        // PreferNoSchedule 只表达偏好，其他污点仍计入总容量但不增加可分配数量。
         boolean blocked = device.get("taints") instanceof List<?> ts && ts.stream()
                 .anyMatch(t -> !"PreferNoSchedule".equals(map(t).get("effect")));
         r.setAllocatable(Objects.requireNonNullElse(r.getAllocatable(),0L)+(blocked?0:1));
         return blocked ? "TAINTED" : "WHOLE";
     }
 
+    /** 将产品名规范化为小写短横线形式，按需补齐标称显存后缀。 */
     static String specId(String product, long gb) {
         String slug = product.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+","-").replaceAll("-+$","");
         String suffix = "-" + gb + "gb";
         return slug.endsWith(suffix) ? slug : slug + suffix;
     }
 
+    /** 按驱动、产品和显存区间生成设备选择表达式，显存下界不含、上界包含。 */
     static String expression(NodeGpuDTO.Resource r) {
         String driver = r.getDriver();
         if (!NVIDIA.equals(driver)) {
@@ -249,15 +285,18 @@ public final class DraInventory {
                 + " && " + memory + ".compareTo(quantity('" + r.getNominalGb() + "Gi')) <= 0";
     }
 
+    /** 同名设备类不符合当前平台管理或规格要求时报告的冲突。 */
     public static final class ClassConflict extends IllegalStateException {
         public ClassConflict(String id) { super("已有同名 DeviceClass 与平台规格冲突 " + id); }
     }
 
+    /** 通过 managed-by 标签识别平台管理的设备类。 */
     static boolean managed(GenericKubernetesResource current) {
         return current != null && current.getMetadata() != null
                 && MANAGER.equals(current.getMetadata().getLabels().get("app.kubernetes.io/managed-by"));
     }
 
+    /** 仅复用平台管理、未进入删除流程且 spec 与目标一致的设备类。 */
     static boolean matchesClass(GenericKubernetesResource current, NodeGpuDTO.Resource resource) {
         if (!managed(current) || current.getMetadata().getDeletionTimestamp() != null) {
             return false;
@@ -265,6 +304,7 @@ public final class DraInventory {
         return desiredClass(current.getMetadata().getName(), resource).get("spec").equals(current.get("spec"));
     }
 
+    /** 区分清单不可读、类不存在与同名配置冲突，只有已匹配的类标记为 READY。 */
     static String classState(Map<String, GenericKubernetesResource> classes, String id, NodeGpuDTO.Resource spec) {
         if (classes == null) {
             return "CLASS_UNKNOWN";
@@ -276,10 +316,12 @@ public final class DraInventory {
         return matchesClass(actual, spec) ? "READY" : "CLASS_CONFLICT";
     }
 
+    /** 按名称索引 DeviceClass。读取失败或结果还有下一页时返回 null，不能据此判定某个类不存在。 */
     static Map<String, GenericKubernetesResource> readClasses(KubernetesClient client) {
         try {
             GenericKubernetesResourceList list =
                     client.genericKubernetesResources(api("DeviceClass", "deviceclasses")).list();
+            // 无法看全切片时返回 null，与成功读取但没有切片区分。
             if (list == null || list.getItems() == null || list.getMetadata() != null
                     && list.getMetadata().getContinue() != null && !list.getMetadata().getContinue().isBlank()) {
                 return null;
@@ -294,6 +336,7 @@ public final class DraInventory {
         }
     }
 
+    /** 按平台管理标记和设备选择条件生成待创建的 DeviceClass。 */
     static GenericKubernetesResource desiredClass(String id, NodeGpuDTO.Resource resource) {
         List<Map<String, Map<String, String>>> selectors =
                 List.of(Map.of("cel", Map.of("expression", expression(resource))));
@@ -303,6 +346,15 @@ public final class DraInventory {
                 .addToAdditionalProperties("spec", Map.of("selectors", selectors)).build();
     }
 
+    /**
+     * 缺少设备类时尝试创建。若并发创建返回 409，重新读取并校验同名对象，不覆盖已有配置。
+     *
+     * @param client 访问目标集群的客户端
+     * @param key 带 DRA 前缀的资源键
+     * @param resource 用于构造设备选择条件的规格
+     * @throws IllegalArgumentException 资源键没有 DRA 前缀时抛出
+     * @throws ClassConflict 已有对象不满足平台管理及规格匹配条件时抛出
+     */
     public static void ensureClass(KubernetesClient client, String key, NodeGpuDTO.Resource resource) {
         if (!key.startsWith(PREFIX)) {
             throw new IllegalArgumentException("仅支持 DRA 规格");
@@ -318,6 +370,7 @@ public final class DraInventory {
                 classes.resource(desired).create();
                 return;
             } catch (KubernetesClientException e) {
+                // 仅在并发创建冲突时重新读取同名对象，其他错误直接交给调用方。
                 if (e.getCode()!=409) {
                     throw e;
                 }

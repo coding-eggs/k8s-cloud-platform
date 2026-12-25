@@ -20,6 +20,7 @@ public class TenantMetricScope {
     private static final Pattern TOKEN = Pattern.compile(
             "\"(?:\\\\.|[^\"\\\\])*+\"|'(?:\\\\.|[^'\\\\])*+'|([a-zA-Z_:][a-zA-Z0-9_:]*)?\\{");
 
+    /** 按租户范围限制指标查询。 */
     public String restrict(String query) {
         String tenant = auth.hatTenantId();
         if (!StringUtils.hasText(tenant)) {
@@ -40,6 +41,7 @@ public class TenantMetricScope {
         return restrict(query, AppMonitorQueries.names(scopes));
     }
 
+    /** 按租户范围限制指标查询。 */
     static String restrict(String query, String scopes) {
         boolean topology = query.contains("source_workload, destination_workload")
                 || query.contains(WAYPOINT) || query.startsWith("count(istio_build{");

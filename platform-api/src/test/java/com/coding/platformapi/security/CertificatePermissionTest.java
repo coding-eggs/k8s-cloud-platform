@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证安装与升级脚本中的证书权限。 */
 class CertificatePermissionTest {
     @Test void installAndUpgradeExposeTheSameScopedRoutes() throws IOException {
         Path db = Path.of("../platform-data/src/main/resources/db");

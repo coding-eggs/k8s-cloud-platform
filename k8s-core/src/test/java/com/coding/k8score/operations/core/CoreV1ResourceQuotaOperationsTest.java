@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
+/** 验证更新普通配额时已有 GPU 资源键的保留。 */
 class CoreV1ResourceQuotaOperationsTest {
 
     @Test void scalarUpdatePreservesExistingGpuResourceKeysAndVersion() {

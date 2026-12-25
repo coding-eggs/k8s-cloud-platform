@@ -2,6 +2,7 @@ package com.coding.common.exception;
 
 import lombok.Getter;
 
+/** 携带平台响应码和错误消息的业务异常。 */
 @Getter
 public class CloudPlatformException extends RuntimeException {
 

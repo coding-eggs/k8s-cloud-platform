@@ -41,6 +41,7 @@ final class PipelineCanvasMask {
     record Edge(String from, String to) {
     }
 
+    /** 需要处理敏感字段的画布节点和连线。 */
     record Canvas(List<Node> nodes, List<Edge> edges) {
     }
 

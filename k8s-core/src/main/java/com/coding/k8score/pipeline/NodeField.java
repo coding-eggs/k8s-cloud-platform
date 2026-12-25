@@ -18,8 +18,10 @@ public record NodeField(String key, String label, FieldType type,
                         String defaultValue, List<Option> options, boolean advanced,
                         String unit) {
 
+    /** 节点配置表单可使用的输入类型。 */
     public enum FieldType { TEXT, TEXTAREA, SELECT, IMAGE, BOOLEAN, NUMBER }
 
+    /** 下拉选项的提交值和展示名称。 */
     public record Option(String value, String label) { }
 
     /** 八参的便利构造：{@code advanced=false}、{@code unit=null}（绝大多数字段）。 */
@@ -35,6 +37,7 @@ public record NodeField(String key, String label, FieldType type,
         this(key, label, type, required, placeholder, help, defaultValue, options, advanced, null);
     }
 
+    /** 定义文本输入字段。 */
     public static NodeField text(String key, String label, boolean required) {
         return new NodeField(key, label, FieldType.TEXT, required, null, null, null, List.of());
     }
@@ -73,6 +76,7 @@ public record NodeField(String key, String label, FieldType type,
                 List.of(), true);
     }
 
+    /** 定义镜像配置字段。 */
     public static NodeField image(String key, String label) {
         return new NodeField(key, label, FieldType.IMAGE, true, "如 maven:3.9-eclipse-temurin-21",
                 "基础镜像。带候选补全 —— 从已配的镜像仓库里挑", null, List.of());
@@ -100,6 +104,7 @@ public record NodeField(String key, String label, FieldType type,
         return new NodeField(key, label, FieldType.TEXTAREA, true, null, help, null, List.of());
     }
 
+    /** 定义带候选值的选择字段。 */
     public static NodeField select(String key, String label, List<Option> options, String def) {
         return new NodeField(key, label, FieldType.SELECT, true, null, null, def, options);
     }

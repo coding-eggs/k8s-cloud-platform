@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
+/** 根据通知渠道和接收人配置分发快照失败通知。 */
 @Component
 @RequiredArgsConstructor
 @Slf4j
@@ -27,6 +28,7 @@ public class SnapshotFailureNotifier {
     private final List<NotificationSender> senders;
     private final JsonMapper json;
 
+    /** 查找快照任务对应的接收人和通知渠道并分发失败信息。 */
     @Scheduled(fixedDelayString="${platform.snapshot.notify-ms:15000}")
     public void dispatch() {
         for (String id : records.notices()) {

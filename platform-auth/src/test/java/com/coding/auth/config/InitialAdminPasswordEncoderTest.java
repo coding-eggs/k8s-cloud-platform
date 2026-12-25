@@ -9,6 +9,7 @@ import java.util.HexFormat;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证首次登录凭据与常规口令的匹配条件。 */
 class InitialAdminPasswordEncoderTest {
     @Test
     void firstLoginAcceptsOnlyTheInstallTokenAndUpgradesToBcrypt() throws Exception {

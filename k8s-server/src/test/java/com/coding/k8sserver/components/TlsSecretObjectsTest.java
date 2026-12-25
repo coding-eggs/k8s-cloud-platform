@@ -10,6 +10,7 @@ import java.util.Base64;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+/** 验证证书和私钥到 Kubernetes TLS 资源的映射。 */
 class TlsSecretObjectsTest {
 
     private static final String CRT = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----";

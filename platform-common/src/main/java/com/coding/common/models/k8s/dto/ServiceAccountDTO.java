@@ -7,6 +7,7 @@ import lombok.EqualsAndHashCode;
 
 import java.util.List;
 
+/** K8s ServiceAccount 资源定义，服务账户。 */
 @EqualsAndHashCode(callSuper = true)
 @Data
 @Schema(description = "K8s ServiceAccount 资源定义，服务账户")
@@ -21,6 +22,7 @@ public class ServiceAccountDTO extends BaseResources {
     @Schema(description = "imagePullSecrets（拉镜像用的 Secret 名列表）")
     private List<ImagePullSecretRefDTO> imagePullSecrets;
 
+    /** 返回该资源在平台 API 中的路径。 */
     @Override
     public String getApiPath() {
         return "/serviceaccounts";

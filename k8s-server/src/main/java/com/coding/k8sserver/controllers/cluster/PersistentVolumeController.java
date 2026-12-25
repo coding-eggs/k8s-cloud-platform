@@ -39,6 +39,7 @@ public class PersistentVolumeController extends AbstractClusterResourceControlle
         return ResourceType.PERSISTENT_VOLUME;
     }
 
+    /** 声明本控制器采用 UPSTREAM 访问边界，供端点授权检查使用。 */
     @Override
     public AccessBoundary accessBoundary() {
         return AccessBoundary.UPSTREAM;

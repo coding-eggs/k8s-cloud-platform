@@ -55,6 +55,11 @@ public class K8sComponentClient {
 
     private final K8sServerGateway gateway;
 
+    /**
+     * 通过执行面查询组件诊断信息。
+     *
+     * @param clusterId 目标集群标识
+     */
     public List<ComponentHealth> diagnoseComponents(String clusterId, List<ComponentHealth.Target> targets) {
         return gateway.exchange(HttpMethod.POST, "/components/health", null, new ComponentHealth.Query(clusterId, targets),
                 gateway.listResponseType(ComponentHealth.class));
@@ -151,70 +156,93 @@ public class K8sComponentClient {
         return Boolean.TRUE.equals(ok);
     }
 
+    /**
+     * 通过执行面操作 Calico 主机端点。
+     *
+     * @param clusterId 目标集群标识
+     */
     public CalicoHostEndpointStatusDTO calicoHostEndpoint(String clusterId) {
         return gateway.exchange(HttpMethod.GET, "/components/calico-host-endpoint", Map.of("clusterId", clusterId),
                 null, gateway.responseType(CalicoHostEndpointStatusDTO.class));
     }
 
+    /**
+     * 通过执行面检查 GPU 安装条件。
+     *
+     * @param clusterId 目标集群标识
+     */
     public GpuOperatorPreflightDTO gpuPreflight(String clusterId) {
         return gateway.exchange(HttpMethod.GET, "/components/gpu-operator/preflight", Map.of("clusterId", clusterId),
                 null, gateway.responseType(GpuOperatorPreflightDTO.class));
     }
 
+    /** 通过执行面查询工作负载的 GPU 选项。 */
     public GpuWorkloadOptions workloadGpuOptions(WorkloadDTO body) {
         return gateway.exchange(HttpMethod.POST, "/workloads/gpu-options", null, body,
                 gateway.responseType(GpuWorkloadOptions.class));
     }
 
+    /** 通过执行面预览调度结果。 */
     public GpuSchedulingPreview workloadGpuPreview(WorkloadDTO body) {
         return gateway.exchange(HttpMethod.POST, "/workloads/gpu-preview", null, body,
                 gateway.responseType(GpuSchedulingPreview.class));
     }
 
+    /** 通过执行面检查存储安装条件。 */
     public LonghornPlan.Report longhornPreflight(LonghornPlan.Probe request) {
         return gateway.exchangeSlow(HttpMethod.POST, "/components/longhorn/preflight", null, request,
                 gateway.responseType(LonghornPlan.Report.class));
     }
 
+    /** 通过执行面读取 GPU 配置选项。 */
     public GpuRequestOptions gpuOptions(GpuNamespaceQuota.Query query) {
         return gateway.exchange(HttpMethod.POST, "/namespace-gpu-options", null, query,
                 gateway.responseType(GpuRequestOptions.class));
     }
 
+    /** 通过执行面查询证书信息。 */
     public ManagedTlsCertificate.View certificates(boolean platform, ManagedTlsCertificate.Query query) {
         return certificateRequest(platform, "", query, ManagedTlsCertificate.View.class);
     }
 
+    /** 通过执行面查询证书引用。 */
     public List<ManagedTlsCertificate.Usage> certificateUsages(boolean platform, ManagedTlsCertificate.UsageQuery body) {
         return gateway.exchange(HttpMethod.POST, certificateBase(platform) + "/usages", null, body,
                 gateway.listResponseType(ManagedTlsCertificate.Usage.class));
     }
 
+    /** 通过执行面列出证书挂载选项。 */
     public List<ManagedTlsCertificate.Mountable> certificateMountOptions(ManagedTlsCertificate.MountQuery body) {
         return gateway.exchange(HttpMethod.POST, "/certificates/mount-options", null, body,
                 gateway.listResponseType(ManagedTlsCertificate.Mountable.class));
     }
 
+    /** 通过执行面签发证书。 */
     public ManagedTlsCertificate.Status issueCertificate(boolean platform, ManagedTlsCertificate.Issue body) {
         return certificateRequest(platform, "/issue", body, ManagedTlsCertificate.Status.class);
     }
 
+    /** 通过执行面更新证书。 */
     public ManagedTlsCertificate.Status updateCertificate(boolean platform, ManagedTlsCertificate.Issue body) {
         return certificateRequest(platform, "/update", body, ManagedTlsCertificate.Status.class);
     }
 
+    /** 通过执行面续期证书。 */
     public ManagedTlsCertificate.Status renewCertificate(boolean platform, ManagedTlsCertificate.Action body) {
         return certificateRequest(platform, "/renew", body, ManagedTlsCertificate.Status.class);
     }
 
+    /** 通过执行面删除证书。 */
     public void deleteCertificate(boolean platform, ManagedTlsCertificate.Action body) {
         certificateRequest(platform, "/delete", body, Void.class);
     }
 
+    /** 通过执行面创建签发方。 */
     public ManagedTlsCertificate.Issuer createCertificateIssuer(ManagedTlsCertificate.IssuerSetup body) {
         return certificateRequest(true, "/issuer", body, ManagedTlsCertificate.Issuer.class);
     }
 
+    /** 通过执行面更新证书策略。 */
     public void setCertificatePolicy(ManagedTlsCertificate.Policy body) {
         certificateRequest(true, "/policy", body, Void.class);
     }
@@ -227,26 +255,31 @@ public class K8sComponentClient {
         return platform ? "/components/certificates" : "/certificates";
     }
 
+    /** 通过执行面读取 GPU 配额。 */
     public GpuNamespaceQuota.View gpuQuotas(GpuNamespaceQuota.Query query) {
         return gateway.exchange(HttpMethod.POST, "/components/gpu-quotas", null, query,
                 gateway.responseType(GpuNamespaceQuota.View.class));
     }
 
+    /** 通过执行面写入 GPU 配额。 */
     public GpuNamespaceQuota.View applyGpuQuotas(GpuNamespaceQuota.Change change) {
         return gateway.exchange(HttpMethod.POST, "/components/gpu-quotas/apply", null, change,
                 gateway.responseType(GpuNamespaceQuota.View.class));
     }
 
+    /** 通过执行面读取 GPU 验收状态。 */
     public List<GpuValidationView> gpuValidations(GpuValidationView.Query query) {
         return gateway.exchange(HttpMethod.POST, "/components/gpu-validations", null, query,
                 gateway.listResponseType(GpuValidationView.class));
     }
 
+    /** 通过执行面重新发起 GPU 验收。 */
     public GpuValidationView retestGpu(GpuValidationView.Query query) {
         return gateway.exchange(HttpMethod.POST, "/components/gpu-validations/retest", null, query,
                 gateway.responseType(GpuValidationView.class));
     }
 
+    /** 通过执行面读取验收任务日志。 */
     public String gpuValidationLog(GpuValidationView.Query query) {
         return gateway.exchange(HttpMethod.POST, "/components/gpu-validations/log", null, query,
                 gateway.responseType(String.class));

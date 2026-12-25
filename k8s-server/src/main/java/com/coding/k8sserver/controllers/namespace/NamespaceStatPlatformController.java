@@ -47,11 +47,18 @@ public class NamespaceStatPlatformController implements AccessBoundaryAware {
         this.accessResolver = accessResolver;
     }
 
+    /** 声明本控制器采用 PLATFORM 访问边界，供端点授权检查使用。 */
     @Override
     public AccessBoundary accessBoundary() {
         return AccessBoundary.PLATFORM;
     }
 
+    /**
+     * 单命名空间快照（平台侧：不校验分配表，admin client）。
+     *
+     * @param req 命名空间定位请求：集群 + 命名空间名（删除等定向操作）
+     * @return 统一响应，数据类型为 NamespaceSnapshotDTO
+     */
     @PostMapping("/platform/get")
     @Operation(summary = "单命名空间快照（平台侧：不校验分配表，admin client）")
     public ResponseData<NamespaceSnapshotDTO> platformGet(@RequestBody AdminNamespaceKeyRequest req) {

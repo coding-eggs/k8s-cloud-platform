@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import java.util.*;
 import static org.assertj.core.api.Assertions.*;
 
+/** 验证对平台管理的配额键进行局部更新的边界。 */
 class GpuNativeQuotaTest {
     private static final String NS = "tenant";
     private static final String UID = "5dbf8f02-bb7e-4f14-94bd-9fcc68f7388a";

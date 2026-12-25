@@ -43,6 +43,12 @@ public class BgpConfigurationConverter {
             "serviceLoadBalancerAggregation", "localWorkloadPeeringIPV4", "localWorkloadPeeringIPV6",
             "programClusterRoutes", "ipv4NormalRoutePriority", "ipv6NormalRoutePriority");
 
+    /**
+     * 将 BgpConfigurationDTO 转换为 集群资源对象。
+     *
+     * @param dto 待转换的资源描述
+     * @return 转换后的 GenericKubernetesResource
+     */
     public GenericKubernetesResource convert(BgpConfigurationDTO dto) {
         GenericKubernetesResource res = new GenericKubernetesResource();
         res.setApiVersion(API_VERSION);
@@ -111,6 +117,12 @@ public class BgpConfigurationConverter {
         return res;
     }
 
+    /**
+     * 将 GenericKubernetesResource 转换为 平台资源视图。
+     *
+     * @param res 集群返回的资源对象
+     * @return 转换后的 BgpConfigurationDTO
+     */
     public BgpConfigurationDTO revert(GenericKubernetesResource res) {
         BgpConfigurationDTO dto = new BgpConfigurationDTO();
         if (res == null) {

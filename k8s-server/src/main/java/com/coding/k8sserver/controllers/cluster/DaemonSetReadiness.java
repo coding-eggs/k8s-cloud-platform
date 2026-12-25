@@ -25,6 +25,7 @@ final class DaemonSetReadiness {
 
     private DaemonSetReadiness() {}
 
+    /** 区分等待就绪与节点离线的检查结果。 */
     record Result(String waiting, List<String> offline) {}
 
     private static Result waitFor(String reason) {
@@ -49,6 +50,7 @@ final class DaemonSetReadiness {
         return Map.copyOf(result);
     }
 
+    /** 对照 DaemonSet 期望调度数与实际就绪情况判断进度。 */
     static Result check(DaemonSet ds, Map<String, String> before, Supplier<List<Node>> nodes,
                         Supplier<List<Pod>> pods, Supplier<List<ControllerRevision>> revisions) {
         if (ds == null || ds.getMetadata() == null || ds.getMetadata().getDeletionTimestamp() != null
@@ -90,6 +92,7 @@ final class DaemonSetReadiness {
         Map<String, String> offline = offlineNodes(current);
         HashSet<String> online = new HashSet<String>();
         for (Node node : current) {
+            // 仅把未进入删除流程且 Ready 条件成立的节点纳入此项判断。
             if (node.getMetadata() != null && node.getMetadata().getDeletionTimestamp() == null
                     && node.getStatus() != null && node.getStatus().getConditions().stream()
                     .anyMatch(c -> "Ready".equals(c.getType()) && "True".equals(c.getStatus()))) {

@@ -11,6 +11,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证告警规则与自定义资源结构的双向映射。 */
 class PrometheusRuleConverterTest {
 
     private final PrometheusRuleConverter c = new PrometheusRuleConverter();

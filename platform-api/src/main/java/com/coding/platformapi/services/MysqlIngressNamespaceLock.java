@@ -30,6 +30,12 @@ public class MysqlIngressNamespaceLock implements IngressNamespaceLock {
         this.dataSource = dataSource;
     }
 
+    /**
+     * 在命名空间入口锁的保护范围内执行操作。
+     *
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     @Override
     public void run(String clusterId, String namespace, Runnable body) {
         String name = lockName(clusterId, namespace);
@@ -39,6 +45,7 @@ public class MysqlIngressNamespaceLock implements IngressNamespaceLock {
                 throw new CloudPlatformException(EnumResponseType.ERROR,
                         "命名空间 " + namespace + " 的网关端口正在被其他发布同步，请稍后重试");
             }
+            // 在持锁连接上执行释放操作，业务回调失败时同样释放。
             try {
                 body.run();
             } finally {

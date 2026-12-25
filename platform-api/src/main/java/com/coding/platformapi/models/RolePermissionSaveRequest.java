@@ -5,6 +5,7 @@ import lombok.Data;
 
 import java.util.List;
 
+/** 角色权限勾选保存请求（全量重存）。 */
 @Data
 @Schema(description = "角色权限勾选保存请求（全量重存）")
 public class RolePermissionSaveRequest {

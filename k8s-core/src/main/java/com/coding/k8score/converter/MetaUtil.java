@@ -41,6 +41,7 @@ public final class MetaUtil {
         return out;
     }
 
+    /** 提取资源的所有者引用，供调用方追溯上级对象。 */
     public static List<OwnerReferenceDTO> ownerRefs(ObjectMeta meta) {
         if (meta == null || meta.getOwnerReferences() == null) {
             return null;

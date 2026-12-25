@@ -128,11 +128,23 @@ public class AppReleaseService {
 
     // ------------------------------------------------------------------ 预览
 
+    /**
+     * 生成本次所选服务的发布预览。
+     *
+     * @param appId 应用标识
+     * @param tenantId 租户标识
+     */
     public AppReleasePreviewView preview(String appId, List<String> selectedKeys, Map<String, String> images,
                                          String tenantId) {
         return preview(appId, selectedKeys, images, tenantId, null);
     }
 
+    /**
+     * 生成发布前的应用变更预览。
+     *
+     * @param appId 应用标识
+     * @param tenantId 租户标识
+     */
     public AppReleasePreviewView preview(String appId, List<String> selectedKeys, Map<String, String> images,
                                          String tenantId, BuildArtifact artifact) {
         PlatformApplication app = AppGuard.require(apps, appId, tenantId);
@@ -195,6 +207,12 @@ public class AppReleaseService {
         return create(appId, selectedKeys, images, note, operator, tenantId, null);
     }
 
+    /**
+     * 创建应用发布记录。
+     *
+     * @param appId 应用标识
+     * @param tenantId 租户标识
+     */
     public Long create(String appId, List<String> selectedKeys, Map<String, String> images, String note,
                        String operator, String tenantId, BuildArtifact artifact) {
         return create(appId, selectedKeys, images, note, operator, tenantId,
@@ -204,6 +222,7 @@ public class AppReleaseService {
     /** 自动部署只能替换已有服务的镜像。绑定执行号与发布在同一事务内，任何一项失败均回滚。 */
     record AutomaticRelease(int liveReleaseNo, String note, Consumer<Long> bindExecution) {}
 
+    /** 根据自动部署请求创建应用发布。 */
     Long createAutomatic(String appId, String operator, String tenantId, List<BuildArtifact> artifacts,
                          AutomaticRelease automatic) {
         if (automatic == null || artifacts == null || artifacts.isEmpty() || artifacts.stream().anyMatch(Objects::isNull)) {
@@ -227,6 +246,12 @@ public class AppReleaseService {
                 operator, tenantId, artifacts, automatic);
     }
 
+    /**
+     * 创建应用发布记录。
+     *
+     * @param appId 应用标识
+     * @param tenantId 租户标识
+     */
     private Long create(String appId, List<String> selectedKeys, Map<String, String> images, String note,
                         String operator, String tenantId, List<BuildArtifact> artifacts, AutomaticRelease automatic) {
         if (note != null && note.length() > ReleaseNotes.SUPPLEMENT_MAX) {
@@ -287,13 +312,16 @@ public class AppReleaseService {
         return launch(app, authorization, plannedLive, snapshotJson, type, sourceNo, note, operator, writes, null);
     }
 
+    /** 本次发布的晋级来源和所选服务。 */
     record PromotionOrigin(String sourceAppId, String key, List<String> services) {}
 
+    /** 根据发布计划准备执行参数并启动发布。 */
     Long launch(PlatformApplication app, String authorization, int plannedLive, String snapshotJson,
                 String type, Integer sourceNo, String note, String operator, Runnable writes, PromotionOrigin origin) {
         return launch(app, authorization, plannedLive, snapshotJson, type, sourceNo, note, operator, writes, origin, null);
     }
 
+    /** 根据发布计划准备执行参数并启动发布。 */
     private Long launch(PlatformApplication app, String authorization, int plannedLive, String snapshotJson,
                         String type, Integer sourceNo, String note, String operator, Runnable writes,
                         PromotionOrigin origin, AutomaticRelease automatic) {
@@ -444,6 +472,7 @@ public class AppReleaseService {
                 && !AppPending.changedFields(settingsNow, target.app()).isEmpty();
         return launch(app, authorization, plannedLive, target.toJson(), "ROLLBACK", sourceReleaseNo, note, operator,
                 () -> {
+                    // 同步应用设置时携带原配置版本，将并发修改报告为冲突。
                     if (syncSettings && apps.updateSettings(app.getId(),
                             target.app().isEmpty() ? null : JSON.writeValueAsString(target.app()),
                             app.getSettingsVersion() == null ? 0 : app.getSettingsVersion(), new Date()) == 0) {
@@ -542,6 +571,7 @@ public class AppReleaseService {
         return out;
     }
 
+    /** 同步期望配置时需要更新及新增的记录。 */
     private record DesiredSync(List<PlatformAppService> updates, List<PlatformAppService> inserts) {
     }
 
@@ -567,6 +597,7 @@ public class AppReleaseService {
         return vsLive;
     }
 
+    /** 将发布配置同步到应用的期望状态。 */
     private DesiredSync syncDesired(PlatformApplication app, AppSnapshot target) {
         AppSnapshot live = liveSnapshot(app);
         List<PlatformAppService> rows = services.selectByApp(app.getId());
@@ -659,6 +690,12 @@ public class AppReleaseService {
         return PageResult.of(rows.stream().map(r -> releaseView(app, r, false)).toList(), total);
     }
 
+    /**
+     * 查询应用发布记录。
+     *
+     * @param appId 应用标识
+     * @param tenantId 租户标识
+     */
     public AppReleaseView get(String appId, Integer releaseNo, String tenantId) {
         PlatformApplication app = AppGuard.require(apps, appId, tenantId);
         PlatformAppRelease r = releaseNo == null ? null : releases.selectByNo(app.getId(), releaseNo);
@@ -668,6 +705,12 @@ public class AppReleaseService {
         return releaseView(app, r, true);
     }
 
+    /**
+     * 查找当前仍在执行的发布任务。
+     *
+     * @param appId 应用标识
+     * @param tenantId 租户标识
+     */
     public AppExecutionView activeExecution(String appId, String tenantId) {
         PlatformApplication app = AppGuard.require(apps, appId, tenantId);
         return executionView(executions.selectActiveByApp(app.getId()));
@@ -689,6 +732,12 @@ public class AppReleaseService {
         executor.cancel(app.getId(), operator);
     }
 
+    /**
+     * 应用概览：服务现读状态、依赖、待发布与执行进度。
+     *
+     * @param appId 应用标识
+     * @param tenantId 租户标识
+     */
     public AppOverviewView overview(String appId, String tenantId) {
         PlatformApplication app = AppGuard.require(apps, appId, tenantId);
         AppSnapshot live = liveSnapshot(app);
@@ -842,6 +891,7 @@ public class AppReleaseService {
 
     // ------------------------------------------------------------------ 计划
 
+    /** 汇总下一版应用快照、所选服务、依赖和发布前检查结果。 */
     private record Plan(AppSnapshot next, List<AppPending.Change> changes, List<String> selected,
                         List<String> required, List<String> errors, List<PlatformAppService> overridden,
                         Map<String, Map<String, Object>> desiredByKey, AppSnapshot live,
@@ -893,6 +943,7 @@ public class AppReleaseService {
             }
         }
         PlatformPipelineRun run = runs.get(artifacts.getFirst().runName());
+        // 只有成功且带有制品的运行才可能用于发布，还要核对它与应用的归属。
         if (!"SUCCEEDED".equals(run.getStatus()) || run.getArtifactsJson() == null
                 || !Objects.equals(app.getTenantId(), run.getTenantId())
                 || !Objects.equals(app.getClusterId(), run.getClusterId())
@@ -938,6 +989,7 @@ public class AppReleaseService {
         return sources;
     }
 
+    /** 结合服务、依赖及发布配置计算本次发布计划。 */
     private Plan plan(PlatformApplication app, List<String> selectedKeys, Map<String, String> images,
                       List<BuildArtifact> artifacts, boolean automatic) {
         // Read copy requirements before desired rows: a concurrent edit can retire a requirement only
@@ -1170,6 +1222,7 @@ public class AppReleaseService {
                 spec.external());
     }
 
+    /** 查询应用关联资源的实时状态。 */
     private Map<String, String> liveStates(PlatformApplication app, Map<String, Integer> nodePorts,
                                            Map<String, List<String>> podIssues) {
         List<AppObjectRefDTO> objects = liveObjects(app);

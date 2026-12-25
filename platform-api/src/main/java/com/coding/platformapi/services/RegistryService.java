@@ -112,6 +112,7 @@ public class RegistryService {
         return connections(null);
     }
 
+    /** 可浏览的连接。 */
     public List<RegistryConnectionView> connections(String hatTenantId) {
         return allSources(hatTenantId).stream()
                 .map(s -> new RegistryConnectionView(s.id(), s.name(), s.type(), s.endpoint()))
@@ -200,6 +201,7 @@ public class RegistryService {
         return suggest(imagePrefix, null);
     }
 
+    /** 镜像候选值。 */
     public RegistrySuggestResponse suggest(String imagePrefix, String hatTenantId) {
         if (!StringUtils.hasText(imagePrefix)) {
             return new RegistrySuggestResponse(List.of());
@@ -341,6 +343,7 @@ public class RegistryService {
         return browse(req, null);
     }
 
+    /** 浏览一层。 */
     public BrowseResult browse(RegistryBrowseRequest req, String hatTenantId) {
         // ⚠️ 在 allSources() 里找，**不是** mapper.selectById —— 内置档没有凭据行，
         // 它是用合成 id（builtin:dockerhub）从下拉里点进来的

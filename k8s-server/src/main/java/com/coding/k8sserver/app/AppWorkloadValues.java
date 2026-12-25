@@ -31,15 +31,30 @@ public final class AppWorkloadValues {
     private AppWorkloadValues() {
     }
 
+    /**
+     * 组装工作负载模板渲染所需的参数。
+     *
+     * @param appId 应用标识
+     */
     public static Map<String, Object> build(String appId, String slug, int revision, AppNodeDTO node) {
         return build(appId, slug, revision, node, List.of());
     }
 
+    /**
+     * 组装工作负载模板渲染所需的参数。
+     *
+     * @param appId 应用标识
+     */
     public static Map<String, Object> build(String appId, String slug, int revision, AppNodeDTO node,
                                             List<AppInjectDTO> inject) {
         return build(appId, slug, revision, node, inject, null);
     }
 
+    /**
+     * 组装工作负载模板渲染所需的参数。
+     *
+     * @param appId 应用标识
+     */
     static Map<String, Object> build(String appId, String slug, int revision, AppNodeDTO node,
                                      List<AppInjectDTO> inject, Row approved) {
         Map<String, Object> params = node.getParams() == null ? Map.of() : node.getParams();
@@ -272,6 +287,7 @@ public final class AppWorkloadValues {
         return out;
     }
 
+    /** 提取明文环境变量配置。 */
     @SuppressWarnings("unchecked")
     public static List<Map<String, Object>> plainEnv(Map<String, Object> params) {
         return envList(params).stream()

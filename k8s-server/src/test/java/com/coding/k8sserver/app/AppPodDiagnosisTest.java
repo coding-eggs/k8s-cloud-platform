@@ -13,6 +13,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证应用 Pod 无法调度时的原因提取。 */
 class AppPodDiagnosisTest {
 
     private static PodBuilder pod(String phase) {

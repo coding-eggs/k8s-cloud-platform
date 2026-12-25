@@ -369,12 +369,18 @@ public class TempoTraceClient {
         return v.toString();
     }
 
+    /** 链路查询的筛选及投影条件。 */
     private record TraceQuery(String selector, String projection, int scopeCount) {
         String search() {
             return selector + projection;
         }
     }
 
+    /**
+     * 生成查询链路时使用的 TraceQL 候选表达式。
+     *
+     * @param namespace 资源所属的命名空间
+     */
     private static List<TraceQuery> traceQlVariants(String cluster, String namespace, String service,
                                                    Boolean errorsOnly, Integer minDurationMs,
                                                    List<TraceScope> scopes, String projection) {
@@ -467,6 +473,7 @@ public class TempoTraceClient {
         try {
             return Long.parseLong(value.trim());
         } catch (NumberFormatException e) {
+            // 数值格式不合法时按零处理，调用方无法据此区分输入为零和解析失败。
             return 0;
         }
     }

@@ -61,6 +61,12 @@ public class StorageClassProvisionerController implements AccessBoundaryAware {
         return AccessBoundary.UPSTREAM;
     }
 
+    /**
+     * StorageClass 窄投影。
+     *
+     * @param body 请求体
+     * @return 封装在统一响应中的 StorageClassProvisionerDTO 列表
+     */
     @PostMapping("/provisioners")
     @Operation(summary = "StorageClass 窄投影",
             description = "返回名称、驱动、默认标记、卷供应与快照状态及扩容能力，不含 parameters。"

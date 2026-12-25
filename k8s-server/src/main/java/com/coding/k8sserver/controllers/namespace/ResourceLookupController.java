@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Locale;
 import static com.coding.common.models.k8s.dto.ResourceSearch.order;
 
+/** 资源检索的集群执行接口。 */
 @Tag(name = "资源检索")
 @RestController
 @RequestMapping("/resource-lookup")
@@ -22,8 +23,15 @@ import static com.coding.common.models.k8s.dto.ResourceSearch.order;
 public class ResourceLookupController implements AccessBoundaryAware {
     private final ResourceAccessResolver access;
     private final KubernetesClientFactory clients;
+    /** 声明本控制器采用 TENANT 访问边界，供端点授权检查使用。 */
     public AccessBoundary accessBoundary() { return AccessBoundary.TENANT; }
 
+    /**
+     * 按名称检索命名空间内的资源。
+     *
+     * @param q 查询条件
+     * @return 统一响应，数据类型为 Results
+     */
     @Operation(summary = "按名称检索命名空间内的资源")
     @PostMapping("/names")
     public ResponseData<Results> names(@RequestBody Query q) {

@@ -55,6 +55,7 @@ public class RegistrySuggestExecutor {
         try {
             futures = executor.invokeAll(tasks, BUDGET.toMillis(), TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
+            // 恢复当前线程的中断标记，让外层任务仍能感知取消信号。
             Thread.currentThread().interrupt();
             log.warn("镜像候选并发查询被中断（静默降级为空）", e);
             return tasks.stream().map(t -> List.<String>of()).toList();

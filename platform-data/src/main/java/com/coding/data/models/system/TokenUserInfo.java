@@ -8,6 +8,7 @@ import lombok.NoArgsConstructor;
 
 import java.util.List;
 
+/** 表示令牌关联的用户身份信息。 */
 @NoArgsConstructor
 @AllArgsConstructor
 @Builder

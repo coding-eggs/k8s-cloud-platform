@@ -14,6 +14,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.*;
 
+/** 验证准入变更预览的作用域与敏感信息处理。 */
 class WebhookMaintenanceTest {
     private static final String PREFIX = "/apis/admissionregistration.k8s.io/v1/";
     private static final String VALID = PREFIX + "validatingwebhookconfigurations/demo";

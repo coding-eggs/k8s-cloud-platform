@@ -16,6 +16,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+/** 验证画布节点定义、渲染和无效连线的处理。 */
 class PipelineCanvasOperationsTest {
 
     private final PipelineNodeRegistry registry =

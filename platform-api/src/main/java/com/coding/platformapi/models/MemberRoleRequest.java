@@ -3,6 +3,7 @@ package com.coding.platformapi.models;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
+/** 授予/回收租户成员角色请求。 */
 @Data
 @Schema(description = "授予/回收租户成员角色请求")
 public class MemberRoleRequest {

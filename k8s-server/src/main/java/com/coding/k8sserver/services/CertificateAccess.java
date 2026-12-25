@@ -25,8 +25,10 @@ import static com.coding.k8sserver.services.CertificateRules.invalid;
 /** 控制器选定访问侧。租户发起的受限操作必须先通过身份、权限、分配及签发策略校验。 */
 @Component
 public class CertificateAccess {
+    /** 证书操作绑定的客户端、集群和命名空间身份。 */
     public record Scope(KubernetesClient client, String cluster, String ns, String uid,
                         String allocation, String tenantId) {
+        /** 以当前范围是否带有租户标识判断是否属于租户范围。 */
         public boolean tenant() { return tenantId != null; }
     }
 
@@ -67,6 +69,7 @@ public class CertificateAccess {
         return scope.tenant() ? clients.getTenantClient(scope.cluster(), scope.tenantId()) : scope.client();
     }
 
+    /** 确定证书操作所使用的访问范围和身份。 */
     public Scope resolve(Scoped request, boolean tenant, boolean write) {
         if (request.clusterId() == null || request.clusterId().isBlank()) {
             throw invalid("请选择集群");

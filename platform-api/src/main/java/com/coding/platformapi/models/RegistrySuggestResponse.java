@@ -22,6 +22,7 @@ public record RegistrySuggestResponse(List<Item> items) {
      *                       也不该只用它当 {@code v-for} 的 key（两条连接返回同一个 value 是可能的）
      */
     public record Item(String value, String connectionName, String digest) {
+        /** 从镜像引用中分离仓库地址和版本信息。 */
         public static Item fromReference(String reference, String connectionName) {
             int at = reference.indexOf('@');
             return at < 0 ? new Item(reference, connectionName, null)

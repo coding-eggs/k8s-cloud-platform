@@ -43,17 +43,20 @@ public class HarborDialect implements RegistryDialect {
         this.http = http;
     }
 
+    /** 标识当前镜像仓库方言。 */
     @Override
     public String type() {
         return "HARBOR";
     }
 
+    /** 列出该仓库支持的认证方式。 */
     @Override
     public Set<String> authTypes() {
         // 公共 Harbor project 是真实场景，所以匿名也允许
         return Set.of("BASIC", "NONE");
     }
 
+    /** 定义仓库连接探测所用的请求。 */
     @Override
     public ProbeSpec probeSpec(CredentialRef cred) {
         // `/v2/` 是 OCI 规范的一部分，所有 registry 都实现 —— 从 CredentialProbe.registryProbeUrl 原样搬过来。
@@ -64,6 +67,7 @@ public class HarborDialect implements RegistryDialect {
 
     // ==================== 两个动作 ====================
 
+    /** 生成 Harbor 仓库或标签补全候选。 */
     @Override
     public List<String> suggest(CredentialRef cred, String imagePrefix) {
         // 补全**静默降级**：任何失败都退回空候选，绝不弹错、绝不阻塞输入
@@ -131,6 +135,7 @@ public class HarborDialect implements RegistryDialect {
         }
     }
 
+    /** 按给定条件浏览镜像仓库。 */
     @Override
     public BrowseResult browse(CredentialRef cred, List<String> path) {
         // 浏览**不吞错**：用户在页面上主动点了一层，什么都不说等于页面坏了
@@ -166,6 +171,7 @@ public class HarborDialect implements RegistryDialect {
     public record Pushed(List<String> tags, Instant pushedAt, String digest) {
     }
 
+    /** 从仓库标签中选择较新的版本。 */
     @Override
     public Optional<String> newerTag(CredentialRef cred, String repository, String liveTag) {
         int slash = repository == null ? -1 : repository.indexOf('/');
@@ -276,6 +282,7 @@ public class HarborDialect implements RegistryDialect {
 
     // ==================== 响应映射（纯） ====================
 
+    /** 提取项目列表中的名称。 */
     public static List<String> parseProjectNames(String json) {
         try {
             HarborProject[] arr = JSON.readValue(json, HarborProject[].class);
@@ -307,6 +314,7 @@ public class HarborDialect implements RegistryDialect {
         }
     }
 
+    /** 解析 Harbor 仓库搜索结果。 */
     public static List<String> parseSearchHits(String json) {
         try {
             HarborSearch s = JSON.readValue(json, HarborSearch.class);
@@ -320,6 +328,7 @@ public class HarborDialect implements RegistryDialect {
         }
     }
 
+    /** 提取制品及标签信息。 */
     public static List<TagInfo> parseArtifacts(String json) {
         try {
             HarborArtifact[] arr = JSON.readValue(json, HarborArtifact[].class);
@@ -346,8 +355,10 @@ public class HarborDialect implements RegistryDialect {
     /** Harbor {@code .../repositories} 的一行；{@code name} 是 {@code project/repo} 全名 */
     @Data static class HarborRepo { private String name; }
 
+    /** 仓库检索响应的外层结构。 */
     @Data static class HarborSearch {
         private List<SearchRepo> repository;
+        /** 检索结果中的仓库名称。 */
         @Data static class SearchRepo { private String repository_name; }
     }
 
@@ -364,6 +375,7 @@ public class HarborDialect implements RegistryDialect {
         private Tag[] tags;
         private String push_time;
         private long size;
+        /** 制品关联的标签名。 */
         @Data static class Tag { private String name; }
     }
 
@@ -429,18 +441,22 @@ public class HarborDialect implements RegistryDialect {
 
     // ==================== URL 构造（纯） ====================
 
+    /** 构造项目列表查询地址。 */
     public static String projectsUrl(CredentialRef c) {
         return base(c) + "/api/v2.0/projects?page_size=" + PAGE_SIZE;
     }
 
+    /** 构造仓库列表请求地址。 */
     public static String repositoriesUrl(CredentialRef c, String project) {
         return base(c) + "/api/v2.0/projects/" + enc(project) + "/repositories?page_size=" + PAGE_SIZE;
     }
 
+    /** 构造仓库搜索地址。 */
     public static String searchUrl(CredentialRef c, String keyword) {
         return base(c) + "/api/v2.0/search?q=" + enc(keyword);
     }
 
+    /** 构造制品列表请求地址。 */
     public static String artifactsUrl(CredentialRef c, String project, String repository) {
         return base(c) + "/api/v2.0/projects/" + enc(project)
                 + "/repositories/" + enc(repository) + "/artifacts?page_size=" + PAGE_SIZE;
@@ -460,6 +476,7 @@ public class HarborDialect implements RegistryDialect {
 
     // ==================== 候选串：**完整字符串**（纯） ====================
 
+    /** 整理镜像仓库候选路径。 */
     public static List<String> repositoryCandidates(CredentialRef c, String project, List<String> repos) {
         List<String> out = new ArrayList<>();
         for (String r : repos) {
@@ -469,6 +486,7 @@ public class HarborDialect implements RegistryDialect {
         return out;
     }
 
+    /** 生成供补全使用的标签候选项。 */
     public static List<String> tagCandidates(CredentialRef c, String project, String repo, List<String> tags) {
         return tags.stream().map(t -> host(c) + "/" + project + "/" + repo + ":" + t).toList();
     }
@@ -480,6 +498,7 @@ public class HarborDialect implements RegistryDialect {
 
     // ==================== 浏览映射（纯） ====================
 
+    /** 将项目查询结果转换为候选项。 */
     public static BrowseResult mapProjects(CredentialRef c, List<String> names) {
         return mapProjects(c, names, null);
     }
@@ -492,6 +511,7 @@ public class HarborDialect implements RegistryDialect {
         return new BrowseResult(List.of(), nodes);
     }
 
+    /** 将仓库查询结果转换为候选项。 */
     public static BrowseResult mapRepositories(CredentialRef c, List<String> path, List<String> repos) {
         String project = path.get(0);
         List<BrowseResult.Node> nodes = repos.stream()
@@ -500,6 +520,7 @@ public class HarborDialect implements RegistryDialect {
         return new BrowseResult(List.of(new BrowseResult.Crumb(project, List.of(project))), nodes);
     }
 
+    /** 将制品查询结果转换为候选项。 */
     public static BrowseResult mapArtifacts(CredentialRef c, List<String> path, List<TagInfo> tags) {
         String project = path.get(0);
         String repo = path.get(1);

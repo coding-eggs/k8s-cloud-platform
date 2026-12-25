@@ -19,6 +19,7 @@ import java.util.TreeSet;
 import java.util.List;
 import java.util.Map;
 
+/** 从 Pod 的资源请求和绑定信息汇总 GPU 使用情况。 */
 final class GpuPodInventory {
     private GpuPodInventory() {}
 

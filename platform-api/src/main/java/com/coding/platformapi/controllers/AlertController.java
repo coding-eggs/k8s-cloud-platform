@@ -35,14 +35,27 @@ public class AlertController {
 
     private final AlertService alertService;
 
+    /** 指明告警、处理动作和备注。 */
     public record HandlingRequest(long id, String action, String note) {}
 
+    /**
+     * 查询告警处置记录。
+     *
+     * @param request 请求参数
+     * @return 封装在统一响应中的 PlatformAlertEventMapper.HandlingEntry 列表
+     */
     @Operation(summary = "查询告警处置记录")
     @PostMapping("/handling/list")
     public ResponseData<List<PlatformAlertEventMapper.HandlingEntry>> handlingList(@RequestBody HandlingRequest request) {
         return new ResponseData<>(alertService.handling(request.id(), null, null));
     }
 
+    /**
+     * 提交告警处置操作并返回最新记录。
+     *
+     * @param request 请求参数
+     * @return 封装在统一响应中的 PlatformAlertEventMapper.HandlingEntry 列表
+     */
     @Operation(summary = "提交告警处置操作并返回最新记录")
     @PostMapping("/handling/update")
     @Auditable(action = "alert:handle", target = "#request.id")
@@ -50,12 +63,24 @@ public class AlertController {
         return new ResponseData<>(alertService.handling(request.id(), request.action(), request.note()));
     }
 
+    /**
+     * 告警列表（租户身份自动收窄到本租户命名空间）。
+     *
+     * @param req 请求参数
+     * @return 封装在统一响应中的 PlatformAlertEvent 列表
+     */
     @PostMapping("/list")
     @Operation(summary = "告警列表（租户身份自动收窄到本租户命名空间）")
     public ResponseData<List<PlatformAlertEvent>> list(@RequestBody AlertQueryRequest req) {
         return new ResponseData<>(alertService.list(req));
     }
 
+    /**
+     * 告警链路自检 —— 平台给自己投一条测试告警，验证整条链路。
+     *
+     * @param clusterId 目标集群标识
+     * @return 统一响应，数据类型为 AlertService.SelfTestResult
+     */
     @PostMapping("/self-test")
     @Operation(summary = "告警链路自检 —— 平台给自己投一条测试告警，验证整条链路")
     @Auditable(action = AuditAction.ALERT_SELF_TEST, target = "#clusterId")
@@ -63,6 +88,12 @@ public class AlertController {
         return new ResponseData<>(alertService.selfTest(clusterId));
     }
 
+    /**
+     * 删除告警记录（清测试数据）。
+     *
+     * @param id 记录标识
+     * @return 操作状态，不携带业务数据
+     */
     @DeleteMapping("/{id}")
     @Operation(summary = "删除告警记录（清测试数据）")
     @Auditable(action = AuditAction.ALERT_DELETE, target = "#id")

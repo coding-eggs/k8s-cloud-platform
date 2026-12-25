@@ -42,6 +42,7 @@ public final class ImageRewriter {
     private ImageRewriter() {
     }
 
+    /** 根据目标镜像源重写镜像引用。 */
     public static Object rewrite(Object node, String harborHost, String project) {
         if (harborHost == null || harborHost.isBlank()) {
             return node;
@@ -49,6 +50,7 @@ public final class ImageRewriter {
         return rewriteNode(node, harborHost.trim(), project.trim());
     }
 
+    /** 递归处理配置节点中的镜像地址。 */
     private static Object rewriteNode(Object node, String host, String project) {
         if (node instanceof Map<?, ?> map) {
             Map<String, Object> out = new LinkedHashMap<>();

@@ -14,6 +14,7 @@ import java.util.Objects;
 
 /** 就绪数与更新进度分开上报。滚动期间的实际副本总数不能充当期望数。 */
 record ComponentReplicas(Integer ready, Integer desired, String pending) {
+    /** 读取工作负载的副本信息。 */
     static ComponentReplicas read(HasMetadata workload) {
         return switch (workload) {
             case Deployment d -> {

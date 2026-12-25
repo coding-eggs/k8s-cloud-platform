@@ -15,6 +15,7 @@ public enum CalicoPolicyKind {
 
     CalicoPolicyKind(String segment) { this.segment = segment; }
 
+    /** 按路径片段定位策略类型。 */
     public static CalicoPolicyKind fromSegment(String segment) {
         for (CalicoPolicyKind kind : values()) {
             if (kind.segment.equals(segment)) {
@@ -24,9 +25,16 @@ public enum CalicoPolicyKind {
         throw new CloudPlatformException(EnumResponseType.ERROR, "不支持的 Calico 资源");
     }
 
+    /** 构造该类 Calico 资源在平台中的访问路径。 */
     public String path() { return "/calico/" + segment; }
+    /** 构造该类 Calico 资源在平台中的访问路径。 */
     public String path(String name) { return path() + "/" + checkedName(name); }
 
+    /**
+     * 校验策略资源名称。
+     *
+     * @param name 目标名称
+     */
     public static String checkedName(String name) {
         if (name == null || name.length() > 253 || !NAME.matcher(name).matches() || name.contains("..")) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "Calico 资源名称无效，请使用小写字母、数字、连字符和点");

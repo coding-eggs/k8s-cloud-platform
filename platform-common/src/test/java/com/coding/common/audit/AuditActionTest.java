@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证审计筛选条件对凭据操作的覆盖。 */
 class AuditActionTest {
 
     @Test

@@ -22,6 +22,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+/** 验证设备类操作所需的平台授权。 */
 class GpuDeviceClassTest {
     private static final String ID = "nvidia-geforce-rtx-5090-d-32gb";
     private static final String CLASSES = "/apis/resource.k8s.io/v1/deviceclasses";

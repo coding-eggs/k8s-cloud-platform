@@ -54,6 +54,7 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
     private final KubernetesClient client;
 
     private final WorkloadConverter converter;
+    /** 工作负载操作前检查 Pod 规格的回调。 */
     @FunctionalInterface
     public interface PodGuard {
         /**
@@ -79,11 +80,13 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
         return withSchedulingGuards(check, validateUpdate);
     }
 
+    /** 为工作负载写入配置调度检查。 */
     public WorkloadOperations withSchedulingGuards(Consumer<PodSpec> check,
                                                     BiConsumer<HasMetadata, HasMetadata> onUpdate) {
         return new WorkloadOperations(client, converter, podGuard, check, onUpdate);
     }
 
+    /** 设置 Pod 操作前的检查逻辑。 */
     public WorkloadOperations withPodGuard(PodGuard guard) {
         return new WorkloadOperations(client, converter, guard, validateScheduling, validateUpdate);
     }
@@ -109,11 +112,20 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
         }
     }
 
+    /** 返回当前资源操作使用的 Kubernetes API 版本。 */
     @Override
     public String apiVersion() {
         return apiVersion;
     }
 
+    /**
+     * 按查询条件列出 Workload 资源。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param labelSelector 标签选择条件
+     * @param fieldSelector 字段选择条件
+     * @return 符合条件的资源列表
+     */
     @Override
     public List<WorkloadDTO> list(String namespace, String labelSelector, String fieldSelector) {
         String ns = StringUtils.hasText(namespace) ? namespace : "";
@@ -160,6 +172,13 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
         return result;
     }
 
+    /**
+     * 按名称读取 Workload 资源。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     * @return 查得的资源信息
+     */
     @Override
     public WorkloadDTO get(String namespace, String name) {
         if (!StringUtils.hasText(namespace) || !StringUtils.hasText(name)) {
@@ -184,6 +203,11 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
         return result;
     }
 
+    /**
+     * 创建 Workload 资源，通过 Server-Side Apply 提交变更。
+     *
+     * @return 创建操作的返回结果
+     */
     @Override
     public WorkloadDTO create(WorkloadDTO workload) {
         String namespace = workload.getNamespace();
@@ -322,6 +346,12 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
         return Serialization.asJson(Map.of("metadata", Map.of("resourceVersion", live.getMetadata().getResourceVersion()),
                 "spec", Map.of("replicas", count)));
     }
+    /**
+     * 删除指定的 Workload 资源。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     */
     @Override
     public void delete(String namespace, String name) {
         Resolved resolved = resolve(namespace, name);
@@ -586,6 +616,7 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
         try {
             return Long.parseLong(raw.trim());
         } catch (NumberFormatException e) {
+            // 数值格式不合法时按缺失值处理，不把它当成零。
             return null;   // 注解被手工写坏时按"不是历史版本"处理，不让列表整体失败
         }
     }
@@ -745,6 +776,13 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
         return ((DaemonSet) workload).getMetadata();
     }
 
+    /**
+     * 导出 YAML 格式的 Workload 资源。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     * @return 资源清单文本
+     */
     @Override
     public String yaml(String namespace, String name) {
         if (!StringUtils.hasText(namespace) || !StringUtils.hasText(name)) {

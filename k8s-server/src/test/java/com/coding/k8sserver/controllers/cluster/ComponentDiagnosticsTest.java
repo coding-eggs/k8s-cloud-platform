@@ -15,6 +15,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+/** 验证组件节点离线时的状态和诊断信息。 */
 class ComponentDiagnosticsTest {
     private static final String APPS = "/apis/apps/v1/namespaces/calico-system/";
     private static final String PODS = "/api/v1/namespaces/calico-system/pods";

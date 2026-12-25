@@ -3,6 +3,7 @@ package com.coding.common.models.k8s.dto;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
+/** projected 卷的单个投影来源（serviceAccountToken / configMap / secret / downwardAPI / clusterTrustBundle / podCertificate 六选一）。 */
 @Data
 @Schema(description = "projected 卷的单个投影来源（serviceAccountToken / configMap / secret / downwardAPI / clusterTrustBundle / podCertificate 六选一）")
 public class ProjectedSourceDTO {

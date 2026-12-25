@@ -24,6 +24,7 @@ public final class ManifestInspector {
     private ManifestInspector() {
     }
 
+    /** 检查清单中的资源范围并汇总阻断项和警告。 */
     public static List<Violation> inspect(String manifest, String targetNamespace,
                                           boolean strict, ScopeResolver scopes) {
         List<Violation> out = new ArrayList<>();

@@ -3,6 +3,7 @@ package com.coding.common.models.k8s.dto;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
+/** HTTP GET 动作。 */
 @Data
 @Schema(description = "HTTP GET 动作")
 public class HttpGetActionDTO {

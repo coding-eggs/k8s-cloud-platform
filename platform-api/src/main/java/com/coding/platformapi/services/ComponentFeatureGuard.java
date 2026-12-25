@@ -96,6 +96,7 @@ public class ComponentFeatureGuard {
         return String.join("；", messages).replace("。；", "；");
     }
 
+    /** 检查依赖的组件功能并返回不可用原因。 */
     public static String unavailableReason(ComponentFlagDTO flag) {
         if (flag != null && flag.available()) {
             return null;

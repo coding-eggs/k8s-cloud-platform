@@ -33,11 +33,17 @@ public class MysqlUserAdapter implements MiddlewareUserAdapter {
     static final List<String> ROLES = List.of("只读", "读写");
     static final Set<String> SYSTEM_USERS = Set.of("mysql.sys", "mysql.session", "mysql.infoschema");
 
+    /** 返回适用的中间件编码。 */
     @Override
     public String code() {
         return "mysql";
     }
 
+    /**
+     * 读取实例内的用户列表。
+     *
+     * @param client 访问目标集群的客户端
+     */
     @Override
     public List<MiddlewareUserView> list(KubernetesClient client, MiddlewareUserRef ref) {
         Secret usersSecret = UsersSecret.read(client, ref.namespace(), ref.instanceName());
@@ -56,6 +62,11 @@ public class MysqlUserAdapter implements MiddlewareUserAdapter {
         return out;
     }
 
+    /**
+     * 创建实例内的用户。
+     *
+     * @param client 访问目标集群的客户端
+     */
     @Override
     public String create(KubernetesClient client, MiddlewareUserRef ref, String username, String password, String role) {
         requireNotBuiltin(username);
@@ -64,12 +75,22 @@ public class MysqlUserAdapter implements MiddlewareUserAdapter {
         return password;
     }
 
+    /**
+     * 移除实例内的用户。
+     *
+     * @param client 访问目标集群的客户端
+     */
     @Override
     public void drop(KubernetesClient client, MiddlewareUserRef ref, String username) {
         requireNotBuiltin(username);
         execSql(client, ref, dropSql(username));
     }
 
+    /**
+     * 更新实例用户的口令。
+     *
+     * @param client 访问目标集群的客户端
+     */
     @Override
     public String changePassword(KubernetesClient client, MiddlewareUserRef ref, String username, String newPassword) {
         execSql(client, ref, alterPasswordSql(username, newPassword));
@@ -80,6 +101,11 @@ public class MysqlUserAdapter implements MiddlewareUserAdapter {
         return newPassword;
     }
 
+    /**
+     * 查询可用的用户角色。
+     *
+     * @param client 访问目标集群的客户端
+     */
     @Override
     public List<String> roles(KubernetesClient client, MiddlewareUserRef ref) {
         return ROLES;

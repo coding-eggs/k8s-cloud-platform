@@ -37,6 +37,7 @@ public class ResourceContextService {
     private final PlatformTenantNamespaceMapper allocationMapper;
     private final AuthContext auth;
 
+    /** 结合当前身份与资源范围构造操作上下文。 */
     public ResourceContextDTO build() {
         String hatTenantId = auth.hatTenantId();
         if (hatTenantId == null && !auth.isPlatformSide()) {

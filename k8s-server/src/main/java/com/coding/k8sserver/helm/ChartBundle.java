@@ -55,6 +55,7 @@ public class ChartBundle {
         return root;
     }
 
+    /** 定位组件随服务提供的 Chart 目录。 */
     public Path chartDir(String code, String version) {
         return chartDir("components", code, version);
     }

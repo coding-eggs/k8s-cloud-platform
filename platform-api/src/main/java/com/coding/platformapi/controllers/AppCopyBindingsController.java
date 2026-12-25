@@ -20,6 +20,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+/** 应用复制的管理面接口。 */
 @Tag(name = "应用复制")
 @RestController
 @RequiredArgsConstructor
@@ -29,12 +30,24 @@ public class AppCopyBindingsController {
     private final AppCopyBindings bindings;
     private final AppServiceConfigService serviceConfig;
 
+    /**
+     * 查询复制应用的资源绑定状态。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 AppCopyStatus
+     */
     @Operation(summary = "查询复制应用的资源绑定状态")
     @PostMapping("/status")
     public ResponseData<AppCopyStatus> status(@RequestBody ApplicationQueryRequest request) {
         return new ResponseData<>(bindings.status(request.getAppId(), tenant(request.getTenantId())));
     }
 
+    /**
+     * 为复制的应用绑定目标资源并更新服务配置。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 AppServiceView
+     */
     @Operation(summary = "为复制的应用绑定目标资源并更新服务配置")
     @PostMapping("/bind")
     @Auditable(action = AuditAction.APPLICATION_SERVICE_UPDATE, target = "#request.appId + '/' + #request.serviceKey")

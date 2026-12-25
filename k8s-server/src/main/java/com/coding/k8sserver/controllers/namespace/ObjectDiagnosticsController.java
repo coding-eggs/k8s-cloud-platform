@@ -13,6 +13,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
+/** 资源诊断的集群执行接口。 */
 @Tag(name = "资源诊断")
 @RestController
 @RequiredArgsConstructor
@@ -21,8 +22,15 @@ public class ObjectDiagnosticsController implements AccessBoundaryAware {
     private final KubernetesClientFactory clients;
     private final ObjectDiagnosticsService diagnostics;
 
+    /** 声明本控制器采用 TENANT 访问边界，供端点授权检查使用。 */
     @Override public AccessBoundary accessBoundary() { return AccessBoundary.TENANT; }
 
+    /**
+     * 查询资源事件与诊断提示。
+     *
+     * @param query 查询条件
+     * @return 统一响应，数据类型为 ObjectDiagnostics
+     */
     @Operation(summary = "查询资源事件与诊断提示")
     @PostMapping("/object-diagnostics")
     public ResponseData<ObjectDiagnostics> read(@RequestBody ObjectDiagnostics.Query query) {

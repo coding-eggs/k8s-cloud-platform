@@ -42,6 +42,7 @@ public class GpuOperatorPreflightDTO {
     private List<String> missingPermissions = new ArrayList<>();
     private List<String> unknownScopes = new ArrayList<>();
 
+    /** 安装预检观察到的控制器信息。 */
     @Data @NoArgsConstructor @AllArgsConstructor
     public static class Controller {
         private String namespace;
@@ -54,6 +55,7 @@ public class GpuOperatorPreflightDTO {
         private String ownership;
     }
 
+    /** 单个节点的 GPU 识别证据。 */
     @Data @NoArgsConstructor @AllArgsConstructor
     public static class NodeEvidence {
         private String name;

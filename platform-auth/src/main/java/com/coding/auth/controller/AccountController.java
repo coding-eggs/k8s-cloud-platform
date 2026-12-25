@@ -38,6 +38,13 @@ public class AccountController {
 
     private final AccountService account;
 
+    /**
+     * 改我自己的密码。
+     *
+     * @param req 请求参数
+     * @param request 当前 HTTP 请求
+     * @return 统一响应，数据类型为 AccountChangeResult
+     */
     @PostMapping("/password")
     @Operation(summary = "改我自己的密码",
             description = "必带原密码。成功后**踢掉我名下其它设备的会话**，当前这台保留（不用重登）。"
@@ -49,6 +56,13 @@ public class AccountController {
                 req.oldPassword(), req.newPassword(), currentSessionId(request)));
     }
 
+    /**
+     * 改我自己的资料（昵称 / 邮箱）。
+     *
+     * @param req 请求参数
+     * @param request 当前 HTTP 请求
+     * @return 统一响应，数据类型为 AccountChangeResult
+     */
     @PostMapping("/profile")
     @Operation(summary = "改我自己的资料（昵称 / 邮箱）",
             description = "昵称与邮箱留空 = 清掉（界面回落到用户名）。成功后**全部会话都踢掉**"

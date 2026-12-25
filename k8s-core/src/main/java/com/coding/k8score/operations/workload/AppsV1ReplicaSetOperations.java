@@ -27,6 +27,7 @@ public class AppsV1ReplicaSetOperations implements NamespacedOperations<ReplicaS
 
     private final CommonConverter<ReplicaSet, ReplicaSetDTO> converter;
 
+    /** 返回当前资源操作使用的 Kubernetes API 版本。 */
     @Override
     public String apiVersion() {
         return apiVersion;
@@ -64,6 +65,13 @@ public class AppsV1ReplicaSetOperations implements NamespacedOperations<ReplicaS
         return items.stream().map(converter::revert).toList();
     }
 
+    /**
+     * 按名称读取 ReplicaSet 资源。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     * @return 查得的资源信息
+     */
     @Override
     public ReplicaSetDTO get(String namespace, String name) {
         if (!StringUtils.hasText(namespace) || !StringUtils.hasText(name)) {
@@ -76,6 +84,13 @@ public class AppsV1ReplicaSetOperations implements NamespacedOperations<ReplicaS
         return converter.revert(replicaSet);
     }
 
+    /**
+     * 导出 YAML 格式的 ReplicaSet 资源，序列化前移除 managedFields。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     * @return 资源清单文本
+     */
     @Override
     public String yaml(String namespace, String name) {
         if (!StringUtils.hasText(namespace) || !StringUtils.hasText(name)) {
@@ -91,16 +106,32 @@ public class AppsV1ReplicaSetOperations implements NamespacedOperations<ReplicaS
         return Serialization.asYaml(replicaSet);
     }
 
+    /**
+     * 创建 ReplicaSet 资源。
+     *
+     * @return 创建操作的返回结果
+     */
     @Override
     public ReplicaSetDTO create(ReplicaSetDTO replicaSet) {
         throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED, "ReplicaSet 由 Deployment 管理，不支持平台侧创建");
     }
 
+    /**
+     * 更新 ReplicaSet 资源。
+     *
+     * @return 更新操作的返回结果
+     */
     @Override
     public ReplicaSetDTO update(ReplicaSetDTO replicaSet) {
         throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED, "ReplicaSet 由 Deployment 管理，不支持平台侧更新");
     }
 
+    /**
+     * 删除指定的 ReplicaSet 资源。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     */
     @Override
     public void delete(String namespace, String name) {
         throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED, "ReplicaSet 由 Deployment 管理，不支持平台侧删除");

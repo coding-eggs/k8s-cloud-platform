@@ -36,12 +36,27 @@ public class UdpRouteController {
 
     private final UdpRouteService udpRouteService;
 
+    /**
+     * 列出 UDPRoute。
+     *
+     * @param body 请求体
+     * @return 封装在统一响应中的 UdpRouteDTO 列表
+     */
     @PostMapping("/list")
     @Operation(summary = "列出 UDPRoute")
     public ResponseData<List<UdpRouteDTO>> list(@RequestBody UdpRouteDTO body) {
         return new ResponseData<>(udpRouteService.list(body));
     }
 
+    /**
+     * 查询 UDPRoute。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 统一响应，数据类型为 UdpRouteDTO
+     */
     @GetMapping("/{name}")
     @Operation(summary = "查询 UDPRoute")
     public ResponseData<UdpRouteDTO> get(@PathVariable String name,
@@ -51,6 +66,15 @@ public class UdpRouteController {
         return new ResponseData<>(udpRouteService.get(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 查询 UDPRoute YAML（只读全保真）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 资源的 YAML 文本
+     */
     @GetMapping("/{name}/yaml")
     @Operation(summary = "查询 UDPRoute YAML（只读全保真）")
     public ResponseData<String> yaml(@PathVariable String name,
@@ -60,6 +84,12 @@ public class UdpRouteController {
         return new ResponseData<>(udpRouteService.yaml(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 创建 UDPRoute。
+     *
+     * @param body 请求体
+     * @return 统一响应，数据类型为 UdpRouteDTO
+     */
     @PostMapping
     @Operation(summary = "创建 UDPRoute")
     @Auditable(action = AuditAction.UDPROUTE_CREATE)
@@ -67,6 +97,13 @@ public class UdpRouteController {
         return new ResponseData<>(udpRouteService.create(body));
     }
 
+    /**
+     * 更新 UDPRoute。
+     *
+     * @param name 目标名称
+     * @param body 请求体
+     * @return 统一响应，数据类型为 UdpRouteDTO
+     */
     @PutMapping("/{name}")
     @Operation(summary = "更新 UDPRoute")
     @Auditable(action = AuditAction.UDPROUTE_UPDATE)
@@ -75,6 +112,15 @@ public class UdpRouteController {
         return new ResponseData<>(udpRouteService.update(body));
     }
 
+    /**
+     * 删除 UDPRoute。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 操作状态，不携带业务数据
+     */
     @DeleteMapping("/{name}")
     @Operation(summary = "删除 UDPRoute")
     @Auditable(action = AuditAction.UDPROUTE_DELETE)

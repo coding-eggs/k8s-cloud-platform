@@ -29,6 +29,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证复制应用时目标环境需要重新绑定的资源。 */
 class AppCopyBindingsTest {
     private final PlatformApplicationMapper apps = mock(PlatformApplicationMapper.class);
     private final PlatformAppCopyMapper copies = mock(PlatformAppCopyMapper.class);

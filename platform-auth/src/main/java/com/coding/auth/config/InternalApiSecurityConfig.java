@@ -48,6 +48,7 @@ import java.util.Set;
 @Configuration(proxyBeanMethods = false)
 public class InternalApiSecurityConfig {
 
+    /** 为内部接口配置令牌校验和端点授权规则。 */
     @Bean
     @Order(1)
     public SecurityFilterChain internalSecurityFilterChain(HttpSecurity http,

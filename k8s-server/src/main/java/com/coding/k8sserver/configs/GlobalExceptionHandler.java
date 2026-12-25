@@ -41,6 +41,7 @@ public class GlobalExceptionHandler {
 
     public static final String ERROR_STRING = "{}：code:{} # msg:{}";
 
+    /** 将捕获的异常转换为接口错误响应。 */
     @ResponseBody
     @ExceptionHandler(value = CloudPlatformException.class)
     public ResponseData<String> handleMovieException(CloudPlatformException movieException){

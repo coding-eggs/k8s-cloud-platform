@@ -63,6 +63,12 @@ public abstract class AbstractClusterResourceController<T extends BaseResources>
         return AccessBoundary.PLATFORM;
     }
 
+    /**
+     * 列出集群级资源（body 传 clusterId/labelSelector）。
+     *
+     * @param body 请求体
+     * @return 封装在统一响应中的 T 列表
+     */
     @PostMapping("/list")
     @Operation(summary = "列出集群级资源（body 传 clusterId/labelSelector）")
     public ResponseData<List<T>> list(@RequestBody T body) {
@@ -73,6 +79,13 @@ public abstract class AbstractClusterResourceController<T extends BaseResources>
         return new ResponseData<>(items);
     }
 
+    /**
+     * 查询单个集群级资源。
+     *
+     * @param name 目标名称
+     * @param clusterId 目标集群标识
+     * @return 统一响应，数据类型为 T
+     */
     @GetMapping("/{name}")
     @Operation(summary = "查询单个集群级资源")
     public ResponseData<T> get(@PathVariable String name,
@@ -83,6 +96,13 @@ public abstract class AbstractClusterResourceController<T extends BaseResources>
         return new ResponseData<>(item);
     }
 
+    /**
+     * 查询集群级资源 YAML（只读展示）。
+     *
+     * @param name 目标名称
+     * @param clusterId 目标集群标识
+     * @return 资源的 YAML 文本
+     */
     @GetMapping("/{name}/yaml")
     @Operation(summary = "查询集群级资源 YAML（只读展示）")
     public ResponseData<String> yaml(@PathVariable String name,
@@ -91,6 +111,13 @@ public abstract class AbstractClusterResourceController<T extends BaseResources>
         return new ResponseData<>(ops(clusterId).yaml(name));
     }
 
+    /**
+     * 创建集群级资源。
+     *
+     * @param clusterId 目标集群标识
+     * @param body 请求体
+     * @return 统一响应，数据类型为 T
+     */
     @PostMapping
     @Operation(summary = "创建集群级资源")
     public ResponseData<T> create(@RequestParam String clusterId,
@@ -101,6 +128,14 @@ public abstract class AbstractClusterResourceController<T extends BaseResources>
         return new ResponseData<>(item);
     }
 
+    /**
+     * 更新集群级资源。
+     *
+     * @param name 目标名称
+     * @param clusterId 目标集群标识
+     * @param body 请求体
+     * @return 统一响应，数据类型为 T
+     */
     @PutMapping("/{name}")
     @Operation(summary = "更新集群级资源")
     public ResponseData<T> update(@PathVariable String name,
@@ -112,6 +147,13 @@ public abstract class AbstractClusterResourceController<T extends BaseResources>
         return new ResponseData<>(item);
     }
 
+    /**
+     * 删除集群级资源。
+     *
+     * @param name 目标名称
+     * @param clusterId 目标集群标识
+     * @return 操作状态，不携带业务数据
+     */
     @DeleteMapping("/{name}")
     @Operation(summary = "删除集群级资源")
     public ResponseData<Void> delete(@PathVariable String name,

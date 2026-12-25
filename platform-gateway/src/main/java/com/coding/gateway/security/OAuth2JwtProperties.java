@@ -25,6 +25,7 @@ public class OAuth2JwtProperties {
     /** type=JWE 时：对称解密密钥；内层 JWS 仍按 jwk-set-uri 验签 */
     private Secret jwe;
 
+    /** 令牌密钥及其配套的算法设置。 */
     @Data
     public static class Secret {
         private String secret;

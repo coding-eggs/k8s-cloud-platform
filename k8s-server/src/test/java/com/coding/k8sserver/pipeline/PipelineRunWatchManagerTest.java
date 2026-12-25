@@ -7,6 +7,7 @@ import java.time.Instant;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证运行监听的登记、关闭与待处理记录。 */
 class PipelineRunWatchManagerTest {
 
     /** 只测**台账与超时判定** —— 真正的 watch 调用靠部署后冒烟。 */

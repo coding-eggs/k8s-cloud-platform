@@ -97,6 +97,11 @@ public class ClusterScopeIndex {
         this.ttl = ttl;
     }
 
+    /**
+     * 构建目标集群的资源作用域索引。
+     *
+     * @param clusterId 目标集群标识
+     */
     public ScopeResolver forCluster(String clusterId) {
         Entry entry = cache.get(clusterId);
         long now = System.currentTimeMillis();
@@ -131,6 +136,7 @@ public class ClusterScopeIndex {
     public record CrdScope(String group, String kind, boolean namespaced) {
     }
 
+    /** 资源作用域索引及其加载时间。 */
     private record Entry(Map<String, Scope> scopes, long loadedAt) {
     }
 }

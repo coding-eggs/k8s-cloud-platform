@@ -20,6 +20,7 @@ import org.springframework.stereotype.Component;
 /** Bounded, per-client observations for read-only projections. No quota, Pod objects or secrets cached. */
 @Component
 public class GpuReadSnapshots {
+    /** 用集群及对应客户端区分观测范围。 */
     private record Scope(String cluster, KubernetesClient client) {}
     private final Cache<Scope,Snapshot> inventory = Caffeine.newBuilder()
             .maximumSize(64).expireAfterWrite(Duration.ofSeconds(10)).build();
@@ -38,6 +39,7 @@ public class GpuReadSnapshots {
         Map<String,Map<String,Long>> used = null;
         try {
             PodList all = client.pods().inAnyNamespace().list();
+            // 只从带资源版本且没有后续分页的结果统计已分配量，避免部分列表低估占用。
             if (all != null && all.getItems() != null && all.getMetadata() != null && hasText(all.getMetadata().getResourceVersion())
                     && !hasText(all.getMetadata().getContinue())) {
                 used = GpuScheduling.allocated(all.getItems());
@@ -48,10 +50,12 @@ public class GpuReadSnapshots {
         return used;
     }
 
+    /** 同一观测时刻的节点列表和配额规则。 */
     record Snapshot(String at, List<NodeDTO> nodes, GpuQuotaRules rules) {}
     static Snapshot fresh(KubernetesClient client) {
         String at = Instant.now().toString();
         NodeList list = client.nodes().list();
+        // 预览要求完整且带版本的节点快照，不能用未读取的分页推断可用容量。
         if (list == null || list.getItems() == null || list.getMetadata() == null || !hasText(list.getMetadata().getResourceVersion())
                 || hasText(list.getMetadata().getContinue())) {
             throw new IllegalStateException("节点快照不完整，请刷新");

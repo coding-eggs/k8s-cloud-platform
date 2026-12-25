@@ -5,6 +5,7 @@ import lombok.Data;
 
 import java.math.BigDecimal;
 
+/** 容器资源选择器（resourceFieldRef）。 */
 @Data
 @Schema(description = "容器资源选择器（resourceFieldRef）")
 public class ResourceFieldSelectorDTO {

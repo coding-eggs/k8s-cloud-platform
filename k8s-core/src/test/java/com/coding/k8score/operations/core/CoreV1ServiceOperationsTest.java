@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证服务暴露方式切换与端口更新。 */
 class CoreV1ServiceOperationsTest {
 
     /** 6379 → 16379：旧条目没人删，会和新条目同 nodePort（2026-10-31 的 duplicate nodePort）。 */

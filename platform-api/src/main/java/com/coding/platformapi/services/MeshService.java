@@ -64,31 +64,52 @@ public class MeshService {
 
     // ==================== GatewayClass CRUD（平台管理面） ====================
 
+    /** 列出 GatewayClass（body 传 clusterId/labelSelector）。 */
     public List<GatewayClassDTO> listGatewayClasses(GatewayClassDTO query) {
         gatewayGuard.requireApi(query.getClusterId());
         return k8s.listGatewayClasses(query);
     }
 
+    /**
+     * 查询 GatewayClass。
+     *
+     * @param clusterId 目标集群标识
+     * @param name 目标名称
+     */
     public GatewayClassDTO getGatewayClass(String clusterId, String name) {
         gatewayGuard.requireApi(clusterId);
         return k8s.getGatewayClass(clusterId, name);
     }
 
+    /**
+     * 查询 GatewayClass YAML（只读全保真）。
+     *
+     * @param clusterId 目标集群标识
+     * @param name 目标名称
+     */
     public String gatewayClassYaml(String clusterId, String name) {
         gatewayGuard.requireApi(clusterId);
         return k8s.gatewayClassYaml(clusterId, name);
     }
 
+    /** 创建 GatewayClass。 */
     public GatewayClassDTO createGatewayClass(GatewayClassDTO body) {
         gatewayGuard.requireClass(body);
         return k8s.createGatewayClass(body);
     }
 
+    /** 更新 GatewayClass。 */
     public GatewayClassDTO updateGatewayClass(GatewayClassDTO body) {
         gatewayGuard.requireClass(body);
         return k8s.updateGatewayClass(body);
     }
 
+    /**
+     * 删除 GatewayClass（被 Gateway 引用时由控制器拒绝，平台不做前置守卫）。
+     *
+     * @param clusterId 目标集群标识
+     * @param name 目标名称
+     */
     public void deleteGatewayClass(String clusterId, String name) {
         k8s.deleteGatewayClass(clusterId, name);
     }

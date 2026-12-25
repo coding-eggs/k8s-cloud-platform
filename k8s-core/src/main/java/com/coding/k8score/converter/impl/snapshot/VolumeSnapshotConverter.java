@@ -17,6 +17,12 @@ public class VolumeSnapshotConverter {
 
     public static final String API_VERSION = "snapshot.storage.k8s.io/v1";
 
+    /**
+     * 将 VolumeSnapshotDTO 转换为 集群资源对象。
+     *
+     * @param dto 待转换的资源描述
+     * @return 转换后的 GenericKubernetesResource
+     */
     public GenericKubernetesResource convert(VolumeSnapshotDTO dto) {
         GenericKubernetesResource res = new GenericKubernetesResource();
         res.setApiVersion(API_VERSION);
@@ -36,6 +42,12 @@ public class VolumeSnapshotConverter {
         return res;
     }
 
+    /**
+     * 将 GenericKubernetesResource 转换为 平台资源视图。
+     *
+     * @param res 集群返回的资源对象
+     * @return 转换后的 VolumeSnapshotDTO
+     */
     @SuppressWarnings("unchecked")
     public VolumeSnapshotDTO revert(GenericKubernetesResource res) {
         VolumeSnapshotDTO dto = new VolumeSnapshotDTO();

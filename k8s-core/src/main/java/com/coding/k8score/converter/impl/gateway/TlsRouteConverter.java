@@ -30,14 +30,22 @@ public class TlsRouteConverter {
         this.crdVersion = crdVersion;
     }
 
+    /** 返回当前路由使用的 CRD 版本。 */
     public String crdVersion() {
         return crdVersion;
     }
 
+    /** 返回当前资源操作使用的 Kubernetes API 版本。 */
     public String apiVersion() {
         return GROUP + "/" + crdVersion;
     }
 
+    /**
+     * 将 TlsRouteDTO 转换为 集群资源对象。
+     *
+     * @param dto 待转换的资源描述
+     * @return 转换后的 GenericKubernetesResource
+     */
     public GenericKubernetesResource convert(TlsRouteDTO dto) {
         GenericKubernetesResource res = new GenericKubernetesResource();
         res.setApiVersion(apiVersion());
@@ -57,6 +65,12 @@ public class TlsRouteConverter {
         return res;
     }
 
+    /**
+     * 将 GenericKubernetesResource 转换为 平台资源视图。
+     *
+     * @param res 集群返回的资源对象
+     * @return 转换后的 TlsRouteDTO
+     */
     public TlsRouteDTO revert(GenericKubernetesResource res) {
         TlsRouteDTO dto = new TlsRouteDTO();
         if (res == null) {
@@ -82,6 +96,7 @@ public class TlsRouteConverter {
         return dto;
     }
 
+    /** 构造用于更新已有路由的资源对象。 */
     public GenericKubernetesResource convertForUpdate(TlsRouteDTO dto, GenericKubernetesResource live) {
         GenericKubernetesResource res = convert(dto);
         Map<String, Object> dtoSpec = GatewaySpecUtil.mapOf(res.getAdditionalProperties().get("spec"));

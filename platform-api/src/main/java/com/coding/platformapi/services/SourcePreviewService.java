@@ -133,6 +133,7 @@ public class SourcePreviewService {
 
     // ------------------------------------------------------------------ 对外
 
+    /** 远程仓库可用的分支与标签。 */
     public record RemoteRefs(List<String> branches, List<String> tags) {
     }
 
@@ -221,6 +222,7 @@ public class SourcePreviewService {
                 try {
                     dto = futures.get(i).get();
                 } catch (InterruptedException e) {
+                    // 恢复当前线程的中断标记，让外层任务仍能感知取消信号。
                     Thread.currentThread().interrupt();
                     dto = PipelineSourceRefDTO.failed(node.nodeId(), node.repo(), node.revision(),
                             "解析被中断");
@@ -282,6 +284,7 @@ public class SourcePreviewService {
                     target.baseSha(), target.baseKind(), target.baseRunName(),
                     "创建临时仓库失败：" + messageOf(e));
         }
+        // 预览结束后关闭仓库会话，异常退出也走同一清理路径。
         try {
             CommitInfo info = session.readCommit(target.sha());
             DiffResult diff = null;
@@ -343,6 +346,7 @@ public class SourcePreviewService {
         } catch (RuntimeException e) {
             return PipelineFilePatchDTO.failed(path, "创建临时仓库失败：" + messageOf(e));
         }
+        // 预览结束后关闭仓库会话，异常退出也走同一清理路径。
         try {
             if (session.readCommit(sha) == null) {
                 return PipelineFilePatchDTO.failed(path,
@@ -416,6 +420,7 @@ public class SourcePreviewService {
                     shortSha(sha), base.sha(), base.kind(), base.runName(),
                     "创建临时仓库失败：" + messageOf(e));
         }
+        // 预览结束后关闭仓库会话，异常退出也走同一清理路径。
         try {
             CommitInfo info = session.readCommit(sha);
             Baseline base = baseline(pipelineId, node, info == null ? null : info.parentSha());
@@ -772,6 +777,7 @@ public class SourcePreviewService {
             };
         }
 
+        /** 结束仓库会话并清理关联资源。 */
         @Override
         public void close() {
             try {
@@ -852,15 +858,19 @@ public class SourcePreviewService {
         }
     }
 
+    /** 解析后的提交标识及引用类型。 */
     private record Resolved(String sha, String kind) {
     }
 
+    /** 提交主题、作者和提交信息。 */
     private record CommitInfo(String subject, String author, String committedAt, String parentSha) {
     }
 
+    /** 差异比较所用的基准提交及来源运行。 */
     private record Baseline(String sha, String kind, String runName) {
     }
 
+    /** 文件变更列表和差异统计。 */
     private record DiffResult(List<PipelineFileChangeDTO> files, int fileCount,
                               int additions, int deletions, boolean truncated) {
     }
@@ -890,12 +900,22 @@ public class SourcePreviewService {
             this.selector = selector;
         }
 
+        /**
+         * 根据代理配置建立仓库访问所用的 HTTP 连接。
+         *
+         * @throws IOException 读写过程中发生 I/O 错误
+         */
         @Override
         public HttpConnection create(URL url) throws IOException {
             Proxy chosen = proxyFor(url);
             return chosen == null ? delegate.create(url) : delegate.create(url, chosen);
         }
 
+        /**
+         * 根据代理配置建立仓库访问所用的 HTTP 连接。
+         *
+         * @throws IOException 读写过程中发生 I/O 错误
+         */
         @Override
         public HttpConnection create(URL url, Proxy proxy) throws IOException {
             // 白名单命中才覆盖 JGit 传进来的（通常是 DIRECT）；没命中就照它说的直连

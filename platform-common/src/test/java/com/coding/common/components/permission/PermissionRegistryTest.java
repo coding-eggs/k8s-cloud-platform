@@ -7,6 +7,7 @@ import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证同一接口多个权限码的匹配方式。 */
 class PermissionRegistryTest {
 
     private PermissionRegistry reg() {

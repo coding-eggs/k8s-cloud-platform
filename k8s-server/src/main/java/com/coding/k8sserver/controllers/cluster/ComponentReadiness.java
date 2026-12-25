@@ -67,6 +67,7 @@ final class ComponentReadiness implements HelmRunner.ComponentWait {
         }
     }
 
+    /** 等待组件工作负载满足就绪条件，处理超时和失败状态。 */
     @Override
     public HelmResult await(String manifest, Duration limit) {
         // Helm 的 stderr 可能在首个 YAML 文档前带有警告。
@@ -118,6 +119,7 @@ final class ComponentReadiness implements HelmRunner.ComponentWait {
             try {
                 TimeUnit.NANOSECONDS.sleep(Math.min(remaining, TimeUnit.SECONDS.toNanos(5)));
             } catch (InterruptedException e) {
+                // 恢复当前线程的中断标记，让外层任务仍能感知取消信号。
                 Thread.currentThread().interrupt();
                 return new HelmResult(false, -1, "组件就绪检查已中断");
             }
@@ -125,6 +127,7 @@ final class ComponentReadiness implements HelmRunner.ComponentWait {
     }
 
     // 每轮重新获取节点和 Pod，避免把本次操作期间新发生的故障当成已有离线。
+    /** 同一轮就绪检查使用的节点、Pod 和修订版本信息。 */
     private final class Snapshot {
         private List<Node> nodes;
         private final Map<String, List<Pod>> pods = new HashMap<>();
@@ -137,6 +140,11 @@ final class ComponentReadiness implements HelmRunner.ComponentWait {
             return nodes;
         }
 
+        /**
+         * 检查当前组件快照是否满足就绪条件。
+         *
+         * @param name 目标名称
+         */
         String check(GenericKubernetesResource resource, String ns, String name, Set<String> ignored) {
             if ("DaemonSet".equals(resource.getKind())) {
                 DaemonSet ds = client.apps().daemonSets().inNamespace(ns).withName(name).get();
@@ -202,6 +210,11 @@ final class ComponentReadiness implements HelmRunner.ComponentWait {
         }
     }
 
+    /**
+     * 核对 Operator 的工作负载是否达到就绪条件。
+     *
+     * @param name 目标名称
+     */
     private boolean operatorReady(GenericKubernetesResource resource, String ns, String name) {
         String kind = resource.getKind();
         String[] version = resource.getApiVersion().split("/", 2);

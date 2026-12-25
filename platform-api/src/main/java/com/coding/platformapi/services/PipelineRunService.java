@@ -151,6 +151,17 @@ public class PipelineRunService {
         return run(pipeline, user, ctx, maskedNodeIds, pinnedShas, null);
     }
 
+    /**
+     * 结合运行上下文和构建参数启动流水线。
+     *
+     * @param pipeline 本次执行的流水线定义
+     * @param user 触发运行的用户
+     * @param ctx 本次运行的上下文
+     * @param maskedNodeIds 本次屏蔽的画布节点标识
+     * @param pinnedShas 固定的代码提交标识
+     * @param parameters 本次构建参数
+     * @return 本次运行的名称
+     */
     public String run(PipelineDTO pipeline, String user, PipelineRunContext ctx,
                       List<String> maskedNodeIds, Map<String, String> pinnedShas, PipelineRunParameters parameters) {
         capability.requireRun(ctx.clusterId());
@@ -782,6 +793,7 @@ public class PipelineRunService {
         return out;
     }
 
+    /** 读取指定的流水线运行记录。 */
     public PlatformPipelineRun get(String runName) {
         return requireRun(runName);
     }
@@ -850,10 +862,16 @@ public class PipelineRunService {
         return preview(pipelineId, canvasJson, maskedNodeIds, withDiff, null);
     }
 
+    /** 查询已保存 Git 节点的远程分支和标签。 */
     public SourcePreviewService.RemoteRefs refs(String canvasJson, String nodeId) {
         return sourcePreview.refs(canvasJson, nodeId, auth.hatTenantId());
     }
 
+    /**
+     * 预览流水线运行配置。
+     *
+     * @param pipelineId 流水线标识
+     */
     public List<PipelineSourceRefDTO> preview(String pipelineId, String canvasJson,
             List<String> maskedNodeIds, boolean withDiff, PipelineRunParameters parameters) {
         Set<String> masked = PipelineCanvasMask.maskedClosure(canvasJson,

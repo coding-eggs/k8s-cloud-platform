@@ -79,6 +79,11 @@ public class ApplicationService {
         this.appExecutions = appExecutions;
     }
 
+    /**
+     * 创建应用（只建台账，不部署）。
+     *
+     * @param tenantId 租户标识
+     */
     public ApplicationView create(ApplicationCreateRequest req, String operator, String tenantId) {
         if (tenantId == null) {
             throw new CloudPlatformException(EnumResponseType.ERROR,
@@ -95,6 +100,7 @@ public class ApplicationService {
         return insertDraft(apps, req, operator, tenantId, null);
     }
 
+    /** 创建应用的草稿记录。 */
     static ApplicationView insertDraft(PlatformApplicationMapper apps, ApplicationCreateRequest req,
                                        String operator, String tenantId, String settingsJson) {
         PlatformApplication row = new PlatformApplication();
@@ -123,6 +129,12 @@ public class ApplicationService {
         return view(row);
     }
 
+    /**
+     * 应用详情（台账字段与线上发布号）。
+     *
+     * @param appId 应用标识
+     * @param tenantId 租户标识
+     */
     public ApplicationView get(String appId, String tenantId) {
         return view(require(appId, tenantId));
     }
@@ -178,6 +190,12 @@ public class ApplicationService {
         return null;
     }
 
+    /**
+     * 应用列表（租户按归属收窄；管理员不传 tenantId 看全部）。
+     *
+     * @param clusterId 目标集群标识
+     * @param tenantId 租户标识
+     */
     public List<ApplicationView> list(String clusterId, String tenantId) {
         // 管理员（tenantId 为 null）= 看全部；mapper 里按需拼 tenant 条件。
         // clusterId 为空 = 本租户所有集群（应用页按租户展示，不跟顶栏集群走）

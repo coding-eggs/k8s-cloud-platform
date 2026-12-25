@@ -23,6 +23,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
+/** 验证发布制品的批量读取与匹配条件。 */
 class ReleaseArtifactLookupTest {
     private static final String A = "registry.local:5000/team/api:main";
     private static final String B = "registry.local:5000/team/web:main";
@@ -47,6 +48,7 @@ class ReleaseArtifactLookupTest {
     private PlatformPipelineRunMapper mapper;
     private ReleaseArtifactLookup lookup;
 
+    /** 为本组查询构造 H2 测试表和所需的持久化环境，表结构只服务于这里覆盖的场景。 */
     @BeforeEach
     void setup() throws Exception {
         app.setTenantId("t");

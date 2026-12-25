@@ -117,6 +117,11 @@ public class AppServiceConfigService {
         return out;
     }
 
+    /**
+     * 为应用新增服务配置。
+     *
+     * @param tenantId 租户标识
+     */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public AppServiceView create(AppServiceRequest req, String tenantId) {
         PlatformApplication app = AppGuard.require(apps, req.getAppId(), tenantId);
@@ -162,6 +167,11 @@ public class AppServiceConfigService {
         return view(app.getId(), key, desired, false, 0);
     }
 
+    /**
+     * 修改已有服务的期望配置。
+     *
+     * @param tenantId 租户标识
+     */
     @Transactional
     public AppServiceView update(AppServiceRequest req, String tenantId) {
         PlatformApplication app = AppGuard.require(apps, req.getAppId(), tenantId);

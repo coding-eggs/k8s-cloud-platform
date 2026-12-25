@@ -16,6 +16,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+/** 验证租户工作负载对通配容忍和控制平面调度的限制。 */
 class TenantSchedulingGuardTest {
     private final ResourceAccessResolver access = mock(ResourceAccessResolver.class);
     private final KubernetesClientFactory clients = mock(KubernetesClientFactory.class);

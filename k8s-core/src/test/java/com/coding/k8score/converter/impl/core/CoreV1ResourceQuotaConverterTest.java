@@ -15,6 +15,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证 GPU 配额归属判定与其他配额键的保留。 */
 class CoreV1ResourceQuotaConverterTest {
 
     private final CoreV1ResourceQuotaConverter c = new CoreV1ResourceQuotaConverter();

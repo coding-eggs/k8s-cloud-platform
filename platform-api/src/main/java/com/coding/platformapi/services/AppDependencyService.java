@@ -155,10 +155,21 @@ public class AppDependencyService {
         this.ownedPool = initExecutor instanceof ExecutorService es ? es : null;
     }
 
+    /**
+     * 列出应用的依赖项。
+     *
+     * @param appId 应用标识
+     */
     public List<PlatformAppDependency> list(String appId) {
         return dependencies.selectByApp(appId);
     }
 
+    /**
+     * 查询应用可用的依赖连接。
+     *
+     * @param appId 应用标识
+     * @param tenantId 租户标识
+     */
     public Map<String, ConnInfo> connections(String appId, String tenantId) {
         PlatformApplication app = AppGuard.require(apps, appId, tenantId);
         return connectionsOf(list(appId), tenantId, appId, app.getNamespace());
@@ -367,6 +378,11 @@ public class AppDependencyService {
 
     // ================================================================== 添加
 
+    /**
+     * 添加应用依赖关系。
+     *
+     * @param tenantId 租户标识
+     */
     public AppOverviewView.DependencyRow add(AppDependencyRequest req, String operator, String tenantId) {
         PlatformApplication app = AppGuard.require(apps, req.getAppId(), tenantId);
         String key = req.getKey();
@@ -641,6 +657,11 @@ public class AppDependencyService {
 
     // ================================================================== 移除
 
+    /**
+     * 移除应用依赖关系。
+     *
+     * @param tenantId 租户标识
+     */
     public void remove(AppDependencyRequest req, String operator, String tenantId) {
         PlatformApplication app = AppGuard.require(apps, req.getAppId(), tenantId);
         PlatformAppDependency row = req.getKey() == null ? null : dependencies.selectByKey(app.getId(), req.getKey());
@@ -793,9 +814,11 @@ public class AppDependencyService {
         }
     }
 
+    /** 核对任务归属后执行依赖初始化。 */
     private void runInit(String authorization, PlatformAppDependency original, PlatformApplication app, String queued, AppInitRequestDTO dto, String hash) {
         Long id = original.getId();
         String attempt = UUID.randomUUID().toString();
+        // 以数据库认领结果决定是否继续，未认领到本次初始化任务时不启动执行。
         if (dependencies.claimQueuedInit(id, queued, attempt) == 0) {
             return;
         }
@@ -803,6 +826,7 @@ public class AppDependencyService {
             // 排队期间同名依赖可能已重建或改绑。执行前重新核对依赖 ID、实例 ID 和应用所在的集群与空间。
             PlatformApplication current = AppGuard.require(apps, app.getId(), app.getTenantId());
             PlatformAppDependency dependency = dependencies.selectByKey(app.getId(), original.getDepKey());
+            // 认领后再核对依赖与原始实例，配置变化时不能继续对旧目标执行初始化。
             if (dependency == null || !id.equals(dependency.getId())
                     || !Objects.equals(original.getInstanceId(), dependency.getInstanceId())
                     || !Objects.equals(current.getClusterId(), app.getClusterId())
@@ -827,6 +851,7 @@ public class AppDependencyService {
         return tail.isBlank() ? message : message + "\n" + tail;
     }
 
+    /** 组装发送给执行面的依赖初始化请求。 */
     private AppInitRequestDTO buildInitRequest(PlatformApplication app, PlatformAppDependency row, String code,
                                                String payload, ConnInfo info, String indexPath) {
         AppInitRequestDTO dto = new AppInitRequestDTO();

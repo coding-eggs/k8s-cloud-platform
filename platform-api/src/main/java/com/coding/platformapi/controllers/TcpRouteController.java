@@ -36,12 +36,27 @@ public class TcpRouteController {
 
     private final TcpRouteService tcpRouteService;
 
+    /**
+     * 列出 TCPRoute。
+     *
+     * @param body 请求体
+     * @return 封装在统一响应中的 TcpRouteDTO 列表
+     */
     @PostMapping("/list")
     @Operation(summary = "列出 TCPRoute")
     public ResponseData<List<TcpRouteDTO>> list(@RequestBody TcpRouteDTO body) {
         return new ResponseData<>(tcpRouteService.list(body));
     }
 
+    /**
+     * 查询 TCPRoute。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 统一响应，数据类型为 TcpRouteDTO
+     */
     @GetMapping("/{name}")
     @Operation(summary = "查询 TCPRoute")
     public ResponseData<TcpRouteDTO> get(@PathVariable String name,
@@ -51,6 +66,15 @@ public class TcpRouteController {
         return new ResponseData<>(tcpRouteService.get(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 查询 TCPRoute YAML（只读全保真）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 资源的 YAML 文本
+     */
     @GetMapping("/{name}/yaml")
     @Operation(summary = "查询 TCPRoute YAML（只读全保真）")
     public ResponseData<String> yaml(@PathVariable String name,
@@ -60,6 +84,12 @@ public class TcpRouteController {
         return new ResponseData<>(tcpRouteService.yaml(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 创建 TCPRoute。
+     *
+     * @param body 请求体
+     * @return 统一响应，数据类型为 TcpRouteDTO
+     */
     @PostMapping
     @Operation(summary = "创建 TCPRoute")
     @Auditable(action = AuditAction.TCPROUTE_CREATE)
@@ -67,6 +97,13 @@ public class TcpRouteController {
         return new ResponseData<>(tcpRouteService.create(body));
     }
 
+    /**
+     * 更新 TCPRoute。
+     *
+     * @param name 目标名称
+     * @param body 请求体
+     * @return 统一响应，数据类型为 TcpRouteDTO
+     */
     @PutMapping("/{name}")
     @Operation(summary = "更新 TCPRoute")
     @Auditable(action = AuditAction.TCPROUTE_UPDATE)
@@ -75,6 +112,15 @@ public class TcpRouteController {
         return new ResponseData<>(tcpRouteService.update(body));
     }
 
+    /**
+     * 删除 TCPRoute。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 操作状态，不携带业务数据
+     */
     @DeleteMapping("/{name}")
     @Operation(summary = "删除 TCPRoute")
     @Auditable(action = AuditAction.TCPROUTE_DELETE)

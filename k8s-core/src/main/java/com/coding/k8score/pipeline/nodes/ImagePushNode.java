@@ -57,36 +57,43 @@ public class ImagePushNode implements PipelineNode {
      */
     private static final DateTimeFormatter TAG_STAMP = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
 
+    /** 返回画布用于标识节点类型的编码。 */
     @Override
     public String type() {
         return "image";
     }
 
+    /** 提供节点在画布上的展示名称。 */
     @Override
     public String label() {
         return "构建并推送镜像";
     }
 
+    /** 提供节点用途说明。 */
     @Override
     public String description() {
         return "用 Buildah 构建并推到你选的仓库";
     }
 
+    /** 指定画布节点使用的图标。 */
     @Override
     public String icon() {
         return "Upload";
     }
 
+    /** 指定节点在画布上的强调色。 */
     @Override
     public String accent() {
         return "warning";
     }
 
+    /** 列出节点摘要中显示的字段。 */
     @Override
     public List<String> summaryFields() {
         return List.of("imageName", "tagSource");
     }
 
+    /** 定义节点配置表单的字段和选项。 */
     @Override
     public NodeSchema formSchema() {
         return new NodeSchema(List.of(
@@ -143,6 +150,7 @@ public class ImagePushNode implements PipelineNode {
                 BuildStep.memoryField()));
     }
 
+    /** 将节点配置渲染为流水线执行片段。 */
     @Override
     public RenderedStep render(NodeContext ctx) {
         // ⚠️ 目标镜像 = <被授权连接的 endpoint>/<仓库路径>:<tag>，而 endpoint 只能从连接来。

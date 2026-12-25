@@ -15,6 +15,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证启动时超时投递记录的处理及数据库异常的影响。 */
 class AlertDeliveryRecoveryTest {
 
     /** 早于宽限期、且仍是 PENDING 的行 → 标 FAILED（原因写清楚，UI 才看得懂）。 */

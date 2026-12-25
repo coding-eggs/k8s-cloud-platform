@@ -29,6 +29,13 @@ public class StorageClassController {
 
     private final StorageClassService storageClassService;
 
+    /**
+     * 查询当前命名空间可选的存储类名称。
+     *
+     * @param body 请求体
+     * @param includeAvailability 是否包含可用性信息
+     * @return 统一响应，数据类型为 ?
+     */
     @PostMapping("/options")
     @Operation(summary = "查询当前命名空间可选的存储类名称")
     public ResponseData<?> options(@RequestBody StorageClassDTO body,
@@ -39,6 +46,12 @@ public class StorageClassController {
         return new ResponseData<>(storageClassService.options(body.getTenantId(), body.getClusterId(), body.getNamespace()));
     }
 
+    /**
+     * 列出 StorageClass。
+     *
+     * @param body 请求体
+     * @return 封装在统一响应中的 StorageClassDTO 列表
+     */
     @PostMapping("/list")
     @Operation(summary = "列出 StorageClass")
     public ResponseData<List<StorageClassDTO>> list(@RequestBody StorageClassDTO body) {
@@ -46,6 +59,14 @@ public class StorageClassController {
         return new ResponseData<>(storageClassService.list(body));
     }
 
+    /**
+     * 查询 StorageClass。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @return 统一响应，数据类型为 StorageClassDTO
+     */
     @GetMapping("/{name}")
     @Operation(summary = "查询 StorageClass")
     public ResponseData<StorageClassDTO> get(@PathVariable String name,
@@ -54,6 +75,14 @@ public class StorageClassController {
         return new ResponseData<>(storageClassService.get(name, tenantId, clusterId));
     }
 
+    /**
+     * 查询 StorageClass YAML（只读展示）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @return 资源的 YAML 文本
+     */
     @GetMapping("/{name}/yaml")
     @Operation(summary = "查询 StorageClass YAML（只读展示）")
     public ResponseData<String> yaml(@PathVariable String name,
@@ -62,6 +91,15 @@ public class StorageClassController {
         return new ResponseData<>(storageClassService.yaml(name, tenantId, clusterId));
     }
 
+    /**
+     * 设为/取消集群默认存储类。
+     *
+     * @param name 目标名称
+     * @param isDefault 是否设为默认项
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @return 统一响应，数据类型为 StorageClassDTO
+     */
     @PostMapping("/{name}/default")
     @Operation(summary = "设为/取消集群默认存储类",
             description = "改注解 storageclass.kubernetes.io/is-default-class；isDefault=true 时清掉该集群其它已默认的 SC（单默认）。仅平台管理员。")

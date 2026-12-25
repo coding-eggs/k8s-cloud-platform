@@ -33,6 +33,7 @@ import org.mockito.Mockito;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+/** 验证工作负载的设备申请和调度校验。 */
 class WorkloadGpuServiceTest {
     private static final String SKU = "nvidia-geforce-rtx-4090-24gb", KEY = "deviceclass.resource.kubernetes.io/"+SKU;
     private static final Map<String,String> SELECTOR = Map.of("nvidia.com/gpu.product","NVIDIA-GeForce-RTX-4090",

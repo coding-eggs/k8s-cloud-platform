@@ -42,6 +42,12 @@ public final class ExternalGatewayObjects {
     private ExternalGatewayObjects() {
     }
 
+    /**
+     * 组装外部网关所需的资源。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     */
     public static GenericKubernetesResource build(String namespace, String name, String serviceName,
                                                   List<GatewayListenerDTO> listeners) {
         return buildWithSpecs(namespace, name, serviceName, listenerSpecs(listeners));
@@ -101,6 +107,7 @@ public final class ExternalGatewayObjects {
         return mergeByName(keep, incoming);
     }
 
+    /** 组装网关监听器及其协议配置。 */
     private static Map<String, Object> listenerSpec(GatewayListenerDTO l) {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("name", l.getName());
@@ -162,6 +169,7 @@ public final class ExternalGatewayObjects {
         return configured != null ? configured : AppGatewayHttps.DEFAULTS;
     }
 
+    /** 判断外部网关是否配置了 HTTPS。 */
     public static AppGatewayHttps.Settings configuredHttps(GenericKubernetesResource gateway) {
         Map<String, String> annotations =
                 gateway == null || gateway.getMetadata() == null ? null : gateway.getMetadata().getAnnotations();

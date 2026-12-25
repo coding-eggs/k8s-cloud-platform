@@ -35,6 +35,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+/** 验证告警报文到事件记录的映射。 */
 class AlertIngestServiceTest {
 
     private PlatformAlertEventMapper mapper;

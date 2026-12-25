@@ -19,6 +19,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.*;
 import java.util.stream.Collectors;
 
+/** 从源环境快照生成晋级预览和执行计划，核对目标环境的依赖与发布条件。 */
 @Service
 @RequiredArgsConstructor
 public class AppPromotionService {
@@ -32,14 +33,23 @@ public class AppPromotionService {
     private final AppFeatureGate gate;
     private final K8sAppClient client;
 
+    /** 目标应用及所在集群。 */
     public record Target(String appId, String name, String displayName, String clusterId, String namespace,
                          Integer liveReleaseNo) {}
+    /** 关联镜像、摘要和来源运行的制品。 */
     public record Artifact(String key, String image, String digest, String runName) {}
+    /** 晋级时可选择的目标与服务。 */
     public record Options(List<Target> targets, List<Artifact> services) {}
+    /** 包含目标在用版本与预览令牌的晋级预览。 */
     public record Preview(int targetLiveReleaseNo, String previewToken, List<AppPromotionPlan.ServiceChange> services,
                           List<String> dependencyKeys, List<String> pendingKeys, List<String> problems,
                           List<String> warnings) {}
 
+    /**
+     * 同租户可选目标和历史发布镜像。
+     *
+     * @param tenantId 租户标识
+     */
     public Options options(AppPromotionRequest request, String tenantId) {
         PlatformApplication source = sourceApp(request.appId(), tenantId);
         AppSnapshot snapshot = sourceSnapshot(source, request.releaseNo());
@@ -77,9 +87,11 @@ public class AppPromotionService {
         return snapshot;
     }
 
+    /** 选定的来源、目标及服务绑定。 */
     private record Selection(PlatformApplication target, AppSnapshot source, List<String> keys,
                              Map<String,List<Map<String,Object>>> bindings, String requestHash) {}
 
+    /** 解析本次环境晋级选择的内容。 */
     private Selection selection(AppPromotionRequest r, String tenantId) {
         PlatformApplication source = sourceApp(r.appId(), tenantId);
         PlatformApplication target = AppGuard.require(apps, r.targetAppId(), source.getTenantId());
@@ -106,6 +118,7 @@ public class AppPromotionService {
                 target.getId(), keys, bindings)));
     }
 
+    /** 计算晋级计划所需的当前发布和依赖状态。 */
     private record State(AppSnapshot live, List<PlatformAppService> rows, List<PlatformAppDependency> dependencies,
                          int maxReleaseNo, String token) {}
 
@@ -124,6 +137,11 @@ public class AppPromotionService {
         return new State(live, rows, current, max, token);
     }
 
+    /**
+     * 预览目标环境镜像与绑定，校验和试渲染。
+     *
+     * @param tenantId 租户标识
+     */
     public Preview preview(AppPromotionRequest request, String tenantId) {
         Selection selected = selection(request, tenantId);
         State state = state(selected.target(), selected.requestHash(), false);
@@ -134,6 +152,7 @@ public class AppPromotionService {
         return AppPromotionPlan.build(s.source(), state.live(), state.rows(), s.keys(), s.bindings(), state.dependencies());
     }
 
+    /** 在晋级前核对目标环境的资源与依赖条件。 */
     private Preview preflight(Selection selected, State state, AppPromotionPlan plan, boolean submitting) {
         PlatformApplication target = selected.target();
         List<String> problems = new ArrayList<>(plan.problems());
@@ -191,6 +210,11 @@ public class AppPromotionService {
                 state.dependencies().stream().map(PlatformAppDependency::getDepKey).sorted().toList(), pending, problems, warnings);
     }
 
+    /**
+     * 创建目标环境发布并返回执行 ID。
+     *
+     * @param tenantId 租户标识
+     */
     public Long create(AppPromotionRequest request, String tenantId, String operator) {
         String auth = K8sServerGateway.currentAuthorization();
         if (auth == null || auth.isBlank()) {

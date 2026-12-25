@@ -23,6 +23,12 @@ public class IpReservationConverter {
     /** 建模的 spec 字段（overlay 时据此 set/clear；不在此列表的 key 视为外部字段，原样保留）。 */
     private static final List<String> MODELED_SPEC_KEYS = List.of("reservedCIDRs");
 
+    /**
+     * 将 IpReservationDTO 转换为 集群资源对象。
+     *
+     * @param dto 待转换的资源描述
+     * @return 转换后的 GenericKubernetesResource
+     */
     public GenericKubernetesResource convert(IpReservationDTO dto) {
         GenericKubernetesResource res = new GenericKubernetesResource();
         res.setApiVersion(API_VERSION);
@@ -43,6 +49,12 @@ public class IpReservationConverter {
         return res;
     }
 
+    /**
+     * 将 GenericKubernetesResource 转换为 平台资源视图。
+     *
+     * @param res 集群返回的资源对象
+     * @return 转换后的 IpReservationDTO
+     */
     @SuppressWarnings("unchecked")
     public IpReservationDTO revert(GenericKubernetesResource res) {
         IpReservationDTO dto = new IpReservationDTO();

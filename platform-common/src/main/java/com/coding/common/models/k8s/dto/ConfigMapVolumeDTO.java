@@ -5,6 +5,7 @@ import lombok.Data;
 
 import java.util.List;
 
+/** configMap 卷配置。 */
 @Data
 @Schema(description = "configMap 卷配置")
 public class ConfigMapVolumeDTO {

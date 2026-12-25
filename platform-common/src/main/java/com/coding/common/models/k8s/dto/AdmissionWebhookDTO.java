@@ -10,11 +10,15 @@ public record AdmissionWebhookDTO(
         ExtensionSourceDTO serviceSource,
         String target, String status, String failurePolicy, int timeoutSeconds, String matchPolicy,
         String namespaceSelector, String objectSelector, List<String> conditions, List<Rule> rules) {
+    /** 准入 Webhook 维护操作类型。 */
     public enum Action { UPDATE, PAUSE, RESUME, CLEANUP }
+    /** 定位待维护的 Webhook 并描述请求的变更。 */
     public record Request(String clusterId, String type, String configuration, String name,
                           String uid, String resourceVersion, Action action, String failurePolicy,
                           Integer timeoutSeconds, String confirmation) {}
+    /** 提交变更前展示的影响信息。 */
     public record Preview(String yaml, List<String> namespaces, boolean clusterScope, int hookCount) {}
+    /** 准入规则的匹配条件。 */
     public record Rule(List<String> operations, List<String> apiGroups, List<String> apiVersions,
                        List<String> resources, String scope) {}
 }

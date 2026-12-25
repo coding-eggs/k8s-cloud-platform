@@ -33,6 +33,7 @@ public final class OtelEsSecretObjects {
         return new String(Base64.getDecoder().decode(encoded), StandardCharsets.UTF_8);
     }
 
+    /** 构造遥测组件访问 Elasticsearch 所需的凭据资源。 */
     public static Secret build(String username, String password,
                                String targetNamespace, String targetSecretName) {
         return new SecretBuilder()

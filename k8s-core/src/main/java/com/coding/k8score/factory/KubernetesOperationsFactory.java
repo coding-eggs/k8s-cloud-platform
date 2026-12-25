@@ -215,18 +215,38 @@ public class KubernetesOperationsFactory {
         return new WorkloadProbeOperations(clientFactory.getAdminClient(clusterId));
     }
 
+    /**
+     * 获取用于查询自定义资源定义及实例的操作对象。
+     *
+     * @param clusterId 目标集群标识
+     */
     public CrdOperations getCrdOperation(String clusterId) {
         return new CrdOperations(clientFactory.getAdminClient(clusterId));
     }
 
+    /**
+     * 获取原生准入策略操作对象。
+     *
+     * @param clusterId 目标集群标识
+     */
     public NativeAdmissionOperations getNativeAdmissionOperation(String clusterId) {
         return new NativeAdmissionOperations(clientFactory.getAdminClient(clusterId));
     }
 
+    /**
+     * 获取准入 Webhook 操作对象。
+     *
+     * @param clusterId 目标集群标识
+     */
     public AdmissionWebhookOperations getAdmissionWebhookOperation(String clusterId) {
         return new AdmissionWebhookOperations(clientFactory.getAdminClient(clusterId));
     }
 
+    /**
+     * 获取目标集群的 Calico 策略操作对象。
+     *
+     * @param clusterId 目标集群标识
+     */
     public CalicoPolicyOperations getCalicoPolicyOperation(String clusterId, CalicoPolicyKind type) {
         return new CalicoPolicyOperations(clientFactory.getAdminClient(clusterId), clusterId, type);
     }

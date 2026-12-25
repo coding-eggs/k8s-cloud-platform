@@ -1,5 +1,6 @@
 package com.coding.k8score.converter;
 
+/** 定义输入模型与目标资源之间的双向转换契约。 */
 public interface CommonConverter<R, I> {
 
     /**

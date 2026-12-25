@@ -29,6 +29,11 @@ public class PlatformJwtAuthenticationConverter implements Converter<Jwt, Abstra
         this.permissionResolver = permissionResolver;
     }
 
+    /**
+     * 将 Jwt 转换为 集群资源对象。
+     *
+     * @return 转换后的 AbstractAuthenticationToken
+     */
     @Override
     public AbstractAuthenticationToken convert(Jwt jwt) {
         Set<GrantedAuthority> authorities = new HashSet<>(defaultConverter.convert(jwt));

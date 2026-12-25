@@ -32,6 +32,11 @@ public class GpuOperatorPreflight {
         this.nodes = nodes;
     }
 
+    /**
+     * 在安装前检查 GPU Operator 所需的集群条件。
+     *
+     * @param clusterId 目标集群标识
+     */
     public GpuOperatorPreflightDTO inspect(String clusterId) {
         GpuOperatorPreflightDTO result = new GpuOperatorPreflightDTO();
         List<NodeDTO> listed = read(result, "list nodes（集群）", () -> nodes.list(null, null));
@@ -54,6 +59,7 @@ public class GpuOperatorPreflight {
                         .withKind("ClusterPolicy").withScope("Cluster").build();
                 return !client.genericKubernetesResources(context).list().getItems().isEmpty();
             } catch (KubernetesClientException e) {
+                // 仅把未找到资源映射为否定结果，保留与其他访问失败的区别。
                 if (e.getCode()==404) {
                     return false;
                 }
@@ -71,8 +77,10 @@ public class GpuOperatorPreflight {
         return result;
     }
 
+    /** 预检所需的资源组、资源名及作用域。 */
     private record Permission(String group, String resource, boolean namespaced) {}
 
+    /** 在安装前逐项检查所需的资源访问权限。 */
     private void checkPermissions(GpuOperatorPreflightDTO result) {
         // Authorization reviews are evaluated by the API server and never persisted.
         ArrayList<Permission> required = new ArrayList<>(List.of(new Permission("", "secrets", true),

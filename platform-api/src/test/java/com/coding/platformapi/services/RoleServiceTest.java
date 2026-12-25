@@ -26,6 +26,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+/** 验证租户角色对平台权限的限制。 */
 class RoleServiceTest {
     PlatformRoleMapper roleMapper = mock(PlatformRoleMapper.class);
     PlatformPermissionMapper permMapper = mock(PlatformPermissionMapper.class);

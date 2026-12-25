@@ -5,6 +5,7 @@ import lombok.Data;
 
 import java.util.List;
 
+/** downwardAPI 卷配置（把 Pod 字段 / 容器资源暴露为文件）。 */
 @Data
 @Schema(description = "downwardAPI 卷配置（把 Pod 字段 / 容器资源暴露为文件）")
 public class DownwardAPIVolumeDTO {

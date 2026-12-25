@@ -23,10 +23,20 @@ public final class GpuDeviceClassOperations {
 
     private GpuDeviceClassOperations() {}
 
+    /**
+     * 结合节点和设备切片观测结果形成设备清单。
+     *
+     * @param client 访问目标集群的客户端
+     */
     public static Inventory inventory(KubernetesClient client, List<NodeDTO> nodes) {
         return inventory(client, nodes, true);
     }
 
+    /**
+     * 结合节点和设备切片观测结果形成设备清单。
+     *
+     * @param client 访问目标集群的客户端
+     */
     static Inventory inventory(KubernetesClient client, List<NodeDTO> nodes, boolean complete) {
         GpuQuotaRules rules = GpuQuotaRules.from(nodes);
         Map<String, GenericKubernetesResource> actual = DraInventory.readClasses(client);
@@ -59,6 +69,7 @@ public final class GpuDeviceClassOperations {
     private static final Pattern PRODUCT = Pattern.compile("productName == '([A-Za-z0-9][A-Za-z0-9 ._+()/:-]{0,126})'");
     private static final Pattern MEMORY = Pattern.compile("quantity[(]'([1-9][0-9]{0,9})Gi'[)][)] <= 0$");
     static NodeGpuDTO.Resource historicalSpec(GenericKubernetesResource actual) {
+        // 只识别平台管理且选择器结构符合预期的设备类，不从其他对象推断平台规格。
         if (!DraInventory.managed(actual) || !actual.getMetadata().getOwnerReferences().isEmpty()
                 || !(actual.get("spec", "selectors") instanceof List<?> selectors)
                 || selectors.size() != 1 || !(selectors.getFirst() instanceof Map<?, ?> selector)
@@ -91,6 +102,7 @@ public final class GpuDeviceClassOperations {
         HashMap<String, List<GpuDeviceClass.Quota>> bySpec = new HashMap<String, List<Quota>>();
         try {
             ResourceQuotaList list = client.resourceQuotas().inAnyNamespace().list();
+            // 后续判断依赖完整列表，不能把分页中的缺项当作资源不存在。
             if (list == null || list.getItems() == null || list.getMetadata() != null
                     && list.getMetadata().getContinue() != null && !list.getMetadata().getContinue().isBlank()) {
                 return null;
@@ -132,6 +144,11 @@ public final class GpuDeviceClassOperations {
         }
     }
 
+    /**
+     * 读取指定设备类的详细信息。
+     *
+     * @param client 访问目标集群的客户端
+     */
     public static Detail detail(KubernetesClient client, GpuQuotaRules rules, String id) {
         validateId(id);
         GenericKubernetesResource actual =

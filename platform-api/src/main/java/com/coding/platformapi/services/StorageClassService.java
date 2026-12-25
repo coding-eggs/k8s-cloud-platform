@@ -40,6 +40,7 @@ public class StorageClassService {
     private final PlatformTenantMapper tenants;
     private final ClusterComponentService components;
 
+    /** 存储类名称、默认标记及不可用信息。 */
     public record Option(String name, boolean isDefault, String unavailableReason, String warning) {
         public Option(String name, boolean isDefault, String unavailableReason) {
             this(name, isDefault, unavailableReason, null);
@@ -51,11 +52,19 @@ public class StorageClassService {
         return availability(tenantId, clusterId, namespace).stream().map(Option::name).distinct().sorted().toList();
     }
 
+    /**
+     * 查询存储类可用情况。
+     *
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public List<Option> availability(String tenantId, String clusterId, String namespace) {
         String selected = auth.hatTenantId();
         if (selected != null && !selected.equals(tenantId)) {
             throw new CloudPlatformException(EnumResponseType.TENANT_MISMATCH);
         }
+        // 核对目标租户、集群和命名空间的访问关系，不以请求中给出的名称作为授权依据。
         if ((selected == null && !auth.isPlatformSide()) || !StringUtils.hasText(tenantId)
                 || !StringUtils.hasText(clusterId) || !StringUtils.hasText(namespace)
                 || !tenants.hasNamespaceAccess(tenantId, clusterId, namespace)) {
@@ -66,6 +75,7 @@ public class StorageClassService {
                 .sorted(Comparator.comparing(Option::name)).toList();
     }
 
+    /** 列出 StorageClass。 */
     public List<StorageClassDTO> list(StorageClassDTO query) {
         List<StorageClassDTO> rows = k8s.list(query);
         Map<String, ComponentFlagDTO> flags =
@@ -206,10 +216,24 @@ public class StorageClassService {
         }
     }
 
+    /**
+     * 查询 StorageClass。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     */
     public StorageClassDTO get(String name, String tenantId, String clusterId) {
         return k8s.get(dto(name, tenantId, clusterId));
     }
 
+    /**
+     * 查询 StorageClass YAML（只读展示）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     */
     public String yaml(String name, String tenantId, String clusterId) {
         return k8s.yaml(dto(name, tenantId, clusterId));
     }

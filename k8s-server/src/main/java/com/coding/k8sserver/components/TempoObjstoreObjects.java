@@ -20,6 +20,7 @@ public final class TempoObjstoreObjects {
     private TempoObjstoreObjects() {
     }
 
+    /** 构造 Tempo 访问对象存储所需的配置。 */
     public static Secret build(String accessKey, String secretKey,
                                String targetNamespace, String targetSecretName) {
         return new SecretBuilder()

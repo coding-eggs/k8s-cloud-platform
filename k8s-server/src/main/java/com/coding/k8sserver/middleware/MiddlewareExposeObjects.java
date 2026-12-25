@@ -38,6 +38,7 @@ final class MiddlewareExposeObjects {
         return name;
     }
 
+    /** 校验中间件入口的配置约束。 */
     static void validate(MiddlewareExposeRequestDTO r) {
         require(r.getClusterId(), "clusterId");
         require(r.getNamespace(), "namespace");

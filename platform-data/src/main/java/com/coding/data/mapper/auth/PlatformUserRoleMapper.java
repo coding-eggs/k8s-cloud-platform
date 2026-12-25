@@ -6,6 +6,7 @@ import org.springframework.stereotype.Repository;
 
 import java.util.List;
 
+/** 通过 MyBatis 映射访问用户平台角色记录。 */
 @Repository
 public interface PlatformUserRoleMapper {
 

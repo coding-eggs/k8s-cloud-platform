@@ -9,6 +9,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证多组 Pod 统计数据的合并。 */
 class NamespaceStatMergeTest {
 
     private static NamespaceSnapshotDTO slice(int running, int pending, int succeeded) {

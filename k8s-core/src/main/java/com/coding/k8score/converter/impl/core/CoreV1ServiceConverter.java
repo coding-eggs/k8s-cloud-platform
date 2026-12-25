@@ -23,6 +23,12 @@ import java.util.List;
  */
 public class CoreV1ServiceConverter implements CommonConverter<Service, ServiceDTO> {
 
+    /**
+     * 将 ServiceDTO 转换为 集群资源对象。
+     *
+     * @param in 待转换的资源描述
+     * @return 转换后的 Service
+     */
     @Override
     public Service convert(ServiceDTO in) {
         boolean externalName = "ExternalName".equals(in.getType());
@@ -91,6 +97,12 @@ public class CoreV1ServiceConverter implements CommonConverter<Service, ServiceD
         }
     }
 
+    /**
+     * 将 Service 转换为 平台资源视图。
+     *
+     * @param service 集群返回的资源对象
+     * @return 转换后的 ServiceDTO，输入为空时返回 null
+     */
     @Override
     public ServiceDTO revert(Service service) {
         if (service == null) {
@@ -137,6 +149,7 @@ public class CoreV1ServiceConverter implements CommonConverter<Service, ServiceD
         return dto;
     }
 
+    /** 在资源转换中将 List&lt;ServicePortDTO&gt; 映射为 List&lt;ServicePort&gt;，输入为 null 时返回 null。 */
     private List<ServicePort> toServicePorts(List<ServicePortDTO> ports) {
         if (ports == null) {
             return null;
@@ -170,6 +183,7 @@ public class CoreV1ServiceConverter implements CommonConverter<Service, ServiceD
         return new IntOrString(s);
     }
 
+    /** 在资源转换中将 List&lt;ServicePort&gt; 映射为 List&lt;ServicePortDTO&gt;，输入为 null 时返回 null。 */
     private List<ServicePortDTO> toServicePortDTOs(List<ServicePort> ports) {
         if (ports == null) {
             return null;

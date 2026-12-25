@@ -25,11 +25,18 @@ public class MiddlewareOperatorInstallController implements AccessBoundaryAware 
         this.installer = installer;
     }
 
+    /** 声明本控制器采用 PLATFORM 访问边界，供端点授权检查使用。 */
     @Override
     public AccessBoundary accessBoundary() {
         return AccessBoundary.PLATFORM;
     }
 
+    /**
+     * 安装/升级 Operator（幂等，重复调用即 upgrade）。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 MiddlewareOperatorStatusDTO
+     */
     @PostMapping("/install")
     @Operation(summary = "安装/升级 Operator（幂等，重复调用即 upgrade）")
     public ResponseData<MiddlewareOperatorStatusDTO> install(

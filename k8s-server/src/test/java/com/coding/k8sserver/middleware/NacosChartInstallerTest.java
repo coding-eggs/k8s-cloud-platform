@@ -19,6 +19,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证集群模式下的 Nacos 模板渲染。 */
 class NacosChartInstallerTest {
 
     private final HelmRunner helm = mock(HelmRunner.class);

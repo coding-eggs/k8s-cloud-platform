@@ -3,6 +3,7 @@ package com.coding.common.models.k8s.dto;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
+/** 滚动更新参数。 */
 @Data
 @Schema(description = "滚动更新参数")
 public class RollingUpdateDTO {

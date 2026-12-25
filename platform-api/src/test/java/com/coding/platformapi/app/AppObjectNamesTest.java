@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+/** 验证中文、特殊字符和超长输入的资源命名结果。 */
 class AppObjectNamesTest {
 
     @Test

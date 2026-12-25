@@ -20,6 +20,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证部署凭据的存活期与令牌到期时间的关系。 */
 class ApplicationDeployCredentialsTest {
 
     private StringRedisTemplate redis;

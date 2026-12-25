@@ -38,6 +38,7 @@ public final class GpuOperatorPolicy {
         return minor >= 4 ? CdiSupport.ALWAYS_ENABLED : CdiSupport.DEFAULT_ENABLED;
     }
 
+    /** 检查现有 GPU 组件是否符合复用条件。 */
     public static boolean reusable(GpuOperatorPreflightDTO p) {
         if (!complete(p) || p.isAllocationConflict() || !p.isDraAvailable()) {
             return false;
@@ -59,6 +60,7 @@ public final class GpuOperatorPolicy {
         return "ABSENT".equals(source) || "PLATFORM".equals(source) || "EXTERNAL".equals(source);
     }
 
+    /** 检查阻止继续执行 Helm 安装的条件。 */
     public static String helmBlock(GpuOperatorPreflightDTO p) {
         if (p != null && Boolean.TRUE.equals(p.getBundledNfdPresent()) && "EXTERNAL".equals(p.getNfdOwnership())) {
             return "平台和外部 NFD 共存，请完成 NFD 迁移后再升级";
@@ -117,10 +119,12 @@ public final class GpuOperatorPolicy {
     }
 
 
+    /** 根据内核标识判断是否属于 WSL。 */
     public static boolean isWslKernel(String kernelVersion) {
         return kernelVersion != null && kernelVersion.toLowerCase(Locale.ROOT).contains("wsl");
     }
 
+    /** 判断节点是否属于 GPU 安装目标。 */
     public static boolean isGpuTarget(GpuOperatorPreflightDTO.NodeEvidence node) {
         return Boolean.TRUE.equals(node.getWslGpuHint()) || "REPORTED".equals(node.getDiscovery())
                 || "DISCOVERED".equals(node.getDiscovery())

@@ -10,15 +10,20 @@ import java.util.*;
 
 /** Cluster-local catalog built from the same unfiltered node observation as the inventory table. */
 public record GpuCatalog(List<NodeDTO> nodes, List<Spec> specs, boolean classesKnown) {
+    /** 节点提供的资源键和实测显存。 */
     public record Supply(String node, String resourceKey, Long measuredMiB) {}
+    /** 设备与节点、命名空间、Pod 及容器的关联。 */
     public record Binding(String node, String namespace, String pod, String container) {}
+    /** 汇总同规格的供给、余量和绑定情况。 */
     public record Spec(String id, String product, Long nominalGb, List<Supply> supply, Long allocatable,
                        Long remaining, String quotaMode, GpuDeviceClass.Summary deviceClass, List<Binding> bindings) {}
 
+    /** 将集群观测到的 GPU 设备整理为可供选择的资源目录。 */
     public static GpuCatalog from(List<NodeDTO> nodes) {
         return from(nodes, Map.of(), null, true);
     }
 
+    /** 将集群观测到的 GPU 设备整理为可供选择的资源目录。 */
     static GpuCatalog from(List<NodeDTO> nodes, Map<String, GpuDeviceClass.Summary> classes,
                            Map<String, NodePodStatDTO> stats, boolean classesKnown) {
         Map<String, List<Binding>> bindings = new HashMap<>();

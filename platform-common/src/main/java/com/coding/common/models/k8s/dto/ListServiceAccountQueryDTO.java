@@ -3,6 +3,7 @@ package com.coding.common.models.k8s.dto;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
+/** ServiceAccount 列表查询请求参数。 */
 @Data
 @Schema(description = "ServiceAccount 列表查询请求参数")
 public class ListServiceAccountQueryDTO {

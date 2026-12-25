@@ -44,6 +44,7 @@ public final class ExemptPaths {
 
     private ExemptPaths() {}
 
+    /** 检查请求是否匹配豁免路径。 */
     public static boolean isExempt(String service, String path) {
         if (!PlatformServices.API.equals(service)) {
             return false;

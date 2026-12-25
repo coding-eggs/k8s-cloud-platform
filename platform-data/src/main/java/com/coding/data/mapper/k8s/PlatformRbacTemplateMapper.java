@@ -7,6 +7,7 @@ import org.springframework.stereotype.Repository;
 import java.util.Date;
 import java.util.List;
 
+/** 通过 MyBatis 映射访问 RBAC 模板记录。 */
 @Repository
 public interface PlatformRbacTemplateMapper {
 

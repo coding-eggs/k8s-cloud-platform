@@ -14,6 +14,7 @@ public final class K8sQuantity {
 
     private K8sQuantity() {}
 
+    /** 将资源数量文本解析为十进制数，拒绝空输入。 */
     public static BigDecimal parse(String raw) {
         if (raw == null || raw.trim().isEmpty()) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "资源量不能为空");

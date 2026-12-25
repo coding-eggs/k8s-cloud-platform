@@ -13,6 +13,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证 BGP 配置内嵌列表和资源字段的还原。 */
 class BgpConfigurationConverterTest {
 
     private final BgpConfigurationConverter c = new BgpConfigurationConverter();

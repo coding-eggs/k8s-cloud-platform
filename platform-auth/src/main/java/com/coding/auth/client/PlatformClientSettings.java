@@ -21,10 +21,12 @@ public final class PlatformClientSettings {
     private PlatformClientSettings() {
     }
 
+    /** 判断注册客户端是否被标为内置。 */
     public static boolean isBuiltin(RegisteredClient client) {
         return Boolean.TRUE.equals(client.getClientSettings().getSetting(BUILTIN_KEY));
     }
 
+    /** 读取客户端的启用标志。 */
     public static boolean isEnabled(RegisteredClient client) {
         // 缺少启用标记时按启用处理。显式配置后只有布尔值 true 表示启用。
         Object v = client.getClientSettings().getSetting(ENABLED_KEY);

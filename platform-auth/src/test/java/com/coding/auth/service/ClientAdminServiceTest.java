@@ -33,6 +33,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+/** 验证公开客户端的密钥和授权方式限制。 */
 class ClientAdminServiceTest {
 
     /** 内存仓库：按 id / clientId 存取 */

@@ -11,6 +11,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证平台自身与未配置探测目标的处理。 */
 class PlatformHealthProbeTest {
 
     private HttpServer server;

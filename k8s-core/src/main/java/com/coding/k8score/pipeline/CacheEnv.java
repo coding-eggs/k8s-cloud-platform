@@ -19,6 +19,7 @@ public final class CacheEnv {
     private CacheEnv() {
     }
 
+    /** 按流水线缓存挂载位置构造构建工具所用的环境变量。 */
     public static List<EnvVar> of() {
         String c = PipelineRenderer.CACHE_MOUNT;
         return List.of(

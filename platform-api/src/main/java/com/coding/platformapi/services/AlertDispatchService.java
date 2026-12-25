@@ -91,6 +91,11 @@ public class AlertDispatchService {
         return events;
     }
 
+    /**
+     * 按通知规则选择渠道和接收人，处理告警投递及其结果。
+     *
+     * @param clusterId 目标集群标识
+     */
     @Async("alertDispatchExecutor")
     public void dispatch(String clusterId, List<PlatformAlertEvent> events) {
         if (events == null || events.isEmpty()) {
@@ -191,10 +196,14 @@ public class AlertDispatchService {
         }
     }
 
+    /** 按租户、命名空间和规则名定位通知规则。 */
     private record RuleScope(String tenantId, String namespace, String ruleName) {}
+    /** 当前租户下的接收人集合。 */
     private record Audience(String tenantId, List<String> recipients) {}
+    /** 把待通知事件与对应投递记录关联起来。 */
     private record Pending(PlatformAlertEvent event, AlertDelivery delivery) {}
 
+    /** 按本批告警的渠道和接收人执行投递。 */
     private void sendBatch(NotificationChannel channel, List<String> recipients, List<Pending> pending,
                            NotifyContext context) {
         List<PlatformAlertEvent> mailEvents = pending.stream().map(Pending::event).toList();
@@ -285,6 +294,7 @@ public class AlertDispatchService {
         try {
             Thread.sleep(ms);
         } catch (InterruptedException e) {
+            // 恢复当前线程的中断标记，让外层任务仍能感知取消信号。
             Thread.currentThread().interrupt();
         }
     }

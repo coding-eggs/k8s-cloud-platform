@@ -22,6 +22,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证拒绝请求的审计记录是否包含身份、权限码和路径。 */
 class GatewayDeniedAuditorTest {
 
     private final PlatformAuditLogMapper mapper = mock(PlatformAuditLogMapper.class);

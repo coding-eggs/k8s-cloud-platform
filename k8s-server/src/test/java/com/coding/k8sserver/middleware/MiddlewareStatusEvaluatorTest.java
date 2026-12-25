@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证根据就绪副本数和 Operator 状态判定实例可用性。 */
 class MiddlewareStatusEvaluatorTest {
 
     @Test

@@ -30,6 +30,7 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+/** 验证业务 Pod 的资源和调度约束。 */
 class BusinessPodPolicyTest {
     private final KubernetesClient client = mock();
     private final NonNamespaceOperation<Secret, SecretList, Resource<Secret>> namespace = mock();

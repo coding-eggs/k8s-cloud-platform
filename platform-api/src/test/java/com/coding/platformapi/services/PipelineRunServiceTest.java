@@ -39,6 +39,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证持续集成能力不可用时的运行限制。 */
 class PipelineRunServiceTest {
 
     private final PlatformPipelineRunMapper runMapper = mock(PlatformPipelineRunMapper.class);

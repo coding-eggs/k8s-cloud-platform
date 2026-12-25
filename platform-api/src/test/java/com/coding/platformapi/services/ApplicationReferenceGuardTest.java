@@ -14,6 +14,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证应用仍持有依赖引用时的操作限制。 */
 class ApplicationReferenceGuardTest {
 
     private final PlatformApplicationReferenceMapper refs = mock(PlatformApplicationReferenceMapper.class);

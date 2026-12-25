@@ -8,6 +8,7 @@ import org.springframework.stereotype.Repository;
 import java.util.Date;
 import java.util.List;
 
+/** 通过 MyBatis 映射访问集群连接记录。 */
 @Repository
 public interface K8sClusterMapper {
     /**

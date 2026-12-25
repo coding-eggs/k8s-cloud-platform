@@ -38,6 +38,7 @@ public class PipelineRunTicker {
         this.enabled = enabled;
     }
 
+    /** 按调度周期推进流水线运行状态。 */
     @Scheduled(fixedDelayString = "${platform.pipeline.run.timeout-check:30s}")
     public void scheduledTick() {
         if (!Boolean.TRUE.equals(enabled)) {

@@ -79,6 +79,7 @@ public class WorkloadService {
     private static final String OTEL_LOG_VOLUME = OtelInjection.LOG_VOLUME;
     private static final String OTEL_LOG_FILE_ANNOTATION = OtelInjection.LOG_FILE_ANNOTATION;
 
+    /** 读取当前对象的创建、调度和运行事件。 */
     public ObjectDiagnostics diagnostics(ObjectDiagnostics.Query query) {
         if (!Set.of("deployment", "statefulset", "daemonset", "job", "cronjob")
                 .contains(query.kind().toLowerCase(Locale.ROOT))) {
@@ -243,6 +244,7 @@ public class WorkloadService {
 
 
 
+    /** 创建工作负载（kind 在 body）。 */
     public WorkloadDTO create(WorkloadDTO dto) {
         validator.validate(dto);
         requireComponentsForTemplate(dto, null);
@@ -257,6 +259,7 @@ public class WorkloadService {
         return k8s.create(dto);
     }
 
+    /** 更新工作负载（整 spec 替换，保留 selector/name）。 */
     public WorkloadDTO update(WorkloadDTO dto) {
         if (Boolean.TRUE.equals(dto.getReplicasOnly())) {
             return k8s.update(dto);

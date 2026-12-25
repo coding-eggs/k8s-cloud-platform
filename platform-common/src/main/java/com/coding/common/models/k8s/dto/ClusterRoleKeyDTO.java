@@ -3,6 +3,7 @@ package com.coding.common.models.k8s.dto;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
+/** ClusterRole 查询/删除请求参数。 */
 @Data
 @Schema(description = "ClusterRole 查询/删除请求参数")
 public class ClusterRoleKeyDTO {

@@ -38,6 +38,7 @@ public class PipelineWorkspaceReaper {
         this.clusterMapper = clusterMapper;
     }
 
+    /** 定期核查工作区是否仍被引用并清理过期资源。 */
     @Scheduled(fixedDelayString = "${platform.pipeline.workspace.reap-interval:10m}")
     public void scheduledSweep() {
         sweep(Instant.now());

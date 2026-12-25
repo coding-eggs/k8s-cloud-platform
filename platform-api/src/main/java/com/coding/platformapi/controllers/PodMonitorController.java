@@ -35,24 +35,51 @@ public class PodMonitorController {
 
     private final PodMonitorService pmService;
 
+    /**
+     * 列出 PodMonitor。
+     *
+     * @param body 请求体
+     * @return 封装在统一响应中的 PodMonitorDTO 列表
+     */
     @PostMapping("/list")
     @Operation(summary = "列出 PodMonitor")
     public ResponseData<List<PodMonitorDTO>> list(@RequestBody PodMonitorDTO body) {
         return new ResponseData<>(pmService.list(body));
     }
 
+    /**
+     * 拉取 Relabeling/MetricRelabeling 的 sourceLabels 候选（编辑态，来自集群 Prometheus discovery；不可达返回空）。
+     *
+     * @param req PodMonitor 定位：集群 + 命名空间 + 名称（Prometheus discovery 查询用）
+     * @return 统一响应，数据类型为 Map&lt;String, List&lt;String&gt;&gt
+     */
     @PostMapping("/relabel-labels")
     @Operation(summary = "拉取 Relabeling/MetricRelabeling 的 sourceLabels 候选（编辑态，来自集群 Prometheus discovery；不可达返回空）")
     public ResponseData<Map<String, List<String>>> relabelLabels(@RequestBody PodMonitorKeyRequest req) {
         return new ResponseData<>(pmService.relabelLabels(req.getClusterId(), req.getNamespace(), req.getName()));
     }
 
+    /**
+     * 拉取 MetricRelabeling 的 __name__（指标名）候选（编辑态，scoped 到本 PM 活跃 target；无 target/不可达返回空）。
+     *
+     * @param req PodMonitor 定位：集群 + 命名空间 + 名称（Prometheus discovery 查询用）
+     * @return 封装在统一响应中的 String 列表
+     */
     @PostMapping("/metric-names")
     @Operation(summary = "拉取 MetricRelabeling 的 __name__（指标名）候选（编辑态，scoped 到本 PM 活跃 target；无 target/不可达返回空）")
     public ResponseData<List<String>> metricNames(@RequestBody PodMonitorKeyRequest req) {
         return new ResponseData<>(pmService.metricNames(req.getClusterId(), req.getNamespace(), req.getName()));
     }
 
+    /**
+     * 查询 PodMonitor。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 统一响应，数据类型为 PodMonitorDTO
+     */
     @GetMapping("/{name}")
     @Operation(summary = "查询 PodMonitor")
     public ResponseData<PodMonitorDTO> get(@PathVariable String name,
@@ -62,6 +89,15 @@ public class PodMonitorController {
         return new ResponseData<>(pmService.get(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 查询 PodMonitor YAML（只读展示）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 资源的 YAML 文本
+     */
     @GetMapping("/{name}/yaml")
     @Operation(summary = "查询 PodMonitor YAML（只读展示）")
     public ResponseData<String> yaml(@PathVariable String name,
@@ -71,6 +107,12 @@ public class PodMonitorController {
         return new ResponseData<>(pmService.yaml(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 创建 PodMonitor。
+     *
+     * @param body 请求体
+     * @return 统一响应，数据类型为 PodMonitorDTO
+     */
     @PostMapping
     @Operation(summary = "创建 PodMonitor")
     @Auditable(action = AuditAction.PODMONITOR_CREATE)
@@ -78,6 +120,13 @@ public class PodMonitorController {
         return new ResponseData<>(pmService.create(body));
     }
 
+    /**
+     * 更新 PodMonitor。
+     *
+     * @param name 目标名称
+     * @param body 请求体
+     * @return 统一响应，数据类型为 PodMonitorDTO
+     */
     @PutMapping("/{name}")
     @Operation(summary = "更新 PodMonitor")
     @Auditable(action = AuditAction.PODMONITOR_UPDATE)
@@ -86,6 +135,15 @@ public class PodMonitorController {
         return new ResponseData<>(pmService.update(body));
     }
 
+    /**
+     * 删除 PodMonitor。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 操作状态，不携带业务数据
+     */
     @DeleteMapping("/{name}")
     @Operation(summary = "删除 PodMonitor")
     @Auditable(action = AuditAction.PODMONITOR_DELETE)

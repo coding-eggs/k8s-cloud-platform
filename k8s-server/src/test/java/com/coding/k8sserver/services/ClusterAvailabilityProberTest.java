@@ -23,6 +23,7 @@ import static org.mockito.Mockito.when;
 /** 定时任务只是调用者：探活与状态回写都在 {@link KubernetesClientFactory#probeAllClusters()} 里。 */
 class ClusterAvailabilityProberTest {
 
+    /** 为探测任务的调度测试启用定时执行。 */
     @EnableScheduling
     static class Scheduling {}
 

@@ -26,6 +26,7 @@ public final class QuantityUtil {
         return bd == null ? null : new Quantity(bd.toPlainString());
     }
 
+    /** 将资源数量转换为平台使用的基础单位。 */
     public static Map<String, BigDecimal> toBaseMap(Map<String, Quantity> m) {
         if (m == null) {
             return null;
@@ -37,6 +38,7 @@ public final class QuantityUtil {
         return r;
     }
 
+    /** 将基础单位的资源数量转换为 Kubernetes 数量表示。 */
     public static Map<String, Quantity> fromBaseMap(Map<String, BigDecimal> m) {
         if (m == null) {
             return null;

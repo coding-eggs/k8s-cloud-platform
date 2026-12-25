@@ -33,12 +33,27 @@ public class HpaController {
 
     private final HpaService hpaService;
 
+    /**
+     * 列出 HPA。
+     *
+     * @param body 请求体
+     * @return 封装在统一响应中的 HpaDTO 列表
+     */
     @PostMapping("/list")
     @Operation(summary = "列出 HPA")
     public ResponseData<List<HpaDTO>> list(@RequestBody HpaDTO body) {
         return new ResponseData<>(hpaService.list(body));
     }
 
+    /**
+     * 查询 HPA。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 统一响应，数据类型为 HpaDTO
+     */
     @GetMapping("/{name}")
     @Operation(summary = "查询 HPA")
     public ResponseData<HpaDTO> get(@PathVariable String name,
@@ -48,6 +63,15 @@ public class HpaController {
         return new ResponseData<>(hpaService.get(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 查询 HPA YAML（只读展示）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 资源的 YAML 文本
+     */
     @GetMapping("/{name}/yaml")
     @Operation(summary = "查询 HPA YAML（只读展示）")
     public ResponseData<String> yaml(@PathVariable String name,
@@ -57,6 +81,12 @@ public class HpaController {
         return new ResponseData<>(hpaService.yaml(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 创建 HPA。
+     *
+     * @param body 请求体
+     * @return 统一响应，数据类型为 HpaDTO
+     */
     @PostMapping
     @Operation(summary = "创建 HPA")
     @Auditable(action = AuditAction.HPA_CREATE)
@@ -65,6 +95,13 @@ public class HpaController {
         return new ResponseData<>(hpaService.create(body));
     }
 
+    /**
+     * 更新 HPA。
+     *
+     * @param name 目标名称
+     * @param body 请求体
+     * @return 统一响应，数据类型为 HpaDTO
+     */
     @PutMapping("/{name}")
     @Operation(summary = "更新 HPA")
     @Auditable(action = AuditAction.HPA_UPDATE)
@@ -73,6 +110,15 @@ public class HpaController {
         return new ResponseData<>(hpaService.update(body));
     }
 
+    /**
+     * 删除 HPA。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 操作状态，不携带业务数据
+     */
     @DeleteMapping("/{name}")
     @Operation(summary = "删除 HPA")
     @Auditable(action = AuditAction.HPA_DELETE)

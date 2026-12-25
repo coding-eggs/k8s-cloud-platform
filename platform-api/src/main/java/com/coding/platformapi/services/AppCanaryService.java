@@ -89,6 +89,11 @@ public class AppCanaryService {
 
     // ------------------------------------------------------------------ 开始
 
+    /**
+     * 开始应用灰度发布。
+     *
+     * @param tenantId 租户标识
+     */
     public Long start(AppCanaryRequest req, String operator, String tenantId) {
         Ctx c = ctx(req.getAppId(), req.getServiceKey(), tenantId);
         if (AppCanary.of(c.liveService) != null) {
@@ -121,6 +126,11 @@ public class AppCanaryService {
 
     // ------------------------------------------------------------------ 调整
 
+    /**
+     * 调整应用的灰度配置。
+     *
+     * @param tenantId 租户标识
+     */
     public Long update(AppCanaryRequest req, String operator, String tenantId) {
         Ctx c = ctx(req.getAppId(), req.getServiceKey(), tenantId);
         AppCanary.Spec cur = requireInCanary(c);
@@ -262,6 +272,7 @@ public class AppCanaryService {
         return external;
     }
 
+    /** 校验灰度发布的配置约束。 */
     private static void validate(String key, Map<String, Object> stable, AppCanary.Spec spec) {
         Map<String, Object> d = spec.desired();
         if (!Objects.equals(AppServiceDesired.port(d), AppServiceDesired.port(stable))) {

@@ -43,6 +43,12 @@ public class NamespaceAdminController implements AccessBoundaryAware {
 
     private final NamespaceAllocationLabels allocationLabels;
 
+    /**
+     * 补齐命名空间的分配标识。
+     *
+     * @param allocationId 命名空间分配记录标识
+     * @return 操作状态，不携带业务数据
+     */
     @Operation(summary = "补齐命名空间的分配标识")
     @PostMapping("/allocation-label")
     public ResponseData<Void> label(@RequestParam String allocationId) {
@@ -50,8 +56,15 @@ public class NamespaceAdminController implements AccessBoundaryAware {
         return new ResponseData<>();
     }
 
+    /** 指明要重试的分配记录及生命周期阶段。 */
     public record Retry(String allocationId, String lifecycle) {}
 
+    /**
+     * 重试命名空间回收或恢复操作。
+     *
+     * @param request 请求参数
+     * @return 操作状态，不携带业务数据
+     */
     @Operation(summary = "重试命名空间回收或恢复操作")
     @PostMapping("/recovery-retry")
     public ResponseData<Void> retry(@RequestBody Retry request) {
@@ -59,6 +72,12 @@ public class NamespaceAdminController implements AccessBoundaryAware {
         return new ResponseData<>();
     }
 
+    /**
+     * 检查命名空间是否存放 CA 签名密钥。
+     *
+     * @param req 命名空间定位请求：集群 + 命名空间名（删除等定向操作）
+     * @return 操作状态，不携带业务数据
+     */
     @Operation(summary = "检查命名空间是否存放 CA 签名密钥")
     @PostMapping("/check-ca-storage")
     public ResponseData<Void> checkCaStorage(@RequestBody AdminNamespaceKeyRequest req) {
@@ -66,26 +85,51 @@ public class NamespaceAdminController implements AccessBoundaryAware {
         return new ResponseData<>();
     }
 
+    /**
+     * 查询命名空间 UID。
+     *
+     * @param req 命名空间定位请求：集群 + 命名空间名（删除等定向操作）
+     * @return 接口返回的文本及响应状态
+     */
     @Operation(summary = "查询命名空间 UID")
     @PostMapping("/uid")
     public ResponseData<String> uid(@RequestBody AdminNamespaceKeyRequest req) {
         return new ResponseData<>(provisioning.namespaceUid(req.getClusterId(), req.getNamespace()));
     }
 
+    /**
+     * 预览回收命名空间涉及的资源。
+     *
+     * @param req 命名空间定位请求：集群 + 命名空间名（删除等定向操作）
+     * @return 统一响应，数据类型为 NamespaceRecoveryPreview
+     */
     @Operation(summary = "预览回收命名空间涉及的资源")
     @PostMapping("/recovery-preview")
     public ResponseData<NamespaceRecoveryPreview> preview(@RequestBody AdminNamespaceKeyRequest req) {
         return new ResponseData<>(provisioning.recoveryPreview(req.getClusterId(), req.getNamespace()));
     }
 
+    /** 指定目标集群和命名空间的操作请求。 */
     public record RequestNamespace(String clusterId, String namespace, String requestId, String expectedUid) {}
 
+    /**
+     * 按申请创建命名空间并返回 UID。
+     *
+     * @param req 请求参数
+     * @return 接口返回的文本及响应状态
+     */
     @Operation(summary = "按申请创建命名空间并返回 UID")
     @PostMapping("/create-for-request")
     public ResponseData<String> createForRequest(@RequestBody RequestNamespace req) {
         return new ResponseData<>(provisioning.ensureRequestedNamespace(req.clusterId(), req.namespace(), req.requestId(), req.expectedUid()));
     }
 
+    /**
+     * 创建命名空间（幂等）。
+     *
+     * @param req 命名空间定位请求：集群 + 命名空间名（删除等定向操作）
+     * @return 操作状态，不携带业务数据
+     */
     @PostMapping("/create")
     @Operation(summary = "创建命名空间（幂等）", description = "不存在则创建并打 managed-by 标签；已存在直接返回")
     public ResponseData<Void> create(@RequestBody AdminNamespaceKeyRequest req) {

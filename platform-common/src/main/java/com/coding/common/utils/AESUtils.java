@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.Base64;
 
+/** 提供数据加解密、密钥派生和随机字节生成方法。 */
 @Slf4j
 public class AESUtils {
 

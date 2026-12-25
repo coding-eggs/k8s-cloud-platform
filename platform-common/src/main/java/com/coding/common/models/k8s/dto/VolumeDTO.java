@@ -3,6 +3,7 @@ package com.coding.common.models.k8s.dto;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
+/** 卷定义。 */
 @Data
 @Schema(description = "卷定义")
 public class VolumeDTO {

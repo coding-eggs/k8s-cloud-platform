@@ -54,6 +54,7 @@ public class MiddlewareInstanceLiveDTO {
      */
     private Boolean ikInstalled;
 
+    /** 实例关联的 Pod 状态。 */
     @Data
     public static class PodView {
         private String name;
@@ -66,6 +67,7 @@ public class MiddlewareInstanceLiveDTO {
         private String createdAt;
     }
 
+    /** 实例关联的持久卷声明。 */
     @Data
     public static class PvcView {
         private String name;
@@ -75,6 +77,7 @@ public class MiddlewareInstanceLiveDTO {
         private String createdAt;
     }
 
+    /** 实例关联的服务入口。 */
     @Data
     public static class ServiceView {
         private String name;
@@ -84,6 +87,7 @@ public class MiddlewareInstanceLiveDTO {
         private String ports;
     }
 
+    /** 实例工作负载的运行状态。 */
     @Data
     public static class WorkloadView {
         /** StatefulSet / Deployment */
@@ -99,6 +103,7 @@ public class MiddlewareInstanceLiveDTO {
         private String createdAt;
     }
 
+    /** 实例关联的凭据资源视图。 */
     @Data
     public static class SecretView {
         private String name;
@@ -109,6 +114,7 @@ public class MiddlewareInstanceLiveDTO {
         private String createdAt;
     }
 
+    /** 中间件自定义资源视图。 */
     @Data
     public static class CrView {
         private String kind;
@@ -118,6 +124,7 @@ public class MiddlewareInstanceLiveDTO {
         private String yaml;
     }
 
+    /** 实例状态中的单个条件。 */
     @Data
     public static class ConditionView {
         private String type;
@@ -127,6 +134,7 @@ public class MiddlewareInstanceLiveDTO {
         private String lastTransitionTime;
     }
 
+    /** 与实例关联的事件信息。 */
     @Data
     public static class EventView {
         /** Normal / Warning */

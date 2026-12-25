@@ -33,6 +33,7 @@ public class TektonSchedulingProbe {
     private final KubernetesOperationsFactory operationsFactory;
     private final Map<String, Entry> cache = new ConcurrentHashMap<>();
 
+    /** 记录探测结果和对应时间的缓存项。 */
     private record Entry(TektonSchedulingDTO value, long at) {
     }
 
@@ -40,6 +41,11 @@ public class TektonSchedulingProbe {
         this.operationsFactory = operationsFactory;
     }
 
+    /**
+     * 按集群读取调度探测结果，先检查已缓存的结果。
+     *
+     * @param clusterId 目标集群标识
+     */
     public TektonSchedulingDTO of(String clusterId) {
         long now = System.currentTimeMillis();
         Entry hit = cache.get(clusterId);

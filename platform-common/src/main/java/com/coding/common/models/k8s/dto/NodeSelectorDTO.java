@@ -5,6 +5,7 @@ import lombok.Data;
 
 import java.util.List;
 
+/** 节点选择器（requiredDuringScheduling）。 */
 @Data
 @Schema(description = "节点选择器（requiredDuringScheduling）")
 public class NodeSelectorDTO {

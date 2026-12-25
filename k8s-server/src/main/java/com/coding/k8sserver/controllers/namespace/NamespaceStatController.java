@@ -35,11 +35,20 @@ public class NamespaceStatController implements AccessBoundaryAware {
         this.accessResolver = accessResolver;
     }
 
+    /** 声明本控制器采用 TENANT 访问边界，供端点授权检查使用。 */
     @Override
     public AccessBoundary accessBoundary() {
         return AccessBoundary.TENANT;
     }
 
+    /**
+     * 单命名空间快照（行 + 异常 Pod + 不健康工作负载）。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @return 统一响应，数据类型为 NamespaceSnapshotDTO
+     */
     @GetMapping("/{namespace}")
     @Operation(summary = "单命名空间快照（行 + 异常 Pod + 不健康工作负载）")
     public ResponseData<NamespaceSnapshotDTO> stat(@PathVariable String namespace,

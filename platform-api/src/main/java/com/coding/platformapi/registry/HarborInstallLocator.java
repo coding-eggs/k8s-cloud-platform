@@ -55,6 +55,7 @@ public class HarborInstallLocator {
                                   String exposeMode) {
     }
 
+    /** 列出已识别的 Harbor 安装信息。 */
     public List<InstalledHarbor> all() {
         List<InstalledHarbor> out = new ArrayList<>();
         for (K8sCluster c : provisioning.enabledClusters()) {
@@ -91,6 +92,11 @@ public class HarborInstallLocator {
         }
     }
 
+    /**
+     * 结合本地仓库组件状态判断 Harbor 的可用条件。
+     *
+     * @param clusterId 目标集群标识
+     */
     public Gate gate(String clusterId) {
         try {
             ComponentFlagDTO flag = components.localRegistryFlag(clusterId);
@@ -116,10 +122,12 @@ public class HarborInstallLocator {
         return managed ? Gate.MISSING : Gate.CLEAR;
     }
 
+    /** 检查 Harbor 端点配置。 */
     public String endpointIssue(String endpoint, boolean managed) {
         return endpointGate(endpoint, managed).issue();
     }
 
+    /** 校验并取得 Harbor 访问地址。 */
     public void requireEndpoint(String endpoint) {
         String issue = endpointIssue(endpoint, true);
         if (issue != null) {

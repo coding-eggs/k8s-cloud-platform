@@ -3,6 +3,7 @@ package com.coding.common.models.k8s.dto.admin;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
+/** 补建单租户 ServiceAccount 请求（幂等）。 */
 @Data
 @Schema(description = "补建单租户 ServiceAccount 请求（幂等）")
 public class AdminSaEnsureRequest {

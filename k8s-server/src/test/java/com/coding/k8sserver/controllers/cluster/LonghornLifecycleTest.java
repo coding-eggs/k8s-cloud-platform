@@ -20,6 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.*;
 
+/** 验证存储组件生命周期中的磁盘与副本校验。 */
 class LonghornLifecycleTest {
     static final LonghornPlan PLAN = new LonghornPlan(List.of("n1", "n2"), "/mnt/longhorn", 2, 10);
 

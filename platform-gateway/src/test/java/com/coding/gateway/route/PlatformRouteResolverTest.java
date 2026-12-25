@@ -7,6 +7,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证认证管理端点与普通业务路径的上游选择。 */
 class PlatformRouteResolverTest {
 
     private static final PlatformRouteProperties.Route API = new PlatformRouteProperties.Route(

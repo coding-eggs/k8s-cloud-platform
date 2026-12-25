@@ -11,6 +11,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+/** 验证验收历史、重新测试和日志接口的访问范围。 */
 class GpuValidationAccessTest {
     @Test void listHistoryRetestAndLogsAreRestrictedToTheAuthorizedCluster() {
         ResourceAccessResolver access = mock(ResourceAccessResolver.class);

@@ -18,6 +18,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+/** 验证从整张画布生成流水线定义。 */
 class PipelineRendererTest {
 
     private final PipelineNodeRegistry registry =
@@ -32,6 +33,7 @@ class PipelineRendererTest {
             return new RenderedStep(List.of(newStep("clone-" + ctx.nodeName())));
         }
     }
+    /** 用于检查流水线渲染结果的测试节点。 */
     static class EchoNode implements PipelineNode {
         @Override public String type() { return "echo"; }
         @Override public NodeSchema formSchema() { return new NodeSchema(List.of(NodeField.text("msg", "消息", false))); }

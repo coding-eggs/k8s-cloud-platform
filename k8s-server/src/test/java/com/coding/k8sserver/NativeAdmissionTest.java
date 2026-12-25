@@ -15,6 +15,7 @@ import java.util.Map;
 import static com.coding.common.models.k8s.dto.NativeAdmissionDTO.Kind.*;
 import static org.assertj.core.api.Assertions.*;
 
+/** 验证不支持原生准入与查询成功但无配置的区别。 */
 class NativeAdmissionTest {
     private static final String VERSION = "admissionregistration.k8s.io/v1";
     private static final String P = "/apis/" + VERSION + "/validatingadmissionpolicies";

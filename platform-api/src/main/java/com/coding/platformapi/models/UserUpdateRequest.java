@@ -3,6 +3,7 @@ package com.coding.platformapi.models;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
+/** 修改用户请求（用户名不可改：它是登录名，会话与审计都按它记）。 */
 @Data
 @Schema(description = "修改用户请求（用户名不可改：它是登录名，会话与审计都按它记）")
 public class UserUpdateRequest {

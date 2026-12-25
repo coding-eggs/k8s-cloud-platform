@@ -50,6 +50,11 @@ public class AppApplyService {
         this.targets = targets;
     }
 
+    /**
+     * 在提交应用资源之前预览变更。
+     *
+     * @param client 访问目标集群的客户端
+     */
     public void preview(AppRenderRequestDTO req, KubernetesClient client, String manifest) {
         String changed = publishing(manifest, req.getRetainedNodes(), client, req.getContext(), new ArrayList<>());
         if (changed.isBlank()) {
@@ -81,6 +86,7 @@ public class AppApplyService {
         return String.join("\n---\n", changed);
     }
 
+    /** 把合并后的清单 SSA 到集群（fieldManager=platform-app）。 */
     public List<AppObjectRefDTO> apply(AppApplyRequestDTO req) {
         String manifest = filter(req.getManifest(), req.getOnlyKinds(), req.getSkipKinds());
         if (manifest.isBlank()) {

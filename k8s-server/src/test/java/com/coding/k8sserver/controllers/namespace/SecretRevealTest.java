@@ -21,6 +21,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+/** 验证普通读取权限与显式查看凭据的权限区别。 */
 class SecretRevealTest {
     private final KubernetesOperationsFactory factory = mock();
     private final ResourceAccessResolver access = mock();

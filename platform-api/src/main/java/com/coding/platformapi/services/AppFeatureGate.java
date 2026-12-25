@@ -37,6 +37,7 @@ import java.util.stream.Collectors;
 @Service
 public class AppFeatureGate {
 
+    /** 区分应用功能检查中的错误和警告。 */
     public record Report(List<String> problems, List<String> warnings) {
     }
 
@@ -53,6 +54,11 @@ public class AppFeatureGate {
         this.storageClasses = storageClasses;
     }
 
+    /**
+     * 检查启用应用功能所需的前置条件。
+     *
+     * @param clusterId 目标集群标识
+     */
     public void assertCanEnable(String clusterId, Map<String, Object> before, Map<String, Object> after) {
         if (newVolume(before, after)) {
             storageClasses.requireAvailable(clusterId, storageClass(after), "开启持久化");

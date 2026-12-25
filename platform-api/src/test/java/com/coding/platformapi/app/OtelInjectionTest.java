@@ -8,6 +8,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+/** 验证链路、应用日志和文件采集的开关组合。 */
 class OtelInjectionTest {
 
     @Test

@@ -10,6 +10,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+/** 验证平台管理标记对资源操作的限制。 */
 class ManagedResourceGuardTest {
 
     private final ManagedResourceGuard guard = new ManagedResourceGuard(

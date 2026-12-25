@@ -11,6 +11,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证流水线运行状态与条件的对应关系。 */
 class PipelineRunConverterTest {
 
     private final PipelineRunConverter converter = new PipelineRunConverter();

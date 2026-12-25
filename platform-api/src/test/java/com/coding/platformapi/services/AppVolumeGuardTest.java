@@ -15,6 +15,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+/** 验证应用直接引用卷时的权限要求。 */
 class AppVolumeGuardTest {
 
     private static final Map<String, Object> HOST_PATH = Map.of("volumes", List.of(

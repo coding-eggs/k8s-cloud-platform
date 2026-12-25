@@ -10,6 +10,7 @@ import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证中间件及其关联资源所需的租户权限。 */
 class MiddlewareTenantRbacTest {
 
     @Test

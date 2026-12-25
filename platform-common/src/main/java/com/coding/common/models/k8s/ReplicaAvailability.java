@@ -7,10 +7,12 @@ public final class ReplicaAvailability {
     public static final String NODE_NOTICE = "，仍可使用，未就绪节点上的功能可能受限";
     public static final String SERVICE_NOTICE = "，仍可使用，服务容量可能受限";
 
+    /** 判断当前副本是否能够提供服务。 */
     public static boolean serving(Integer ready, Integer desired) {
         return ready != null && desired != null && ready > 0 && desired > 0;
     }
 
+    /** 生成只有部分副本可用时的提示。 */
     public static String partialWarning(String label, Integer ready, Integer desired, boolean node) {
         if (!serving(ready, desired) || ready >= desired) {
             return null;

@@ -20,11 +20,23 @@ import java.util.Map;
  */
 public class CoreV1PodConverter implements CommonConverter<Pod, PodDTO> {
 
+    /**
+     * Pod 不支持平台侧创建。
+     *
+     * @param in 待转换的资源描述
+     * @throws UnsupportedOperationException 当前转换方向不受支持
+     */
     @Override
     public Pod convert(PodDTO in) {
         throw new UnsupportedOperationException("Pod 不支持平台侧创建");
     }
 
+    /**
+     * 将 Pod 转换为 平台资源视图。
+     *
+     * @param pod 集群返回的资源对象
+     * @return 转换后的 PodDTO，输入为空时返回 null
+     */
     @Override
     public PodDTO revert(Pod pod) {
         if (pod == null) {
@@ -227,6 +239,7 @@ public class CoreV1PodConverter implements CommonConverter<Pod, PodDTO> {
         return d;
     }
 
+    /** 转换环境变量引用的外部数据来源。 */
     private ValueFromDTO fromValueFrom(EnvVarSource v) {
         ValueFromDTO d = new ValueFromDTO();
         if (v.getConfigMapKeyRef() != null) {

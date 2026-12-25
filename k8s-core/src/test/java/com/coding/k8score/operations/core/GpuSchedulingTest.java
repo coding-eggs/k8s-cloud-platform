@@ -7,6 +7,7 @@ import java.util.*;
 import static com.coding.k8score.operations.core.GpuQuotaRulesTest.*;
 import static org.assertj.core.api.Assertions.*;
 
+/** 验证单个副本与多个副本的设备放置条件。 */
 class GpuSchedulingTest {
     private final NodeDTO one = ready("one");
     private final NodeDTO two = ready("two");

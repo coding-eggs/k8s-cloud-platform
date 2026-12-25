@@ -17,6 +17,7 @@ import java.util.List;
 
 import static com.coding.common.models.k8s.dto.ResourceSearch.order;
 
+/** 资源检索的管理面接口。 */
 @Tag(name = "资源检索")
 @RestController
 @RequestMapping("/resource-lookup")
@@ -27,12 +28,30 @@ public class ResourceLookupController {
     private final K8sServerGateway cluster;
     private final PlatformApplicationMapper apps;
 
+    /**
+     * 按名称检索应用。
+     *
+     * @param q 查询条件
+     * @return 统一响应，数据类型为 Results
+     */
     @Operation(summary = "按名称检索应用")
     @PostMapping("/applications")
     public ResponseData<Results> applications(@RequestBody Query q) { return search(q,"Application"); }
+    /**
+     * 按名称检索 Pod。
+     *
+     * @param q 查询条件
+     * @return 统一响应，数据类型为 Results
+     */
     @Operation(summary = "按名称检索 Pod")
     @PostMapping("/pods")
     public ResponseData<Results> pods(@RequestBody Query q) { return search(q,"Pod"); }
+    /**
+     * 按名称检索工作负载。
+     *
+     * @param q 查询条件
+     * @return 统一响应，数据类型为 Results
+     */
     @Operation(summary = "按名称检索工作负载")
     @PostMapping("/workloads")
     public ResponseData<Results> workloads(@RequestBody Query q) { return search(q,"Workload"); }

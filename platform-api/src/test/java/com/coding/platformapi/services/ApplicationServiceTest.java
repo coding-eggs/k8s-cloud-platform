@@ -38,6 +38,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证应用创建时名称与草稿状态的保存。 */
 class ApplicationServiceTest {
 
     private PlatformApplicationMapper apps;

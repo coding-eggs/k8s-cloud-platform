@@ -42,6 +42,7 @@ public class VolumeSnapshotContentDTO extends BaseResources {
     /** metadata.creationTimestamp */
     private String creationTime;
 
+    /** 返回该资源在平台 API 中的路径。 */
     @Override
     public String getApiPath() {
         return "/volumesnapshotcontents";

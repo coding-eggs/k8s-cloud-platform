@@ -18,6 +18,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证登录后用户信息更新的目标范围。 */
 class LoginSuccessHandlerTest {
 
     @Test

@@ -63,6 +63,13 @@ public class AlertWebhookController {
 
     private final JsonMapper jsonMapper = JsonMapper.builder().build();
 
+    /**
+     * 接收 Alertmanager 的告警推送（共享密钥鉴权；真实状态码）。
+     *
+     * @param authorization 请求携带的授权信息
+     * @param clusterId 目标集群标识
+     * @param rawBody 原始请求体
+     */
     @PostMapping("/webhook")
     @Operation(summary = "接收 Alertmanager 的告警推送（共享密钥鉴权；真实状态码）")
     public ResponseEntity<ResponseData<Map<String, Integer>>> webhook(

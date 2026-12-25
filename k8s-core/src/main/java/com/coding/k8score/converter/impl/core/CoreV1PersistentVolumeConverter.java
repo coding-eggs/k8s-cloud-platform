@@ -18,6 +18,12 @@ import java.util.Map;
  */
 public class CoreV1PersistentVolumeConverter implements CommonConverter<PersistentVolume, PersistentVolumeDTO> {
 
+    /**
+     * 将 PersistentVolumeDTO 转换为 集群资源对象。
+     *
+     * @param dto 待转换的资源描述
+     * @return 转换后的 PersistentVolume
+     */
     @Override
     public PersistentVolume convert(PersistentVolumeDTO dto) {
         // 平台侧不暴露 PV 写操作；此方法仅为满足接口，按 DTO 字段最小重建。
@@ -36,6 +42,12 @@ public class CoreV1PersistentVolumeConverter implements CommonConverter<Persiste
         return pv;
     }
 
+    /**
+     * 将 PersistentVolume 转换为 平台资源视图。
+     *
+     * @param pv 集群返回的资源对象
+     * @return 转换后的 PersistentVolumeDTO，输入为空时返回 null
+     */
     @Override
     public PersistentVolumeDTO revert(PersistentVolume pv) {
         if (pv == null) {

@@ -7,6 +7,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证外部数据库和 Redis 凭据的字段映射。 */
 class HarborExternalSecretObjectsTest {
 
     @Test

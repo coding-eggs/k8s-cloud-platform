@@ -23,6 +23,7 @@ import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证多份资源清单渲染时原始文档的保留。 */
 class AppRenderServiceTest {
 
     /** 假 helm：不管 values，固定吐出 Deployment + Service，用来验证合并/去重/解析。 */

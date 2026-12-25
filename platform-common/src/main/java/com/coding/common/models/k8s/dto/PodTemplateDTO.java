@@ -6,6 +6,7 @@ import lombok.Data;
 import java.util.List;
 import java.util.Map;
 
+/** Pod 模板（metadata + spec）。 */
 @Data
 @Schema(description = "Pod 模板（metadata + spec）")
 public class PodTemplateDTO {

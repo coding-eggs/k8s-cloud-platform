@@ -9,6 +9,7 @@ import io.fabric8.kubernetes.api.model.apps.RollingUpdateDeployment;
 public final class GpuRollout {
     private GpuRollout() {}
 
+    /** 判断更新期间是否需要额外的 Pod。 */
     public static boolean needsExtraPod(DeploymentStrategy strategy, int replicas) {
         if (replicas <= 0 || (strategy != null && "Recreate".equals(strategy.getType()))) {
             return false;
@@ -31,6 +32,11 @@ public final class GpuRollout {
         return (scaled + (roundUp ? 99 : 0)) / 100;
     }
 
+    /**
+     * 核对更新期间新旧副本并存的 GPU 资源需求。
+     *
+     * @param name 目标名称
+     */
     public static void checkOverlap(String name, Row row, long oldCards, long cards, int replicas) {
         boolean quotaShort = row.remaining() != null && row.remaining() < cards;
         boolean supplyShort = row.allocatable() != null && row.allocatable() < oldCards * replicas + cards;

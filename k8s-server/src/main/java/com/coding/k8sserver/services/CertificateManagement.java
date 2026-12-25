@@ -20,6 +20,7 @@ import java.util.*;
 
 import static com.coding.k8sserver.services.CertificateRules.invalid;
 
+/** 编排证书签发、续期、删除以及签发方和策略的维护。 */
 @Service
 @RequiredArgsConstructor
 public class CertificateManagement {
@@ -32,6 +33,7 @@ public class CertificateManagement {
     private final CertificateIssuers issuers;
     private final CertificatePolicy policies;
 
+    /** 创建证书签发方。 */
     public Issuer createIssuer(Scope s, IssuerSetup setup) {
         if (s.tenant()) {
             throw invalid("只有平台管理员能创建签发者");
@@ -39,6 +41,7 @@ public class CertificateManagement {
         return issuers.create(s.client(), setup);
     }
 
+    /** 保存证书使用策略。 */
     public void savePolicy(Scope s, Policy policy) {
         if (policy.enabled()) {
             CertificateRules.validate(policy);
@@ -54,6 +57,7 @@ public class CertificateManagement {
         }
     }
 
+    /** 读取证书信息。 */
     public View read(Scope s) {
         ManagedTlsCertificate.Policy grant = policies.read(s);
         CertificateIssuers.Catalog catalog = issuers.list(s.client(), s.cluster(), s.ns());
@@ -93,6 +97,7 @@ public class CertificateManagement {
         }
     }
 
+    /** 提交证书签发请求。 */
     public Status issue(Scope s, Issue input, boolean update) {
         ManagedTlsCertificate.Issue request = CertificateRules.validate(input);
         if (s.tenant()) {
@@ -194,11 +199,13 @@ public class CertificateManagement {
         return live;
     }
 
+    /** 删除指定证书。 */
     public void delete(Scope s, Action action) {
         GenericKubernetesResource cert = editable(s, action);
         s.client().genericKubernetesResources(CERT).inNamespace(s.ns()).resource(cert).lockResourceVersion().delete();
     }
 
+    /** 发起证书续期。 */
     public Status renew(Scope s, Action action) {
         GenericKubernetesResource cert = editable(s, action);
         ManagedTlsCertificate.Status view = status(s, cert, Set.of());
@@ -248,6 +255,7 @@ public class CertificateManagement {
         return hours % 24 == 0 ? hours / 24 : 0;
     }
 
+    /** 从证书资源的实际状态提取签发进度。 */
     static Status status(Scope s, GenericKubernetesResource cert, Set<String> keys) {
         ObjectMeta meta = cert.getMetadata();
         boolean ready = false;

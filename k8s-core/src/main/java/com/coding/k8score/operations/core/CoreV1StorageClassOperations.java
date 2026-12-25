@@ -80,6 +80,7 @@ public class CoreV1StorageClassOperations implements ClusterOperations<StorageCl
         }
     }
 
+    /** 返回当前资源操作使用的 Kubernetes API 版本。 */
     @Override
     public String apiVersion() {
         return apiVersion;
@@ -106,6 +107,12 @@ public class CoreV1StorageClassOperations implements ClusterOperations<StorageCl
                 .toList();
     }
 
+    /**
+     * 按名称读取 StorageClass 资源。
+     *
+     * @param name 目标名称
+     * @return 查得的资源信息
+     */
     @Override
     public StorageClassDTO get(String name) {
         if (!StringUtils.hasText(name)) {
@@ -116,6 +123,12 @@ public class CoreV1StorageClassOperations implements ClusterOperations<StorageCl
         return dto;
     }
 
+    /**
+     * 创建 StorageClass 资源。
+     *
+     * @param dto 待写入的资源描述
+     * @return 创建操作的返回结果
+     */
     @Override
     public StorageClassDTO create(StorageClassDTO dto) {
         String name = dto.getName();
@@ -126,6 +139,12 @@ public class CoreV1StorageClassOperations implements ClusterOperations<StorageCl
         return converter.revert(client.storage().v1().storageClasses().resource(in).create());
     }
 
+    /**
+     * 更新 StorageClass 资源，通过 Server-Side Apply 提交变更。
+     *
+     * @param dto 待写入的资源描述
+     * @return 更新操作的返回结果
+     */
     @Override
     public StorageClassDTO update(StorageClassDTO dto) {
         String name = dto.getName();
@@ -200,6 +219,11 @@ public class CoreV1StorageClassOperations implements ClusterOperations<StorageCl
                 .patch(PatchContext.of(PatchType.JSON_MERGE), json);
     }
 
+    /**
+     * 删除指定的 StorageClass 资源。
+     *
+     * @param name 目标名称
+     */
     @Override
     public void delete(String name) {
         if (!checkExist(name)) {
@@ -208,6 +232,12 @@ public class CoreV1StorageClassOperations implements ClusterOperations<StorageCl
         client.storage().v1().storageClasses().withName(name).delete();
     }
 
+    /**
+     * 导出 YAML 格式的 StorageClass 资源，序列化前移除 managedFields。
+     *
+     * @param name 目标名称
+     * @return 资源清单文本
+     */
     @Override
     public String yaml(String name) {
         if (!StringUtils.hasText(name)) {

@@ -22,6 +22,7 @@ public class WebMvcConfig implements WebMvcConfigurer {
     /**流式日志异步超时（毫秒）= 30 分钟 */
     private static final long STREAMING_ASYNC_TIMEOUT_MS = 30 * 60 * 1000L;
 
+    /** 配置异步请求的处理方式。 */
     @Override
     public void configureAsyncSupport(AsyncSupportConfigurer configurer) {
         configurer.setDefaultTimeout(STREAMING_ASYNC_TIMEOUT_MS);

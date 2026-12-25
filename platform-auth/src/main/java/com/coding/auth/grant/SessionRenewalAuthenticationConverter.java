@@ -40,6 +40,12 @@ public class SessionRenewalAuthenticationConverter implements AuthenticationConv
         this.registeredClientRepository = registeredClientRepository;
     }
 
+    /**
+     * 将 HttpServletRequest 转换为 集群资源对象。
+     *
+     * @param request 当前 HTTP 请求
+     * @return 转换后的 Authentication
+     */
     @Nullable
     @Override
     public Authentication convert(HttpServletRequest request) {

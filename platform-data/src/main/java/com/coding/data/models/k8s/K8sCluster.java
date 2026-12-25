@@ -53,6 +53,7 @@ public class K8sCluster {
     @JsonIgnore
     private String probedVersionsJson;
     private Map<String, Observation> probedVersions;
+    /** 单次集群观测值及采样时间。 */
     public record Observation(String value, long sampledAt) {}
 
     /**
@@ -133,10 +134,12 @@ public class K8sCluster {
      */
     private String clusterRole;
 
+    /** 集群支持的 IP 协议栈。 */
     public enum IPStack {
         IPV4, IPV6 ,IPV4_AND_IPV6
     }
 
+    /** 集群连接状态。 */
     public enum ClusterStatus {
         CONNECTED,          // 正常连接
         DISCONNECTED,       // 连接失败

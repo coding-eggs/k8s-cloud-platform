@@ -24,12 +24,24 @@ public final class HarborExternalSecretObjects {
     private HarborExternalSecretObjects() {
     }
 
+    /**
+     * 构造 Harbor 访问外部数据库使用的凭据资源。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     */
     public static Secret buildDatabase(String namespace, String name, String password) {
         return base(namespace, name)
                 .addToStringData(DB_PASSWORD_KEY, password)
                 .build();
     }
 
+    /**
+     * 构造 Harbor 访问外部 Redis 使用的凭据资源。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     */
     public static Secret buildRedis(String namespace, String name, String username, String password) {
         SecretBuilder builder = base(namespace, name)
                 .addToStringData(REDIS_PASSWORD_KEY, password);

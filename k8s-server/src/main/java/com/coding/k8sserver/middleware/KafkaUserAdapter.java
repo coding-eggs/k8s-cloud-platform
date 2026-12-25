@@ -40,11 +40,17 @@ public class KafkaUserAdapter implements MiddlewareUserAdapter {
     /** 等 operator 生成用户 Secret 的上限（秒） */
     private static final int SECRET_WAIT_SECONDS = 10;
 
+    /** 返回适用的中间件编码。 */
     @Override
     public String code() {
         return "kafka";
     }
 
+    /**
+     * 读取实例内的用户列表。
+     *
+     * @param client 访问目标集群的客户端
+     */
     @Override
     public List<MiddlewareUserView> list(KubernetesClient client, MiddlewareUserRef ref) {
         Map<String, String> platformUsers = UsersSecret.passwords(
@@ -63,6 +69,11 @@ public class KafkaUserAdapter implements MiddlewareUserAdapter {
         return out;
     }
 
+    /**
+     * 创建实例内的用户。
+     *
+     * @param client 访问目标集群的客户端
+     */
     @Override
     public String create(KubernetesClient client, MiddlewareUserRef ref, String username, String password, String role) {
         requireScramListener(client, ref);
@@ -91,6 +102,11 @@ public class KafkaUserAdapter implements MiddlewareUserAdapter {
         }
     }
 
+    /**
+     * 移除实例内的用户。
+     *
+     * @param client 访问目标集群的客户端
+     */
     @Override
     public void drop(KubernetesClient client, MiddlewareUserRef ref, String username) {
         Resource<GenericKubernetesResource> user =
@@ -103,6 +119,11 @@ public class KafkaUserAdapter implements MiddlewareUserAdapter {
         user.delete();
     }
 
+    /**
+     * 更新实例用户的口令。
+     *
+     * @param client 访问目标集群的客户端
+     */
     @Override
     public String changePassword(KubernetesClient client, MiddlewareUserRef ref, String username, String newPassword) {
         // Strimzi 只在创建时生成 SCRAM 凭据：删了重建就是"重置口令"（新口令也是 operator 生成）
@@ -118,6 +139,11 @@ public class KafkaUserAdapter implements MiddlewareUserAdapter {
         return awaitSecret(client, ref, username);
     }
 
+    /**
+     * 查询可用的用户角色。
+     *
+     * @param client 访问目标集群的客户端
+     */
     @Override
     public List<String> roles(KubernetesClient client, MiddlewareUserRef ref) {
         return ROLES;
@@ -220,6 +246,7 @@ public class KafkaUserAdapter implements MiddlewareUserAdapter {
         try {
             Thread.sleep(1000);
         } catch (InterruptedException e) {
+            // 恢复当前线程的中断标记，让外层任务仍能感知取消信号。
             Thread.currentThread().interrupt();
         }
     }

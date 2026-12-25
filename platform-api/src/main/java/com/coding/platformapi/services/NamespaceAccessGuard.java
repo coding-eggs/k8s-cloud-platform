@@ -15,6 +15,12 @@ public class NamespaceAccessGuard {
     private final PlatformTenantNamespaceMapper allocationMapper;
     private final AuthContext auth;
 
+    /**
+     * 核对当前身份能否访问指定命名空间。
+     *
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public void assertAccessible(String clusterId, String namespace) {
         String tenantId = auth.hatTenantId();
         if (tenantId == null) {

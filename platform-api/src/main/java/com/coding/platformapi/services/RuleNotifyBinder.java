@@ -37,6 +37,12 @@ public class RuleNotifyBinder {
     private final PlatformUserTenantMapper members;
     private final JsonMapper json = JsonMapper.builder().build();
 
+    /**
+     * 解除告警规则与通知配置的关联。
+     *
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public void unbind(String clusterId, String namespace, String ruleName) {
         mapper.deleteByRule(clusterId, namespace, ruleName);
     }

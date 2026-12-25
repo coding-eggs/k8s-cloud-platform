@@ -29,6 +29,7 @@ public final class MiddlewareExposeCatalog {
     private MiddlewareExposeCatalog() {
     }
 
+    /** 从中间件配置整理可用的暴露选项。 */
     public static Result of(PlatformMiddlewareInstance instance) {
         String name = instance.getName();
         Map<String, Object> spec = AppSnapshot.parseMap(instance.getSpecJson());

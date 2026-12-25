@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+/** 将权限注册表和重载任务注册到网关上下文。 */
 @Configuration(proxyBeanMethods = false)
 @Slf4j
 @MapperScan({"com.coding.data.mapper.auth", "com.coding.data.mapper.system"})
@@ -40,11 +41,13 @@ public class PermissionTableConfig {
                 });
     }
 
+    /** 创建端点与权限码的映射表。 */
     @Bean
     public PermissionRegistry permissionRegistry() {
         return new PermissionRegistry(List.of()); // 由 PermissionRegistryReloader 启动时填满
     }
 
+    /** 注册权限表重载任务。 */
     @Bean
     public PermissionRegistryReloader permissionRegistryReloader(PlatformPermissionMapper mapper,
                                                                  PermissionRegistry registry,

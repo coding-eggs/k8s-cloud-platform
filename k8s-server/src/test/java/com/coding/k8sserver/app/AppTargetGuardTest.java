@@ -23,6 +23,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+/** 验证原始分配记录和实际目标的双重核对。 */
 class AppTargetGuardTest {
     final AppExecutionContext ctx = new AppExecutionContext("app", "t", "c", "demo", "alloc", "uid");
     final PlatformApplicationMapper apps = mock(PlatformApplicationMapper.class);

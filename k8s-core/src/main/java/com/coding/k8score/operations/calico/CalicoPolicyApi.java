@@ -28,6 +28,11 @@ public enum CalicoPolicyApi {
                 .withGroup(group).withVersion(version).withKind(kind).withPlural(plural).withScope("Cluster").build();
     }
 
+    /**
+     * 确定当前集群可用的 Calico 策略接口。
+     *
+     * @param client 访问目标集群的客户端
+     */
     public static CalicoPolicyApi resolve(KubernetesClient client) {
         for (CalicoPolicyApi api : values()) {
             try {
@@ -50,9 +55,13 @@ public enum CalicoPolicyApi {
         throw new CloudPlatformException(EnumResponseType.ERROR, "当前集群未提供 Calico 全局网络策略和主机端点 API");
     }
 
+    /** 返回当前资源操作使用的 Kubernetes API 版本。 */
     public String apiVersion() { return apiVersion; }
+    /** 提供旧版 Calico 接口配置。 */
     public boolean legacy() { return this == LEGACY; }
+    /** 定位集群范围的网络策略资源。 */
     public CustomResourceDefinitionContext globalNetworkPolicies() { return policies; }
+    /** 定位主机端点资源。 */
     public CustomResourceDefinitionContext hostEndpoints() { return endpoints; }
 
     /** v3.30 libcalico-go 的 BackendTieredPolicyName 在 KDD 存储层要求 default. 前缀。 */

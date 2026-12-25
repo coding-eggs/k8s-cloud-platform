@@ -33,12 +33,27 @@ public class ServiceController {
 
     private final ServiceService serviceService;
 
+    /**
+     * 列出 Service。
+     *
+     * @param body 请求体
+     * @return 封装在统一响应中的 ServiceDTO 列表
+     */
     @PostMapping("/list")
     @Operation(summary = "列出 Service")
     public ResponseData<List<ServiceDTO>> list(@RequestBody ServiceDTO body) {
         return new ResponseData<>(serviceService.list(body));
     }
 
+    /**
+     * 查询 Service。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 统一响应，数据类型为 ServiceDTO
+     */
     @GetMapping("/{name}")
     @Operation(summary = "查询 Service")
     public ResponseData<ServiceDTO> get(@PathVariable String name,
@@ -48,6 +63,15 @@ public class ServiceController {
         return new ResponseData<>(serviceService.get(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 查询 Service YAML（只读展示）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 资源的 YAML 文本
+     */
     @GetMapping("/{name}/yaml")
     @Operation(summary = "查询 Service YAML（只读展示）")
     public ResponseData<String> yaml(@PathVariable String name,
@@ -57,6 +81,12 @@ public class ServiceController {
         return new ResponseData<>(serviceService.yaml(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 创建 Service。
+     *
+     * @param body 请求体
+     * @return 统一响应，数据类型为 ServiceDTO
+     */
     @PostMapping
     @Operation(summary = "创建 Service")
     @Auditable(action = AuditAction.SERVICE_CREATE)
@@ -64,6 +94,13 @@ public class ServiceController {
         return new ResponseData<>(serviceService.create(body));
     }
 
+    /**
+     * 更新 Service。
+     *
+     * @param name 目标名称
+     * @param body 请求体
+     * @return 统一响应，数据类型为 ServiceDTO
+     */
     @PutMapping("/{name}")
     @Operation(summary = "更新 Service")
     @Auditable(action = AuditAction.SERVICE_UPDATE)
@@ -72,6 +109,15 @@ public class ServiceController {
         return new ResponseData<>(serviceService.update(body));
     }
 
+    /**
+     * 删除 Service。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 操作状态，不携带业务数据
+     */
     @DeleteMapping("/{name}")
     @Operation(summary = "删除 Service")
     @Auditable(action = AuditAction.SERVICE_DELETE)

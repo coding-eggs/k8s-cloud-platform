@@ -5,6 +5,7 @@ import org.apache.ibatis.annotations.Param;
 import org.springframework.stereotype.Repository;
 import java.util.List;
 
+/** 通过 MyBatis 映射访问 GPU 验收记录。 */
 @Repository
 public interface GpuValidationMapper {
     /**

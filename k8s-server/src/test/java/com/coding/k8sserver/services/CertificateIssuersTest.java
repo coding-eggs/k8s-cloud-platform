@@ -35,6 +35,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+/** 验证证书签发方的可用性与配置。 */
 class CertificateIssuersTest {
     private static final String API = "/apis/cert-manager.io/v1/";
     private static final String LOCAL = API + "namespaces/app/issuers";

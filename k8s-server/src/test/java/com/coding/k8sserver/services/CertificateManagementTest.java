@@ -16,6 +16,7 @@ import org.junit.jupiter.api.*;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+/** 验证证书签发、维护与集群资源的对应。 */
 class CertificateManagementTest {
     private static final String API = "/apis/cert-manager.io/v1/";
     private static final String CERTS = API + "namespaces/platform/certificates";

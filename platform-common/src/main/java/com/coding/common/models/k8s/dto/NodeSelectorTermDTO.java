@@ -5,6 +5,7 @@ import lombok.Data;
 
 import java.util.List;
 
+/** 节点选择条件项。 */
 @Data
 @Schema(description = "节点选择条件项")
 public class NodeSelectorTermDTO {

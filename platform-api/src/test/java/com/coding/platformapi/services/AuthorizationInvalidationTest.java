@@ -10,6 +10,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.util.List;
 import static org.mockito.Mockito.*;
 
+/** 验证授权缓存失效的事务时机和影响范围。 */
 class AuthorizationInvalidationTest {
     private final RedisJsonCache cache = mock();
     private final AuthorizationTargetMapper targets = mock();

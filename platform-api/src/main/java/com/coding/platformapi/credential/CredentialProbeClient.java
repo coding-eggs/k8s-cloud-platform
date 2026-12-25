@@ -76,6 +76,7 @@ public class CredentialProbeClient {
         this.restClient = restClient;
     }
 
+    /** 探测 Git 地址及所给凭据是否可用。 */
     public ProbeResult probeGit(String repoUrl, String username, String secret) {
         return probe(CredentialProbe.gitProbeUrl(repoUrl), username, secret, true);
     }
@@ -106,15 +107,18 @@ public class CredentialProbeClient {
         return probe(url, username, secret, false, notFoundMessage, authorizationHeader);
     }
 
+    /** 发送凭据探测请求并整理结果。 */
     private ProbeResult probe(String url, String username, String secret, boolean git) {
         return probe(url, username, secret, git, null);
     }
 
+    /** 发送凭据探测请求并整理结果。 */
     private ProbeResult probe(String url, String username, String secret, boolean git,
                               String notFoundMessage) {
         return probe(url, username, secret, git, notFoundMessage, null);
     }
 
+    /** 发送凭据探测请求并整理结果。 */
     private ProbeResult probe(String url, String username, String secret, boolean git,
                               String notFoundMessage, String authorizationHeader) {
         try {

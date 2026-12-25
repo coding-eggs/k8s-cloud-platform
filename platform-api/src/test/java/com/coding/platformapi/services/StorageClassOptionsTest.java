@@ -20,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 
+/** 验证存储控制器和节点就绪程度对选项的影响。 */
 class StorageClassOptionsTest {
     private final AuthContext auth = mock(AuthContext.class);
     private final PlatformTenantMapper tenants = mock(PlatformTenantMapper.class);

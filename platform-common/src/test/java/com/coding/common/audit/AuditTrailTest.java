@@ -5,6 +5,7 @@ import java.util.HashMap;
 import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.*;
 
+/** 验证审计记录中实际执行人和已核验归属的保留。 */
 class AuditTrailTest {
     @Test void preservesVerifiedOwnerAndActualIdentityWithoutLeakingIntoNextTask() {
         HashMap<String, String> headers = new HashMap<String,String>();

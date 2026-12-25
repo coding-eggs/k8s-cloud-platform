@@ -71,6 +71,7 @@ public class AppExecutionWorker {
                 });
     }
 
+    /** 轮询待推进的应用执行任务。 */
     @Scheduled(fixedDelayString = "${platform.application.worker-delay-ms:3000}")
     public void tick() {
         if (stopping) {
@@ -93,7 +94,9 @@ public class AppExecutionWorker {
         }
     }
 
+    /** 处理已取得执行资格的应用任务。 */
     private void run(Long id) {
+        // 执行结束后移除本进程的在途标记，失败也不能永久阻塞后续调度。
         try {
             if (stopping) {
                 return;   // 停机前已入队、还没开始的：不抢，交给接手的实例
@@ -135,6 +138,7 @@ public class AppExecutionWorker {
                 pool.shutdownNow();
             }
         } catch (InterruptedException e) {
+            // 恢复当前线程的中断标记，让外层任务仍能感知取消信号。
             pool.shutdownNow();
             Thread.currentThread().interrupt();
         }

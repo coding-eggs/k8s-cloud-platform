@@ -36,8 +36,10 @@ public class ChartInstallService {
         this.clients = clients;
     }
 
+    /** 读取 Helm Chart 元数据和配置。 */
     public ChartInspectResultDTO inspect(ChartInspectRequestDTO req) {
         ChartFetcher.FetchedChart chart = fetcher.fetch(toRef(req.getChart()));
+        // 本次操作持有下载的 Chart 文件，即使安装或预览失败也要释放。
         try {
             ChartInspectResultDTO out = new ChartInspectResultDTO();
             out.setDigest(chart.digest());
@@ -49,10 +51,12 @@ public class ChartInstallService {
         }
     }
 
+    /** 预览 Helm Chart 部署内容。 */
     public ChartPreviewResultDTO preview(ChartPreviewRequestDTO req) {
         String kubeconfig = clients.adminKubeconfig(req.getClusterId());
         ChartFetcher.FetchedChart chart = fetcher.fetch(toRef(req.getChart()));
         Path values = writeValues(req.getValues());
+        // 本次操作持有下载的 Chart 文件，即使安装或预览失败也要释放。
         try {
             HelmResult rendered = helm.render(kubeconfig, chart.tgz(), values, req.getNamespace());
             if (!rendered.ok()) {
@@ -71,10 +75,12 @@ public class ChartInstallService {
         }
     }
 
+    /** 执行 Helm Chart 部署。 */
     public ChartApplyResultDTO apply(ChartApplyRequestDTO req) {
         String kubeconfig = clients.adminKubeconfig(req.getClusterId());
         ChartFetcher.FetchedChart chart = fetcher.fetch(toRef(req.getChart()));
         Path values = writeValues(req.getValues());
+        // 本次操作持有下载的 Chart 文件，即使安装或预览失败也要释放。
         try {
             HelmResult rendered = helm.render(kubeconfig, chart.tgz(), values, req.getNamespace(),
                     req.isUpgrade());
@@ -114,6 +120,7 @@ public class ChartInstallService {
         }
     }
 
+    /** 卸载 Helm Release。 */
     public boolean uninstall(ChartUninstallRequestDTO req) {
         String kubeconfig = clients.adminKubeconfig(req.getClusterId());
         return helm.uninstall(kubeconfig, req.getReleaseName(), req.getNamespace()).ok();

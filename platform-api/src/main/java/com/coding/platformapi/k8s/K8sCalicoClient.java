@@ -296,26 +296,47 @@ public class K8sCalicoClient {
                 gateway.listResponseType(CalicoPolicyResourceDTO.class));
     }
 
+    /**
+     * 读取指定的网络策略。
+     *
+     * @param clusterId 目标集群标识
+     * @param name 目标名称
+     */
     public CalicoPolicyResourceDTO getPolicy(CalicoPolicyKind type, String clusterId, String name) {
         return gateway.exchange(HttpMethod.GET, type.path(name), queryOf(clusterId), null,
                 gateway.responseType(CalicoPolicyResourceDTO.class));
     }
 
+    /**
+     * 导出网络策略清单。
+     *
+     * @param clusterId 目标集群标识
+     * @param name 目标名称
+     */
     public String policyYaml(CalicoPolicyKind type, String clusterId, String name) {
         return gateway.exchange(HttpMethod.GET, type.path(name) + "/yaml", queryOf(clusterId), null,
                 gateway.responseType(String.class));
     }
 
+    /** 创建网络策略。 */
     public CalicoPolicyResourceDTO createPolicy(CalicoPolicyKind type, CalicoPolicyResourceDTO body) {
         return gateway.exchange(HttpMethod.POST, type.path(), queryOf(body.getClusterId()), body,
                 gateway.responseType(CalicoPolicyResourceDTO.class));
     }
 
+    /** 更新网络策略。 */
     public CalicoPolicyResourceDTO updatePolicy(CalicoPolicyKind type, CalicoPolicyResourceDTO body) {
         return gateway.exchange(HttpMethod.PUT, type.path(body.getName()), queryOf(body.getClusterId()), body,
                 gateway.responseType(CalicoPolicyResourceDTO.class));
     }
 
+    /**
+     * 删除网络策略。
+     *
+     * @param clusterId 目标集群标识
+     * @param name 目标名称
+     * @param resourceVersion 资源版本
+     */
     public void deletePolicy(CalicoPolicyKind type, String clusterId, String name, String resourceVersion) {
         Map<String, String> params = queryOf(clusterId);
         params.put("resourceVersion", resourceVersion);

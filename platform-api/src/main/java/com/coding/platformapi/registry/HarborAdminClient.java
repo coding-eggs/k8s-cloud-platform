@@ -59,6 +59,7 @@ public class HarborAdminClient {
         this.restClient = restClient;
     }
 
+    /** 仓库机器人账号标识、名称与密钥。 */
     public record HarborRobot(long id, String name, String secret) {
     }
 
@@ -157,6 +158,7 @@ public class HarborAdminClient {
         }
     }
 
+    /** 按项目名称查找 Harbor 项目标识。 */
     public Long findProjectId(String baseUrl, String user, String pass, String projectName) {
         return projectId(baseUrl, user, pass, projectName);
     }
@@ -249,6 +251,7 @@ public class HarborAdminClient {
         }
     }
 
+    /** 提取机器人账号的标识。 */
     private List<Long> robotIds(String baseUrl, String user, String pass, long projectId,
                                 String harborRobotName) {
         // 仅在指定项目返回的这一页中精确匹配机器人名称，此处没有继续翻页。

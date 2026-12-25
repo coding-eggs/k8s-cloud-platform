@@ -17,6 +17,7 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+/** 验证网关类引用候选项的查询路径。 */
 class GatewayClassRefsTest {
     @Test
     @SuppressWarnings("unchecked")

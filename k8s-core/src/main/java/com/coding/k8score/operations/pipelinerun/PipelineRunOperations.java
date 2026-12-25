@@ -215,6 +215,7 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
             try {
                 Thread.sleep(500);
             } catch (InterruptedException e) {
+                // 恢复当前线程的中断标记，让外层任务仍能感知取消信号。
                 Thread.currentThread().interrupt();
                 return pvc;
             }
@@ -228,6 +229,7 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
         return pvc.getStatus() != null && "Bound".equals(pvc.getStatus().getPhase());
     }
 
+    /** 为流水线缓存准备持久卷声明。 */
     private PersistentVolumeClaim createCachePvc(String namespace) {
         VolumeResourceRequirements res = new VolumeResourceRequirements();
         res.setRequests(Map.of("storage", new Quantity(CACHE_STORAGE)));
@@ -281,6 +283,7 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
         this(client, converter, canvasOps, Duration.ofHours(24));
     }
 
+    /** 返回当前资源操作使用的 Kubernetes API 版本。 */
     @Override
     public String apiVersion() {
         return "tekton.dev/v1";
@@ -308,6 +311,14 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
                 : MANAGED_SELECTOR;
     }
 
+    /**
+     * 按查询条件列出 PipelineRun 资源。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param labelSelector 标签选择条件
+     * @param fieldSelector 字段选择条件
+     * @return 符合条件的资源列表
+     */
     @Override
     public List<PipelineRunDTO> list(String namespace, String labelSelector, String fieldSelector) {
         String ns = StringUtils.hasText(namespace) ? namespace : "";
@@ -335,6 +346,13 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
                 .stream().map(converter::toDto).toList();
     }
 
+    /**
+     * 按名称读取 PipelineRun 资源。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     * @return 查得的资源信息
+     */
     @Override
     public PipelineRunDTO get(String namespace, String name) {
         PipelineRun pr = fetch(namespace, name);
@@ -345,6 +363,12 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
         return converter.toDto(pr);
     }
 
+    /**
+     * 删除指定的 PipelineRun 资源。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     */
     @Override
     public void delete(String namespace, String name) {
         // 先 get 再删 —— 必须确认它带平台标签。级联：删 PipelineRun 会带走 TaskRun 与 **Pod**
@@ -356,6 +380,13 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
         client.resources(PipelineRun.class).inNamespace(namespace).withName(name).delete();
     }
 
+    /**
+     * 导出 YAML 格式的 PipelineRun 资源。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     * @return 资源清单文本
+     */
     @Override
     public String yaml(String namespace, String name) {
         PipelineRun pr = fetch(namespace, name);
@@ -769,6 +800,11 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
                         pvc.getMetadata().getLabels().get(WORKSPACE_ROLE_LABEL));
     }
 
+    /**
+     * 更新 PipelineRun 资源。
+     *
+     * @return 更新操作的返回结果
+     */
     @Override
     public PipelineRunDTO update(PipelineRunDTO resource) {
         // 流水线运行**不可编辑**（改了就不是同一次运行了）。要改就取消重跑。
@@ -810,6 +846,7 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
         try {
             client.secrets().inNamespace(namespace).withName(credsSecretName(runName)).delete();
         } catch (KubernetesClientException e) {
+            // 只容忍目标不存在的情况，其他错误原样抛出。
             if (e.getCode() != 404) {
                 throw e;
             }

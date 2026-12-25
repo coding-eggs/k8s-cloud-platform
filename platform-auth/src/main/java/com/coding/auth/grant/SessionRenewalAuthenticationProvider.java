@@ -64,6 +64,11 @@ public class SessionRenewalAuthenticationProvider implements AuthenticationProvi
         this.tokenGenerator = tokenGenerator;
     }
 
+    /**
+     * 核实客户端允许续期且用户会话仍有效，再构造令牌上下文进行签发。
+     *
+     * @throws AuthenticationException 身份认证失败
+     */
     @Override
     public Authentication authenticate(Authentication authentication) throws AuthenticationException {
         SessionRenewalAuthenticationToken renewalAuthentication = (SessionRenewalAuthenticationToken) authentication;
@@ -148,6 +153,7 @@ public class SessionRenewalAuthenticationProvider implements AuthenticationProvi
                 null, additionalParameters);
     }
 
+    /** 判断是否为本认证提供器支持的续期请求。 */
     @Override
     public boolean supports(@NonNull Class<?> authentication) {
         return SessionRenewalAuthenticationToken.class.isAssignableFrom(authentication);

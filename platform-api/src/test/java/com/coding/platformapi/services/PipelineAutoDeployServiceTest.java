@@ -44,6 +44,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+/** 验证同次流水线运行产生多个镜像时的应用部署行为。 */
 class PipelineAutoDeployServiceTest {
     private final PlatformPipelineRunMapper runs = mock();
     private final PlatformApplicationMapper apps = mock();

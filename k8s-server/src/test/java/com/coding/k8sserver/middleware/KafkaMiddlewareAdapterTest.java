@@ -10,6 +10,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证 Kafka 实例配置到中间件资源定义的映射。 */
 class KafkaMiddlewareAdapterTest {
 
     private final KafkaMiddlewareAdapter adapter = new KafkaMiddlewareAdapter();

@@ -85,6 +85,7 @@ import java.util.*;
 
 import static com.coding.auth.config.CustomClientSetting.*;
 
+/** 配置 OAuth2 授权服务器的过滤链和客户端注册信息存储。 */
 @ConditionalOnBean(JwtProperties.class)
 @Configuration
 public class AuthorizationServerConfig {
@@ -102,6 +103,7 @@ public class AuthorizationServerConfig {
     private JweTokenStrategy<Object> jweTokenStrategy;
 
 
+    /** 配置授权服务端点的认证流程和令牌处理组件。 */
     @Bean
     @Order(Ordered.HIGHEST_PRECEDENCE)
     public SecurityFilterChain authorizationServerSecurityFilterChain(
@@ -321,6 +323,7 @@ public class AuthorizationServerConfig {
         return null;
     }
 
+    /** 设置客户端扩展配置。 */
     public void setCustomClientSettings (JwtEncodingContext context, ClientSettings clientSettings) {
 
         context.getClaims().claim(CUSTOM_SETTING_KEY, CustomClientSetting.builder()
@@ -430,6 +433,7 @@ public class AuthorizationServerConfig {
 
 
 
+    /** 构建使用客户端密钥进行身份验证的提供器。 */
     @Bean
     public ClientSecretAuthenticationProvider clientSecretAuthenticationProvider(RegisteredClientRepository registeredClientRepository ,
                                                                                  OAuth2AuthorizationService authorizationService ,
@@ -441,11 +445,13 @@ public class AuthorizationServerConfig {
         return clientSecretAuthenticationProvider;
     }
 
+    /** 定义授权服务器的端点配置。 */
     @Bean
     public AuthorizationServerSettings authorizationServerSettings() {
         return AuthorizationServerSettings.builder().build();
     }
 
+    /** 提供口令编码与匹配所用的编码器。 */
     @Bean
     public PasswordEncoder passwordEncoder () {
         return new BCryptPasswordEncoder();

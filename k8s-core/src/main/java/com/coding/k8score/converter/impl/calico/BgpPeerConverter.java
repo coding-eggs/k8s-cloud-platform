@@ -42,6 +42,12 @@ public class BgpPeerConverter {
             "maxRestartTime", "keepaliveTime", "numAllowedLocalASNumbers", "ttlSecurity",
             "reachableBy", "filters", "localWorkloadSelector", "reversePeering");
 
+    /**
+     * 将 BgpPeerDTO 转换为 集群资源对象。
+     *
+     * @param dto 待转换的资源描述
+     * @return 转换后的 GenericKubernetesResource
+     */
     public GenericKubernetesResource convert(BgpPeerDTO dto) {
         GenericKubernetesResource res = new GenericKubernetesResource();
         res.setApiVersion(API_VERSION);
@@ -142,6 +148,12 @@ public class BgpPeerConverter {
         return outer;
     }
 
+    /**
+     * 将 GenericKubernetesResource 转换为 平台资源视图。
+     *
+     * @param res 集群返回的资源对象
+     * @return 转换后的 BgpPeerDTO
+     */
     public BgpPeerDTO revert(GenericKubernetesResource res) {
         BgpPeerDTO dto = new BgpPeerDTO();
         if (res == null) {

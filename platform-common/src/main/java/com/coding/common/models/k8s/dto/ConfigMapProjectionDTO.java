@@ -5,6 +5,7 @@ import lombok.Data;
 
 import java.util.List;
 
+/** projected 卷的 ConfigMap 投影配置。 */
 @Data
 @Schema(description = "projected 卷的 ConfigMap 投影配置")
 public class ConfigMapProjectionDTO {

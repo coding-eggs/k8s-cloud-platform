@@ -10,6 +10,7 @@ import java.util.TreeMap;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+/** 验证应用设置的有效值保留和非法输入拒绝。 */
 class AppSettingsTest {
 
     private static Map<String, Object> svc(Object... kv) {

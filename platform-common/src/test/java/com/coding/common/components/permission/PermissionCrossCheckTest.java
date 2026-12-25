@@ -11,6 +11,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+/** 验证权限映射缺漏及豁免路径的识别。 */
 class PermissionCrossCheckTest {
 
     @Test

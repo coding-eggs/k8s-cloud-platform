@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证扩容流程中的节点状态及操作约束。 */
 class WorkerExpansionServiceTest {
     private final long start = 1700000000123L;
     private final WorkerRegistration worker = new WorkerRegistration();

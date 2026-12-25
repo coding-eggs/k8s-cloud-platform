@@ -38,6 +38,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证命名空间创建参数的校验。 */
 class NamespaceServiceTest {
 
     private final K8sClient k8s = mock(K8sClient.class);

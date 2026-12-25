@@ -8,6 +8,7 @@ import org.springframework.security.oauth2.server.authorization.settings.ClientS
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证内置客户端标识和默认启用状态的解析。 */
 class PlatformClientSettingsTest {
 
     private static RegisteredClient client(ClientSettings settings) {

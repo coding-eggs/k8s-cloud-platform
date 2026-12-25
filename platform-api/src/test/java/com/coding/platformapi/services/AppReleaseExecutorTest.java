@@ -59,6 +59,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证单次执行推进的阶段范围。 */
 class AppReleaseExecutorTest {
 
     private static final String OBJECTS = """

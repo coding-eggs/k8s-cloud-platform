@@ -20,28 +20,55 @@ public class TcpRouteService {
     private final K8sClient k8s;
     private final GatewayFeatureGuard gatewayGuard;
 
+    /** 列出 TCPRoute。 */
     public List<TcpRouteDTO> list(TcpRouteDTO query) {
         return k8s.list(query);
     }
 
+    /**
+     * 查询 TCPRoute。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public TcpRouteDTO get(String name, String tenantId, String clusterId, String namespace) {
         return k8s.get(dto(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 查询 TCPRoute YAML（只读全保真）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public String yaml(String name, String tenantId, String clusterId, String namespace) {
         return k8s.yaml(dto(name, tenantId, clusterId, namespace));
     }
 
+    /** 创建 TCPRoute。 */
     public TcpRouteDTO create(TcpRouteDTO body) {
         gatewayGuard.requireRoute(body, body.getParentRefs());
         return k8s.create(body);
     }
 
+    /** 更新 TCPRoute。 */
     public TcpRouteDTO update(TcpRouteDTO body) {
         gatewayGuard.requireRoute(body, body.getParentRefs());
         return k8s.update(body);
     }
 
+    /**
+     * 删除 TCPRoute。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public void delete(String name, String tenantId, String clusterId, String namespace) {
         k8s.delete(dto(name, tenantId, clusterId, namespace));
     }

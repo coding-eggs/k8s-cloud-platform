@@ -9,6 +9,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import java.io.IOException;
 import org.slf4j.MDC;
 
+/** 在执行面请求链中采集审计信息。 */
 @Component
 public class ExecutionAuditFilter extends OncePerRequestFilter {
     @Override protected void doFilterInternal(HttpServletRequest req, HttpServletResponse response, FilterChain chain)

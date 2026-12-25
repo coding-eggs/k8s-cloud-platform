@@ -49,10 +49,12 @@ public class IngressPortService {
 
     /** 端口区间（闭区间） */
     public record PortRange(int from, int to) {
+        /** 判断端口是否落在包含两个端点的范围内。 */
         public boolean contains(int port) {
             return port >= from && port <= to;
         }
 
+        /** 计算可选端口总数，起止端口都计入。 */
         public int size() {
             return to - from + 1;
         }
@@ -132,6 +134,7 @@ public class IngressPortService {
         }
     }
 
+    /** 端口占用记录及其是否为本次新增。 */
     private record Claim(PlatformIngressPort row, boolean created) {
     }
 
@@ -146,6 +149,13 @@ public class IngressPortService {
         return new Claim(held, false);
     }
 
+    /**
+     * 核对端口占用和归属，登记本次入口端口申请。
+     *
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @param appId 应用标识
+     */
     private Claim claim(String clusterId, String namespace, String ownerKind, String appId, String serviceKey,
                         String protocol, PortRange pool) {
         Claim held = existingClaim(clusterId, namespace, appId, serviceKey);
@@ -270,18 +280,39 @@ public class IngressPortService {
         return r == null ? null : r.getPort();
     }
 
+    /**
+     * 释放已登记的入口端口。
+     *
+     * @param appId 应用标识
+     */
     public void release(String appId, String serviceKey) {
         mapper.releaseService(appId, serviceKey, Date.from(clock.instant()));
     }
 
+    /**
+     * 释放应用关联的入口端口。
+     *
+     * @param appId 应用标识
+     */
     public void releaseApp(String appId) {
         mapper.releaseApp(appId, Date.from(clock.instant()));
     }
 
+    /**
+     * 列出命名空间中生效的端口。
+     *
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public List<PlatformIngressPort> activeInNamespace(String clusterId, String namespace) {
         return mapper.selectActiveByNamespace(clusterId, namespace);
     }
 
+    /**
+     * 列出应用当前生效的端口。
+     *
+     * @param appId 应用标识
+     */
     public List<PlatformIngressPort> activeOfApp(String appId) {
         return mapper.selectActiveByApp(appId);
     }

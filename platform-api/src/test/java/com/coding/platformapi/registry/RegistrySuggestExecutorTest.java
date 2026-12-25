@@ -42,6 +42,7 @@ class RegistrySuggestExecutorTest {
         }
     }
 
+    /** 人为阻塞一个候选查询，检查其他查询是否仍能返回。 */
     @Test
     void aHungTaskDoesNotDelayTheOthers() {
         // 串行的话一条黑洞连接会把整条时间线拖到「最慢 × N」——

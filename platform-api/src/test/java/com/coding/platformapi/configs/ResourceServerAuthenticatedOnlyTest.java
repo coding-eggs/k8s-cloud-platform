@@ -37,6 +37,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.security.ignore-urls=/alert/webhook"})
 class ResourceServerAuthenticatedOnlyTest {
 
+    /** 仅装配资源服务器认证测试所需的 MVC 环境。 */
     @EnableWebMvc
     @Configuration
     @EnableConfigurationProperties
@@ -56,6 +57,7 @@ class ResourceServerAuthenticatedOnlyTest {
         }
     }
 
+    /** 提供检查认证结果的测试端点。 */
     @RestController
     static class Probe {
 

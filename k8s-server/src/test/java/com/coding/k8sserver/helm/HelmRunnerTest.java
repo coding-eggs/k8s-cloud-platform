@@ -14,6 +14,7 @@ import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证通过模拟 Helm 进程检查命令参数、输出及失败处理。 */
 class HelmRunnerTest {
 
     @TempDir

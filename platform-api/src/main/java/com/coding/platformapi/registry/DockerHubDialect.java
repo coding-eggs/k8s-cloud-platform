@@ -99,14 +99,17 @@ public class DockerHubDialect implements RegistryDialect {
         this.http = http;
     }
 
+    /** 仓库令牌及其过期时间。 */
     private record CachedToken(String value, Instant expiresAt) {
     }
 
+    /** 标识当前镜像仓库方言。 */
     @Override
     public String type() {
         return "DOCKERHUB";
     }
 
+    /** 列出该仓库支持的认证方式。 */
     @Override
     public Set<String> authTypes() {
         return AUTH_TYPES;
@@ -140,6 +143,7 @@ public class DockerHubDialect implements RegistryDialect {
         return slash < 0 ? LIBRARY : rest.substring(0, slash);
     }
 
+    /** 提取镜像所属的仓库路径。 */
     public static String repoOf(String rest) {
         int slash = rest.indexOf('/');
         return slash < 0 ? rest : rest.substring(slash + 1);
@@ -159,12 +163,14 @@ public class DockerHubDialect implements RegistryDialect {
 
     // ==================== URL 构造（纯） ====================
 
+    /** 构造仓库检索地址。 */
     public static String searchUrl(String keyword) {
         return API + "/search/repositories/?query="
                 + UriUtils.encodeQueryParam(keyword, StandardCharsets.UTF_8)
                 + "&page_size=" + SEARCH_PAGE_SIZE;
     }
 
+    /** 构造仓库登录地址。 */
     public static String loginUrl() {
         return API + LOGIN_PATH;
     }
@@ -174,10 +180,20 @@ public class DockerHubDialect implements RegistryDialect {
         return API + "/repositories/" + enc(namespace) + "/?page_size=" + PROBE_PAGE_SIZE;
     }
 
+    /**
+     * 构造仓库列表请求地址。
+     *
+     * @param namespace 资源所属的命名空间
+     */
     public static String repositoriesUrl(String namespace) {
         return API + "/repositories/" + enc(namespace) + "/?page_size=" + PAGE_SIZE;
     }
 
+    /**
+     * 构造标签列表请求地址。
+     *
+     * @param namespace 资源所属的命名空间
+     */
     public static String tagsUrl(String namespace, String repo) {
         return API + "/repositories/" + enc(namespace) + "/" + enc(repo)
                 + "/tags?page_size=" + PAGE_SIZE;
@@ -208,10 +224,12 @@ public class DockerHubDialect implements RegistryDialect {
         return rows(json).stream().map(r -> r.repo_name).filter(Objects::nonNull).toList();
     }
 
+    /** 从仓库响应中提取仓库名称。 */
     public static List<String> parseRepositoryNames(String json) {
         return rows(json).stream().map(r -> r.name).filter(Objects::nonNull).toList();
     }
 
+    /** 从响应中提取镜像标签。 */
     public static List<TagInfo> parseTags(String json) {
         return rows(json).stream()
                 .filter(r -> r.name != null)
@@ -219,6 +237,7 @@ public class DockerHubDialect implements RegistryDialect {
                 .toList();
     }
 
+    /** 仓库查询结果的外层结构。 */
     @Data static class Root {
         private List<Row> results;
     }
@@ -234,6 +253,7 @@ public class DockerHubDialect implements RegistryDialect {
 
     // ==================== 两个动作 + 探测 ====================
 
+    /** 根据镜像输入生成补全候选。 */
     @Override
     public List<String> suggest(CredentialRef cred, String imagePrefix) {
         // 补全**静默降级**：任何失败都退回空候选
@@ -297,6 +317,7 @@ public class DockerHubDialect implements RegistryDialect {
         }
     }
 
+    /** 按给定条件浏览镜像仓库。 */
     @Override
     public BrowseResult browse(CredentialRef cred, List<String> path) {
         // 浏览**不吞错**：用户主动点了一层，什么都不说等于页面坏了
@@ -338,6 +359,7 @@ public class DockerHubDialect implements RegistryDialect {
         return new BrowseResult(List.of(), List.of());
     }
 
+    /** 定义仓库连接探测所用的请求。 */
     @Override
     public ProbeSpec probeSpec(CredentialRef cred) {
         if (isAuthenticated(cred)) {
@@ -437,6 +459,7 @@ public class DockerHubDialect implements RegistryDialect {
                 "Docker Hub 连接的地址只能是 " + String.join(" / ", HOST_ALIASES) + "，收到：" + endpoint);
     }
 
+    /** 登录响应中的令牌字段。 */
     @Data static class LoginRoot {
         private String token;
     }

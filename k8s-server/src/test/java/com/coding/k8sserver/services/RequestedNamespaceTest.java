@@ -25,6 +25,7 @@ import org.mockito.ArgumentCaptor;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+/** 验证申请的命名空间与已有集群资源的匹配条件。 */
 class RequestedNamespaceTest {
     @SuppressWarnings("unchecked")
     private final Resource<Namespace> named = mock(Resource.class);

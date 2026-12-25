@@ -156,10 +156,22 @@ public class MiddlewareService {
 
     // ==================== 目录 ====================
 
+    /**
+     * 商店清单（含本集群 Operator 状态与实例数）。
+     *
+     * @param clusterId 目标集群标识
+     * @param tenantId 租户标识
+     */
     public List<MiddlewareCatalogItemDTO> catalog(String clusterId, String tenantId) {
         return catalog(clusterId, tenantId, false);
     }
 
+    /**
+     * 商店清单（含本集群 Operator 状态与实例数）。
+     *
+     * @param clusterId 目标集群标识
+     * @param tenantId 租户标识
+     */
     public List<MiddlewareCatalogItemDTO> catalog(String clusterId, String tenantId, boolean includeResources) {
         requireCluster(clusterId);
         // Operator 状态要逐个 Operator 查 helm release + CRD + 工作负载，列表/商店卡片都会打到它：
@@ -264,6 +276,11 @@ public class MiddlewareService {
         return out;
     }
 
+    /**
+     * 安装/升级 Operator（管理员）。
+     *
+     * @param clusterId 目标集群标识
+     */
     public MiddlewareOperatorStatusDTO installOperator(String clusterId, String code) {
         catalog.require(code);
         MiddlewareOperatorInstallRequestDTO req = new MiddlewareOperatorInstallRequestDTO();
@@ -279,6 +296,11 @@ public class MiddlewareService {
         return status;
     }
 
+    /**
+     * 查询中间件 Operator 信息。
+     *
+     * @param clusterId 目标集群标识
+     */
     public List<PlatformMiddlewareOperator> operators(String clusterId) {
         return operators.selectByCluster(clusterId);
     }
@@ -295,6 +317,13 @@ public class MiddlewareService {
                 .toList();
     }
 
+    /**
+     * 实例列表（租户按归属收窄）。
+     *
+     * @param clusterId 目标集群标识
+     * @param tenantId 租户标识
+     * @param namespace 资源所属的命名空间
+     */
     public List<PlatformMiddlewareInstance> list(String clusterId, String code, String tenantId, String namespace) {
         List<PlatformMiddlewareInstance> rows = visibleInstances(clusterId, code, tenantId).stream()
                 .filter(i -> isBlank(namespace) || namespace.equals(i.getNamespace()))
@@ -412,6 +441,11 @@ public class MiddlewareService {
         };
     }
 
+    /**
+     * 实例详情。
+     *
+     * @param tenantId 租户标识
+     */
     public PlatformMiddlewareInstance get(String instanceId, String tenantId) {
         PlatformMiddlewareInstance app = tenantId == null ? instances.selectByPrimaryKey(instanceId)
                 : instances.selectAccessibleById(instanceId, tenantId);
@@ -422,6 +456,11 @@ public class MiddlewareService {
         return app;
     }
 
+    /**
+     * 创建实例（异步操作记录；返回操作 id）。
+     *
+     * @param tenantId 租户标识
+     */
     public Long create(MiddlewareCreateRequest req, String operator, String tenantId) {
         if (tenantId != null && allocations.selectByTenantClusterNs(tenantId, req.getClusterId(), req.getNamespace()) == null) {
             throw new CloudPlatformException(EnumResponseType.NAMESPACE_NOT_ACCESSIBLE, "该命名空间未分配、已到期或正在回收");
@@ -1009,6 +1048,11 @@ public class MiddlewareService {
         }
     }
 
+    /**
+     * 扩容实例（节点数/资源）。
+     *
+     * @param tenantId 租户标识
+     */
     public Long scale(MiddlewareScaleRequest req, String operator, String tenantId) {
         PlatformMiddlewareInstance instance = requireInstance(req.getInstanceId(), tenantId);
         // 业务指标是单向开关：已经开着的实例再提交也不重复改 CR（避免白白滚动重启一次）
@@ -1138,6 +1182,7 @@ public class MiddlewareService {
         rows.forEach(r -> r.setAppName(isBlank(r.getAppId()) ? null : names.get(r.getAppId())));
     }
 
+    /** 执行实例删除并处理关联记录。 */
     private Long doDelete(PlatformMiddlewareInstance instance, MiddlewareDeleteRequest req, String operator,
                           String tenantId) {
         PlatformMiddlewareOperation op = newOperation(instance, "DELETE", operator);
@@ -1205,6 +1250,7 @@ public class MiddlewareService {
         cleanupStale(30);
     }
 
+    /** 处理长时间未结束的中间件操作。 */
     public void cleanupStale(int minutes) {
         for (PlatformMiddlewareOperation op : operations.selectStaleRunning(minutes)) {
             op.setStatus("UNKNOWN");
@@ -1295,6 +1341,7 @@ public class MiddlewareService {
         operations.updateById(op);
     }
 
+    /** 持久化 Operator 操作信息。 */
     private void persistOperator(String clusterId, MiddlewareOperatorStatusDTO status) {
         PlatformMiddlewareOperator row = operators.selectByClusterAndCode(clusterId, status.getCode());
         Date now = new Date();
@@ -1345,10 +1392,12 @@ public class MiddlewareService {
         dto.setImageRegistryProject(registry.project());
     }
 
+    /** 将实例规格整理为可保存的 JSON。 */
     private String toSpecJson(MiddlewareCreateRequest req) {
         return toSpecJson(req, null);
     }
 
+    /** 将实例规格整理为可保存的 JSON。 */
     private String toSpecJson(MiddlewareCreateRequest req, StorageGrant grant) {
         Map<String, Object> spec = new LinkedHashMap<>();
         spec.put("mode", req.getMode());
@@ -1472,6 +1521,7 @@ public class MiddlewareService {
         try {
             return (long) (Double.parseDouble(s.trim()) * mul);
         } catch (NumberFormatException e) {
+            // 数值格式不合法时按零处理，调用方无法据此区分输入为零和解析失败。
             return 0;
         }
     }

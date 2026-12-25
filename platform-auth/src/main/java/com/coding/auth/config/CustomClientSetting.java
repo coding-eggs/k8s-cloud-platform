@@ -6,6 +6,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+/** 定义客户端扩展配置中令牌类型和密钥地址等属性的键名。 */
 @Data
 @Builder
 @AllArgsConstructor

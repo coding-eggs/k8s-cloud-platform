@@ -50,10 +50,12 @@ public final class OtelInjection {
     public record Usage(boolean tracing, boolean appLogs, boolean fileLogs) {
         public static final Usage OFF = new Usage(false, false, false);
 
+        /** 比较变更前后的采集开关，判断是否新增采集需求。 */
         public boolean startsCollection(Usage before) {
             return (tracing && !before.tracing) || (appLogs && !before.appLogs);
         }
 
+        /** 判断应用日志采集是否从关闭变为开启。 */
         public boolean startsLogs(Usage before) {
             return (appLogs && !before.appLogs) || (fileLogs && !before.fileLogs);
         }
@@ -62,6 +64,7 @@ public final class OtelInjection {
     private OtelInjection() {
     }
 
+    /** 按应用的观测开关生成遥测注入计划。 */
     public static Plan plan(String language, boolean tracing, boolean logs, String logMode, String logFile,
                             Integer sampling, String serviceName) {
         boolean fileLogs = logs && LOG_MODE_FILE.equalsIgnoreCase(logMode);

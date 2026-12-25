@@ -2,6 +2,7 @@ package com.coding.common.exception;
 
 import lombok.Getter;
 
+/** 定义平台响应码与消息的对应关系。 */
 @Getter
 public enum EnumResponseType {
 
@@ -141,6 +142,7 @@ public enum EnumResponseType {
 
     private final String msg;
 
+    /** 按响应码查找对应消息。 */
     public static String getMsgByCode(Integer code){
         for(EnumResponseType e: EnumResponseType.values()){
             if(e.getCode().equals(code)){

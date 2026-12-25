@@ -3,6 +3,7 @@ package com.coding.platformapi.models;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
+/** 创建角色请求。 */
 @Data
 @Schema(description = "创建角色请求")
 public class RoleCreateRequest {

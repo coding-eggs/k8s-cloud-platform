@@ -19,6 +19,7 @@ public class ConfigMapService {
 
     private final K8sClient k8s;
 
+    /** 列出 ConfigMap。 */
     public List<ConfigMapDTO> list(ConfigMapDTO query) {
         return k8s.list(query);
     }
@@ -28,22 +29,48 @@ public class ConfigMapService {
         return k8s.listAll(query);
     }
 
+    /**
+     * 查询 ConfigMap。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public ConfigMapDTO get(String name, String tenantId, String clusterId, String namespace) {
         return k8s.get(dto(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 查询 ConfigMap YAML（只读展示）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public String yaml(String name, String tenantId, String clusterId, String namespace) {
         return k8s.yaml(dto(name, tenantId, clusterId, namespace));
     }
 
+    /** 创建 ConfigMap。 */
     public ConfigMapDTO create(ConfigMapDTO body) {
         return k8s.create(body);
     }
 
+    /** 更新 ConfigMap。 */
     public ConfigMapDTO update(ConfigMapDTO body) {
         return k8s.update(body);
     }
 
+    /**
+     * 删除 ConfigMap。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public void delete(String name, String tenantId, String clusterId, String namespace) {
         k8s.delete(dto(name, tenantId, clusterId, namespace));
     }

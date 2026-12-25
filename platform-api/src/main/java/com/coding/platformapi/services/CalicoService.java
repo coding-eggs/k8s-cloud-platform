@@ -66,23 +66,38 @@ public class CalicoService {
 
     // ==================== IPPool CRUD（delete 带守卫） ====================
 
+    /** 列出 IPPool（body 传 clusterId/labelSelector）。 */
     public List<IpoolDTO> listIppools(IpoolDTO query) {
         return k8s.listIppools(query);
     }
 
+    /**
+     * 查询 IPPool。
+     *
+     * @param clusterId 目标集群标识
+     * @param name 目标名称
+     */
     public IpoolDTO getIppool(String clusterId, String name) {
         return k8s.getIppool(clusterId, name);
     }
 
+    /**
+     * 查询 IPPool YAML（只读）。
+     *
+     * @param clusterId 目标集群标识
+     * @param name 目标名称
+     */
     public String ippoolYaml(String clusterId, String name) {
         return k8s.ippoolYaml(clusterId, name);
     }
 
+    /** 创建 IPPool。 */
     public IpoolDTO createIppool(IpoolDTO dto) {
         requireApi(dto.getClusterId(), CalicoApi.V3, "创建地址池");
         return k8s.createIppool(dto);
     }
 
+    /** 更新 IPPool。 */
     public IpoolDTO updateIppool(IpoolDTO dto) {
         requireApi(dto.getClusterId(), CalicoApi.V3, "更新地址池");
         return k8s.updateIppool(dto);
@@ -107,23 +122,38 @@ public class CalicoService {
 
     // ==================== IPReservation CRUD（删除=释放保留段，无守卫）★保留 IP ====================
 
+    /** 列出 IPReservation（body 传 clusterId/labelSelector）。 */
     public List<IpReservationDTO> listIpreervations(IpReservationDTO query) {
         return k8s.listIpreervations(query);
     }
 
+    /**
+     * 查询 IPReservation。
+     *
+     * @param clusterId 目标集群标识
+     * @param name 目标名称
+     */
     public IpReservationDTO getIpreervation(String clusterId, String name) {
         return k8s.getIpreervation(clusterId, name);
     }
 
+    /**
+     * 查询 IPReservation YAML（只读）。
+     *
+     * @param clusterId 目标集群标识
+     * @param name 目标名称
+     */
     public String ipreservationYaml(String clusterId, String name) {
         return k8s.ipreservationYaml(clusterId, name);
     }
 
+    /** 创建 IPReservation（保留段）。 */
     public IpReservationDTO createIpreervation(IpReservationDTO dto) {
         requireApi(dto.getClusterId(), CalicoApi.V3, "创建保留 IP");
         return k8s.createIpreervation(dto);
     }
 
+    /** 更新 IPReservation（改保留段）。 */
     public IpReservationDTO updateIpreervation(IpReservationDTO dto) {
         requireApi(dto.getClusterId(), CalicoApi.V3, "更新保留 IP");
         return k8s.updateIpreervation(dto);
@@ -136,14 +166,27 @@ public class CalicoService {
 
     // ==================== BGP*（Configuration 写仅平台管理员——权限在端点层 code 收敛） ====================
 
+    /** 列出 BGPConfiguration（body 传 clusterId/labelSelector）。 */
     public List<BgpConfigurationDTO> listBgpConfigurations(BgpConfigurationDTO query) {
         return k8s.listBgpConfigurations(query);
     }
 
+    /**
+     * 查询 BGPConfiguration。
+     *
+     * @param clusterId 目标集群标识
+     * @param name 目标名称
+     */
     public BgpConfigurationDTO getBgpConfiguration(String clusterId, String name) {
         return k8s.getBgpConfiguration(clusterId, name);
     }
 
+    /**
+     * 查询 BGPConfiguration YAML（只读）。
+     *
+     * @param clusterId 目标集群标识
+     * @param name 目标名称
+     */
     public String bgpConfigurationYaml(String clusterId, String name) {
         return k8s.bgpConfigurationYaml(clusterId, name);
     }
@@ -154,69 +197,123 @@ public class CalicoService {
         return k8s.createBgpConfiguration(dto);
     }
 
+    /** 更新 BGPConfiguration（仅平台管理员）。 */
     public BgpConfigurationDTO updateBgpConfiguration(BgpConfigurationDTO dto) {
         requireApi(dto.getClusterId(), CalicoApi.V3, "更新 BGP 配置");
         return k8s.updateBgpConfiguration(dto);
     }
 
+    /**
+     * 删除 BGPConfiguration（仅平台管理员）。
+     *
+     * @param clusterId 目标集群标识
+     * @param name 目标名称
+     */
     public void deleteBgpConfiguration(String clusterId, String name) {
         k8s.deleteBgpConfiguration(clusterId, name);
     }
 
+    /** 列出 BGPPeer（body 传 clusterId/labelSelector）。 */
     public List<BgpPeerDTO> listBgpPeers(BgpPeerDTO query) {
         return k8s.listBgpPeers(query);
     }
 
+    /**
+     * 查询 BGPPeer。
+     *
+     * @param clusterId 目标集群标识
+     * @param name 目标名称
+     */
     public BgpPeerDTO getBgpPeer(String clusterId, String name) {
         return k8s.getBgpPeer(clusterId, name);
     }
 
+    /**
+     * 查询 BGPPeer YAML（只读）。
+     *
+     * @param clusterId 目标集群标识
+     * @param name 目标名称
+     */
     public String bgpPeerYaml(String clusterId, String name) {
         return k8s.bgpPeerYaml(clusterId, name);
     }
 
+    /** 创建 BGPPeer。 */
     public BgpPeerDTO createBgpPeer(BgpPeerDTO dto) {
         requireApi(dto.getClusterId(), CalicoApi.V3, "创建 BGP 对等体");
         return k8s.createBgpPeer(dto);
     }
 
+    /** 更新 BGPPeer。 */
     public BgpPeerDTO updateBgpPeer(BgpPeerDTO dto) {
         requireApi(dto.getClusterId(), CalicoApi.V3, "更新 BGP 对等体");
         return k8s.updateBgpPeer(dto);
     }
 
+    /**
+     * 删除 BGPPeer。
+     *
+     * @param clusterId 目标集群标识
+     * @param name 目标名称
+     */
     public void deleteBgpPeer(String clusterId, String name) {
         k8s.deleteBgpPeer(clusterId, name);
     }
 
+    /** 列出 BGPFilter（body 传 clusterId/labelSelector）。 */
     public List<BgpFilterDTO> listBgpFilters(BgpFilterDTO query) {
         return k8s.listBgpFilters(query);
     }
 
+    /**
+     * 查询 BGPFilter。
+     *
+     * @param clusterId 目标集群标识
+     * @param name 目标名称
+     */
     public BgpFilterDTO getBgpFilter(String clusterId, String name) {
         return k8s.getBgpFilter(clusterId, name);
     }
 
+    /**
+     * 查询 BGPFilter YAML（只读）。
+     *
+     * @param clusterId 目标集群标识
+     * @param name 目标名称
+     */
     public String bgpFilterYaml(String clusterId, String name) {
         return k8s.bgpFilterYaml(clusterId, name);
     }
 
+    /** 创建 BGPFilter。 */
     public BgpFilterDTO createBgpFilter(BgpFilterDTO dto) {
         requireApi(dto.getClusterId(), CalicoApi.V3, "创建 BGP 过滤器");
         return k8s.createBgpFilter(dto);
     }
 
+    /** 更新 BGPFilter。 */
     public BgpFilterDTO updateBgpFilter(BgpFilterDTO dto) {
         requireApi(dto.getClusterId(), CalicoApi.V3, "更新 BGP 过滤器");
         return k8s.updateBgpFilter(dto);
     }
 
+    /**
+     * 删除 BGPFilter。
+     *
+     * @param clusterId 目标集群标识
+     * @param name 目标名称
+     */
     public void deleteBgpFilter(String clusterId, String name) {
         k8s.deleteBgpFilter(clusterId, name);
     }
 
     // ==================== BGP 编辑器下拉候选（降级：源不可用 → 空候选，不阻塞表单） ====================
 
+    /**
+     * BGP 编辑器下拉候选（namespaces / workloads；只读）。
+     *
+     * @param clusterId 目标集群标识
+     */
     public CalicoFormOptionDTO formOptions(String clusterId) {
         CalicoFormOptionDTO options = safe(() -> k8s.calicoFormOptions(clusterId));
         return options != null ? options : new CalicoFormOptionDTO();
@@ -230,24 +327,44 @@ public class CalicoService {
 
     // ==================== IPAM 派生查询（降级 + TTL 缓存） ====================
 
+    /**
+     * 池 IPAM 汇总。
+     *
+     * @param clusterId 目标集群标识
+     */
     public PoolIpamSummaryDTO ipamSummary(String clusterId, String poolName) {
         requireApi(clusterId, CalicoApi.IPAM, "查询 Calico IPAM");
         return cache.get("calico:summary:" + clusterId + ":" + poolName, CACHE_TTL, SUMMARY_TYPE, () -> safe(
                 () -> k8s.ipamSummary(clusterId, poolName)));
     }
 
+    /**
+     * 已物化块表（可选按池 / 关键字过滤）。
+     *
+     * @param clusterId 目标集群标识
+     */
     public List<IpamBlockStatDTO> ipamBlocks(String clusterId, String poolName, String search) {
         requireApi(clusterId, CalicoApi.IPAM, "查询 Calico IPAM");
         return cache.get("calico:blocks:" + clusterId + ":" + poolName + ":" + (search == null ? "" : search),
                 CACHE_TTL, BLOCKS_TYPE, () -> safe(() -> k8s.ipamBlocks(clusterId, poolName, search)));
     }
 
+    /**
+     * 点查某 IP/块是否空闲。
+     *
+     * @param clusterId 目标集群标识
+     */
     public Boolean ipamIsFree(String clusterId, String cidrOrIp) {
         requireApi(clusterId, CalicoApi.IPAM, "查询 Calico IPAM");
         return cache.get("calico:isfree:" + clusterId + ":" + cidrOrIp, CACHE_TTL, BOOL_TYPE, () -> safe(
                 () -> k8s.ipamIsFree(clusterId, cidrOrIp)));
     }
 
+    /**
+     * 下一批空闲块 CIDR（分页）。
+     *
+     * @param clusterId 目标集群标识
+     */
     public List<String> ipamNextFreeBlocks(String clusterId, String poolName, int offset, int limit) {
         requireApi(clusterId, CalicoApi.IPAM, "查询 Calico IPAM");
         return cache.get("calico:nextfree:" + clusterId + ":" + poolName + ":" + offset + ":" + limit,
@@ -255,6 +372,11 @@ public class CalicoService {
                         () -> k8s.ipamNextFreeBlocks(clusterId, poolName, offset, limit)));
     }
 
+    /**
+     * 单块 per-IP（未物化合成全 free）。
+     *
+     * @param clusterId 目标集群标识
+     */
     public List<IpamIpDetailDTO> ipamBlockIps(String clusterId, String cidr) {
         requireApi(clusterId, CalicoApi.IPAM, "查询 Calico IPAM");
         return cache.get("calico:blockips:" + clusterId + ":" + cidr, CACHE_TTL, IP_DETAIL_TYPE, () -> safe(
@@ -281,24 +403,45 @@ public class CalicoService {
         return k8s.listPolicies(type, query);
     }
 
+    /**
+     * 读取指定的网络策略。
+     *
+     * @param clusterId 目标集群标识
+     * @param name 目标名称
+     */
     public CalicoPolicyResourceDTO getPolicy(CalicoPolicyKind type, String clusterId, String name) {
         return k8s.getPolicy(type, clusterId, name);
     }
 
+    /**
+     * 导出网络策略清单。
+     *
+     * @param clusterId 目标集群标识
+     * @param name 目标名称
+     */
     public String policyYaml(CalicoPolicyKind type, String clusterId, String name) {
         return k8s.policyYaml(type, clusterId, name);
     }
 
+    /** 创建网络策略。 */
     public CalicoPolicyResourceDTO createPolicy(CalicoPolicyKind type, CalicoPolicyResourceDTO body) {
         requireApi(body.getClusterId(), CalicoApi.POLICY, "创建网络策略或主机端点");
         return k8s.createPolicy(type, body);
     }
 
+    /** 更新网络策略。 */
     public CalicoPolicyResourceDTO updatePolicy(CalicoPolicyKind type, CalicoPolicyResourceDTO body) {
         requireApi(body.getClusterId(), CalicoApi.POLICY, "更新网络策略或主机端点");
         return k8s.updatePolicy(type, body);
     }
 
+    /**
+     * 删除网络策略。
+     *
+     * @param clusterId 目标集群标识
+     * @param name 目标名称
+     * @param resourceVersion 资源版本
+     */
     public void deletePolicy(CalicoPolicyKind type, String clusterId, String name, String resourceVersion) {
         k8s.deletePolicy(type, clusterId, name, resourceVersion);
     }

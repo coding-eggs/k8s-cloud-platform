@@ -54,12 +54,21 @@ public class CertificateIssuers {
         this.clusterResourceNamespace = clusterResourceNamespace;
     }
 
+    /** 确定集群级签发方使用的资源命名空间。 */
     public String clusterResourceNamespace() {
         return clusterResourceNamespace;
     }
 
+    /** 可选签发方及其关联的 CA 信息。 */
     public record Catalog(List<Issuer> issuers, CaStorage clusterCa, String localCaBlockedReason) {}
 
+    /**
+     * 列出可用的证书签发方。
+     *
+     * @param client 访问目标集群的客户端
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public Catalog list(KubernetesClient client, String clusterId, String namespace) {
         CaStorage local = storage.inspect(client, clusterId, namespace, false);
         CaStorage cluster = storage.inspect(client, clusterId, clusterResourceNamespace, true);
@@ -82,6 +91,14 @@ public class CertificateIssuers {
         return new Catalog(result, cluster, local.blockedReason());
     }
 
+    /**
+     * 检查签发方是否就绪。
+     *
+     * @param client 访问目标集群的客户端
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     */
     public Issuer requireReady(KubernetesClient client, String clusterId, String namespace, String kind, String name) {
         CertificateRules.namespace(namespace);
         CertificateRules.name(name);
@@ -258,6 +275,7 @@ public class CertificateIssuers {
         }
     }
 
+    /** 汇总签发方的配置与可用状态。 */
     private static Issuer describe(GenericKubernetesResource resource) {
         ObjectMeta meta = resource.getMetadata();
         String type = "未知";
@@ -346,6 +364,11 @@ public class CertificateIssuers {
         }
     }
 
+    /**
+     * 获取签发方使用的密钥信息。
+     *
+     * @param client 访问目标集群的客户端
+     */
     public Set<String> signingKeys(KubernetesClient client, String ns) {
         CertificateRules.namespace(ns);
         HashSet<String> names = new HashSet<String>();
@@ -361,6 +384,7 @@ public class CertificateIssuers {
         return collectSigningKeys(client, ns, type, new HashSet<>());
     }
 
+    /** 收集签发方引用的密钥。 */
     private boolean collectSigningKeys(KubernetesClient client, String ns, ResourceDefinitionContext type,
                                        Set<String> names) {
         try {
@@ -387,6 +411,7 @@ public class CertificateIssuers {
             }
             return found;
         } catch (KubernetesClientException ex) {
+            // 仅把未找到资源映射为否定结果，保留与其他访问失败的区别。
             if (ex.getCode() == 404) {
                 return false;
             }

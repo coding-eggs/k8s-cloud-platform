@@ -196,6 +196,7 @@ class GatewayLongConnectionIT {
         assertThat(totalMs).isGreaterThan(firstChunkMs.get() + 1000);
     }
 
+    /** 等待上游关闭空闲连接后再次请求，检查连接池复用路径。 */
     @Test
     @Tag("slow")
     void pooledConnectionReuseAfterUpstreamIdleClose() throws InterruptedException {

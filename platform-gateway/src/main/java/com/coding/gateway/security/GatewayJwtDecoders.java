@@ -61,6 +61,7 @@ public final class GatewayJwtDecoders {
     private GatewayJwtDecoders() {
     }
 
+    /** 创建网关校验访问令牌使用的解码器。 */
     public static ReactiveJwtDecoder build(String jwkSetUri, OAuth2JwtProperties props) {
         NimbusReactiveJwtDecoder decoder = raw(jwkSetUri, props);
         decoder.setJwtValidator(PlatformJwtValidators.withAudiences(props.getAudiences()));
@@ -86,6 +87,7 @@ public final class GatewayJwtDecoders {
                 .build();
     }
 
+    /** 为对称加密令牌构建解码器。 */
     private static NimbusReactiveJwtDecoder symmetricJwe(String jwkSetUri, OAuth2JwtProperties.Secret jwe) {
         JWEAlgorithm alg = JWEAlgorithm.parse(jwe.getSecretAlg());
         EncryptionMethod enc = EncryptionMethod.parse(jwe.getEncMethod());

@@ -26,6 +26,7 @@ public final class AppPending {
     private AppPending() {
     }
 
+    /** 对比应用配置与发布快照，提取待发布变更。 */
     public static List<Change> compute(Map<String, Map<String, Object>> live, List<PlatformAppService> rows) {
         return compute(live, rows, Set.of());
     }
@@ -72,6 +73,7 @@ public final class AppPending {
         return out;
     }
 
+    /** 确定依赖变更对应的字段。 */
     public static String dependencyField(String depKey) {
         return "依赖 " + depKey;
     }
@@ -98,6 +100,7 @@ public final class AppPending {
         return out;
     }
 
+    /** 列出前后配置发生变化的字段。 */
     public static List<String> changedFields(Map<String, Object> before, Map<String, Object> after) {
         // 取两侧字段名的并集，同时检查新增和删除。字段缺失与显式 null 都按空值比较。
         Set<String> keys = new LinkedHashSet<>(before.keySet());

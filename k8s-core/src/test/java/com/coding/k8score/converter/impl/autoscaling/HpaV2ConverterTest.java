@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证伸缩目标版本与指标配置的转换。 */
 class HpaV2ConverterTest {
 
     @Test

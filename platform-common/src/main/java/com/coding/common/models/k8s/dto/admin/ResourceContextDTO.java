@@ -14,6 +14,7 @@ public class ResourceContextDTO {
 
     private List<TenantNode> tenants = new ArrayList<>();
 
+    /** 资源上下文中的租户节点。 */
     @Data
     public static class TenantNode {
         private String tenantId;
@@ -23,6 +24,7 @@ public class ResourceContextDTO {
         private List<ClusterNode> clusters = new ArrayList<>();
     }
 
+    /** 资源上下文中的集群节点。 */
     @Data
     public static class ClusterNode {
         private String clusterId;

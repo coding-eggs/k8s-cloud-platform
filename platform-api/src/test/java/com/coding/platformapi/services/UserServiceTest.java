@@ -29,6 +29,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证用户资料和关联信息的更新。 */
 class UserServiceTest {
     PlatformUserMapper userMapper = mock(PlatformUserMapper.class);
     PlatformUserRoleMapper urMapper = mock(PlatformUserRoleMapper.class);

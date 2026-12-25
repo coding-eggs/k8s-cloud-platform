@@ -7,6 +7,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证遥测配置指向的网关及采集目标。 */
 class OtelTelemetryObjectsTest {
 
     @Test

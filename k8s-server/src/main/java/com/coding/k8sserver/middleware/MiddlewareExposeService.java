@@ -21,6 +21,7 @@ public class MiddlewareExposeService {
         this.clients = clients;
     }
 
+    /** 应用中间件对外访问资源。 */
     public void apply(MiddlewareExposeRequestDTO r) {
         MiddlewareExposeObjects.validate(r);
         KubernetesClient client = clients.namespaced(r.getTenantId(), r.getClusterId(), r.getNamespace());

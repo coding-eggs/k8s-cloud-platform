@@ -8,6 +8,7 @@ import java.util.stream.Collectors;
 public final class AppMonitorQueries {
     private AppMonitorQueries() {}
 
+    /** 对查询字符串中的反斜杠和引号进行转义。 */
     public static String literal(String value) {
         return value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n");
     }
@@ -18,6 +19,7 @@ public final class AppMonitorQueries {
                 .collect(Collectors.joining("|")));
     }
 
+    /** 使用 label replace 为查询结果附加标签。 */
     public static String tagged(String expression, String label, String value) {
         return "label_replace((" + expression + "),\"" + label + "\",\"" + literal(value) + "\",\"\",\"\")";
     }

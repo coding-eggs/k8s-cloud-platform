@@ -17,11 +17,13 @@ import java.util.List;
 /** 由使用分布式锁的服务显式 @Import，复用该服务的 Spring Redis 连接配置。 */
 public class DistributedLockConfiguration {
 
+    /** 提供统一的分布式锁执行入口。 */
     @Bean
     public DistributedLockExecutor distributedLockExecutor(RedissonClient redis) {
         return new DistributedLockExecutor(redis);
     }
 
+    /** 根据 Redis 连接配置构造分布式锁使用的 Redisson 客户端。 */
     @Bean(destroyMethod = "shutdown")
     public RedissonClient redissonClient(DataRedisConnectionDetails redis, DataRedisProperties properties) {
         SslBundle ssl = redis.getSslBundle();

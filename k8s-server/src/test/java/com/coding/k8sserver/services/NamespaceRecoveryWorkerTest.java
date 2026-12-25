@@ -26,6 +26,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 
+/** 验证命名空间回收的状态与重试边界。 */
 class NamespaceRecoveryWorkerTest {
     final Resource<Namespace> namespace = mock(Resource.class);
     final KubernetesClient client = mock(KubernetesClient.class, RETURNS_DEEP_STUBS);

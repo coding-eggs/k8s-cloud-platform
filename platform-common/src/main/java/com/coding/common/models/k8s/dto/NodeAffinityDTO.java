@@ -5,6 +5,7 @@ import lombok.Data;
 
 import java.util.List;
 
+/** 节点亲和性。 */
 @Data
 @Schema(description = "节点亲和性")
 public class NodeAffinityDTO {

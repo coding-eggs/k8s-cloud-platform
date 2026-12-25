@@ -35,24 +35,51 @@ public class ServiceMonitorController {
 
     private final ServiceMonitorService smService;
 
+    /**
+     * 列出 ServiceMonitor。
+     *
+     * @param body 请求体
+     * @return 封装在统一响应中的 ServiceMonitorDTO 列表
+     */
     @PostMapping("/list")
     @Operation(summary = "列出 ServiceMonitor")
     public ResponseData<List<ServiceMonitorDTO>> list(@RequestBody ServiceMonitorDTO body) {
         return new ResponseData<>(smService.list(body));
     }
 
+    /**
+     * 拉取 Relabeling/MetricRelabeling 的 sourceLabels 候选（编辑态，来自集群 Prometheus discovery；不可达返回空）。
+     *
+     * @param req 请求参数
+     * @return 统一响应，数据类型为 Map&lt;String, List&lt;String&gt;&gt
+     */
     @PostMapping("/relabel-labels")
     @Operation(summary = "拉取 Relabeling/MetricRelabeling 的 sourceLabels 候选（编辑态，来自集群 Prometheus discovery；不可达返回空）")
     public ResponseData<Map<String, List<String>>> relabelLabels(@RequestBody ServiceMonitorKeyRequest req) {
         return new ResponseData<>(smService.relabelLabels(req.getClusterId(), req.getNamespace(), req.getName()));
     }
 
+    /**
+     * 拉取 MetricRelabeling 的 __name__（指标名）候选（编辑态，scoped 到本 SM 活跃 target；无 target/不可达返回空）。
+     *
+     * @param req 请求参数
+     * @return 封装在统一响应中的 String 列表
+     */
     @PostMapping("/metric-names")
     @Operation(summary = "拉取 MetricRelabeling 的 __name__（指标名）候选（编辑态，scoped 到本 SM 活跃 target；无 target/不可达返回空）")
     public ResponseData<List<String>> metricNames(@RequestBody ServiceMonitorKeyRequest req) {
         return new ResponseData<>(smService.metricNames(req.getClusterId(), req.getNamespace(), req.getName()));
     }
 
+    /**
+     * 查询 ServiceMonitor。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 统一响应，数据类型为 ServiceMonitorDTO
+     */
     @GetMapping("/{name}")
     @Operation(summary = "查询 ServiceMonitor")
     public ResponseData<ServiceMonitorDTO> get(@PathVariable String name,
@@ -62,6 +89,15 @@ public class ServiceMonitorController {
         return new ResponseData<>(smService.get(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 查询 ServiceMonitor YAML（只读展示）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 资源的 YAML 文本
+     */
     @GetMapping("/{name}/yaml")
     @Operation(summary = "查询 ServiceMonitor YAML（只读展示）")
     public ResponseData<String> yaml(@PathVariable String name,
@@ -71,6 +107,12 @@ public class ServiceMonitorController {
         return new ResponseData<>(smService.yaml(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 创建 ServiceMonitor。
+     *
+     * @param body 请求体
+     * @return 统一响应，数据类型为 ServiceMonitorDTO
+     */
     @PostMapping
     @Operation(summary = "创建 ServiceMonitor")
     @Auditable(action = AuditAction.SERVICEMONITOR_CREATE)
@@ -78,6 +120,13 @@ public class ServiceMonitorController {
         return new ResponseData<>(smService.create(body));
     }
 
+    /**
+     * 更新 ServiceMonitor。
+     *
+     * @param name 目标名称
+     * @param body 请求体
+     * @return 统一响应，数据类型为 ServiceMonitorDTO
+     */
     @PutMapping("/{name}")
     @Operation(summary = "更新 ServiceMonitor")
     @Auditable(action = AuditAction.SERVICEMONITOR_UPDATE)
@@ -86,6 +135,15 @@ public class ServiceMonitorController {
         return new ResponseData<>(smService.update(body));
     }
 
+    /**
+     * 删除 ServiceMonitor。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 操作状态，不携带业务数据
+     */
     @DeleteMapping("/{name}")
     @Operation(summary = "删除 ServiceMonitor")
     @Auditable(action = AuditAction.SERVICEMONITOR_DELETE)

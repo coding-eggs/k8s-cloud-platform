@@ -58,6 +58,7 @@ public class K8sServerGateway {
      */
     private final JsonMapper jsonMapper;
 
+    /** 初始化执行面请求使用的客户端和响应解析配置。 */
     public K8sServerGateway(@Value("${k8s.server.url:http://127.0.0.1:8080}") String baseUrl) {
         SimpleClientHttpRequestFactory factory =
                 new SimpleClientHttpRequestFactory();
@@ -137,6 +138,7 @@ public class K8sServerGateway {
         return exchangeWith(streamRestClient, method, path, params, body, respType);
     }
 
+    /** 向执行面发送请求并按调用方声明的类型读取响应。 */
     private <T> T exchangeWith(RestClient client, HttpMethod method, String path, Map<String, String> params,
                                Object body, JavaType respType) {
         String uri = buildUri(path, params);
@@ -194,6 +196,7 @@ public class K8sServerGateway {
         AuditTrail.identity(headers.getFirst(AuditHeaders.IDENTITY));
     }
 
+    /** 先记录上游执行信息，再按响应状态和目标类型解析内容。 */
     private <T> T readResponse(String path, ClientHttpResponse response,
                                JavaType respType) throws IOException {
         captureExecution(response.getHeaders());
@@ -243,6 +246,7 @@ public class K8sServerGateway {
             this.length = length;
         }
 
+        /** 使用已知长度，避免为了计算长度再次消费输入流。 */
         @Override
         public long contentLength() {
             return length;
@@ -324,6 +328,7 @@ public class K8sServerGateway {
         // 嵌套调用时保存外层凭据，退出时恢复。最外层退出后移除线程变量。
         String previous = DELEGATED_AUTHORIZATION.get();
         DELEGATED_AUTHORIZATION.set(authorization);
+        // 委托身份仅在本次调用内生效，结束后恢复进入前的线程上下文。
         try {
             body.run();
         } finally {
@@ -392,6 +397,11 @@ public class K8sServerGateway {
             super(in);
         }
 
+        /**
+         * 从原始响应流读取数据，同时记录成功读出的预览字节。
+         *
+         * @throws IOException 读写过程中发生 I/O 错误
+         */
         @Override
         public int read() throws IOException {
             int b = super.read();
@@ -401,6 +411,11 @@ public class K8sServerGateway {
             return b;
         }
 
+        /**
+         * 从原始响应流读取数据，同时记录成功读出的预览字节。
+         *
+         * @throws IOException 读写过程中发生 I/O 错误
+         */
         @Override
         public int read(byte[] buf, int off, int len) throws IOException {
             int n = super.read(buf, off, len);

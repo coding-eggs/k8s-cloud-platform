@@ -97,6 +97,7 @@ public class MiddlewareOperatorCatalog {
         ENTRIES = Map.copyOf(m);
     }
 
+    /** 查找指定中间件需要的 Operator 定义。 */
     public Entry require(String code) {
         Entry e = ENTRIES.get(code);
         if (e == null) {
@@ -105,10 +106,12 @@ public class MiddlewareOperatorCatalog {
         return e;
     }
 
+    /** 列出目录中的中间件编码。 */
     public Set<String> codes() {
         return ENTRIES.keySet();
     }
 
+    /** 获取安装 Operator 时使用的发布名称。 */
     public static String releaseName(String code) {
         return "platform-middleware-" + code;
     }

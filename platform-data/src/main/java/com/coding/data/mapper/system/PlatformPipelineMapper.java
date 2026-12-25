@@ -75,11 +75,13 @@ public interface PlatformPipelineMapper {
     /** 平台侧（无租户帽、未指定位置）看全部 */
     List<PlatformPipeline> listAll();
 
+    /** 流水线运行和等待状态统计。 */
     record Activity(String id, long runningCount, long waitingDeployCount, long deployingCount, String activeRunName) {}
 
     /** 只读活跃运行的聚合。位置对为 null 表示平台全量，空集合无结果。 */
     List<Activity> listActivity(@Param("pairs") List<PlatformTenantNamespace> pairs);
 
+    /** 流水线最近构建关联的源码及画布信息。 */
     record LatestBuild(String id, String sourceJson, String canvasJson, String maskedNodesJson) {}
 
     /** 按已校验可见的流水线 ID 批量查最近一次运行，不限运行状态。没有运行记录的流水线不返回。 */

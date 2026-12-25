@@ -22,6 +22,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+/** 验证监控服务不可达时规则运行信息的处理。 */
 class PrometheusRuleRuntimeEnrichTest {
 
     private K8sClient k8s;

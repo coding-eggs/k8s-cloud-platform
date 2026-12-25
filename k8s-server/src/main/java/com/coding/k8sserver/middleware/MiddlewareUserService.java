@@ -38,12 +38,14 @@ public class MiddlewareUserService {
         this.clients = clients;
     }
 
+    /** 列出中间件实例的用户。 */
     public List<MiddlewareUserView> list(String code, MiddlewareUserListRequestDTO req) {
         MiddlewareUserAdapter adapter = adapterFor(code);
         return adapter.list(clients.namespaced(req.getTenantId(), req.getClusterId(), req.getNamespace()),
                 ref(req.getName(), req.getNamespace(), req.getInstanceId()));
     }
 
+    /** 为目标中间件实例创建用户。 */
     public MiddlewareUserCredentialDTO create(String code, MiddlewareUserCreateRequestDTO req) {
         MiddlewareUserAdapter adapter = adapterFor(code);
         requireCreatable(code);
@@ -66,6 +68,7 @@ public class MiddlewareUserService {
         return credential(req.getName(), req.getUsername(), password);
     }
 
+    /** 变更中间件用户口令。 */
     public MiddlewareUserCredentialDTO changePassword(String code, MiddlewareUserPasswordRequestDTO req) {
         MiddlewareUserAdapter adapter = adapterFor(code);
         requirePasswordChangeable(code);
@@ -89,12 +92,14 @@ public class MiddlewareUserService {
         return credential(req.getName(), req.getUsername(), password);
     }
 
+    /** 查询实例支持的角色。 */
     public List<String> roles(String code, MiddlewareUserListRequestDTO req) {
         MiddlewareUserAdapter adapter = adapterFor(code);
         return adapter.roles(clients.namespaced(req.getTenantId(), req.getClusterId(), req.getNamespace()),
                 ref(req.getName(), req.getNamespace(), req.getInstanceId()));
     }
 
+    /** 删除中间件实例中的指定用户。 */
     public void drop(String code, MiddlewareUserDeleteRequestDTO req) {
         MiddlewareUserAdapter adapter = adapterFor(code);
         requireDeletable(code);

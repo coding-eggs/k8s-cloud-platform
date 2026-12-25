@@ -62,6 +62,7 @@ public class OutboundProxy {
         return new OutboundProxy("", 0, "");
     }
 
+    /** 为出站请求选择代理配置。 */
     public ProxySelector selector() {
         InetSocketAddress addr = (StringUtils.hasText(server) && port > 0)
                 ? InetSocketAddress.createUnresolved(server, port)

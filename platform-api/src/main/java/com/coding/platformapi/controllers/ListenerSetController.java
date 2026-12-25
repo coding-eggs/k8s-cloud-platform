@@ -30,18 +30,39 @@ public class ListenerSetController {
 
     private final ListenerSetService listenerSetService;
 
+    /**
+     * 列出 ListenerSet。
+     *
+     * @param body 请求体
+     * @return 封装在统一响应中的 ListenerSetDTO 列表
+     */
     @PostMapping("/list")
     @Operation(summary = "列出 ListenerSet")
     public ResponseData<List<ListenerSetDTO>> list(@RequestBody ListenerSetDTO body) {
         return new ResponseData<>(listenerSetService.list(body));
     }
 
+    /**
+     * 跨全部命名空间列出 ListenerSet（平台侧）。
+     *
+     * @param body 请求体
+     * @return 封装在统一响应中的 ListenerSetDTO 列表
+     */
     @PostMapping("/list-all")
     @Operation(summary = "跨全部命名空间列出 ListenerSet（平台侧）")
     public ResponseData<List<ListenerSetDTO>> listAll(@RequestBody ListenerSetDTO body) {
         return new ResponseData<>(listenerSetService.listAll(body));
     }
 
+    /**
+     * 查询 ListenerSet。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 统一响应，数据类型为 ListenerSetDTO
+     */
     @GetMapping("/{name}")
     @Operation(summary = "查询 ListenerSet")
     public ResponseData<ListenerSetDTO> get(@PathVariable String name,
@@ -51,6 +72,15 @@ public class ListenerSetController {
         return new ResponseData<>(listenerSetService.get(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 查询 ListenerSet YAML（只读）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 资源的 YAML 文本
+     */
     @GetMapping("/{name}/yaml")
     @Operation(summary = "查询 ListenerSet YAML（只读）")
     public ResponseData<String> yaml(@PathVariable String name,

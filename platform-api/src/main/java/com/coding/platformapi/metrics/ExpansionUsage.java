@@ -8,13 +8,18 @@ import java.util.*;
 public final class ExpansionUsage {
     private ExpansionUsage() {}
 
+    /** 扩容用量样本的标签维度。 */
     public record Labels(String metric, String pod, String replicaset, @JsonProperty("job_name") String job,
                          @JsonProperty("owner_kind") String ownerKind, @JsonProperty("owner_name") String ownerName) {}
+    /** 统计中的观测缺口。 */
     public record Gap(String workload, double gap, long samples) {}
+    /** 单项资源的用量统计。 */
     public record Resource(Double mean, Double peak, int samples, Long first, Long last,
                            int missingRequest, int missingUsage, List<Gap> workloads) {}
+    /** 用量历史及采样信息。 */
     public record History(long start, long end, int step, int expected, Resource cpu, Resource memory) {}
 
+    /** 构造扩容用量查询。 */
     static String query(String cluster, String namespace) {
         String scope = "cluster_name=\"" + AppMonitorQueries.literal(cluster) + "\",namespace=\""
                 + AppMonitorQueries.literal(namespace) + "\"";
@@ -43,6 +48,7 @@ public final class ExpansionUsage {
         return AppMonitorQueries.tagged(expr, "metric", metric);
     }
 
+    /** 关联用量序列及其归属信息。 */
     private static class Frame {
         final Map<String, String> owners = new HashMap<>();
         final Map<String, Map<String, Double>> series = new HashMap<>();
@@ -74,6 +80,7 @@ public final class ExpansionUsage {
         }
     }
 
+    /** 合并各观测点的资源用量。 */
     static History aggregate(long start, long end, int step, List<PromResult<Labels>> rows) {
         NavigableMap<Long, Frame> frames = new TreeMap<>();
         for (PromResult<Labels> row : rows) {
@@ -97,6 +104,7 @@ public final class ExpansionUsage {
                 summarize(frames, "cpu"), summarize(frames, "memory"));
     }
 
+    /** 按资源汇总样本，分别统计总量与各分组的观测值。 */
     private static Resource summarize(NavigableMap<Long, Frame> frames, String resource) {
         DoubleSummaryStatistics totals = new DoubleSummaryStatistics();
         Map<String, DoubleSummaryStatistics> differences = new HashMap<>();

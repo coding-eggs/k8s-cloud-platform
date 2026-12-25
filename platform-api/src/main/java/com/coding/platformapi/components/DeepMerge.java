@@ -18,6 +18,7 @@ public final class DeepMerge {
     private DeepMerge() {
     }
 
+    /** 合并嵌套配置，递归处理映射中的同名项。 */
     @SuppressWarnings("unchecked")
     public static Map<String, Object> merge(Map<String, Object> base, Map<String, Object> overlay) {
         Map<String, Object> out = new LinkedHashMap<>(base);

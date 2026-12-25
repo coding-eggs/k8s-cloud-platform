@@ -44,6 +44,11 @@ public class JwsTokenStrategy<T> implements JwtStrategy<T> {
 
     private final JWKSource<SecurityContext> jwkSource;
 
+    /**
+     * 将身份数据和有效期写入访问令牌。
+     *
+     * @throws JOSEException 令牌加解密或签名处理失败
+     */
     @Override
     public String generateToken(T t, String tokenType, long expirationSeconds, String subject)
             throws NoSuchAlgorithmException, InvalidKeySpecException, JOSEException {
@@ -64,6 +69,11 @@ public class JwsTokenStrategy<T> implements JwtStrategy<T> {
         return sign(claimsSet, jwk);
     }
 
+    /**
+     * 对待签发的令牌执行签名。
+     *
+     * @throws JOSEException 令牌加解密或签名处理失败
+     */
     public String sign(JWTClaimsSet claimsSet, JWK jwk) throws NoSuchAlgorithmException, InvalidKeySpecException, JOSEException {
 
         JWSAlgorithm jwsAlgorithm = JWSAlgorithm.parse(jwk.getAlgorithm().getName());
@@ -102,12 +112,24 @@ public class JwsTokenStrategy<T> implements JwtStrategy<T> {
 
 
 
+    /**
+     * 解析令牌并还原指定类型的业务数据。
+     *
+     * @throws ParseException 输入格式无法解析
+     * @throws JOSEException 令牌加解密或签名处理失败
+     */
     @Override
     public T parseToken(String token, Class<T> clazz) throws ParseException, JOSEException, NoSuchAlgorithmException {
         JWTClaimsSet claimsFromToken = getJWT(token).getJWTClaimsSet();
         return jsonMapper.convertValue(claimsFromToken.getClaim(jwtProperties.getDataKey()), clazz);
     }
 
+    /**
+     * 读取令牌携带的业务数据。
+     *
+     * @throws ParseException 输入格式无法解析
+     * @throws JOSEException 令牌加解密或签名处理失败
+     */
     @Override
     public String getData(String token) throws ParseException, NoSuchAlgorithmException, JOSEException {
         JWTClaimsSet claimsFromToken = getJWT(token).getJWTClaimsSet();
@@ -115,6 +137,12 @@ public class JwsTokenStrategy<T> implements JwtStrategy<T> {
     }
 
 
+    /**
+     * 解析令牌并取得 JWT 对象。
+     *
+     * @throws ParseException 输入格式无法解析
+     * @throws JOSEException 令牌加解密或签名处理失败
+     */
     @Override
     public JWT getJWT(String token) throws ParseException, JOSEException, NoSuchAlgorithmException {
 
@@ -165,6 +193,7 @@ public class JwsTokenStrategy<T> implements JwtStrategy<T> {
     }
 
 
+    /** 检查令牌是否满足当前策略的校验条件。 */
     @Override
     public boolean validateToken(String token) {
         try {
@@ -175,6 +204,7 @@ public class JwsTokenStrategy<T> implements JwtStrategy<T> {
         }
     }
 
+    /** 计算令牌距离过期的剩余秒数。 */
     @Override
     public long getRemainingSeconds(String token) {
         try {
@@ -186,6 +216,7 @@ public class JwsTokenStrategy<T> implements JwtStrategy<T> {
         }
     }
 
+    /** 读取令牌自身的标识。 */
     @Override
     public String getTokenId(String token) {
         try {

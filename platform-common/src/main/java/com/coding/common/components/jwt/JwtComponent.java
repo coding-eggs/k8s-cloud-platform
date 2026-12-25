@@ -14,6 +14,7 @@ import java.security.NoSuchAlgorithmException;
 import java.security.spec.InvalidKeySpecException;
 import java.text.ParseException;
 
+/** 根据配置选择令牌策略，统一签发、解析和校验访问令牌。 */
 @Slf4j
 @Component
 @ConditionalOnBean(value = JwtProperties.class)

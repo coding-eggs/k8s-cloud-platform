@@ -125,10 +125,21 @@ public class ResourceAccessResolver {
         }
     }
 
+    /**
+     * 核对当前访问是否具备集群管理权限。
+     *
+     * @param clusterId 目标集群标识
+     */
     public void assertClusterAdmin(String clusterId) {
         assertClusterAdmin(SecurityContextHolder.getContext().getAuthentication(), clusterId);
     }
 
+    /**
+     * 核对并限定租户可访问的资源范围。
+     *
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public String requireTenantScope(Authentication auth, String requested, String clusterId, String namespace) {
         String tenant = tokenTenantIdFrom(auth);
         if (!StringUtils.hasText(tenant) || (StringUtils.hasText(requested) && !tenant.equals(requested))) {
@@ -138,6 +149,11 @@ public class ResourceAccessResolver {
         return tenant;
     }
 
+    /**
+     * 核对当前访问是否具备集群管理权限。
+     *
+     * @param clusterId 目标集群标识
+     */
     public void assertClusterAdmin(Authentication auth, String clusterId) {
         assertClusterAccess(clusterId);
         assertPlatformSide(auth);

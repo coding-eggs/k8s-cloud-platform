@@ -4,6 +4,7 @@ import lombok.Data;
 import java.util.List;
 import java.util.Map;
 
+/** 按设备组展示 GPU 规格、架构和验收状态。 */
 @Data
 public class GpuValidationView {
     private String groupKey, pool, specId, product, architecture, officialStatus, officialSource, scope;
@@ -12,5 +13,6 @@ public class GpuValidationView {
     private String status, id, representative, deviceUuid, image, driverVersion, toolkitVersion, pluginVersion,
             operatorVersion, jobName, jobUid, actualProduct, computation, finishedAt, message;
     private Integer attempt;
+    /** 验收结果的查询条件。 */
     public record Query(String clusterId, String groupKey, String id) {}
 }

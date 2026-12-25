@@ -34,6 +34,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证节点异常信息与所属集群的关联。 */
 class PlatformOverviewServiceTest {
 
     private final ClusterService clusters = mock(ClusterService.class);

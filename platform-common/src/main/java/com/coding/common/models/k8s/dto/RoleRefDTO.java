@@ -3,6 +3,7 @@ package com.coding.common.models.k8s.dto;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
+/** 角色引用，指向 Role 或 ClusterRole。 */
 @Data
 @Schema(description = "角色引用，指向 Role 或 ClusterRole")
 public class RoleRefDTO {

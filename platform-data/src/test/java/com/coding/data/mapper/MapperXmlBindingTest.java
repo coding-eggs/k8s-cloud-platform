@@ -18,6 +18,7 @@ import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证 Mapper 方法与 XML 语句绑定以及动态 SQL 参数映射。 */
 class MapperXmlBindingTest {
     private final Configuration config = new Configuration();
 

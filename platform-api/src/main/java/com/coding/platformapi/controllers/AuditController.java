@@ -36,12 +36,24 @@ public class AuditController {
 
     private final AuditService auditService;
 
+    /**
+     * 审计列表。
+     *
+     * @param req 请求参数
+     * @return 封装在统一响应中的 PlatformAuditLog 列表
+     */
     @Operation(summary = "审计列表", description = "按 occurred_at 倒序，游标分页；返回全部字段")
     @PostMapping("/list")
     public ResponseData<List<PlatformAuditLog>> list(@RequestBody AuditQueryRequest req) {
         return new ResponseData<>(auditService.query(toQuery(req)));
     }
 
+    /**
+     * 按时间范围删除。
+     *
+     * @param req 请求参数
+     * @return 统一响应，数据类型为 Integer
+     */
     @Operation(summary = "按时间范围删除", description = "闭开区间 [from, to)；返回实际删除行数")
     @PostMapping("/purge")
     @Auditable(action = AuditAction.AUDIT_PURGE, target = "new java.text.SimpleDateFormat('yyyy-MM-dd HH:mm:ss').format(#req.from) + ' ~ ' + new java.text.SimpleDateFormat('yyyy-MM-dd HH:mm:ss').format(#req.to)")
@@ -49,6 +61,11 @@ public class AuditController {
         return new ResponseData<>(auditService.purge(req.getFrom(), req.getTo()));
     }
 
+    /**
+     * 动作码候选值。
+     *
+     * @return 封装在统一响应中的 String 列表
+     */
     @Operation(summary = "动作码候选值",
             description = "可能值全集 = AuditAction 常量（动作码）∪ API 域权限码（DENIED 记录的 action 存的是权限码）；"
                     + "动作码在前、各组内部字母序。取全集而非审计表里的观测值 —— 观测值在新装/刚上线时几乎是空的，"

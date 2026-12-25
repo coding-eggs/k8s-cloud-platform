@@ -10,6 +10,7 @@ package com.coding.platformapi.credential;
  */
 public record ProbeResult(boolean ok, String message, String suggestedUrl) {
 
+    /** 构造连接成功的探测结果。 */
     public static ProbeResult pass() {
         return new ProbeResult(true, "连接成功", null);
     }
@@ -19,10 +20,12 @@ public record ProbeResult(boolean ok, String message, String suggestedUrl) {
         return new ProbeResult(true, message, null);
     }
 
+    /** 保留探测失败原因。 */
     public static ProbeResult fail(String message) {
         return new ProbeResult(false, message, null);
     }
 
+    /** 同时记录失败原因和探测地址。 */
     public static ProbeResult failWithUrl(String message, String suggestedUrl) {
         return new ProbeResult(false, message, suggestedUrl);
     }

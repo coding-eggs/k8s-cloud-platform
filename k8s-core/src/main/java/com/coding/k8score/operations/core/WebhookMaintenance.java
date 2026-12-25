@@ -31,6 +31,7 @@ import java.util.*;
 final class WebhookMaintenance {
     private static final String PAUSE = "platform.coding.com/paused";
     private final KubernetesClient client;
+    /** 当前配置中的目标 Webhook 以及它在列表中的位置。 */
     private record Live(HasMetadata resource, Hook hook, int index, int size) {}
 
 
@@ -114,6 +115,7 @@ final class WebhookMaintenance {
         return Serialization.asYaml(view);
     }
 
+    /** 校验并提交指定 Webhook 的维护变更。 */
     String change(Request r) {
         if (r.action() == null || r.name() == null || !r.name().equals(r.confirmation())) {
             throw error("请确认操作并输入完整的 Webhook 名称");
@@ -172,6 +174,7 @@ final class WebhookMaintenance {
         return Map.of("op", op, "path", path, "value", value);
     }
 
+    /** 构造维护操作所需的局部更新。 */
     private static List<Map<String, Object>> patch(Hook hook, int index, Request r) {
         String base = "/webhooks/" + index;
         List<Map<String, Object>> patch = new ArrayList<>();

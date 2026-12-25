@@ -106,6 +106,11 @@ public class HelmRunner {
                 renderArgs(chartDir, valuesFile, namespace, false));
     }
 
+    /**
+     * 渲染 Helm 资源清单。
+     *
+     * @param namespace 资源所属的命名空间
+     */
     public HelmResult render(String kubeconfig, Path chartDir, Path valuesFile, String namespace) {
         return render(kubeconfig, chartDir, valuesFile, namespace, false);
     }
@@ -136,6 +141,11 @@ public class HelmRunner {
         return renderFull(kubeconfig, chartDir, valuesFile, namespace, null, List.of());
     }
 
+    /**
+     * 读取完整的 Helm 渲染结果。
+     *
+     * @param namespace 资源所属的命名空间
+     */
     public HelmResult renderFull(String kubeconfig, Path chartDir, Path valuesFile, String namespace,
                                  String kubeVersion, List<String> apiVersions) {
         List<String> args = renderArgs(chartDir, valuesFile, namespace, false);
@@ -202,12 +212,18 @@ public class HelmRunner {
         return applyComponent(kubeconfig, chartDir, valuesFile, release, namespace, labels, null);
     }
 
+    /** 针对指定发布版本的实际清单执行就绪等待。 */
     @FunctionalInterface
     public interface ComponentWait {
         /** 仅接收指定版本的实际清单。成功时输出为页面提示。 */
         HelmResult await(String manifest, Duration limit);
     }
 
+    /**
+     * 按组件安装参数执行 Helm 变更。
+     *
+     * @param namespace 资源所属的命名空间
+     */
     public HelmResult applyComponent(String kubeconfig, Path chartDir, Path valuesFile,
                                      String release, String namespace, Map<String, String> labels,
                                      ComponentWait wait) {
@@ -219,11 +235,21 @@ public class HelmRunner {
     public record InstallOptions(boolean skipCrds, boolean noHooks, Map<String, String> labels) {
     }
 
+    /**
+     * 执行 Helm 发布操作并收集命令结果。
+     *
+     * @param namespace 资源所属的命名空间
+     */
     public HelmResult apply(String kubeconfig, Path chartPath, Path valuesFile,
                             String release, String namespace, InstallOptions options) {
         return apply(kubeconfig, chartPath, valuesFile, release, namespace, options, null, timeout);
     }
 
+    /**
+     * 执行 Helm 发布操作并收集命令结果。
+     *
+     * @param namespace 资源所属的命名空间
+     */
     private HelmResult apply(String kubeconfig, Path chartPath, Path valuesFile,
                              String release, String namespace, InstallOptions options, ComponentWait wait,
                              Duration upgradeTimeout) {
@@ -274,6 +300,7 @@ public class HelmRunner {
                         recovered + "\n" + (result.output() == null ? "" : result.output()));
     }
 
+    /** 核对组件发布结果。 */
     private HelmResult verifyComponent(String kubeconfig, String release, String namespace, ReleaseHistory before,
                                        ComponentWait wait, HelmResult upgrade, String marker) {
         long revision = before.latest() + 1;
@@ -321,6 +348,7 @@ public class HelmRunner {
         }
     }
 
+    /** 区分最近发布和已部署版本的历史记录。 */
     private record ReleaseHistory(String state, long latest, long deployed, long superseded, String description) {
         boolean hasSuccessfulRevision() {
             return !"uninstalled".equals(state) && (deployed > 0 || superseded > 0);
@@ -449,6 +477,7 @@ public class HelmRunner {
 
     private HelmResult exec(String kubeconfig, List<String> args, boolean truncateOutput, Duration limit) {
         Path kubeconfigFile = null;
+        // 无论命令结果如何，都清理本次写出的临时 kubeconfig 文件。
         try {
             kubeconfigFile = writeTemp(kubeconfig);
             List<String> command = new ArrayList<>();
@@ -468,10 +497,12 @@ public class HelmRunner {
         }
     }
 
+    /** 执行 Helm 子进程，收集输出并处理超时。 */
     private HelmResult run(List<String> command, List<String> logicalArgs) throws IOException, InterruptedException {
         return run(command, logicalArgs, true, timeout);
     }
 
+    /** 执行 Helm 子进程，收集输出并处理超时。 */
     private HelmResult run(List<String> command, List<String> logicalArgs, boolean truncateOutput, Duration limit)
             throws IOException, InterruptedException {
         ProcessBuilder pb = new ProcessBuilder(command);

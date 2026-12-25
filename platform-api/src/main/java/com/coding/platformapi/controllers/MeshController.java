@@ -53,24 +53,51 @@ public class MeshController {
 
     // ==================== GatewayClass CRUD（平台管理面） ====================
 
+    /**
+     * 列出 GatewayClass（body 传 clusterId/labelSelector）。
+     *
+     * @param body 请求体
+     * @return 封装在统一响应中的 GatewayClassDTO 列表
+     */
     @PostMapping("/gatewayclasses/list")
     @Operation(summary = "列出 GatewayClass（body 传 clusterId/labelSelector）")
     public ResponseData<List<GatewayClassDTO>> listGatewayClasses(@RequestBody GatewayClassDTO body) {
         return new ResponseData<>(mesh.listGatewayClasses(body));
     }
 
+    /**
+     * 查询 GatewayClass。
+     *
+     * @param name 目标名称
+     * @param clusterId 目标集群标识
+     * @return 统一响应，数据类型为 GatewayClassDTO
+     */
     @GetMapping("/gatewayclasses/{name}")
     @Operation(summary = "查询 GatewayClass")
     public ResponseData<GatewayClassDTO> getGatewayClass(@PathVariable String name, @RequestParam String clusterId) {
         return new ResponseData<>(mesh.getGatewayClass(clusterId, name));
     }
 
+    /**
+     * 查询 GatewayClass YAML（只读全保真）。
+     *
+     * @param name 目标名称
+     * @param clusterId 目标集群标识
+     * @return 资源的 YAML 文本
+     */
     @GetMapping("/gatewayclasses/{name}/yaml")
     @Operation(summary = "查询 GatewayClass YAML（只读全保真）")
     public ResponseData<String> gatewayClassYaml(@PathVariable String name, @RequestParam String clusterId) {
         return new ResponseData<>(mesh.gatewayClassYaml(clusterId, name));
     }
 
+    /**
+     * 创建 GatewayClass。
+     *
+     * @param clusterId 目标集群标识
+     * @param body 请求体
+     * @return 统一响应，数据类型为 GatewayClassDTO
+     */
     @PostMapping("/gatewayclasses")
     @Operation(summary = "创建 GatewayClass")
     @Auditable(action = AuditAction.GATEWAYCLASS_CREATE)
@@ -80,6 +107,14 @@ public class MeshController {
         return new ResponseData<>(mesh.createGatewayClass(body));
     }
 
+    /**
+     * 更新 GatewayClass。
+     *
+     * @param name 目标名称
+     * @param clusterId 目标集群标识
+     * @param body 请求体
+     * @return 统一响应，数据类型为 GatewayClassDTO
+     */
     @PutMapping("/gatewayclasses/{name}")
     @Operation(summary = "更新 GatewayClass")
     @Auditable(action = AuditAction.GATEWAYCLASS_UPDATE)
@@ -91,6 +126,13 @@ public class MeshController {
         return new ResponseData<>(mesh.updateGatewayClass(body));
     }
 
+    /**
+     * 删除 GatewayClass（被 Gateway 引用时由控制器拒绝，平台不做前置守卫）。
+     *
+     * @param name 目标名称
+     * @param clusterId 目标集群标识
+     * @return 操作状态，不携带业务数据
+     */
     @DeleteMapping("/gatewayclasses/{name}")
     @Operation(summary = "删除 GatewayClass（被 Gateway 引用时由控制器拒绝，平台不做前置守卫）")
     @Auditable(action = AuditAction.GATEWAYCLASS_DELETE)
@@ -101,6 +143,12 @@ public class MeshController {
 
     // ==================== 租户只读引用（豁免权限行，见 ExemptPaths） ====================
 
+    /**
+     * GatewayClass 引用候选（窄投影：name/controllerName/description；供 Gateway 编辑器选 gatewayClassName）。
+     *
+     * @param clusterId 目标集群标识
+     * @return 封装在统一响应中的 GatewayClassDTO 列表
+     */
     @PostMapping("/gatewayclass-refs")
     @Operation(summary = "GatewayClass 引用候选（窄投影：name/controllerName/description；供 Gateway 编辑器选 gatewayClassName）")
     public ResponseData<List<GatewayClassDTO>> gatewayClassRefs(@RequestParam String clusterId) {
@@ -114,6 +162,12 @@ public class MeshController {
 
     // ==================== 网格状态 ====================
 
+    /**
+     * 服务网格状态（hasIstio / istioAmbient / hasGatewayApi / gatewayApiVersions）。
+     *
+     * @param clusterId 目标集群标识
+     * @return 统一响应，数据类型为 MeshStatusDTO
+     */
     @PostMapping("/status")
     @Operation(summary = "服务网格状态（hasIstio / istioAmbient / hasGatewayApi / gatewayApiVersions）")
     public ResponseData<MeshStatusDTO> status(@RequestParam String clusterId) {
@@ -122,6 +176,13 @@ public class MeshController {
 
     // ==================== waypoint 候选（供命名空间编辑器） ====================
 
+    /**
+     * 命名空间内 waypoint 引用候选（名字 + 处理哪类流量）。
+     *
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 封装在统一响应中的 WaypointRefDTO 列表
+     */
     @PostMapping("/gateways")
     @Operation(summary = "命名空间内 waypoint 引用候选（名字 + 处理哪类流量）",
             description = "供「命名空间编辑」的 istio.io/use-waypoint 下拉。数量不设上限；必须带 waypoint-for —— "
@@ -150,6 +211,12 @@ public class MeshController {
 
     // ==================== waypoint 链路追踪（批次二） ====================
 
+    /**
+     * 开/关 waypoint 的链路追踪。
+     *
+     * @param body waypoint 链路追踪开关
+     * @return 布尔值及接口响应状态
+     */
     @PostMapping("/waypoints/tracing")
     @Operation(summary = "开/关 waypoint 的链路追踪",
             description = "下发/删除指向该 Gateway 的 Istio Telemetry；采样率取 OTel 组件上次成功快照（缺省 10）。"
@@ -158,6 +225,15 @@ public class MeshController {
         return new ResponseData<>(mesh.setWaypointTracing(body));
     }
 
+    /**
+     * 查询 waypoint 的链路追踪状态（编辑页回填）。
+     *
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @param gatewayName 网关名称
+     * @return 布尔值及接口响应状态
+     */
     @GetMapping("/waypoints/tracing")
     @Operation(summary = "查询 waypoint 的链路追踪状态（编辑页回填）")
     public ResponseData<Boolean> waypointTracing(@RequestParam String tenantId,
@@ -174,6 +250,12 @@ public class MeshController {
 
     // ==================== 网格拓扑（S2.4，只读） ====================
 
+    /**
+     * 服务网格拓扑。
+     *
+     * @param request 网格拓扑查询
+     * @return 服务网格拓扑
+     */
     @PostMapping("/topology")
     @Operation(summary = "服务网格拓扑",
             description = "返回节点与边（QPS / 错误率 / P95）。"

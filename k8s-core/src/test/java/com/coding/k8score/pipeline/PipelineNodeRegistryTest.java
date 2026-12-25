@@ -11,6 +11,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+/** 验证按节点类型分派到对应实现。 */
 class PipelineNodeRegistryTest {
 
     /** 只为测试存在的节点 */

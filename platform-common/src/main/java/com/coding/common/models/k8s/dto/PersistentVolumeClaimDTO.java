@@ -60,6 +60,7 @@ public class PersistentVolumeClaimDTO extends BaseResources {
     /** 仅查询返回。PVC 删除期间 phase 仍可能为 Bound。 */
     private String deletionTimestamp;
 
+    /** 返回该资源在平台 API 中的路径。 */
     @Override
     public String getApiPath() {
         return "/pvcs";

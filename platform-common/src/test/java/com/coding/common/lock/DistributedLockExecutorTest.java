@@ -13,6 +13,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 
+/** 验证加锁、回调执行和解锁的线程归属。 */
 class DistributedLockExecutorTest {
     private static final String KEY = "inventory:cluster-1:tenant-a";
     private final RedissonClient redis = mock();

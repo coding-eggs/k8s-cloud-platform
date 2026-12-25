@@ -58,11 +58,17 @@ public class ElasticsearchUserAdapter implements MiddlewareUserAdapter {
     private static final Duration TIMEOUT = Duration.ofSeconds(10);
     private static final ObjectMapper JSON = new ObjectMapper();
 
+    /** 返回适用的中间件编码。 */
     @Override
     public String code() {
         return "elasticsearch";
     }
 
+    /**
+     * 读取实例内的用户列表。
+     *
+     * @param client 访问目标集群的客户端
+     */
     @Override
     public List<MiddlewareUserView> list(KubernetesClient client, MiddlewareUserRef ref) {
         Map<String, String> roles = UsersSecret.roles(
@@ -88,6 +94,11 @@ public class ElasticsearchUserAdapter implements MiddlewareUserAdapter {
         return out;
     }
 
+    /**
+     * 创建实例内的用户。
+     *
+     * @param client 访问目标集群的客户端
+     */
     @Override
     public String create(KubernetesClient client, MiddlewareUserRef ref, String username, String password, String role) {
         requireRole(role);
@@ -95,11 +106,21 @@ public class ElasticsearchUserAdapter implements MiddlewareUserAdapter {
         return password;
     }
 
+    /**
+     * 移除实例内的用户。
+     *
+     * @param client 访问目标集群的客户端
+     */
     @Override
     public void drop(KubernetesClient client, MiddlewareUserRef ref, String username) {
         call(client, ref, "DELETE", "/_security/user/" + esUsername(username), null);
     }
 
+    /**
+     * 更新实例用户的口令。
+     *
+     * @param client 访问目标集群的客户端
+     */
     @Override
     public String changePassword(KubernetesClient client, MiddlewareUserRef ref, String username, String newPassword) {
         String esName = BUILTIN.equals(username) ? BUILTIN : esUsername(username);
@@ -112,6 +133,11 @@ public class ElasticsearchUserAdapter implements MiddlewareUserAdapter {
         return newPassword;
     }
 
+    /**
+     * 查询可用的用户角色。
+     *
+     * @param client 访问目标集群的客户端
+     */
     @Override
     public List<String> roles(KubernetesClient client, MiddlewareUserRef ref) {
         return ROLES;

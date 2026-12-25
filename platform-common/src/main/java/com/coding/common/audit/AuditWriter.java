@@ -23,6 +23,7 @@ public class AuditWriter {
 
     private final PlatformAuditLogMapper mapper;
 
+    /** 写入本次操作的审计记录。 */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void write(PlatformAuditLog record) {
         mapper.insert(record);

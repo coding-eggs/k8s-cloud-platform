@@ -33,6 +33,12 @@ public class VolumeSnapshotController {
 
     private final VolumeSnapshotService volumeSnapshotService;
 
+    /**
+     * 卷快照能力探测。
+     *
+     * @param body 请求体
+     * @return 统一响应，数据类型为 VolumeSnapshotCapability
+     */
     @PostMapping("/capability")
     @Operation(summary = "卷快照能力探测",
             description = "活探测：CRD 是否已装、有哪些快照类、每个存储类能用哪些快照类。探测失败直接报错，不当成不支持。")
@@ -40,12 +46,27 @@ public class VolumeSnapshotController {
         return new ResponseData<>(volumeSnapshotService.capability(body));
     }
 
+    /**
+     * 列出卷快照。
+     *
+     * @param body 请求体
+     * @return 封装在统一响应中的 VolumeSnapshotDTO 列表
+     */
     @PostMapping("/list")
     @Operation(summary = "列出卷快照")
     public ResponseData<List<VolumeSnapshotDTO>> list(@RequestBody VolumeSnapshotDTO body) {
         return new ResponseData<>(volumeSnapshotService.list(body));
     }
 
+    /**
+     * 查询卷快照。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 统一响应，数据类型为 VolumeSnapshotDTO
+     */
     @GetMapping("/{name}")
     @Operation(summary = "查询卷快照")
     public ResponseData<VolumeSnapshotDTO> get(@PathVariable String name,
@@ -55,6 +76,15 @@ public class VolumeSnapshotController {
         return new ResponseData<>(volumeSnapshotService.get(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 查询卷快照 YAML（只读展示）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 资源的 YAML 文本
+     */
     @GetMapping("/{name}/yaml")
     @Operation(summary = "查询卷快照 YAML（只读展示）")
     public ResponseData<String> yaml(@PathVariable String name,
@@ -64,6 +94,12 @@ public class VolumeSnapshotController {
         return new ResponseData<>(volumeSnapshotService.yaml(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 创建卷快照。
+     *
+     * @param body 请求体
+     * @return 统一响应，数据类型为 VolumeSnapshotDTO
+     */
     @PostMapping
     @Operation(summary = "创建卷快照",
             description = "来源 PVC 必须已绑定；没传快照类时取该驱动的默认类，否则取唯一匹配，再不行要求选择。")
@@ -72,6 +108,15 @@ public class VolumeSnapshotController {
         return new ResponseData<>(volumeSnapshotService.create(body));
     }
 
+    /**
+     * 删除卷快照。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 操作状态，不携带业务数据
+     */
     @DeleteMapping("/{name}")
     @Operation(summary = "删除卷快照",
             description = "快照类 deletionPolicy=Delete 时会连带删除存储后端的快照数据。")

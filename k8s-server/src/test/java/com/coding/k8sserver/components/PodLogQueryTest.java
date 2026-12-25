@@ -20,6 +20,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证历史容器日志查询参数的转换。 */
 class PodLogQueryTest {
 
     @Test

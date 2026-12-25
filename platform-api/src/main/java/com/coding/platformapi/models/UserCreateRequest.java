@@ -3,6 +3,7 @@ package com.coding.platformapi.models;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
+/** 创建用户请求。 */
 @Data
 @Schema(description = "创建用户请求")
 public class UserCreateRequest {

@@ -15,6 +15,7 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
+/** 验证存储类与驱动注册、就绪情况的关系。 */
 class StorageDriverReadinessTest {
     private final KubernetesClient client = mock(KubernetesClient.class, RETURNS_DEEP_STUBS);
     private final NonNamespaceOperation<Deployment, DeploymentList, RollableScalableResource<Deployment>> scoped = mock();

@@ -14,6 +14,7 @@ import org.springframework.security.core.userdetails.User;
 import java.util.Collection;
 import java.util.Date;
 
+/** 表示认证流程使用的用户信息。 */
 @EqualsAndHashCode(callSuper = true)
 @Data
 @JsonIgnoreProperties(ignoreUnknown = true)

@@ -20,6 +20,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
+/** 验证节点详情对当前设备切片和设备归属的筛选。 */
 class DraDetailsTest {
     private static final String SLICES = "/apis/resource.k8s.io/v1/resourceslices";
     private static final String POD = "/api/v1/namespaces/movie/pods/job";

@@ -248,6 +248,7 @@ public class AppReleaseExecutor {
                 + "（停在「" + stageName(active.getStage()) + "」）；已下发的对象不回滚");
     }
 
+    /** 按当前执行状态选择下一步发布操作。 */
     private void step(PlatformAppExecution execution, String bearer) {
         try (AppExecutionAuthorization.Scope ignored = authorization.open(bearer, requireApp(execution))) {
             String stage = execution.getStage();
@@ -298,6 +299,7 @@ public class AppReleaseExecutor {
         return "RENDER";
     }
 
+    /** 在发布执行过程中生成应用的资源清单。 */
     private String render(PlatformAppExecution execution) {
         PlatformAppRelease release = requireRelease(execution);
         if (isOffline(release)) {

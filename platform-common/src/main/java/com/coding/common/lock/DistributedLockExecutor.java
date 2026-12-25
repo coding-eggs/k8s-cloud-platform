@@ -16,6 +16,7 @@ public class DistributedLockExecutor {
         this.redis = Objects.requireNonNull(redis, "redis");
     }
 
+    /** 在指定分布式锁的保护下执行回调。 */
     public <T> T withLock(String key, Duration waitTime, Supplier<T> action) {
         Objects.requireNonNull(waitTime, "waitTime");
         Objects.requireNonNull(action, "action");
@@ -29,6 +30,7 @@ public class DistributedLockExecutor {
                 throw new DistributedLockException(DistributedLockException.Reason.BUSY, key, null);
             }
         } catch (InterruptedException e) {
+            // 恢复当前线程的中断标记，让外层任务仍能感知取消信号。
             Thread.currentThread().interrupt();
             throw new DistributedLockException(DistributedLockException.Reason.INTERRUPTED, key, e);
         }
@@ -38,7 +40,9 @@ public class DistributedLockExecutor {
         }
     }
 
+    /** 确认当前线程仍持有锁，防止失去所有权后继续受保护操作。 */
     public void requireOwnership(String key) {
+        // 回调执行期间锁可能已经失效，继续操作前必须重新确认当前线程仍是持有方。
         if (!lockFor(key).isHeldByCurrentThread()) {
             throw new DistributedLockException(DistributedLockException.Reason.LOST, key, null);
         }
@@ -59,6 +63,7 @@ public class DistributedLockExecutor {
         }
     }
 
+    /** 表示当前操作已取得的锁。 */
     @FunctionalInterface
     private interface HeldLock extends AutoCloseable {
         /** 释放当前持有的分布式锁。 */

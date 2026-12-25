@@ -19,6 +19,7 @@ public final class PlatformScopes {
     private PlatformScopes() {
     }
 
+    /** 判断平台作用域集合是否包含指定值。 */
     public static boolean contains(String scope) {
         return CATALOG.stream().anyMatch(s -> s.getName().equals(scope));
     }

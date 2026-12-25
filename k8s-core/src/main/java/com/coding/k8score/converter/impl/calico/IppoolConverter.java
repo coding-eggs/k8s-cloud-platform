@@ -24,6 +24,12 @@ public class IppoolConverter {
             "cidr", "blockSize", "nodeSelector", "natOutgoing",
             "disabled", "ipv4hierarchicalPortAllocation", "blocks");
 
+    /**
+     * 将 IpoolDTO 转换为 集群资源对象。
+     *
+     * @param dto 待转换的资源描述
+     * @return 转换后的 GenericKubernetesResource
+     */
     public GenericKubernetesResource convert(IpoolDTO dto) {
         GenericKubernetesResource res = new GenericKubernetesResource();
         res.setApiVersion(API_VERSION);
@@ -53,6 +59,12 @@ public class IppoolConverter {
         return res;
     }
 
+    /**
+     * 将 GenericKubernetesResource 转换为 平台资源视图。
+     *
+     * @param res 集群返回的资源对象
+     * @return 转换后的 IpoolDTO
+     */
     @SuppressWarnings("unchecked")
     public IpoolDTO revert(GenericKubernetesResource res) {
         IpoolDTO dto = new IpoolDTO();
@@ -185,6 +197,7 @@ public class IppoolConverter {
             try {
                 return Integer.parseInt(s.trim());
             } catch (NumberFormatException ignored) {
+                // 数值格式不合法时按缺失值处理，不把它当成零。
                 return null;
             }
         }

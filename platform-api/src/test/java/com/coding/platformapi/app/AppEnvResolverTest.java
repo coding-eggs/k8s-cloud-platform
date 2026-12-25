@@ -12,6 +12,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证依赖地址、用户和口令引用的解析。 */
 class AppEnvResolverTest {
 
     private static final ConnInfo MYSQL = ConnInfo

@@ -47,6 +47,7 @@ public class AppInitService {
         this.clients = clients;
     }
 
+    /** 执行依赖初始化并跟踪 Job 结果。 */
     public AppInitResultDTO run(AppInitRequestDTO req) {
 
         KubernetesClient client = clients.getTenantClient(req.getClusterId(), req.getContext().tenantId());

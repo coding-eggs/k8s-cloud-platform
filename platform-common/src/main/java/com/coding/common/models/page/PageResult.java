@@ -16,10 +16,12 @@ public record PageResult<T>(
         @Schema(description = "总条数") long total
 ) {
 
+    /** 将当前页条目和总数封装为分页结果。 */
     public static <T> PageResult<T> of(List<T> items, long total) {
         return new PageResult<>(items == null ? List.of() : items, total);
     }
 
+    /** 构造没有条目且总数为零的分页结果。 */
     public static <T> PageResult<T> empty() {
         return new PageResult<>(List.of(), 0L);
     }

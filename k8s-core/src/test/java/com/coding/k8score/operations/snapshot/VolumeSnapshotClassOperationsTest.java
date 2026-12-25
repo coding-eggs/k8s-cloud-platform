@@ -16,6 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
+/** 验证快照类默认标记的读取。 */
 class VolumeSnapshotClassOperationsTest {
 
     private final VolumeSnapshotClassConverter converter = new VolumeSnapshotClassConverter();

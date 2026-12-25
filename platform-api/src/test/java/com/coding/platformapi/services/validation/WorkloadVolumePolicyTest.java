@@ -8,6 +8,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.*;
 
+/** 验证更新工作负载时卷移除操作的约束。 */
 class WorkloadVolumePolicyTest {
     @Test void removalMustIncludeTheLastRestrictedVolumeAndCannotRelyOnTypeAlone() {
         PodSpecDTO pod = new PodSpecDTO();

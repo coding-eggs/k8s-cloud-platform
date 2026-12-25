@@ -10,6 +10,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 
+/** 验证 GPU 安装预检的端点权限与身份限制。 */
 class GpuOperatorPreflightControllerTest {
     @Test void requiresPlatformBoundaryAndAssertsClusterAccessBeforeAdminClient() {
         KubernetesClientFactory factory = mock(KubernetesClientFactory.class);

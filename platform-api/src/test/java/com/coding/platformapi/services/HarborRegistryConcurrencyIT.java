@@ -75,6 +75,7 @@ class HarborRegistryConcurrencyIT {
     private static RedissonClient firstClient;
     private static RedissonClient secondClient;
 
+    /** 在回环地址启动独立 Redis，供两个服务实例通过不同客户端竞争项目锁。 */
     @BeforeAll
     static void startRedis() throws Exception {
         InetAddress loopback = InetAddress.getByName("127.0.0.1");
@@ -186,6 +187,7 @@ class HarborRegistryConcurrencyIT {
         assertThat(secondClient.getLock(oldKey).isLocked()).isFalse();
     }
 
+    /** 将手工重建与全量同步安排到同一项目，检查后到的操作是否复用已更新的机器人账号。 */
     @Test
     void fullSyncWaitsForManualRebuildOfSameProjectAndReusesNewRobot() throws Exception {
         // Both replicas see the same committed project and credential, as they would with shared MySQL.
@@ -233,6 +235,7 @@ class HarborRegistryConcurrencyIT {
         }
     }
 
+    /** 改变集群或租户以构造不同项目，检查首个项目阻塞时另一项目能否完成。 */
     @ParameterizedTest
     @CsvSource({"cluster-a,beta", "cluster-b,alpha"})
     void independentProjectCanFinishWhileFirstRobotIsBeingCreated(String otherCluster, String otherTenant)

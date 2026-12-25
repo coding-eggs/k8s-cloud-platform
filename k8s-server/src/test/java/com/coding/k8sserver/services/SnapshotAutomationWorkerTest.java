@@ -21,6 +21,7 @@ import io.fabric8.kubernetes.api.model.NamespaceList;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
+/** 验证快照任务的自动调度和状态推进。 */
 class SnapshotAutomationWorkerTest {
     final SnapshotAutomationMapper rows=mock();
     final PlatformTenantNamespaceMapper allocations=mock();

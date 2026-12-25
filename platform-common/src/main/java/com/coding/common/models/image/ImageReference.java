@@ -25,6 +25,7 @@ public record ImageReference(String registry, String repository, String tagOrDig
             "docker.io", "registry-1.docker.io", "quay.io", "ghcr.io",
             "registry.k8s.io", "docker.elastic.co", "gcr.io", "k8s.gcr.io");
 
+    /** 拆分镜像引用中的仓库路径和版本信息。 */
     public static ImageReference parse(String image) {
         return parse(image, true);
     }
@@ -43,6 +44,7 @@ public record ImageReference(String registry, String repository, String tagOrDig
         return parse(image, false);
     }
 
+    /** 拆分镜像引用中的仓库路径和版本信息。 */
     static ImageReference parse(String image, boolean normalizeOfficial) {
         String s = image == null ? "" : image.trim();
         String tag = "";

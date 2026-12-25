@@ -25,6 +25,7 @@ final class WebhookBackends {
         targets.forEach((ns, names) -> byNamespace.put(ns, read(client, ns, names)));
     }
 
+    /** 后端地址、服务来源和可用状态。 */
     record Target(String address, String status, ExtensionSourceDTO serviceSource) {}
 
     static ExtensionSourceDTO source(ObjectMeta metadata) {
@@ -83,6 +84,7 @@ final class WebhookBackends {
         }
     }
 
+    /** 用于关联 Webhook 服务及其端点切片的资源集合。 */
     record Backends(Map<String, Service> services, Map<String, List<EndpointSlice>> slices) {
         String status(String name, int port) {
             if (services == null) {

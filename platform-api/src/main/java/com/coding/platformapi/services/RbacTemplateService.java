@@ -36,6 +36,7 @@ public class RbacTemplateService {
     private final K8sProvisioningService provisioning;
     private final JsonMapper jsonMapper;
 
+    /** 创建模板。 */
     public RbacTemplateVO create(TemplateCreateRequest req) {
         K8sNaming.validateRawName(req.getName(), K8sNaming.TEMPLATE_ROLE_PREFIX, "name");
         if (templateMapper.selectByName(req.getName()) != null) {
@@ -59,6 +60,7 @@ public class RbacTemplateService {
         return result;
     }
 
+    /** 模板列表。 */
     public List<RbacTemplateVO> list() {
         return templateMapper.listAll().stream().map(this::toVO).toList();
     }
@@ -91,6 +93,7 @@ public class RbacTemplateService {
         return templates.size();
     }
 
+    /** 模板详情。 */
     public RbacTemplateVO get(TemplateKeyRequest req) {
         return toVO(require(req.getId()));
     }

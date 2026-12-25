@@ -20,11 +20,18 @@ public class NamespaceMembershipCheckController implements AccessBoundaryAware {
     private final ResourceAccessResolver access;
     private final CertificateAllocationGuard caGuard;
 
+    /** 声明本控制器采用 TENANT 访问边界，供端点授权检查使用。 */
     @Override
     public AccessBoundary accessBoundary() {
         return AccessBoundary.TENANT;
     }
 
+    /**
+     * 检查租户成员变更涉及的 CA 签名密钥。
+     *
+     * @param tenantId 租户标识
+     * @return 操作状态，不携带业务数据
+     */
     @Operation(summary = "检查租户成员变更涉及的 CA 签名密钥")
     @PostMapping("/namespace/check-ca-membership")
     public ResponseData<Void> checkCaMembership(@RequestParam("tenantId") String tenantId) {

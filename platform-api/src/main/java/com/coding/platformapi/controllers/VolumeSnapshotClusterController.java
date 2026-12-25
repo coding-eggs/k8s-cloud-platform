@@ -28,12 +28,26 @@ public class VolumeSnapshotClusterController {
 
     private final VolumeSnapshotClusterService service;
 
+    /**
+     * 列出快照类。
+     *
+     * @param body 请求体
+     * @return 封装在统一响应中的 VolumeSnapshotClassDTO 列表
+     */
     @PostMapping("/volumesnapshotclasses/list")
     @Operation(summary = "列出快照类")
     public ResponseData<List<VolumeSnapshotClassDTO>> listClasses(@RequestBody VolumeSnapshotClassDTO body) {
         return new ResponseData<>(service.listClasses(body));
     }
 
+    /**
+     * 查询快照类。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @return 统一响应，数据类型为 VolumeSnapshotClassDTO
+     */
     @GetMapping("/volumesnapshotclasses/{name}")
     @Operation(summary = "查询快照类")
     public ResponseData<VolumeSnapshotClassDTO> getClass(@PathVariable String name,
@@ -42,12 +56,26 @@ public class VolumeSnapshotClusterController {
         return new ResponseData<>(service.getClass(name, tenantId, clusterId));
     }
 
+    /**
+     * 列出快照内容。
+     *
+     * @param body 请求体
+     * @return 封装在统一响应中的 VolumeSnapshotContentDTO 列表
+     */
     @PostMapping("/volumesnapshotcontents/list")
     @Operation(summary = "列出快照内容", description = "orphan=true 表示指向的快照已不存在；对照失败时为 null。")
     public ResponseData<List<VolumeSnapshotContentDTO>> listContents(@RequestBody VolumeSnapshotContentDTO body) {
         return new ResponseData<>(service.listContents(body));
     }
 
+    /**
+     * 查询快照内容。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @return 统一响应，数据类型为 VolumeSnapshotContentDTO
+     */
     @GetMapping("/volumesnapshotcontents/{name}")
     @Operation(summary = "查询快照内容")
     public ResponseData<VolumeSnapshotContentDTO> getContent(@PathVariable String name,

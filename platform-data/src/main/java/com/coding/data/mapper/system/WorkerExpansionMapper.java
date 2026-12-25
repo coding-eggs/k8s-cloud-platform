@@ -4,6 +4,7 @@ import com.coding.data.models.system.WorkerRegistration;
 import org.springframework.stereotype.Repository;
 import java.util.List;
 
+/** 通过 MyBatis 映射访问工作节点扩容记录。 */
 @Repository
 public interface WorkerExpansionMapper {
     /**

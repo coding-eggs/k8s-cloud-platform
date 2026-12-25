@@ -9,6 +9,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+/** 验证不同污点键和通配容忍对控制平面调度的影响。 */
 class ControlPlaneSchedulingTest {
     private static final String CONTROL = "node-role.kubernetes.io/control-plane";
     private static final String MASTER = "node-role.kubernetes.io/master";

@@ -24,6 +24,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证端口占用、监听器同步与失败回滚之间的顺序。 */
 class IngressListenerSyncTest {
 
     private final IngressPortService ports = mock(IngressPortService.class);

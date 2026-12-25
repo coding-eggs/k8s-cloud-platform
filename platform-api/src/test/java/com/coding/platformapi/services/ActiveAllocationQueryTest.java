@@ -21,6 +21,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证命名空间分配状态对业务查询范围的限制。 */
 class ActiveAllocationQueryTest {
     private JdbcTemplate db;
     private PlatformTenantNamespaceMapper allocations;
@@ -29,6 +30,7 @@ class ActiveAllocationQueryTest {
     private PlatformMiddlewareInstanceMapper middleware;
     private PlatformAlertEventMapper alerts;
 
+    /** 为本组查询构造 H2 测试表和所需的持久化环境，表结构只服务于这里覆盖的场景。 */
     @BeforeEach
     void setup() throws Exception {
         DriverManagerDataSource ds =

@@ -26,6 +26,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+/** 验证缺少网关依赖时不同路由类型的处理。 */
 class GatewayFeatureGuardTest {
 
     private final K8sClient k8s = mock(K8sClient.class);

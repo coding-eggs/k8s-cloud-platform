@@ -46,8 +46,10 @@ public class NacosChartInstaller {
         this.clients = clients;
     }
 
+    /** 通过 Chart 创建 Nacos 实例。 */
     public void create(MiddlewareCreateRequestDTO req) {
         Path values = writeValues(valuesFor(req));
+        // 安装结束后清理临时 values 文件，异常退出时也执行。
         try {
             HelmResult r = helm.apply(clients.adminKubeconfig(req.getClusterId()),
                     charts.chartDir("middleware", "nacos", CHART_VERSION),
@@ -65,6 +67,12 @@ public class NacosChartInstaller {
         }
     }
 
+    /**
+     * 清理 Nacos 实例对应的发布。
+     *
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public void delete(String clusterId, String namespace, String release) {
         HelmResult r = helm.uninstall(clients.adminKubeconfig(clusterId), release, namespace);
         if (!r.ok() && !r.output().contains("not found")) {

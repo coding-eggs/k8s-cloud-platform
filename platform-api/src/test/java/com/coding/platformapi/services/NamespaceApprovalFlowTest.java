@@ -25,6 +25,7 @@ import java.util.concurrent.*;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+/** 验证 GPU 扩容审批结果的持久化。 */
 class NamespaceApprovalFlowTest {
     private final ThreadLocal<String> actor = ThreadLocal.withInitial(() -> "alice");
     private final K8sLifecycleClient kube = mock(K8sLifecycleClient.class);
@@ -36,6 +37,7 @@ class NamespaceApprovalFlowTest {
     private TransactionTemplate tx;
     private JdbcTemplate db;
 
+    /** 为本组查询构造 H2 测试表和所需的持久化环境，表结构只服务于这里覆盖的场景。 */
     @BeforeEach void setup() throws Exception {
         DriverManagerDataSource ds =
                 new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");

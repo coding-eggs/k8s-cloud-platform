@@ -139,6 +139,11 @@ public class MiddlewareInstanceService {
         return detailResources(client, req, out, selector, adapter.pvcSelector(req.getName(), req.getInstanceId()));
     }
 
+    /**
+     * 收集中间件实例关联的集群资源。
+     *
+     * @param client 访问目标集群的客户端
+     */
     private MiddlewareInstanceLiveDTO detailResources(KubernetesClient client, MiddlewareDetailRequestDTO req,
                                                        MiddlewareInstanceLiveDTO out, String selector, String pvcSelector) {
         List<String> warnings = out.getWarnings();
@@ -387,6 +392,7 @@ public class MiddlewareInstanceService {
         return v;
     }
 
+    /** 创建实例（写凭据 Secret + 建 CR）。 */
     public void create(MiddlewareCreateRequestDTO req) {
         KubernetesClient client = clients.namespaced(req.getTenantId(), req.getClusterId(), req.getNamespace());
         if (Boolean.TRUE.equals(req.getMetricsEnabled())) {
@@ -448,6 +454,7 @@ public class MiddlewareInstanceService {
         }
     }
 
+    /** 扩容（节点数/资源）。 */
     public void scale(MiddlewareScaleRequestDTO req) {
         // 补开 Nacos 指标时，平台会带回原存储规格用于 Helm upgrade。
         boolean enableMetrics = Boolean.TRUE.equals(req.getMetricsEnabled());
@@ -563,6 +570,7 @@ public class MiddlewareInstanceService {
         }
     }
 
+    /** 删除实例（keepPvc=false 时连同 PVC 一起删）。 */
     public void delete(MiddlewareDeleteRequestDTO req) {
         KubernetesClient client = clients.namespaced(req.getTenantId(), req.getClusterId(), req.getNamespace());
 
@@ -655,6 +663,7 @@ public class MiddlewareInstanceService {
         return new String(Base64.getDecoder().decode(value), StandardCharsets.UTF_8);
     }
 
+    /** 批量读实例实时状态。 */
     public List<MiddlewareStatusResultDTO> status(MiddlewareStatusRequestDTO req) {
         KubernetesClient client = clients.namespaced(req.getTenantId(), req.getClusterId(), req.getNamespace());
 

@@ -11,6 +11,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
+/** 命名空间 GPU 申请的集群执行接口。 */
 @Tag(name = "命名空间 GPU 申请")
 @RestController
 @RequiredArgsConstructor
@@ -19,8 +20,15 @@ public class GpuRequestOptionsController implements AccessBoundaryAware {
     private final ResourceAccessResolver access;
     private final NamespaceRequestMapper requests;
 
+    /** 声明本控制器采用 UPSTREAM 访问边界，供端点授权检查使用。 */
     @Override public AccessBoundary accessBoundary() { return AccessBoundary.UPSTREAM; }
 
+    /**
+     * 查询命名空间可申请的 GPU 规格。
+     *
+     * @param query 查询条件
+     * @return 统一响应，数据类型为 GpuRequestOptions
+     */
     @Operation(summary = "查询命名空间可申请的 GPU 规格")
     @PostMapping("/namespace-gpu-options")
     public ResponseData<GpuRequestOptions> options(@RequestBody Query query) {

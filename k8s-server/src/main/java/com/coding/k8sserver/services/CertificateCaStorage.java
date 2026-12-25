@@ -33,6 +33,13 @@ class CertificateCaStorage {
         }
     }
 
+    /**
+     * 检查证书签发所需的 CA 存储条件。
+     *
+     * @param client 访问目标集群的客户端
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     CaStorage inspect(KubernetesClient client, String clusterId, String namespace, boolean clusterIssuer) {
         CertificateRules.namespace(namespace);
         if (clusterId == null || clusterId.isBlank()) {

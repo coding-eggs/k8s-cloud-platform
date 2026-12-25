@@ -32,14 +32,17 @@ public class AppExecutionJournal {
         this.logs = logs;
     }
 
+    /** 写入普通执行日志。 */
     public void info(PlatformAppExecution e, String stage, String message) {
         append(e, stage, INFO, message);
     }
 
+    /** 写入执行警告。 */
     public void warn(PlatformAppExecution e, String stage, String message) {
         append(e, stage, WARN, message);
     }
 
+    /** 写入执行错误。 */
     public void error(PlatformAppExecution e, String stage, String message) {
         append(e, stage, ERROR, message);
     }
@@ -61,6 +64,11 @@ public class AppExecutionJournal {
         append(e, stage, INFO, message);
     }
 
+    /**
+     * 读取应用执行过程的日志记录。
+     *
+     * @param appId 应用标识
+     */
     public List<PlatformAppExecutionLog> list(String appId, Integer releaseNo) {
         return logs.selectByRelease(appId, releaseNo);
     }

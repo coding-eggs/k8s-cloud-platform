@@ -11,6 +11,7 @@ import java.util.Objects;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
+/** 按分配记录确定中间件的归属并检查当前操作范围。 */
 @Component
 @RequiredArgsConstructor
 public class MiddlewareOwnership {

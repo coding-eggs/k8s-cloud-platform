@@ -30,6 +30,7 @@ public final class TestJwt {
     private TestJwt() {
     }
 
+    /** 使用测试公钥解码令牌，并按测试受众校验声明。 */
     @TestConfiguration
     public static class LocalKeys {
         @Bean

@@ -51,6 +51,12 @@ public class CredentialController {
     /** 租户帽：列表与写操作的归属都按调用者判（与流水线连接可见性同一套） */
     private final AuthContext auth;
 
+    /**
+     * 凭据列表。
+     *
+     * @param request 请求参数
+     * @return 封装在统一响应中的 CredentialView 列表
+     */
     @Operation(summary = "凭据列表",
             description = "按 type、name 排序；**不含凭据内容**。租户只看得到自己可见的那些"
                     + "（自己的 + 平台级手工连接；平台共享 Harbor robot 不下发）")
@@ -61,6 +67,12 @@ public class CredentialController {
                 request == null ? null : request.getType(), auth.hatTenantId()));
     }
 
+    /**
+     * 测试连接。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 CredentialTestResult
+     */
     @Operation(summary = "测试连接",
             description = "解密凭据并真打一次对端：GIT 探 info/refs（需传 probeUrl），registry 类探 /v2/。"
                     + "不改变业务状态，只写 last_verified_at / last_verify_error")
@@ -70,6 +82,12 @@ public class CredentialController {
         return new ResponseData<>(credentialService.test(request, auth.hatTenantId()));
     }
 
+    /**
+     * 新建凭据。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 CredentialView
+     */
     @Operation(summary = "新建凭据", description = "凭据明文落库即加密，此后永不回显")
     @PostMapping("/create")
     @Auditable(action = AuditAction.CREDENTIAL_CREATE, target = "#request.name")
@@ -77,6 +95,12 @@ public class CredentialController {
         return new ResponseData<>(credentialService.create(request, auth.hatTenantId()));
     }
 
+    /**
+     * 更新凭据。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 CredentialView
+     */
     @Operation(summary = "更新凭据",
             description = "username / secret 留空 = 保持不变；authType 变更时必须重填")
     @PostMapping("/update")
@@ -85,6 +109,12 @@ public class CredentialController {
         return new ResponseData<>(credentialService.update(request, auth.hatTenantId()));
     }
 
+    /**
+     * 删除凭据。
+     *
+     * @param request 请求参数
+     * @return 操作状态，不携带业务数据
+     */
     @Operation(summary = "删除凭据", description = "硬删除。被流水线引用时不做保护（不加外键是既定原则）")
     @PostMapping("/delete")
     @Auditable(action = AuditAction.CREDENTIAL_DELETE, target = "#request.id")

@@ -67,11 +67,18 @@ public class WorkloadProbeController implements AccessBoundaryAware {
         this.probeCrds = probeCrds;
     }
 
+    /** 声明本控制器采用 UPSTREAM 访问边界，供端点授权检查使用。 */
     @Override
     public AccessBoundary accessBoundary() {
         return AccessBoundary.UPSTREAM;
     }
 
+    /**
+     * 按候选读工作负载状态。
+     *
+     * @param request 请求参数
+     * @return 封装在统一响应中的 WorkloadProbeResultDTO 列表
+     */
     @PostMapping
     @Operation(summary = "按候选读工作负载状态",
             description = "回 found / 命中名 / 版本 / ready / desired / detail / error。"

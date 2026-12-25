@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证证书卷只挂载到指定容器的约束。 */
 class WorkloadTlsMountTest {
     @Test void onlyTargetContainerReceivesTheEntireReadOnlySecret() {
         Volume volume = new VolumeBuilder().withName("tls-web").withNewSecret().withSecretName("web-tls")

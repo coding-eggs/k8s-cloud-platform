@@ -7,6 +7,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证按日索引检索日志及部分索引缺失时的行为。 */
 class EsLogClientTest {
 
     @Test

@@ -16,6 +16,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证并发启动和重启场景下密钥的初始化与复用。 */
 class JwkBootstrapTest {
 
     private JdbcTemplate db;

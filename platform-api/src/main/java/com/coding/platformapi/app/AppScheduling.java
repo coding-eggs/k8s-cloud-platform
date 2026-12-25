@@ -64,6 +64,7 @@ public final class AppScheduling {
         return out.isEmpty() ? null : out;
     }
 
+    /** 整理 Pod 亲和性匹配条件。 */
     private static void podTerms(Object raw, Map<String, Object> out, String key) {
         if (!(raw instanceof Map<?, ?> m)) {
             return;
@@ -117,6 +118,7 @@ public final class AppScheduling {
         return out;
     }
 
+    /** 转换选择器中的匹配表达式。 */
     private static List<Map<String, Object>> expressions(Object raw) {
         List<Map<String, Object>> out = new ArrayList<>();
         for (Object o : asList(raw)) {

@@ -66,6 +66,12 @@ public class VolumeSnapshotClassOptionsController implements AccessBoundaryAware
         return AccessBoundary.UPSTREAM;
     }
 
+    /**
+     * 查询集群实际提供的卷快照 v1 资源类型。
+     *
+     * @param body 请求体
+     * @return 封装在统一响应中的 String 列表
+     */
     @PostMapping("/discovery")
     @Operation(summary = "查询集群实际提供的卷快照 v1 资源类型")
     public ResponseData<List<String>> discovery(@RequestBody VolumeSnapshotClassDTO body) {
@@ -85,6 +91,7 @@ public class VolumeSnapshotClassOptionsController implements AccessBoundaryAware
                     .filter(name -> api.getResources().stream().anyMatch(resource -> name.equals(resource.getName())))
                     .toList();
         } catch (KubernetesClientException e) {
+            // 仅把未找到资源映射为空列表，保留与其他访问失败的区别。
             if (e.getCode() == 404) {
                 return List.of();
             }
@@ -92,6 +99,12 @@ public class VolumeSnapshotClassOptionsController implements AccessBoundaryAware
         }
     }
 
+    /**
+     * 快照类窄投影。
+     *
+     * @param body 请求体
+     * @return 快照类候选（含 CRD 是否已装）
+     */
     @PostMapping("/options")
     @Operation(summary = "快照类窄投影",
             description = "返回 servedResources、crdInstalled 和快照类的 name / driver / deletionPolicy / isDefault。")

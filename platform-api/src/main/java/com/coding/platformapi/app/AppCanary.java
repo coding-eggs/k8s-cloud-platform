@@ -37,6 +37,7 @@ public final class AppCanary {
         }
     }
 
+    /** 用于区分灰度请求的请求头名称和值。 */
     public record Header(String name, String value) {
     }
 
@@ -106,6 +107,7 @@ public final class AppCanary {
         return out;
     }
 
+    /** 确定灰度配置所关联的节点键。 */
     public static String nodeKey(String key) {
         return key + SUFFIX;
     }

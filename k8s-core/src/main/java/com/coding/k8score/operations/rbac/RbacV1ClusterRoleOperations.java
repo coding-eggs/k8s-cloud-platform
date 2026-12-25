@@ -16,6 +16,7 @@ import org.springframework.util.StringUtils;
 
 import java.util.List;
 
+/** 通过 Kubernetes 客户端管理 ClusterRole 资源。 */
 @Slf4j
 @RequiredArgsConstructor
 public class RbacV1ClusterRoleOperations implements ClusterOperations<ClusterRoleDTO> {
@@ -25,6 +26,7 @@ public class RbacV1ClusterRoleOperations implements ClusterOperations<ClusterRol
     private final KubernetesClient client;
     private final CommonConverter<ClusterRole, ClusterRoleDTO> converter;
 
+    /** 返回当前资源操作使用的 Kubernetes API 版本。 */
     @Override
     public String apiVersion() {
         return apiVersion;
@@ -59,6 +61,12 @@ public class RbacV1ClusterRoleOperations implements ClusterOperations<ClusterRol
         return converter.revert(clusterRole);
     }
 
+    /**
+     * 创建 ClusterRole 资源，通过 Server-Side Apply 提交变更。
+     *
+     * @param dto 待写入的资源描述
+     * @return 创建操作的返回结果
+     */
     @Override
     public ClusterRoleDTO create(ClusterRoleDTO dto) {
         String name = dto.getName();
@@ -70,6 +78,12 @@ public class RbacV1ClusterRoleOperations implements ClusterOperations<ClusterRol
         return converter.revert(created);
     }
 
+    /**
+     * 更新 ClusterRole 资源，通过 Server-Side Apply 提交变更。
+     *
+     * @param dto 待写入的资源描述
+     * @return 更新操作的返回结果
+     */
     @Override
     public ClusterRoleDTO update(ClusterRoleDTO dto) {
         String name = dto.getName();
@@ -82,6 +96,11 @@ public class RbacV1ClusterRoleOperations implements ClusterOperations<ClusterRol
         return converter.revert(updated);
     }
 
+    /**
+     * 删除指定的 ClusterRole 资源。
+     *
+     * @param name 目标名称
+     */
     @Override
     public void delete(String name) {
         if (!checkExist(name)) {
@@ -90,6 +109,12 @@ public class RbacV1ClusterRoleOperations implements ClusterOperations<ClusterRol
         client.rbac().clusterRoles().withName(name).delete();
     }
 
+    /**
+     * 导出 YAML 格式的 ClusterRole 资源，序列化前移除 managedFields。
+     *
+     * @param name 目标名称
+     * @return 资源清单文本
+     */
     @Override
     public String yaml(String name) {
         if (!StringUtils.hasText(name)) {

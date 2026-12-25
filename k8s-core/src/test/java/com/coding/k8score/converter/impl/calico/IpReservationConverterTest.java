@@ -11,6 +11,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证 IP 预留资源的集群级作用域和字段映射。 */
 class IpReservationConverterTest {
 
     private final IpReservationConverter c = new IpReservationConverter();

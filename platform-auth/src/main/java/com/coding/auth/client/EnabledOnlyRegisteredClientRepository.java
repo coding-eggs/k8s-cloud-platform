@@ -20,17 +20,20 @@ public class EnabledOnlyRegisteredClientRepository implements RegisteredClientRe
         this.delegate = delegate;
     }
 
+    /** 将客户端注册信息写入底层仓库。 */
     @Override
     public void save(RegisteredClient registeredClient) {
         // 启用状态只影响两个查询入口，保存仍直接委托给底层仓库。
         delegate.save(registeredClient);
     }
 
+    /** 按记录标识查找可用的注册客户端。 */
     @Override
     public RegisteredClient findById(String id) {
         return visible(delegate.findById(id));
     }
 
+    /** 按客户端标识查找可用的注册客户端。 */
     @Override
     public RegisteredClient findByClientId(String clientId) {
         return visible(delegate.findByClientId(clientId));

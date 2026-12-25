@@ -175,6 +175,7 @@ public class GatewayDTO extends BaseResources {
 
     }
 
+    /** 返回该资源在平台 API 中的路径。 */
     @Override
     public String getApiPath() {
         return "/gateways";

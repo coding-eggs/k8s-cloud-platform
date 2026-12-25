@@ -176,6 +176,7 @@ public class PromRulesClient {
         return Map.copyOf(snapshots);
     }
 
+    /** 按规则名称整理当前状态快照。 */
     private static AlertRuleSnapshot snapshotForName(String name, List<JsonNode> rules, Instant now) {
         Instant oldest = null;
         Set<Map<String, String>> instances = new LinkedHashSet<>();
@@ -189,6 +190,7 @@ public class PromRulesClient {
             try {
                 evaluated = Instant.parse(rule.path("lastEvaluation").asString(""));
             } catch (DateTimeParseException invalid) {
+                // 时间格式不可识别时按缺失时间处理。
                 return null;
             }
             if (evaluated.isBefore(now.minus(MAX_EVALUATION_AGE)) || evaluated.isAfter(now.plus(CLOCK_SKEW))
@@ -202,6 +204,7 @@ public class PromRulesClient {
         return new AlertRuleSnapshot(oldest, List.copyOf(instances));
     }
 
+    /** 收集规则对应的实例状态。 */
     private static boolean collectInstances(String name, JsonNode rule, Set<Map<String, String>> instances) {
         JsonNode alerts = rule.path("alerts");
         if (!alerts.isArray()) {
@@ -296,11 +299,13 @@ public class PromRulesClient {
         private String error;
         private RulesData data;
 
+        /** 规则查询响应中的分组列表。 */
         @Data
         public static class RulesData {
             private List<GroupJson> groups;
         }
 
+        /** 监控规则查询响应中的规则组。 */
         @Data
         public static class GroupJson {
             private String name;
@@ -309,6 +314,7 @@ public class PromRulesClient {
             private List<RuleJson> rules;
         }
 
+        /** 规则组内单条规则的原始响应。 */
         @Data
         public static class RuleJson {
             private String name;

@@ -14,6 +14,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 
+/** 验证应用复制请求的接口处理。 */
 class ApplicationCopyControllerTest {
     private final AuthContext auth = mock(AuthContext.class);
     private final AppCopyService copy = mock(AppCopyService.class);

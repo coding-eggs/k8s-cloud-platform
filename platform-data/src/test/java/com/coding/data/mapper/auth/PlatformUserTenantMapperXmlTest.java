@@ -11,6 +11,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证租户成员查询中平台管理员的豁免条件。 */
 class PlatformUserTenantMapperXmlTest {
 
     @Test

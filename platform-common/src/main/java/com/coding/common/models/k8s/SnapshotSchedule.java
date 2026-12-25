@@ -18,12 +18,14 @@ public record SnapshotSchedule(LocalTime time, ZoneId zone) {
         return day.atTime(time).atZone(zone).toInstant().toEpochMilli();
     }
 
+    /** 计算最近的计划触发时刻。 */
     public long latest(long now) {
         LocalDate day = Instant.ofEpochMilli(now).atZone(zone).toLocalDate();
         long today = on(day);
         return today <= now ? today : on(day.minusDays(1));
     }
 
+    /** 计算下一次计划触发时刻。 */
     public long next(long now) {
         LocalDate day = Instant.ofEpochMilli(now).atZone(zone).toLocalDate();
         long today = on(day);

@@ -38,6 +38,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+/** 管理集群连接，区分管理端与租户客户端，并在连接信息变化时清理缓存。 */
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -65,6 +66,7 @@ public class KubernetesClientFactory {
 
     private final Map<String, ClusterClients> clientsByCluster = new ConcurrentHashMap<>();
 
+    /** 同一连接版本对应的管理端和租户客户端集合。 */
     private static final class ClusterClients {
         final long revision;
         final KubernetesClient admin;
@@ -175,6 +177,7 @@ public class KubernetesClientFactory {
         return client;
     }
 
+    /** 核对集群当前连接版本并取得对应客户端集合。 */
     private ClusterClients currentClients(String clusterId) {
         K8sCluster state = k8sClusterMapper.selectConnectionState(clusterId);
         if (state == null || !Integer.valueOf(1).equals(state.getEnabled())) {
@@ -232,6 +235,7 @@ public class KubernetesClientFactory {
                 throw new CloudPlatformException(EnumResponseType.ERROR, "集群连接配置已变更，请重新发起操作");
             }
             KubernetesClient cached = clients.tenants.get(tenantId);
+            // 只复用有效期还剩 30 秒以上的租户连接，临近过期的令牌走后续刷新流程。
             if (cached != null && Instant.now().plusSeconds(30).isBefore(clients.tokenExpiry.getOrDefault(tenantId, Instant.MIN))) {
                 AuditTrail.identity("SA:" + K8sNaming.tenantServiceAccount(tenant.getServiceAccount()));
                 return cached;
@@ -246,6 +250,7 @@ public class KubernetesClientFactory {
         }
     }
 
+    /** 用租户服务账号的身份建立集群连接。 */
     KubernetesClient createTenantClient(KubernetesClient adminClient, String clusterId, PlatformTenant tenant,
                                                  Map<String, Instant> expirations) {
         String tenantId = tenant.getId();
@@ -315,6 +320,12 @@ public class KubernetesClientFactory {
                         && SystemConstant.SYSTEM_NAMESPACE.equals(subject.getNamespace()));
     }
 
+    /**
+     * 检查并补齐集群访问所需的角色绑定。
+     *
+     * @param adminClient 访问目标集群的客户端
+     * @param clusterId 目标集群标识
+     */
     void ensureRoleBindings(KubernetesClient adminClient, String clusterId, PlatformTenant tenant) {
         //获取这个租户的命名空间列表
         List<PlatformTenantNamespace> allocations = tenantNamespaceMapper.listByTenant(tenant.getId()).stream()
@@ -335,6 +346,7 @@ public class KubernetesClientFactory {
                     continue;
                 }
                 Namespace ns = adminClient.namespaces().withName(namespace).get();
+                // 补建授权前重新比对当前分配和集群中的 UID，同名重建的命名空间不能沿用原授权。
                 if (ns == null || ns.getMetadata().getDeletionTimestamp() != null
                         || !sameActiveAllocation(allocation, active, ns.getMetadata().getUid())) {
                     log.warn("空间已变更，跳过授权补建 cluster={} namespace={}", clusterId, namespace);

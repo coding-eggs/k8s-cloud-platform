@@ -15,6 +15,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+/** 验证 TCP 路由与入口监听器的绑定。 */
 class MiddlewareExposeObjectsTest {
 
     private static MiddlewareExposeRequestDTO req(String mode, String protocol) {

@@ -16,6 +16,7 @@ import org.springframework.util.StringUtils;
 import java.util.List;
 import java.util.Set;
 
+/** 在管理面核验证书操作范围，并转交执行面处理证书及签发配置。 */
 @Service
 @RequiredArgsConstructor
 public class CertificateService {
@@ -24,11 +25,13 @@ public class CertificateService {
     private final NamespaceAccessGuard namespaces;
     private final ComponentFeatureGuard guard;
 
+    /** 查询证书及签发配置。 */
     public View read(boolean platform, Query body) {
         checkAccess(platform, false, body);
         return client.certificates(platform, body);
     }
 
+    /** 查询证书的使用情况。 */
     public List<Usage> usages(boolean platform, UsageQuery body) {
         Set<String> granted = checkAccess(platform, false, body);
         // 租户查看证书引用时，除了证书读取权限，还必须同时具备工作负载和 Pod 的列表权限。
@@ -39,6 +42,7 @@ public class CertificateService {
         return client.certificateUsages(platform, body);
     }
 
+    /** 列出可供挂载的证书。 */
     public List<Mountable> mountOptions(MountQuery body) {
         if (!authorities().contains(PermissionAuthorityNames.perm("tenant:secret:list"))) {
             throw new CloudPlatformException(EnumResponseType.NON_AUTH_ENTRY_POINT, "缺少 Secret 列表权限");
@@ -58,35 +62,41 @@ public class CertificateService {
                 auth.effectiveTenantId(body.tenantId())));
     }
 
+    /** 签发证书。 */
     public Status issue(boolean platform, Issue body) {
         checkAccess(platform, true, body);
         guard.require(body.clusterId(), ComponentFeatureGuard.CERTIFICATES, "申请证书");
         return client.issueCertificate(platform, body);
     }
 
+    /** 更新证书配置。 */
     public Status update(boolean platform, Issue body) {
         checkAccess(platform, true, body);
         guard.require(body.clusterId(), ComponentFeatureGuard.CERTIFICATES, "修改证书");
         return client.updateCertificate(platform, body);
     }
 
+    /** 触发证书续期。 */
     public Status renew(boolean platform, Action body) {
         checkAccess(platform, true, body);
         guard.require(body.clusterId(), ComponentFeatureGuard.CERTIFICATES, "续期证书");
         return client.renewCertificate(platform, body);
     }
 
+    /** 删除证书。 */
     public void delete(boolean platform, Action body) {
         checkAccess(platform, true, body);
         client.deleteCertificate(platform, body);
     }
 
+    /** 创建证书签发方。 */
     public Issuer createIssuer(IssuerSetup body) {
         checkAccess(true, true, body);
         guard.require(body.clusterId(), ComponentFeatureGuard.CERTIFICATES, "创建签发者");
         return client.createCertificateIssuer(body);
     }
 
+    /** 更新证书授权策略。 */
     public void setPolicy(Policy body) {
         checkAccess(true, true, body);
         if (body.enabled()) {

@@ -18,12 +18,14 @@ public final class ImageCatalog {
     private ImageCatalog() {
     }
 
+    /** 收集组件使用的镜像引用。 */
     public static List<String> collect(Map<String, Object> values) {
         List<String> out = new ArrayList<>();
         walk(values, out);
         return out.stream().distinct().toList();
     }
 
+    /** 递归遍历配置中的镜像引用。 */
     private static void walk(Object node, List<String> out) {
         if (node instanceof Map<?, ?> map) {
             Object repo = map.get("repository");

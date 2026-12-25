@@ -36,10 +36,22 @@ public final class SeaweedAdminSecretObjects {
                 && data.get(PASSWORD_KEY) != null && !data.get(PASSWORD_KEY).isBlank();
     }
 
+    /**
+     * 构造 SeaweedFS 管理凭据资源。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     */
     public static Secret build(String namespace, String name) {
         return build(namespace, name, DEFAULT_USERNAME, randomPassword());
     }
 
+    /**
+     * 构造 SeaweedFS 管理凭据资源。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     */
     public static Secret build(String namespace, String name, String username, String password) {
         return new SecretBuilder()
                 .withNewMetadata()

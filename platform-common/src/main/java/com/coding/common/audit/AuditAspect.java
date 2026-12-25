@@ -61,6 +61,7 @@ public class AuditAspect {
 
     private final AuditTargetResolver targetResolver;
 
+    /** 围绕被审计调用采集执行结果与异常信息。 */
     @Around("@annotation(auditable)")
     public Object around(ProceedingJoinPoint pjp, Auditable auditable) throws Throwable {
         long start = System.currentTimeMillis();
@@ -90,6 +91,7 @@ public class AuditAspect {
         }
     }
 
+    /** 汇总请求、身份、操作目标及执行结果，构建审计记录。 */
     private PlatformAuditLog build(ProceedingJoinPoint pjp, Auditable auditable,
                                    AuditResult result, Throwable error, long start) {
         PlatformAuditLog r = new PlatformAuditLog();

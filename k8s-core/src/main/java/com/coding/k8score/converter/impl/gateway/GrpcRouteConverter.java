@@ -63,6 +63,12 @@ public class GrpcRouteConverter {
 
     // ==================== 正向：DTO → CRD ====================
 
+    /**
+     * 将 GrpcRouteDTO 转换为 集群资源对象。
+     *
+     * @param dto 待转换的资源描述
+     * @return 转换后的 GenericKubernetesResource
+     */
     public GenericKubernetesResource convert(GrpcRouteDTO dto) {
         GenericKubernetesResource res = new GenericKubernetesResource();
         res.setApiVersion(API_VERSION);
@@ -84,6 +90,12 @@ public class GrpcRouteConverter {
 
     // ==================== 反向：CRD → DTO ====================
 
+    /**
+     * 将 GenericKubernetesResource 转换为 平台资源视图。
+     *
+     * @param res 集群返回的资源对象
+     * @return 转换后的 GrpcRouteDTO
+     */
     public GrpcRouteDTO revert(GenericKubernetesResource res) {
         GrpcRouteDTO dto = new GrpcRouteDTO();
         if (res == null) {
@@ -111,6 +123,7 @@ public class GrpcRouteConverter {
 
     // ==================== update：分层 fetch-overlay ====================
 
+    /** 将路由变更合入现有资源。 */
     public GenericKubernetesResource convertForUpdate(GrpcRouteDTO dto, GenericKubernetesResource live) {
         GenericKubernetesResource res = convert(dto);
         Map<String, Object> dtoSpec = GatewaySpecUtil.mapOf(res.getAdditionalProperties().get("spec"));
@@ -352,6 +365,7 @@ public class GrpcRouteConverter {
         return out.isEmpty() ? null : out;
     }
 
+    /** 从资源字段还原路由匹配条件。 */
     private List<GrpcRouteDTO.Match> fromMatchMaps(Object raw) {
         if (!(raw instanceof List)) {
             return null;

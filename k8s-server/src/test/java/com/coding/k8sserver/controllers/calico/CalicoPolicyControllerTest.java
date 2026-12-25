@@ -23,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 
+/** 验证集群访问边界与网络策略资源范围。 */
 class CalicoPolicyControllerTest {
     private static final String V3 = "/apis/projectcalico.org/v3";
     private static final String POLICIES = V3 + "/globalnetworkpolicies";

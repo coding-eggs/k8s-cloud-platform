@@ -22,6 +22,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证通知渠道编码与配置的合法性。 */
 class NotificationChannelServiceTest {
 
     private static final String KEY = "test-master-key";

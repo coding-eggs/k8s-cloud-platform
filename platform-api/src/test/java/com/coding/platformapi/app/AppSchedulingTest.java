@@ -8,6 +8,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证调度规则转换和空条件处理。 */
 class AppSchedulingTest {
 
     @SuppressWarnings("unchecked")

@@ -35,6 +35,7 @@ public class AppDependencySecretRequestDTO {
     /** 有未查明的依赖时只更新已确认的副本，不能按不完整清单清理。 */
     private boolean skipPrune;
 
+    /** 列出依赖凭据使用的键名。 */
     public static Set<String> credentialKeys(String code, boolean milvusAuth) {
         return switch (code) {
             case "redis" -> Set.of("password");
@@ -46,6 +47,11 @@ public class AppDependencySecretRequestDTO {
         };
     }
 
+    /**
+     * 确定依赖凭据名称。
+     *
+     * @param name 目标名称
+     */
     public static String credentialName(String code, String name, boolean milvusAuth) {
         return switch (code) {
             case "redis" -> name + "-credentials";
@@ -58,6 +64,11 @@ public class AppDependencySecretRequestDTO {
         };
     }
 
+    /**
+     * 构造镜像凭据使用的 Secret 名称。
+     *
+     * @param appId 应用标识
+     */
     public static String mirrorSecretName(String appId, String depKey, String sourceName) {
         String app = appId == null || appId.isBlank()
                 ? "app" : appId.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9.-]", "-");
@@ -94,6 +105,7 @@ public class AppDependencySecretRequestDTO {
          */
         private boolean required;
 
+        /** 构造包含来源命名空间的凭据复制描述。 */
         public static Copy of(String sourceNamespace, String sourceName, String targetName, boolean required) {
             Copy c = new Copy();
             c.setSourceNamespace(sourceNamespace);

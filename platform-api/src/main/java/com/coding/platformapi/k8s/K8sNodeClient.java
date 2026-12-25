@@ -51,6 +51,7 @@ public class K8sNodeClient {
                 gateway.responseType(NodeDTO.class));
     }
 
+    /** 通过执行面预览节点驱逐影响。 */
     public NodeDrainPreviewDTO preview(NodeDrainRequest req) {
         return gateway.exchange(HttpMethod.POST, "/nodes/drain-preview", null, req,
                 gateway.responseType(NodeDrainPreviewDTO.class));
@@ -124,25 +125,34 @@ public class K8sNodeClient {
         gateway.streamGet("/nodes/" + name + "/pods/" + namespace + "/" + podName + "/logs", params, out);
     }
 
+    /**
+     * 通过执行面读取节点 GPU 清单。
+     *
+     * @param clusterId 目标集群标识
+     */
     public GpuDeviceClass.Inventory gpuInventory(String clusterId) {
         return gateway.exchange(HttpMethod.POST, "/nodes/gpu-inventory", Map.of("clusterId", clusterId), null,
                 gateway.responseType(GpuDeviceClass.Inventory.class));
     }
 
+    /** 通过执行面读取设备类信息。 */
     public GpuDeviceClass.Detail deviceClass(GpuDeviceClass.Query query) {
         return gateway.exchange(HttpMethod.POST, "/nodes/gpu-device-class/detail", null, query,
                 gateway.responseType(GpuDeviceClass.Detail.class));
     }
 
+    /** 通过执行面修复设备类。 */
     public void repairDeviceClass(GpuDeviceClass.Query query) {
         gateway.exchange(HttpMethod.POST, "/nodes/gpu-device-class/repair", null, query, gateway.responseType(Void.class));
     }
 
+    /** 通过执行面检查设备类清理条件。 */
     public GpuDeviceClass.Check checkDeviceClass(GpuDeviceClass.Query query) {
         return gateway.exchange(HttpMethod.POST, "/nodes/gpu-device-class/check", null, query,
                 gateway.responseType(GpuDeviceClass.Check.class));
     }
 
+    /** 通过执行面删除设备类。 */
     public void deleteDeviceClass(GpuDeviceClass.Delete query) {
         gateway.exchange(HttpMethod.POST, "/nodes/gpu-device-class/delete", null, query, gateway.responseType(Void.class));
     }

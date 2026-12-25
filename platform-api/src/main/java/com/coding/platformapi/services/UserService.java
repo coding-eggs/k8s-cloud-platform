@@ -51,6 +51,7 @@ public class UserService {
     /** 内置平台管理员角色 code：「最后一个可用管理员」护栏按它数人 */
     private static final String ADMIN_ROLE_CODE = "admin";
 
+    /** 创建用户。 */
     public PlatformUser create(UserCreateRequest req) {
         if (!StringUtils.hasText(req.getUsername()) || !StringUtils.hasText(req.getPassword())) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION, "用户名与密码必填");
@@ -148,12 +149,14 @@ public class UserService {
         return StringUtils.hasText(s) ? s.trim() : null;
     }
 
+    /** 用户列表。 */
     public List<PlatformUser> list() {
         List<PlatformUser> users = userMapper.listAllActive();
         users.forEach(u -> u.setPassword(null)); // 响应不外泄密码 hash
         return users;
     }
 
+    /** 用户详情。 */
     public PlatformUser get(String id) {
         PlatformUser u = userMapper.selectByPrimaryKey(id);
         if (u != null) {
@@ -203,6 +206,12 @@ public class UserService {
         return List.of("该用户同时是「" + names + "」的成员。切入这些租户后只使用对应的租户角色权限。");
     }
 
+    /**
+     * 撤销用户关联的平台角色。
+     *
+     * @param userId 用户标识
+     * @param roleId 角色标识
+     */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void revokePlatformRole(String userId, String roleId) {
         PlatformRole role = roleMapper.selectByPrimaryKey(roleId);

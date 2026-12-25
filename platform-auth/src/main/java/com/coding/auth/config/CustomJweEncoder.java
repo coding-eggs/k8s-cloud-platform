@@ -29,6 +29,7 @@ import java.util.List;
 
 import static com.coding.auth.config.CustomClientSetting.*;
 
+/** 将待签发的令牌声明编码为加密令牌。 */
 @Component
 @RequiredArgsConstructor
 public class CustomJweEncoder {
@@ -38,6 +39,7 @@ public class CustomJweEncoder {
 
     private final JweTokenStrategy<Object> jweTokenStrategy;
 
+    /** 根据客户端配置选择加密算法和密钥来源，构造加密令牌。 */
     public JWEData encode(String signedJwt,  CustomClientSetting clientSetting) {
         //jwk url
         String jwkUrl = clientSetting.getJweJwkUrl();
@@ -118,5 +120,6 @@ public class CustomJweEncoder {
         }
     }
 
+    /** 待加密的数据和对应的 JWE 头部。 */
     public record JWEData(String data, JWEHeader jweHeader){}
 }

@@ -13,6 +13,7 @@ import java.util.*;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+/** 验证证书引用与挂载选项。 */
 class CertificateReferencesTest {
     private static final String CERTS = "/apis/cert-manager.io/v1/namespaces/demo/certificates";
     private static final String SECRETS = "/api/v1/namespaces/demo/secrets";

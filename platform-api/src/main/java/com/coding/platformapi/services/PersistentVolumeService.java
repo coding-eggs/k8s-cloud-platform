@@ -63,6 +63,13 @@ public class PersistentVolumeService {
                 .toList();
     }
 
+    /**
+     * 查询 PV。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     */
     public PersistentVolumeDTO get(String name, String tenantId, String clusterId) {
         PersistentVolumeDTO pv = k8s.get(dto(name, tenantId, clusterId));
         assertClaimVisible(pv, clusterId);

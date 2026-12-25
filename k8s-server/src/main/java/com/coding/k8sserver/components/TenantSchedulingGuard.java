@@ -23,6 +23,11 @@ public class TenantSchedulingGuard {
     private final ResourceAccessResolver access;
     private final KubernetesClientFactory clients;
 
+    /**
+     * 对租户工作负载执行调度限制检查。
+     *
+     * @param clusterId 目标集群标识
+     */
     public void enforce(String clusterId, PodSpec spec) {
         if (spec == null || access.isPlatformSide()) {
             return;
@@ -37,6 +42,11 @@ public class TenantSchedulingGuard {
         validateBinding(clusterId, spec.getNodeName());
     }
 
+    /**
+     * 校验应用配置中的调度条件。
+     *
+     * @param clusterId 目标集群标识
+     */
     public void validateApplication(String clusterId, Map<String, Object> workload) {
         if (!access.isPlatformSide()) {
             validate(clusterId, workload);

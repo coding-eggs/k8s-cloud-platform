@@ -40,6 +40,7 @@ import static org.mockito.Mockito.when;
 
 /** Two Spring application contexts share only the database. MySQL runs require a dedicated empty schema. */
 class PipelineArchiveConcurrencyTest {
+    /** 用多个执行方同时归档，区分同一运行的串行保护和不同运行间的独立性。 */
     @Test
     void replicasSerializeOneRunWhileAnotherArchivesIndependently() throws Exception {
         String mysqlUrl = System.getenv("PIPELINE_ARCHIVE_TEST_MYSQL_URL");
@@ -143,6 +144,7 @@ class PipelineArchiveConcurrencyTest {
         return context;
     }
 
+    /** 模拟参与同一归档操作的服务副本。 */
     @TestConfiguration(proxyBeanMethods = false)
     @EnableTransactionManagement
     static class Replica {

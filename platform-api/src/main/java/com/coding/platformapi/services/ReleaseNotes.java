@@ -21,6 +21,7 @@ final class ReleaseNotes {
     private final Map<String, JsonNode> byRun = new HashMap<>();
     private final Map<String, CommitMessage> commits = new LinkedHashMap<>();
 
+    /** 判断变更是否应计入发布说明。 */
     List<String> include(PlatformPipelineRun run, String imageNode) {
         if (run.getSourceJson() == null || run.getSourceJson().isBlank()) {
             return List.of();

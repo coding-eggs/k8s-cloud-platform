@@ -11,6 +11,7 @@ public class IngressListenerSetStatusDTO {
     private boolean exists;
     private List<Listener> listeners = new ArrayList<>();
 
+    /** 入口监听器的观测状态。 */
     @Data
     public static class Listener {
         private String name;

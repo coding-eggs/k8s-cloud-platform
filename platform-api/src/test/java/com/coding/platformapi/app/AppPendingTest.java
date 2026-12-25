@@ -9,6 +9,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证灰度变更与待发布配置的区分。 */
 class AppPendingTest {
 
     @Test

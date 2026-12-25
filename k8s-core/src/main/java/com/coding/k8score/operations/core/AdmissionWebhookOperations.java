@@ -26,14 +26,17 @@ import java.util.stream.Collectors;
 public class AdmissionWebhookOperations {
     private final KubernetesClient client;
 
+    /** 单个 Webhook 及其所在配置的元数据。 */
     record Hook(String type, ObjectMeta metadata, String name, WebhookClientConfig config,
                         String failure, Integer timeout, String match, LabelSelector namespaceSelector,
                         LabelSelector objectSelector, List<MatchCondition> conditions, List<RuleWithOperations> rules) {}
 
+    /** 预览准入配置变更，供提交前核对影响范围。 */
     public AdmissionWebhookDTO.Preview preview(AdmissionWebhookDTO.Request request) {
         return new WebhookMaintenance(client).preview(request);
     }
 
+    /** 向集群提交准入配置变更。 */
     public String change(AdmissionWebhookDTO.Request request) {
         return new WebhookMaintenance(client).change(request);
     }
@@ -57,6 +60,11 @@ public class AdmissionWebhookOperations {
         return hooks;
     }
 
+    /**
+     * 按查询条件列出 AdmissionWebhook 资源。
+     *
+     * @return 符合条件的资源列表
+     */
     public List<AdmissionWebhookDTO> list() {
         V1AdmissionRegistrationAPIGroupDSL api = client.admissionRegistration().v1();
         List<Hook> hooks = new ArrayList<>();

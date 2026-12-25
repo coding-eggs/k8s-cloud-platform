@@ -32,6 +32,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 
+/** 验证证书操作的访问身份及作用域。 */
 class CertificateAccessTest {
     private static final Query QUERY = new Query("cluster", "app");
     private static final String READ = "tenant:certificate:read";

@@ -44,6 +44,7 @@ public final class OtelObjects {
                 new GatewayResources("200m", "256Mi", "1", "1Gi");
     }
 
+    /** 组装观测组件所需的集群资源。 */
     public static List<Map<String, Object>> build(boolean logsEnabled, int gatewayReplicas,
                                                   String tempoTlsMode) {
         return build(logsEnabled, gatewayReplicas, tempoTlsMode, GatewayResources.DEFAULT);
@@ -184,6 +185,7 @@ public final class OtelObjects {
                                 "namespace", NAMESPACE))));
     }
 
+    /** 构建遥测网关的部署与采集配置。 */
     private static Map<String, Object> gateway(boolean logsEnabled, int replicas, String tempoTlsMode,
                                                GatewayResources resources) {
         Map<String, Object> exporters = new LinkedHashMap<>();

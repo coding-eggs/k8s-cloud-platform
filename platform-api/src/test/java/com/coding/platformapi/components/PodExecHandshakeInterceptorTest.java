@@ -21,6 +21,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
+/** 验证进入容器前的握手授权范围。 */
 class PodExecHandshakeInterceptorTest {
     private final PermissionClosureService permissions = mock(PermissionClosureService.class);
     private final PlatformTenantNamespaceMapper allocations = mock();

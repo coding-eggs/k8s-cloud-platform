@@ -16,6 +16,7 @@ public final class StorageDriverReadiness {
     private final Set<String> registered;
     private final Map<String, ControllerStatus> deployments = new HashMap<>();
 
+    /** 区分控制器不可用与可继续运行但需要提示的状态。 */
     private record ControllerStatus(String unavailableReason, String warning) {}
 
     public StorageDriverReadiness(KubernetesClient client, Set<String> registered) {
@@ -23,6 +24,7 @@ public final class StorageDriverReadiness {
         this.registered = registered;
     }
 
+    /** 检查存储驱动及其控制器的就绪情况。 */
     public void inspect(StorageClassDTO row) {
         String driver = row.getProvisioner();
         boolean nfs = "nfs.csi.k8s.io".equals(driver);
@@ -50,6 +52,7 @@ public final class StorageDriverReadiness {
         row.setSnapshotWarning(snapshot.warning());
     }
 
+    /** 检查存储控制器是否可用并收集异常提示。 */
     private ControllerStatus controller(String namespace, String name, String label) {
         return deployments.computeIfAbsent(namespace + "/" + name, key -> {
             ControllerStatus unknown = new ControllerStatus("暂时无法获取 " + label + "状态，请重新探测", null);

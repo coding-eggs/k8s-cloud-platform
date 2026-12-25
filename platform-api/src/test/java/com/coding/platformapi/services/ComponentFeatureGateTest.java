@@ -70,6 +70,7 @@ class ComponentFeatureGateTest {
 
     // ==================== guard 自身 ====================
 
+    /** 验证组件功能检查本身的判断结果。 */
     @Nested
     class Guard {
         private final ClusterComponentService components = mock(ClusterComponentService.class);
@@ -113,6 +114,7 @@ class ComponentFeatureGateTest {
 
     // ==================== 工作负载 ====================
 
+    /** 验证组件可用性对工作负载操作的影响。 */
     @Nested
     class Workload {
         private final K8sClient k8s = mock(K8sClient.class);
@@ -270,6 +272,7 @@ class ComponentFeatureGateTest {
 
     // ==================== Service waypoint ====================
 
+    /** 验证服务的 Waypoint 相关功能限制。 */
     @Nested
     class Service {
         private final K8sClient k8s = mock(K8sClient.class);
@@ -305,6 +308,7 @@ class ComponentFeatureGateTest {
 
     // ==================== HPA ====================
 
+    /** 验证自动伸缩操作的功能前提。 */
     @Nested
     class Hpa {
         private final K8sClient k8s = mock(K8sClient.class);
@@ -360,6 +364,7 @@ class ComponentFeatureGateTest {
 
     // ==================== Prometheus Operator CRD ====================
 
+    /** 验证 Prometheus Operator 监控资源的功能限制。 */
     @Nested
     class Monitors {
         private final K8sClient k8s = mock(K8sClient.class);
@@ -390,6 +395,7 @@ class ComponentFeatureGateTest {
 
     // ==================== 命名空间 ====================
 
+    /** 验证命名空间操作的组件依赖。 */
     @Nested
     class Namespace {
         private final K8sClient k8s = mock(K8sClient.class);

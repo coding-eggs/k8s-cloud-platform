@@ -324,6 +324,7 @@ public class ClusterComponentService {
     // ---------- 派生 ----------
 
     // 同一次批量探测内按功能检查依赖；不参与组件本身的“任一探针命中”安装判定。
+    /** 关联组件功能与该功能依赖的探测目标。 */
     record FeatureProbe(String feature, String label, ComponentProbe target) {}
     static final String HARBOR_ROUTE = "harbor-route";
     // 外部部署可以没有 Tigera Operator。它的就绪状态只影响降级提示，不能作为安装判据。
@@ -399,6 +400,11 @@ public class ClusterComponentService {
         }
     }
 
+    /**
+     * 对照组件定义与集群观测结果判断组件状态。
+     *
+     * @param clusterId 目标集群标识
+     */
     private List<ComponentStatusDTO> probe(String clusterId) {
         Map<String, List<String>> groups = capabilityService.groups(clusterId);
         // 画像决定可用 recipe；读不到就按"没有 recipe"处理（版本列留空），不让探测整体失败
@@ -740,6 +746,11 @@ public class ClusterComponentService {
         return seaweedUnavailableReason(clusterId) == null;
     }
 
+    /**
+     * 获取 SeaweedFS 当前不可用的原因。
+     *
+     * @param clusterId 目标集群标识
+     */
     public String seaweedUnavailableReason(String clusterId) {
         return ComponentFeatureGuard.unavailableReason(flags(clusterId).get(ComponentFeatureGuard.OBJECT_STORAGE));
     }
@@ -858,6 +869,7 @@ public class ClusterComponentService {
             try {
                 return Integer.parseInt(s.trim());
             } catch (NumberFormatException ignored) {
+                // 数值格式不合法时按缺失值处理，不把它当成零。
                 return null;
             }
         }

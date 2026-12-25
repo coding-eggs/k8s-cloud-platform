@@ -40,11 +40,18 @@ public class MiddlewareOperatorStatusController implements AccessBoundaryAware {
         this.catalog = catalog;
     }
 
+    /** 声明本控制器采用 UPSTREAM 访问边界，供端点授权检查使用。 */
     @Override
     public AccessBoundary accessBoundary() {
         return AccessBoundary.UPSTREAM;
     }
 
+    /**
+     * 批量判定 Operator 状态（codes 为空 = 全部）。
+     *
+     * @param request 请求参数
+     * @return 封装在统一响应中的 MiddlewareOperatorStatusDTO 列表
+     */
     @PostMapping("/status")
     @Operation(summary = "批量判定 Operator 状态（codes 为空 = 全部）")
     public ResponseData<List<MiddlewareOperatorStatusDTO>> status(

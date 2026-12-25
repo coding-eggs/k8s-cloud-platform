@@ -52,6 +52,7 @@ public class CertificatePolicy {
                 .withNamespaced(false).build();
     }
 
+    /** 保存证书授权策略。 */
     public void save(Scope s, Policy input) {
         if (s.tenant()) {
             throw invalid("只有平台管理员能设置签发策略");
@@ -106,6 +107,7 @@ public class CertificatePolicy {
         }
     }
 
+    /** 读取证书授权策略。 */
     public Policy read(Scope s) {
         if (s.allocation() == null) {
             return null;
@@ -134,6 +136,7 @@ public class CertificatePolicy {
         return CertificateRules.validate(grant);
     }
 
+    /** 检查证书操作是否符合当前策略。 */
     public void authorize(Scope s, Issue request) {
         CertificateRules.authorize(read(s), request);
         // 使用不会落库的专用名称确认准入绑定已生效。RBAC 拒绝或其他规则的拒绝都不能代替该结果。

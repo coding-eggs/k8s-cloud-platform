@@ -18,6 +18,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证节点地址、资源容量与状态的投影。 */
 class CoreV1NodeConverterTest {
 
     private final CoreV1NodeConverter c = new CoreV1NodeConverter();

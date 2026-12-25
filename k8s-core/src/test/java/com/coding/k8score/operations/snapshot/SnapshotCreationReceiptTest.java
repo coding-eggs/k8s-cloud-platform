@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+/** 验证创建结果丢失后恢复流程对对象身份的核对。 */
 class SnapshotCreationReceiptTest {
     final SnapshotRun run=new SnapshotRun();
     final Resource<Pod> named=mock();

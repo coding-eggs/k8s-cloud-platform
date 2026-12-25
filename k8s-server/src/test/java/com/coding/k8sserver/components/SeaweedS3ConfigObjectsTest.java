@@ -6,6 +6,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证 S3 配置中身份和访问权限的组合。 */
 class SeaweedS3ConfigObjectsTest {
 
     @Test

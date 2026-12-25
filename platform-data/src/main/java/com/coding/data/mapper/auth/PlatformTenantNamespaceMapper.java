@@ -6,6 +6,7 @@ import org.springframework.stereotype.Repository;
 
 import java.util.List;
 
+/** 通过 MyBatis 映射访问租户命名空间分配记录。 */
 @Repository
 public interface PlatformTenantNamespaceMapper {
     default void requireDeletable(PlatformTenantNamespace row) {
@@ -16,6 +17,7 @@ public interface PlatformTenantNamespaceMapper {
         }
     }
 
+    /** 命名空间操作的影响类别及明细。 */
     record Impact(String category, String detail) {}
     /**
      * 查询空间回收涉及的资源以及阻止回收的对象。

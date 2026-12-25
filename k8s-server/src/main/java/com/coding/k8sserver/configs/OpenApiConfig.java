@@ -5,9 +5,11 @@ import org.springdoc.core.models.GroupedOpenApi;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+/** 定义本服务对外提供的 OpenAPI 文档信息。 */
 @Configuration
 public class OpenApiConfig {
 
+    /** 提供执行面服务的接口文档元数据。 */
     @Bean
     public GroupedOpenApi k8sApi() {
         

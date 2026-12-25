@@ -32,10 +32,12 @@ public final class MiddlewareUserRules {
     private MiddlewareUserRules() {
     }
 
+    /** 检查中间件用户名的格式。 */
     public static boolean validUsername(String username) {
         return username != null && USERNAME.matcher(username).matches();
     }
 
+    /** 校验中间件用户名，不符合约束时拒绝继续处理。 */
     public static void requireUsername(String username) {
         if (!validUsername(username)) {
             throw new CloudPlatformException(EnumResponseType.ERROR,
@@ -43,6 +45,7 @@ public final class MiddlewareUserRules {
         }
     }
 
+    /** 检查中间件口令长度限制。 */
     public static void requirePasswordLength(String password) {
         if (password == null || password.length() < MIN_PASSWORD || password.length() > MAX_PASSWORD) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "口令长度需在 8~72 位之间");

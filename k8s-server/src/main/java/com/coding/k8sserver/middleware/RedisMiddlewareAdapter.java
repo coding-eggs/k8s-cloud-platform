@@ -46,11 +46,13 @@ public class RedisMiddlewareAdapter implements MiddlewareAdapter {
     static final CustomResourceDefinitionContext SENTINEL = crd("RedisSentinel", "redissentinels");
     static final CustomResourceDefinitionContext CLUSTER = crd("RedisCluster", "redisclusters");
 
+    /** 返回关联的中间件类型编码。 */
     @Override
     public String code() {
         return "redis";
     }
 
+    /** 将实例创建参数转换为待提交的资源定义。 */
     @Override
     public List<CrSpec> buildCreate(MiddlewareCreateRequestDTO req) {
         return switch (req.getMode()) {
@@ -196,11 +198,13 @@ public class RedisMiddlewareAdapter implements MiddlewareAdapter {
         return true;
     }
 
+    /** 声明实例操作使用的自定义资源上下文。 */
     @Override
     public List<CustomResourceDefinitionContext> contexts() {
         return List.of(REDIS, REPLICATION, SENTINEL, CLUSTER);
     }
 
+    /** 将目标规模写入实例资源配置。 */
     @Override
     public void applyScale(GenericKubernetesResource live, CustomResourceDefinitionContext context,
                            MiddlewareScaleRequestDTO req) {
@@ -247,6 +251,7 @@ public class RedisMiddlewareAdapter implements MiddlewareAdapter {
         }
     }
 
+    /** 计算实例期望的 Pod 数量。 */
     @Override
     public Integer desiredPods(GenericKubernetesResource live, String kind) {
         if ("Redis".equals(kind)) {
@@ -276,6 +281,11 @@ public class RedisMiddlewareAdapter implements MiddlewareAdapter {
         return new MetricsSpec(EXPORTER_PORT, "/metrics", "http", "app=" + name);
     }
 
+    /**
+     * 生成查询实例状态使用的资源选择条件。
+     *
+     * @param name 目标名称
+     */
     @Override
     public String statusSelector(String name, String kind) {        // OT-Container-Kit 给实例 Pod 打的标签是 app=<CR 名>（真集群验证时确认）；
         // 但 RedisSentinel 拉起的哨兵 Pod 是 app=<CR 名>-sentinel —— 只按 app=<name> 查，
@@ -286,6 +296,11 @@ public class RedisMiddlewareAdapter implements MiddlewareAdapter {
         return "app=" + name;
     }
 
+    /**
+     * 生成查询实例状态使用的资源选择条件。
+     *
+     * @param name 目标名称
+     */
     @Override
     public String statusSelector(String name, String kind, String instanceId) {
         // 两个 CR 的 Pod 都带平台实例标签，按它取最稳（集合式 selector 在 fabric8 里只命中一部分）

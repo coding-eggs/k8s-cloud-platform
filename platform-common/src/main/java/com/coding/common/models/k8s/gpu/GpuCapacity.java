@@ -6,15 +6,18 @@ import com.coding.common.models.k8s.dto.NodeDTO;
 public final class GpuCapacity {
     private GpuCapacity() {}
 
+    /** 判断运行环境是否满足 GPU 使用条件。 */
     public static boolean supportedRuntime(NodeDTO node) {
         return "linux".equalsIgnoreCase(node.getOs()) && node.getContainerRuntimeVersion() != null
                 && node.getContainerRuntimeVersion().matches("(containerd|cri-o|crio)://.+");
     }
 
+    /** 判断资源是否计入可用容量。 */
     public static boolean contributes(NodeDTO node) {
         return supportedRuntime(node) && "True".equals(node.getStatus()) && !Boolean.TRUE.equals(node.getUnschedulable());
     }
 
+    /** 检查申请量是否超过 GPU 限制。 */
     public static void checkLimit(String specId, long target, Long allocatable) {
         if (target == 0) {
             return;

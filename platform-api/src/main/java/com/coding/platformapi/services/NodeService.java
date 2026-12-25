@@ -89,22 +89,32 @@ public class NodeService {
 
     // ==================== 节点专属动作（委托 K8sNodeClient） ====================
 
+    /** 标记节点不可调度。 */
     public NodeDTO cordon(NodeDTO body) {
         return nodeClient.cordon(body);
     }
 
+    /** 标记节点可调度。 */
     public NodeDTO uncordon(NodeDTO body) {
         return nodeClient.uncordon(body);
     }
 
+    /**
+     * 更新节点标签 + Taint（整体替换）。
+     *
+     * @param name 目标名称
+     * @param clusterId 目标集群标识
+     */
     public NodeDTO updateLabelsTaints(String name, String clusterId, NodeLabelTaintRequest req) {
         return nodeClient.updateLabelsTaints(name, clusterId, req);
     }
 
+    /** 预览节点驱逐影响。 */
     public NodeDrainPreviewDTO preview(NodeDrainRequest req) {
         return nodeClient.preview(req);
     }
 
+    /** 驱逐节点 Pod。 */
     public NodeDrainResultDTO drain(NodeDrainRequest req) {
         return nodeClient.drain(req);
     }
@@ -206,6 +216,11 @@ public class NodeService {
         return d;
     }
 
+    /**
+     * 节点 GPU 盘点和整卡规格目录。
+     *
+     * @param clusterId 目标集群标识
+     */
     public GpuCatalog gpuInventory(String clusterId, boolean includeClasses) {
         if (!includeClasses) {
             NodeDTO query = new NodeDTO();
@@ -218,18 +233,22 @@ public class NodeService {
         return GpuCatalog.from(inventory.nodes(), inventory.classes(), stats, inventory.classesKnown());
     }
 
+    /** 查看整卡 DeviceClass 的实际清单和期望选择器。 */
     public GpuDeviceClass.Detail deviceClass(GpuDeviceClass.Query query) {
         return nodeClient.deviceClass(query);
     }
 
+    /** 按实时整卡规格补建缺失的 DeviceClass。 */
     public void repairDeviceClass(GpuDeviceClass.Query query) {
         nodeClient.repairDeviceClass(query);
     }
 
+    /** 检查 DeviceClass 的设备和资源依赖。 */
     public GpuDeviceClass.Check checkDeviceClass(GpuDeviceClass.Query query) {
         return nodeClient.checkDeviceClass(query);
     }
 
+    /** 重新检查后删除无依赖的平台 DeviceClass。 */
     public void deleteDeviceClass(GpuDeviceClass.Delete query) {
         nodeClient.deleteDeviceClass(query);
     }

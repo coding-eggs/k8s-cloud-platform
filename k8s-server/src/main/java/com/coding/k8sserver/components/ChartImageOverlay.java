@@ -168,6 +168,7 @@ public final class ChartImageOverlay {
                 && security.containsKey("allowInsecureImages");
     }
 
+    /** 根据默认镜像配置生成覆盖项，缺少默认值时返回空映射。 */
     @SuppressWarnings("unchecked")
     public static Map<String, Object> of(Map<String, Object> defaults, String host, String project) {
         if (defaults == null || defaults.isEmpty()) {

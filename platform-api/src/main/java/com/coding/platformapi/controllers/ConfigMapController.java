@@ -36,6 +36,12 @@ public class ConfigMapController {
 
     private final ConfigMapService configMapService;
 
+    /**
+     * 列出 ConfigMap。
+     *
+     * @param body 请求体
+     * @return 封装在统一响应中的 ConfigMapDTO 列表
+     */
     @PostMapping("/list")
     @Operation(summary = "列出 ConfigMap")
     public ResponseData<List<ConfigMapDTO>> list(@RequestBody ConfigMapDTO body) {
@@ -57,6 +63,15 @@ public class ConfigMapController {
         return new ResponseData<>(configMapService.listAll(body));
     }
 
+    /**
+     * 查询 ConfigMap。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 统一响应，数据类型为 ConfigMapDTO
+     */
     @GetMapping("/{name}")
     @Operation(summary = "查询 ConfigMap")
     public ResponseData<ConfigMapDTO> get(@PathVariable String name,
@@ -66,6 +81,15 @@ public class ConfigMapController {
         return new ResponseData<>(configMapService.get(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 查询 ConfigMap YAML（只读展示）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 资源的 YAML 文本
+     */
     @GetMapping("/{name}/yaml")
     @Operation(summary = "查询 ConfigMap YAML（只读展示）")
     public ResponseData<String> yaml(@PathVariable String name,
@@ -75,6 +99,12 @@ public class ConfigMapController {
         return new ResponseData<>(configMapService.yaml(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 创建 ConfigMap。
+     *
+     * @param body 请求体
+     * @return 统一响应，数据类型为 ConfigMapDTO
+     */
     @PostMapping
     @Operation(summary = "创建 ConfigMap")
     @Auditable(action = AuditAction.CONFIGMAP_CREATE)
@@ -83,6 +113,13 @@ public class ConfigMapController {
         return new ResponseData<>(configMapService.create(body));
     }
 
+    /**
+     * 更新 ConfigMap。
+     *
+     * @param name 目标名称
+     * @param body 请求体
+     * @return 统一响应，数据类型为 ConfigMapDTO
+     */
     @PutMapping("/{name}")
     @Operation(summary = "更新 ConfigMap")
     @Auditable(action = AuditAction.CONFIGMAP_UPDATE)
@@ -91,6 +128,15 @@ public class ConfigMapController {
         return new ResponseData<>(configMapService.update(body));
     }
 
+    /**
+     * 删除 ConfigMap。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 操作状态，不携带业务数据
+     */
     @DeleteMapping("/{name}")
     @Operation(summary = "删除 ConfigMap")
     @Auditable(action = AuditAction.CONFIGMAP_DELETE)

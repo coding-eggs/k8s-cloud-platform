@@ -53,19 +53,23 @@ public class ClientAdminService {
         this.assembler = new ExternalClientAssembler(sealer, passwordEncoder);
     }
 
+    /** 列出 OAuth2 客户端。 */
     public List<ClientAdminView> list() {
         return jdbcTemplate.queryForList("SELECT id FROM oauth2_registered_client ORDER BY client_id_issued_at", String.class)
                 .stream().map(repository::findById).filter(Objects::nonNull).map(ClientViews::toView).toList();
     }
 
+    /** 查询 OAuth2 客户端详情。 */
     public ClientAdminView get(String id) {
         return ClientViews.toView(load(id));
     }
 
+    /** 列出客户端可选的授权范围。 */
     public List<OAuth2Scope> scopes() {
         return PlatformScopes.CATALOG;
     }
 
+    /** 创建 OAuth2 客户端。 */
     public ClientCreated create(ClientAdminRequest req) {
         if (req.getType() == null) {
             throw invalid("必须选择客户端类型");
@@ -95,6 +99,7 @@ public class ClientAdminService {
         return result(client, out);
     }
 
+    /** 删除 OAuth2 客户端。 */
     public void delete(String id) {
         RegisteredClient existing = load(id);
         if (PlatformClientSettings.isBuiltin(existing)) {
@@ -104,6 +109,7 @@ public class ClientAdminService {
         jdbcTemplate.update("DELETE FROM oauth2_registered_client WHERE id = ?", id);
     }
 
+    /** 更新客户端的启用状态。 */
     public void setEnabled(String id, boolean enabled) {
         RegisteredClient existing = load(id);
         if (!enabled && PlatformClientSettings.isBuiltin(existing)) {

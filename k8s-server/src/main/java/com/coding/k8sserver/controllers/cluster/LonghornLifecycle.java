@@ -60,6 +60,11 @@ final class LonghornLifecycle {
         return lh;
     }
 
+    /**
+     * 从安装请求提取集群、操作和存储参数，供后续生命周期操作共用。
+     *
+     * @param client 访问目标集群的客户端
+     */
     LonghornLifecycle(KubernetesClient client, ComponentInstallRequestDTO request) {
         this.client = client;
         cluster = request.getClusterId();
@@ -107,11 +112,13 @@ final class LonghornLifecycle {
         return plan.values();
     }
 
+    /** 检查现有存储组件资源的管理归属。 */
     private void checkOwnership() {
         List<Secret> secrets =
                 client.secrets().inNamespace(NS).withLabel("owner", "helm").withLabel("name", RELEASE).list().getItems();
         DaemonSet ds = client.apps().daemonSets().inNamespace(NS).withName("longhorn-manager").get();
         if (secrets.isEmpty()) {
+            // 缺少平台发布记录不等于集群未安装，先排除外部安装和残留资源。
             if (!"INSTALL".equals(action) || ds != null || client.storage().v1().storageClasses().withName("longhorn").get() != null
                     || client.apiextensions().v1().customResourceDefinitions().withName("volumes.longhorn.io").get() != null) {
                 reject("存在外部安装或残留的 Longhorn 资源，或找不到平台 release，已停止操作");
@@ -153,6 +160,7 @@ final class LonghornLifecycle {
         });
     }
 
+    /** 执行 Longhorn 安装流程。 */
     HelmResult install(Supplier<HelmResult> helm) {
         checkOwnership();
         ArrayList<String> added = new ArrayList<String>();
@@ -220,6 +228,7 @@ final class LonghornLifecycle {
         storage.storageClasses().withName("longhorn").waitUntilCondition(sc -> sc != null && DRIVER.equals(sc.getProvisioner()),
                 90, TimeUnit.SECONDS);
         StorageClass sc = storage.storageClasses().withName("longhorn").get();
+        // 核对已有存储类的回收策略、扩容开关和副本数，名称相同并不保证配置兼容。
         if (!"Retain".equals(sc.getReclaimPolicy()) || !"true".equals(String.valueOf(sc.getAllowVolumeExpansion()))
                 || !Integer.toString(plan.replicas()).equals(sc.getParameters().get("numberOfReplicas"))
                 || "true".equals(sc.getMetadata().getAnnotations().get("storageclass.kubernetes.io/is-default-class"))) {
@@ -239,6 +248,7 @@ final class LonghornLifecycle {
         }
     }
 
+    /** 在继续操作前核对是否仍有存储资源。 */
     private void requireEmpty() {
         HashSet<String> classes = new HashSet<String>();
         classes.add("longhorn");
@@ -279,6 +289,7 @@ final class LonghornLifecycle {
         }
     }
 
+    /** 核对清理条件并执行组件卸载。 */
     HelmResult uninstall(Supplier<HelmResult> helm) {
         requireEmpty();
         Resource<GenericKubernetesResource> setting =

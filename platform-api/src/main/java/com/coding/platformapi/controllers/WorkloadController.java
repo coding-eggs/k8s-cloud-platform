@@ -44,6 +44,17 @@ public class WorkloadController {
     private final WorkloadService workloadService;
     private final MetricsService metricsService;
 
+    /**
+     * 读取当前对象的创建、调度和运行事件。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @param kind 资源种类
+     * @param uid 对象唯一标识
+     * @return 统一响应，数据类型为 ObjectDiagnostics
+     */
     @GetMapping("/{name}/diagnostics")
     @Operation(summary = "读取当前对象的创建、调度和运行事件")
     public ResponseData<ObjectDiagnostics> diagnostics(@PathVariable String name,
@@ -53,12 +64,27 @@ public class WorkloadController {
                 tenantId, clusterId, namespace, kind, name, uid)));
     }
 
+    /**
+     * 列出工作负载（三种 kind 合并）。
+     *
+     * @param body 请求体
+     * @return 封装在统一响应中的 WorkloadDTO 列表
+     */
     @PostMapping("/list")
     @Operation(summary = "列出工作负载（三种 kind 合并）")
     public ResponseData<List<WorkloadDTO>> list(@RequestBody WorkloadDTO body) {
         return new ResponseData<>(workloadService.list(body));
     }
 
+    /**
+     * 查询工作负载（跨 kind 查找）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 统一响应，数据类型为 WorkloadDTO
+     */
     @GetMapping("/{name}")
     @Operation(summary = "查询工作负载（跨 kind 查找）")
     public ResponseData<WorkloadDTO> get(@PathVariable String name,
@@ -68,6 +94,15 @@ public class WorkloadController {
         return new ResponseData<>(workloadService.get(dto(name, tenantId, clusterId, namespace)));
     }
 
+    /**
+     * 查询工作负载 YAML（只读展示）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 资源的 YAML 文本
+     */
     @GetMapping("/{name}/yaml")
     @Operation(summary = "查询工作负载 YAML（只读展示）")
     public ResponseData<String> yaml(@PathVariable String name,
@@ -77,6 +112,12 @@ public class WorkloadController {
         return new ResponseData<>(workloadService.yaml(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 创建工作负载（kind 在 body）。
+     *
+     * @param body 请求体
+     * @return 统一响应，数据类型为 WorkloadDTO
+     */
     @PostMapping
     @Operation(summary = "创建工作负载（kind 在 body）")
     @Auditable(action = AuditAction.WORKLOAD_CREATE)
@@ -84,6 +125,13 @@ public class WorkloadController {
         return new ResponseData<>(workloadService.create(body));
     }
 
+    /**
+     * 更新工作负载（整 spec 替换，保留 selector/name）。
+     *
+     * @param name 目标名称
+     * @param body 请求体
+     * @return 统一响应，数据类型为 WorkloadDTO
+     */
     @PutMapping("/{name}")
     @Operation(summary = "更新工作负载（整 spec 替换，保留 selector/name）")
     @Auditable(action = AuditAction.WORKLOAD_UPDATE)
@@ -92,6 +140,15 @@ public class WorkloadController {
         return new ResponseData<>(workloadService.update(body));
     }
 
+    /**
+     * 删除工作负载（跨 kind 查找）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 操作状态，不携带业务数据
+     */
     @DeleteMapping("/{name}")
     @Operation(summary = "删除工作负载（跨 kind 查找）")
     @Auditable(action = AuditAction.WORKLOAD_DELETE)
@@ -103,6 +160,13 @@ public class WorkloadController {
         return new ResponseData<>();
     }
 
+    /**
+     * 暂停/恢复 Deployment 更新（body.paused）。
+     *
+     * @param name 目标名称
+     * @param body 请求体
+     * @return 统一响应，数据类型为 WorkloadDTO
+     */
     @PostMapping("/{name}/pause")
     @Operation(summary = "暂停/恢复 Deployment 更新（body.paused）")
     @Auditable(action = AuditAction.WORKLOAD_PAUSE)
@@ -111,6 +175,13 @@ public class WorkloadController {
         return new ResponseData<>(workloadService.pause(body));
     }
 
+    /**
+     * 切换工作负载 ambient 开关（pod template 的 istio.io/dataplane-mode / istio.io/use-waypoint）。
+     *
+     * @param name 目标名称
+     * @param body 请求体
+     * @return 统一响应，数据类型为 WorkloadDTO
+     */
     @PostMapping("/{name}/mesh-toggle")
     @Operation(summary = "切换工作负载 ambient 开关（pod template 的 istio.io/dataplane-mode / istio.io/use-waypoint）",
             description = "只改这两个保留 label，其余字段取线上现值回写；两个字段各自独立三态：不传=不动、空串=移除、有值=覆写。"
@@ -121,6 +192,13 @@ public class WorkloadController {
         return new ResponseData<>(workloadService.meshToggle(body));
     }
 
+    /**
+     * 开/关工作负载的 OTel 可观测接入。
+     *
+     * @param name 目标名称
+     * @param body 工作负载可观测接入（语言 + 追踪/日志开关）
+     * @return 统一响应，数据类型为 WorkloadDTO
+     */
     @PostMapping("/{name}/observability")
     @Operation(summary = "开/关工作负载的 OTel 可观测接入",
             description = "只改 pod template 的 instrumentation.opentelemetry.io/inject-* 注解与主容器的 "
@@ -135,6 +213,13 @@ public class WorkloadController {
 
     // ===== 列表页行内动作（改镜像 / 历史版本 / 回滚）=====
 
+    /**
+     * 改一个容器的镜像（直接发版）。
+     *
+     * @param name 目标名称
+     * @param body 工作负载改镜像请求
+     * @return 统一响应，数据类型为 WorkloadDTO
+     */
     @PostMapping("/{name}/image")
     @Operation(summary = "改一个容器的镜像（直接发版）",
             description = "只改该容器的 image，其余字段取线上现值回写（未建模字段不丢）；改的是 pod template → 触发滚动更新。"
@@ -144,6 +229,15 @@ public class WorkloadController {
         return new ResponseData<>(workloadService.updateImage(name, body));
     }
 
+    /**
+     * 历史版本列表（新→旧）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 封装在统一响应中的 WorkloadRevisionDTO 列表
+     */
     @GetMapping("/{name}/revisions")
     @Operation(summary = "历史版本列表（新→旧）",
             description = "Deployment 取名下 ReplicaSet 的 revision 注解；StatefulSet/DaemonSet 取 ControllerRevision。"
@@ -155,6 +249,13 @@ public class WorkloadController {
         return new ResponseData<>(workloadService.revisions(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 回滚到指定版本。
+     *
+     * @param name 目标名称
+     * @param body 工作负载回滚请求
+     * @return 统一响应，数据类型为 WorkloadDTO
+     */
     @PostMapping("/{name}/rollback")
     @Operation(summary = "回滚到指定版本",
             description = "取该版本的 pod 模板覆盖到工作负载本身（与 kubectl rollout undo 同语义，新版本号由控制器继续往下发）→ 触发滚动更新。")
@@ -165,6 +266,13 @@ public class WorkloadController {
 
     // ===== 监控指标（4 个，委托 MetricsService；clusterName 由 clusterId 查库解析）=====
 
+    /**
+     * 工作负载 CPU 用量（核）。
+     *
+     * @param name 目标名称
+     * @param req 工作负载/Pod 指标查询请求
+     * @return 指标序列响应
+     */
     @PostMapping("/{name}/metrics/cpu")
     @Operation(summary = "工作负载 CPU 用量（核）")
     public ResponseData<MetricSeriesResponse> cpuMetrics(@PathVariable String name, @RequestBody WorkloadMetricsRequest req) {
@@ -172,6 +280,13 @@ public class WorkloadController {
         return new ResponseData<>(metricsService.workloadCpu(req));
     }
 
+    /**
+     * 工作负载内存用量（字节）。
+     *
+     * @param name 目标名称
+     * @param req 工作负载/Pod 指标查询请求
+     * @return 指标序列响应
+     */
     @PostMapping("/{name}/metrics/memory")
     @Operation(summary = "工作负载内存用量（字节）")
     public ResponseData<MetricSeriesResponse> memoryMetrics(@PathVariable String name, @RequestBody WorkloadMetricsRequest req) {
@@ -179,6 +294,13 @@ public class WorkloadController {
         return new ResponseData<>(metricsService.workloadMemory(req));
     }
 
+    /**
+     * 工作负载网络 IO（字节/秒，RX/TX 两条线）。
+     *
+     * @param name 目标名称
+     * @param req 工作负载/Pod 指标查询请求
+     * @return 指标序列响应
+     */
     @PostMapping("/{name}/metrics/network")
     @Operation(summary = "工作负载网络 IO（字节/秒，RX/TX 两条线）")
     public ResponseData<MetricSeriesResponse> networkMetrics(@PathVariable String name, @RequestBody WorkloadMetricsRequest req) {
@@ -186,6 +308,13 @@ public class WorkloadController {
         return new ResponseData<>(metricsService.workloadNetwork(req));
     }
 
+    /**
+     * 工作负载磁盘 IO（字节/秒，读/写 两条线）。
+     *
+     * @param name 目标名称
+     * @param req 工作负载/Pod 指标查询请求
+     * @return 指标序列响应
+     */
     @PostMapping("/{name}/metrics/disk")
     @Operation(summary = "工作负载磁盘 IO（字节/秒，读/写 两条线）")
     public ResponseData<MetricSeriesResponse> diskMetrics(@PathVariable String name, @RequestBody WorkloadMetricsRequest req) {

@@ -3,6 +3,7 @@ package com.coding.common.models.k8s.dto;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
+/** ClusterTrustBundle 投影（把集群信任根的 CA bundle 以自动更新文件形式注入；name 与 signerName+labelSelector 互斥）。 */
 @Data
 @Schema(description = "ClusterTrustBundle 投影（把集群信任根的 CA bundle 以自动更新文件形式注入；name 与 signerName+labelSelector 互斥）")
 public class ClusterTrustBundleProjectionDTO {

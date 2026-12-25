@@ -13,6 +13,7 @@ import io.fabric8.kubernetes.api.model.apps.Deployment;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+/** 验证发布时 GPU 申请与副本配置之间的约束。 */
 class AppGpuReleaseTest {
     private static final String RTX = "geforce-rtx-4090-24gb", A100 = "a100-80gb";
 

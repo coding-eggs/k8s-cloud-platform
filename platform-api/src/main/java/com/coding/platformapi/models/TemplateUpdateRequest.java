@@ -6,6 +6,7 @@ import lombok.Data;
 
 import java.util.List;
 
+/** 更新 RBAC 模板请求（内置模板不可修改；名称创建后不可改）。 */
 @Data
 @Schema(description = "更新 RBAC 模板请求（内置模板不可修改；名称创建后不可改）")
 public class TemplateUpdateRequest {

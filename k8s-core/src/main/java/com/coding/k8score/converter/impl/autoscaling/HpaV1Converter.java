@@ -26,6 +26,12 @@ import java.util.List;
  */
 public class HpaV1Converter implements CommonConverter<HorizontalPodAutoscaler, HpaDTO> {
 
+    /**
+     * 将 HpaDTO 转换为 集群资源对象。
+     *
+     * @param in 待转换的资源描述
+     * @return 转换后的 HorizontalPodAutoscaler
+     */
     @Override
     public HorizontalPodAutoscaler convert(HpaDTO in) {
         Integer cpu = extractCpuTarget(in); // 校验：v1 仅支持 CPU 利用率
@@ -50,6 +56,12 @@ public class HpaV1Converter implements CommonConverter<HorizontalPodAutoscaler, 
                 .build();
     }
 
+    /**
+     * 将 HorizontalPodAutoscaler 转换为 平台资源视图。
+     *
+     * @param hpa 集群返回的资源对象
+     * @return 转换后的 HpaDTO，输入为空时返回 null
+     */
     @Override
     public HpaDTO revert(HorizontalPodAutoscaler hpa) {
         if (hpa == null) {

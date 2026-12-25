@@ -15,6 +15,7 @@ import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证安装与升级脚本中的网络策略权限。 */
 class CalicoPolicyPermissionTest {
     @Test void migrationAndBootstrapCoverTheSameControllerRoutesAndOnlyGrantPlatformPermissions() throws Exception {
         Path db = Path.of("../platform-data/src/main/resources/db");

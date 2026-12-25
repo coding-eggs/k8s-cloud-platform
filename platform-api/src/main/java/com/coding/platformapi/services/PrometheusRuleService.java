@@ -57,12 +57,21 @@ public class PrometheusRuleService {
             "^(0|(([0-9]+)y)?(([0-9]+)w)?(([0-9]+)d)?(([0-9]+)h)?"
                     + "(([0-9]+)m)?(([0-9]+)s)?(([0-9]+)ms)?)$");
 
+    /** 列出 PrometheusRule。 */
     public List<PrometheusRuleDTO> list(PrometheusRuleDTO query) {
         List<PrometheusRuleDTO> out = k8s.list(query);
         enrich(out, query.getClusterId());
         return out;
     }
 
+    /**
+     * 查询 PrometheusRule。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public PrometheusRuleDTO get(String name, String tenantId, String clusterId, String namespace) {
         PrometheusRuleDTO out = k8s.get(dto(name, tenantId, clusterId, namespace));
         if (out != null) {
@@ -73,10 +82,19 @@ public class PrometheusRuleService {
         return out;
     }
 
+    /**
+     * 查询 PrometheusRule YAML（只读展示）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public String yaml(String name, String tenantId, String clusterId, String namespace) {
         return k8s.yaml(dto(name, tenantId, clusterId, namespace));
     }
 
+    /** 创建 PrometheusRule。 */
     public PrometheusRuleDTO create(PrometheusRuleDTO body) {
         featureGuard.require(body.getClusterId(), ComponentFeatureGuard.SERVICE_MONITOR, "创建告警规则");
         stampNamespace(body);
@@ -93,6 +111,7 @@ public class PrometheusRuleService {
         return out;
     }
 
+    /** 更新 PrometheusRule。 */
     public PrometheusRuleDTO update(PrometheusRuleDTO body) {
         stampNamespace(body);
         String channel = body.getNotifyChannel();
@@ -105,6 +124,14 @@ public class PrometheusRuleService {
         return out;
     }
 
+    /**
+     * 删除 PrometheusRule。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public void delete(String name, String tenantId, String clusterId, String namespace) {
         k8s.delete(dto(name, tenantId, clusterId, namespace));
         notifyBinder.unbind(clusterId, namespace, name);

@@ -13,8 +13,10 @@ import io.fabric8.kubernetes.client.KubernetesClient;
 import java.util.List;
 import org.springframework.stereotype.Component;
 
+/** 为 GPU 验收提供当前设备清单。 */
 @Component
 public class GpuValidationInventory {
+    /** 用集群及对应客户端区分观测范围。 */
     private record Scope(String cluster, KubernetesClient client) {}
     private final Cache<Scope,List<GpuValidationGroups.Group>> recent = Caffeine.newBuilder()
             .maximumSize(128).expireAfterWrite(Duration.ofMinutes(2)).build();
@@ -24,6 +26,12 @@ public class GpuValidationInventory {
         return snapshot == null ? List.of() : snapshot;
     }
 
+    /**
+     * 读取当前可用于验收的 GPU 清单。
+     *
+     * @param clusterId 目标集群标识
+     * @param client 访问目标集群的客户端
+     */
     public List<GpuValidationGroups.Group> current(String clusterId, KubernetesClient client) {
         CoreV1NodeOperations operations = new CoreV1NodeOperations(client, new CoreV1NodeConverter());
         List<NodeDTO> nodes = operations.list(null, null);

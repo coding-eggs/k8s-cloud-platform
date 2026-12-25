@@ -17,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
+/** 验证快照内容与快照引用的对应关系。 */
 class VolumeSnapshotContentOperationsTest {
 
     private final VolumeSnapshotContentConverter converter = new VolumeSnapshotContentConverter();

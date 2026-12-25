@@ -11,6 +11,7 @@ import java.util.concurrent.TimeUnit;
 /** 记录收到的请求（方法 + 原始 URI + Authorization 头 + 网关附的原始路径头）并回 200 的上游桩。测试专用。 */
 public final class UpstreamStub implements AutoCloseable {
 
+    /** 记录上游收到的请求方法、路径及认证信息。 */
     public record Received(String method, String uri, String authorization, String originalPath) {}
 
     private final BlockingQueue<Received> received = new LinkedBlockingQueue<>();

@@ -32,6 +32,12 @@ public class CoreV1ResourceQuotaConverter implements CommonConverter<ResourceQuo
             "requests.cpu", "requests.memory",
             "persistentvolumeclaims");
 
+    /**
+     * 将 ResourceQuotaDTO 转换为 集群资源对象。
+     *
+     * @param dto 命名空间资源配额
+     * @return 转换后的 ResourceQuota
+     */
     @Override
     public ResourceQuota convert(ResourceQuotaDTO dto) {
         ResourceQuotaBuilder b = new ResourceQuotaBuilder()
@@ -47,6 +53,12 @@ public class CoreV1ResourceQuotaConverter implements CommonConverter<ResourceQuo
         return b.build();
     }
 
+    /**
+     * 将 ResourceQuota 转换为 平台资源视图。
+     *
+     * @param rq 集群返回的资源对象
+     * @return 转换后的 ResourceQuotaDTO，输入为空时返回 null
+     */
     @Override
     public ResourceQuotaDTO revert(ResourceQuota rq) {
         if (rq == null) {

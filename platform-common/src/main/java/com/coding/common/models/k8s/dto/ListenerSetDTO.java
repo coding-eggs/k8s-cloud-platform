@@ -42,6 +42,7 @@ public class ListenerSetDTO extends BaseResources {
     /** 平台维护的 ListenerSet：每条 listener 属于哪个应用 / 服务 —— platform-api 补全 */
     private List<ListenerOwner> owners;
 
+    /** 监听器集合中的配置项。 */
     @Data
     public static class Listener {
         private String name;
@@ -50,6 +51,7 @@ public class ListenerSetDTO extends BaseResources {
         private String protocol;
     }
 
+    /** 对应监听器的实际状态。 */
     @Data
     public static class ListenerStatus {
         private String name;
@@ -73,6 +75,7 @@ public class ListenerSetDTO extends BaseResources {
         private String ownerKind;
     }
 
+    /** 返回该资源在平台 API 中的路径。 */
     @Override
     public String getApiPath() {
         return "/listener-sets";

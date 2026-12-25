@@ -21,6 +21,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+/** 验证内置与独立节点特性发现服务的识别。 */
 class NfdGpuDiscoveryTest {
     @Test
     void acceptsBundledAndStandaloneWorkerInventories() {

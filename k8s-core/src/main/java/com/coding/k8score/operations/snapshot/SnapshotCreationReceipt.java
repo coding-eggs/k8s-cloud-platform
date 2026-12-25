@@ -31,6 +31,7 @@ final class SnapshotCreationReceipt {
         return SnapshotAutomationOperations.signature(run,"create:"+kind+"/"+name);
     }
 
+    /** 核对快照对象与创建记录之间的身份关系。 */
     static <T extends HasMetadata> String resolve(Resource<T> named,T live,SnapshotRun run,String knownUid,
                                                   String cursor,Predicate<T> template) {
         if (SnapshotAutomationOperations.owned(live,run,knownUid)) {
@@ -82,6 +83,7 @@ final class SnapshotCreationReceipt {
         } catch (TimeoutException e) {
             throw new KubernetesClientException("等待创建事件回放超时",e);
         } catch (InterruptedException e) {
+            // 恢复当前线程的中断标记，让外层任务仍能感知取消信号。
             Thread.currentThread().interrupt();
             throw new KubernetesClientException("创建事件观察中断",e);
         }

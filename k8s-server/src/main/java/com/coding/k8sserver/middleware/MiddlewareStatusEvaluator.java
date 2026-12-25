@@ -12,6 +12,7 @@ package com.coding.k8sserver.middleware;
  */
 final class MiddlewareStatusEvaluator {
 
+    /** 中间件状态及用于展示的判定说明。 */
     record Result(String status, String message) {
     }
 

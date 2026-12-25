@@ -46,6 +46,12 @@ public class TenantOverviewController {
     private final TenantContextResolver ctx;
     private final AuthContext auth;
 
+    /**
+     * 租户概览快照。
+     *
+     * @param req 租户概览请求
+     * @return 统一响应，数据类型为 TenantOverviewDTO
+     */
     @PostMapping
     @Operation(summary = "租户概览快照",
             description = "按命名空间采样，汇总成功的数据并标注失败原因。明细与概览权限一致时一并返回。")
@@ -54,6 +60,12 @@ public class TenantOverviewController {
         return new ResponseData<>(overviewService.overview(tid));
     }
 
+    /**
+     * 租户概览计数卡。
+     *
+     * @param req 租户概览请求
+     * @return 统一响应，数据类型为 ScopeSummaryView
+     */
     @PostMapping("/summary")
     @Operation(summary = "租户概览计数卡", description = "应用 / 中间件 / CI / 告警计数（无读权限的块为 null）+ 命名空间数 / 成员数；生效租户裁决同 /tenant/overview")
     public ResponseData<ScopeSummaryView> summary(@RequestBody TenantOverviewRequest req) {
@@ -61,6 +73,12 @@ public class TenantOverviewController {
         return new ResponseData<>(scopeSummaryService.tenant(tid));
     }
 
+    /**
+     * 租户概览资源明细（per-namespace）。
+     *
+     * @param req 租户概览请求
+     * @return 封装在统一响应中的 NamespaceStatEntry 列表
+     */
     @PostMapping("/breakdown")
     @Operation(summary = "租户概览资源明细（per-namespace）",
             description = "每行回带 clusterId + quotaState（配额三档判定在后端一处）；与 /tenant/overview 同源，两边数字一致")
@@ -69,6 +87,12 @@ public class TenantOverviewController {
         return new ResponseData<>(overviewService.breakdown(tid));
     }
 
+    /**
+     * 租户 CPU 用量曲线（核）。
+     *
+     * @param req 租户概览请求
+     * @return 指标序列响应
+     */
     @PostMapping("/metrics/cpu")
     @Operation(summary = "租户 CPU 用量曲线（核）",
             description = "按租户命名空间集合聚合的**一条**「租户合计」曲线；clusterId 缺省=租户全部集群，传则限定到该集群")
@@ -77,6 +101,12 @@ public class TenantOverviewController {
         return new ResponseData<>(metricsService.tenantCpu(tid, scope(tid, req.getClusterId()), req.getStart(), req.getEnd()));
     }
 
+    /**
+     * 租户内存用量曲线（字节）。
+     *
+     * @param req 租户概览请求
+     * @return 指标序列响应
+     */
     @PostMapping("/metrics/memory")
     @Operation(summary = "租户内存用量曲线（字节）",
             description = "同 /metrics/cpu，单位为字节")

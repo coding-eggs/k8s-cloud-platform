@@ -19,6 +19,7 @@ public class ComponentOperationStaleMarker implements ApplicationRunner {
 
     private final ComponentInstallService service;
 
+    /** 检查并标记长时间未结束的组件操作。 */
     @Override
     public void run(ApplicationArguments args) {
         int marked = service.markStaleRunning();

@@ -37,6 +37,7 @@ import static org.springframework.test.web.client.match.MockRestRequestMatchers.
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
+/** 验证告警自检请求使用的认证信息。 */
 class AlertSelfTestTest {
 
     private PlatformAlertEventMapper mapper;

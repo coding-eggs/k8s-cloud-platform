@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证工作负载的观测代次和就绪副本对应用状态的影响。 */
 class AppStatusServiceTest {
 
     @Test

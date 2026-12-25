@@ -21,6 +21,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class K8sPodClient {
 
+    /** 通过执行面读取运行诊断信息。 */
     public ObjectDiagnostics diagnostics(ObjectDiagnostics.Query query) {
         return gateway.exchange(HttpMethod.POST, "/object-diagnostics", Map.of(), query,
                 gateway.responseType(ObjectDiagnostics.class));

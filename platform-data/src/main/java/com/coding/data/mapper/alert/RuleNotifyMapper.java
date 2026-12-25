@@ -4,6 +4,7 @@ import com.coding.data.models.alert.RuleNotify;
 import org.apache.ibatis.annotations.Param;
 import org.springframework.stereotype.Repository;
 
+/** 通过 MyBatis 映射访问规则与通知渠道关联记录。 */
 @Repository
 public interface RuleNotifyMapper {
 

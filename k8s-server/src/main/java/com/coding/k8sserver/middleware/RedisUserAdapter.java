@@ -29,11 +29,17 @@ public class RedisUserAdapter implements MiddlewareUserAdapter {
     static final String CREDENTIAL_SECRET_SUFFIX = "-credentials";
     static final String INSTANCE_LABEL = "platform.coding/middleware-instance";
 
+    /** 返回适用的中间件编码。 */
     @Override
     public String code() {
         return "redis";
     }
 
+    /**
+     * 读取实例内的用户列表。
+     *
+     * @param client 访问目标集群的客户端
+     */
     @Override
     public List<MiddlewareUserView> list(KubernetesClient client, MiddlewareUserRef ref) {
         MiddlewareUserView builtin = builtinUsers().get(0);
@@ -41,16 +47,31 @@ public class RedisUserAdapter implements MiddlewareUserAdapter {
         return List.of(builtin);
     }
 
+    /**
+     * 拒绝该用户操作，Redis 适配器仅支持修改口令。
+     *
+     * @param client 访问目标集群的客户端
+     */
     @Override
     public String create(KubernetesClient client, MiddlewareUserRef ref, String username, String password, String role) {
         throw new CloudPlatformException(EnumResponseType.ERROR, "Redis 只支持修改口令，不支持新增用户");
     }
 
+    /**
+     * 拒绝该用户操作，Redis 适配器仅支持修改口令。
+     *
+     * @param client 访问目标集群的客户端
+     */
     @Override
     public void drop(KubernetesClient client, MiddlewareUserRef ref, String username) {
         throw new CloudPlatformException(EnumResponseType.ERROR, "Redis 只支持修改口令，不支持删除用户");
     }
 
+    /**
+     * 更新实例用户的口令。
+     *
+     * @param client 访问目标集群的客户端
+     */
     @Override
     public String changePassword(KubernetesClient client, MiddlewareUserRef ref, String username, String newPassword) {
         if (!BUILTIN.equals(username)) {

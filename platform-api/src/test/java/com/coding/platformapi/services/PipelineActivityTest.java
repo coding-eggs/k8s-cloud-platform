@@ -28,6 +28,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+/** 验证流水线触发时间与最近构建记录的选择。 */
 class PipelineActivityTest {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private final NamespaceAccessGuard access = mock();
@@ -39,6 +40,7 @@ class PipelineActivityTest {
     private PlatformPipelineMapper pipelines;
     private JdbcTemplate db;
 
+    /** 为本组查询构造 H2 测试表和所需的持久化环境，表结构只服务于这里覆盖的场景。 */
     @BeforeEach
     void setUp() throws Exception {
         DriverManagerDataSource ds =

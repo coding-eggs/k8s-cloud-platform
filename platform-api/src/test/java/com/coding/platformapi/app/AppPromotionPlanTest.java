@@ -10,6 +10,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证晋级时镜像与目标环境绑定的合并。 */
 class AppPromotionPlanTest {
     private static final String TAG = "built@sha256:" + "a".repeat(64);
     private static final Map<String, Object> TARGET_VAR = Map.of("name", "DB", "kind", "REF", "value", "${prod.host}");

@@ -23,6 +23,7 @@ import org.springframework.transaction.annotation.EnableTransactionManagement;
 @SpringBootApplication
 public class PlatformApiApplication {
 
+    /** 启动 platform-api 服务并初始化 Spring 应用上下文。 */
     public static void main(String[] args) {
         SpringApplication.run(PlatformApiApplication.class, args);
     }

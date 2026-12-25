@@ -46,6 +46,7 @@ public class IngressListenerSync {
         this.tx = new TransactionTemplate(transactionManager);
     }
 
+    /** 为监听器生成分段名称。 */
     public static String sectionName(int port) {
         return "p" + port;
     }
@@ -70,6 +71,12 @@ public class IngressListenerSync {
         });
     }
 
+    /**
+     * 根据命名空间内的端口记录同步入口监听器。
+     *
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public void sync(String clusterId, String namespace) {
         syncReleasing(clusterId, namespace, p -> false, () -> { });
     }
@@ -87,6 +94,7 @@ public class IngressListenerSync {
         });
     }
 
+    /** 根据生效的端口配置提交入口监听器集合。 */
     private void apply(String clusterId, String namespace, Predicate<PlatformIngressPort> leaving) {
         List<IngressListenerDTO> listeners = new ArrayList<>();
         for (PlatformIngressPort p : ports.activeInNamespace(clusterId, namespace)) {

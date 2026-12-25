@@ -30,6 +30,7 @@ public class LimitRangeDTO extends BaseResources {
     @Schema(description = "创建时间（只读）")
     private String creationTime;
 
+    /** 返回该资源在平台 API 中的路径。 */
     @Override
     public String getApiPath() {
         return "/limitranges";

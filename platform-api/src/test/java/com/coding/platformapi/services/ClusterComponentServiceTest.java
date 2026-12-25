@@ -1193,6 +1193,7 @@ class ClusterComponentServiceTest {
         assertThat(tekton.getTektonProfileCurrent()).isEqualTo("basic");
     }
 
+    /** 检查遥测组件行中配置开关与当前观测值的对应关系。 */
     @Test
     void theOtelRowCarriesItsFlagsAndCurrentValues() {
         PlatformComponentOperation op = new PlatformComponentOperation();

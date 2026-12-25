@@ -6,6 +6,7 @@ import org.springframework.context.annotation.Configuration;
 
 import java.util.List;
 
+/** 绑定资源服务器的令牌类型、受众和 JWS、JWE 配置。 */
 @Data
 @Configuration
 @ConfigurationProperties(prefix = "spring.security.oauth2.resourceserver.jwt")
@@ -21,6 +22,7 @@ public class OAuth2JwtProperties {
     private Secret jwe;
 
 
+    /** 令牌密钥及其配套的算法设置。 */
     @Data
     public static class Secret {
         private String secret;

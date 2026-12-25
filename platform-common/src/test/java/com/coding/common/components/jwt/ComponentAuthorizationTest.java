@@ -10,6 +10,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+/** 验证令牌过期时组件操作的失败处理。 */
 class ComponentAuthorizationTest {
     @Test void anExpiredBearerHasASafeCancellationReason() {
         JwtDecoder decoder = mock();

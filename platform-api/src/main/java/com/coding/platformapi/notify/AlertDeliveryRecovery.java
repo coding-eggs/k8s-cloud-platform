@@ -32,6 +32,7 @@ public class AlertDeliveryRecovery implements ApplicationRunner {
 
     private final AlertDeliveryMapper deliveries;
 
+    /** 启动时标记超时的待投递记录，不重新发送通知。 */
     @Override
     public void run(ApplicationArguments args) {
         try {

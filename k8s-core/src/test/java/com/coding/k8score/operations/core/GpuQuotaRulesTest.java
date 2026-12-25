@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import java.util.*;
 import static org.assertj.core.api.Assertions.*;
 
+/** 验证完整资源池切片与过期切片对 GPU 供给的影响。 */
 class GpuQuotaRulesTest {
     static final String KEY = DraInventory.PREFIX + "rtx-4090";
     static final String PRODUCT = "nvidia.com/gpu.product";

@@ -50,6 +50,7 @@ import java.util.stream.Stream;
 @Configuration(proxyBeanMethods = false)
 public class ResourceServerConfig {
 
+	/** 安全配置中声明的忽略路径。 */
 	@Data
 	@Configuration
 	@ConfigurationProperties(prefix = "spring.security")
@@ -58,6 +59,7 @@ public class ResourceServerConfig {
 	}
 
 
+	/** 配置资源服务器的请求匹配、身份校验和访问规则。 */
 	@Bean
 	SecurityFilterChain securityFilterChain(HttpSecurity http, Properties properties,
 										   JwtPermissionResolver permissionResolver,
@@ -106,6 +108,7 @@ public class ResourceServerConfig {
 	}
 
 
+	/** 提供资源服务器校验访问令牌所用的解码器。 */
 	@Bean
 	public JwtDecoder jwtDecoder(@Value("${spring.security.oauth2.resourceserver.jwt.jwk-set-uri}") String jwkSetUri,
 								 OAuth2JwtProperties oAuth2JwtProperties) {
@@ -115,6 +118,7 @@ public class ResourceServerConfig {
 		return decoder;
 	}
 
+	/** 根据资源服务器的令牌配置创建解码器。 */
 	private NimbusJwtDecoder buildDecoder(String jwkSetUri, OAuth2JwtProperties oAuth2JwtProperties) {
 
 		if (StringUtils.hasText(oAuth2JwtProperties.getType()) && "JWE".equals(oAuth2JwtProperties.getType())) {
@@ -171,11 +175,13 @@ public class ResourceServerConfig {
 		}
 	}
 
+	/** 获取当前配置所支持的签名算法。 */
 	public List<SignatureAlgorithm> getSupportAlg() {
 		return List.of(SignatureAlgorithm.RS256, SignatureAlgorithm.RS384, SignatureAlgorithm.RS512,
 				SignatureAlgorithm.ES256, SignatureAlgorithm.ES384, SignatureAlgorithm.ES512);
 	}
 
+	/** 将令牌使用的 JOSE 算法名映射到对应的 HMAC 算法。 */
 	public String getHMAC(String joseAlg) {
 		return switch (joseAlg) {
             case "HS384" -> "HmacSHA384";
@@ -185,6 +191,7 @@ public class ResourceServerConfig {
 	}
 
 
+	/** 配置跨域请求允许的来源和访问条件。 */
 	@Bean
 	public CorsConfigurationSource corsConfigurationSource() {
 		UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();

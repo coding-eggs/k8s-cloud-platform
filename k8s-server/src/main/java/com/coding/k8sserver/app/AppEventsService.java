@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 import java.time.Instant;
 import java.util.*;
 
+/** 读取应用事件，转换为按时间展示的事件视图。 */
 @Service
 public class AppEventsService {
     static final String APP_LABEL = "platform.coding/app";
@@ -21,6 +22,7 @@ public class AppEventsService {
 
     public AppEventsService(KubernetesClientFactory clients) { this.clients = clients; }
 
+    /** 应用自己的 Kubernetes 事件（排障第一现场）。 */
     public List<AppEventDTO> events(AppEventsRequestDTO req) {
         KubernetesClient client = clients.getTenantClient(req.getClusterId(), req.getContext().tenantId());
         String ns = req.getNamespace();
@@ -66,6 +68,7 @@ public class AppEventsService {
         return e.getMetadata() == null ? null : e.getMetadata().getCreationTimestamp();
     }
 
+    /** 按最近事件优先的顺序比较事件。 */
     public static Comparator<Event> latestFirst() {
         return Comparator.comparing(e -> {
             String time = stampOf(e);
@@ -73,6 +76,7 @@ public class AppEventsService {
         },Comparator.reverseOrder());
     }
 
+    /** 将集群事件投影为应用事件视图。 */
     public static AppEventDTO viewOf(Event e) {
         ObjectReference ref = e.getInvolvedObject();
         AppEventDTO v = new AppEventDTO();

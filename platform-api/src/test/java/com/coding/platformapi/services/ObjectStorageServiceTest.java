@@ -53,6 +53,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证存储桶命名与租户隔离。 */
 class ObjectStorageServiceTest {
 
     private PlatformObjectBucketMapper buckets;

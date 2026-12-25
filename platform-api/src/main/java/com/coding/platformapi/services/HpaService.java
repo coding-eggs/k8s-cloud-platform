@@ -36,22 +36,48 @@ public class HpaService {
     static final String METRICS_CUSTOM = "custom";
     static final String METRICS_EXTERNAL = "external";
 
+    /** 列出 HPA。 */
     public List<HpaDTO> list(HpaDTO query) {
         return k8s.list(query);
     }
 
+    /**
+     * 查询 HPA。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public HpaDTO get(String name, String tenantId, String clusterId, String namespace) {
         return k8s.get(dto(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 查询 HPA YAML（只读展示）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public String yaml(String name, String tenantId, String clusterId, String namespace) {
         return k8s.yaml(dto(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 删除 HPA。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public void delete(String name, String tenantId, String clusterId, String namespace) {
         k8s.delete(dto(name, tenantId, clusterId, namespace));
     }
 
+    /** 创建 HPA。 */
     public HpaDTO create(HpaDTO body) {
         validateSingleBinding(body, null);
         assertTargetNotManaged(body);
@@ -59,6 +85,7 @@ public class HpaService {
         return k8s.create(body);
     }
 
+    /** 更新 HPA。 */
     public HpaDTO update(HpaDTO body) {
         validateSingleBinding(body, body.getName());
         assertTargetNotManaged(body);

@@ -12,6 +12,7 @@ public class AppProblemDTO {
 
     private String message;
 
+    /** 构造错误级别的问题记录并关联所属节点。 */
     public static AppProblemDTO error(String nodeKey, String message) {
         AppProblemDTO p = new AppProblemDTO();
         p.setSeverity("ERROR");

@@ -56,6 +56,13 @@ public class NamespaceStatService {
         return (delegated ? "delegate:" : "tenant:") + tenantId;
     }
 
+    /**
+     * 汇总单个命名空间的统计信息。
+     *
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public NamespaceSnapshotDTO row(String tenantId, String clusterId, String namespace) {
         return cache.get(key(tenantId, clusterId, namespace), TTL, TYPE, () -> sample(tenantId, clusterId, namespace));
     }
@@ -66,6 +73,12 @@ public class NamespaceStatService {
                 TTL, TYPE, () -> sample(tenantId, clusterId, namespace));
     }
 
+    /**
+     * 批量汇总命名空间的统计信息。
+     *
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     */
     public List<NamespaceSnapshotDTO> rows(String tenantId, String clusterId, Collection<String> namespaces) {
         if (namespaces == null || namespaces.isEmpty()) {
             return List.of();
@@ -75,6 +88,7 @@ public class NamespaceStatService {
         return collect(tenantId, clusterId, keys, null);
     }
 
+    /** 批量统计得到的明细和查询错误。 */
     record Batch(List<NamespaceSnapshotDTO> rows, Map<String, String> errors) {}
 
     /** 只复用同一视图、分配记录及角色模板下读取的快照。批量命中仍只需一次 MGET。 */
@@ -134,6 +148,7 @@ public class NamespaceStatService {
         return out;
     }
 
+    /** 失败原因及其是否影响整个集群。 */
     private record Issue(String reason, boolean clusterWide) {}
 
     /** 上游原文可能包含集群地址、服务账号或请求参数，只向前端返回固定描述。 */
@@ -155,6 +170,7 @@ public class NamespaceStatService {
         if (message.contains("timeout") || message.contains("timed out") || message.contains("超时")) {
             return new Issue("读取集群资源超时，请稍后重试", true);
         }
+        // 将集群与执行面连接失败统一归为访问问题，避免解释成没有资源。
         if (EnumResponseType.K8S_CONNECT_FAILED.getCode().equals(code)
                 || EnumResponseType.CLUSTER_NOT_EXIST.getCode().equals(code)
                 || message.startsWith("调用 k8s-server 失败") || message.contains("connection refused")) {

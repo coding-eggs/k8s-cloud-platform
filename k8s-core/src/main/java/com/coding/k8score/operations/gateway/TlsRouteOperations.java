@@ -49,11 +49,20 @@ public class TlsRouteOperations implements NamespacedOperations<TlsRouteDTO> {
                 .build();
     }
 
+    /** 返回当前资源操作使用的 Kubernetes API 版本。 */
     @Override
     public String apiVersion() {
         return converter.apiVersion();
     }
 
+    /**
+     * 按查询条件列出 TlsRoute 资源。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param labelSelector 标签选择条件
+     * @param fieldSelector 字段选择条件
+     * @return 符合条件的资源列表
+     */
     @Override
     public List<TlsRouteDTO> list(String namespace, String labelSelector, String fieldSelector) {
         String ns = StringUtils.hasText(namespace) ? namespace : "";
@@ -87,6 +96,13 @@ public class TlsRouteOperations implements NamespacedOperations<TlsRouteDTO> {
         return items.stream().map(converter::revert).toList();
     }
 
+    /**
+     * 按名称读取 TlsRoute 资源。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     * @return 查得的资源信息
+     */
     @Override
     public TlsRouteDTO get(String namespace, String name) {
         if (!StringUtils.hasText(namespace) || !StringUtils.hasText(name)) {
@@ -99,6 +115,11 @@ public class TlsRouteOperations implements NamespacedOperations<TlsRouteDTO> {
         return converter.revert(res);
     }
 
+    /**
+     * 创建 TlsRoute 资源，通过 Server-Side Apply 提交变更。
+     *
+     * @return 创建操作的返回结果
+     */
     @Override
     public TlsRouteDTO create(TlsRouteDTO route) {
         String namespace = route.getNamespace();
@@ -114,6 +135,11 @@ public class TlsRouteOperations implements NamespacedOperations<TlsRouteDTO> {
         return converter.revert(created);
     }
 
+    /**
+     * 更新 TlsRoute 资源，通过 Server-Side Apply 提交变更。
+     *
+     * @return 更新操作的返回结果
+     */
     @Override
     public TlsRouteDTO update(TlsRouteDTO route) {
         String namespace = route.getNamespace();
@@ -134,6 +160,13 @@ public class TlsRouteOperations implements NamespacedOperations<TlsRouteDTO> {
         return converter.revert(updated);
     }
 
+    /**
+     * 检查 TlsRoute 资源是否存在。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     * @return 资源存在时为 true
+     */
     public boolean checkExist(String namespace, String name) {
         GenericKubernetesResource existing = client.genericKubernetesResources(crd)
                 .inNamespace(namespace)
@@ -142,6 +175,12 @@ public class TlsRouteOperations implements NamespacedOperations<TlsRouteDTO> {
         return existing != null;
     }
 
+    /**
+     * 删除指定的 TlsRoute 资源。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     */
     @Override
     public void delete(String namespace, String name) {
         if (!checkExist(namespace, name)) {
@@ -152,6 +191,13 @@ public class TlsRouteOperations implements NamespacedOperations<TlsRouteDTO> {
                 .delete();
     }
 
+    /**
+     * 导出 YAML 格式的 TlsRoute 资源，序列化前移除 managedFields。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     * @return 资源清单文本
+     */
     @Override
     public String yaml(String namespace, String name) {
         if (!StringUtils.hasText(namespace) || !StringUtils.hasText(name)) {

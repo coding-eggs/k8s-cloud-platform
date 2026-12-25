@@ -55,6 +55,7 @@ public class PermissionRegistryReloader implements InitializingBean, DisposableB
         this.routedServices = routedServices == null ? null : Set.copyOf(routedServices);
     }
 
+    /** 在初始化后启动权限表重载逻辑。 */
     @Override
     public void afterPropertiesSet() {
         try {
@@ -111,6 +112,7 @@ public class PermissionRegistryReloader implements InitializingBean, DisposableB
         lastUnrouted = unrouted;
     }
 
+    /** 停止权限表的定期重载。 */
     @Override
     public void destroy() {
         if (periodic != null) {

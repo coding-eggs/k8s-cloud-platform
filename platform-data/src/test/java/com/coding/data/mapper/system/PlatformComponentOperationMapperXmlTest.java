@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证超时清理范围是否包含等待中的组件操作。 */
 class PlatformComponentOperationMapperXmlTest {
 
     @Test

@@ -21,6 +21,7 @@ public final class AppObjectNames {
     private AppObjectNames() {
     }
 
+    /** 整理可用于资源命名的名称片段。 */
     public static String slug(String appName) {
         String s = appName == null ? "" : appName.trim().toLowerCase(Locale.ROOT);
         s = Normalizer.normalize(s, Normalizer.Form.NFKD).replaceAll("\\p{M}", "");
@@ -35,6 +36,7 @@ public final class AppObjectNames {
         return s;
     }
 
+    /** 拼装应用资源名称。 */
     public static String objectName(String slug, String nodeKey) {
         String name = slug + "-" + nodeKey;
         if (name.length() <= OBJECT_NAME_MAX) {
@@ -46,6 +48,7 @@ public final class AppObjectNames {
         return head + "-" + nodeKey;
     }
 
+    /** 生成环境变量名使用的前缀。 */
     public static String envPrefix(String nodeKey) {
         return nodeKey.toUpperCase(Locale.ROOT).replace('-', '_');
     }

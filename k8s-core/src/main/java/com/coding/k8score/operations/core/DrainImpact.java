@@ -28,17 +28,21 @@ final class DrainImpact {
     private final KubernetesClient client;
     private final Map<String, Owner> owners = new HashMap<>();
     private final Map<String, Budgets> budgets = new HashMap<>();
+    /** 驱逐预览所需的上级工作负载及其就绪信息。 */
     private record Owner(String name, Integer ready, String note) {}
+    /** 同组 Pod 与就绪数量的统计。 */
     private static final class Group {
         final List<PodImpact> pods = new ArrayList<>();
         int ready;
     }
+    /** 按命名空间和所属工作负载归并 Pod 的键。 */
     private record GroupKey(String namespace, Owner owner) {}
 
     DrainImpact(KubernetesClient client) {
         this.client = client;
     }
 
+    /** 按工作负载汇总待驱逐的 Pod 及预算限制。 */
     NodeDrainPreviewDTO preview(List<Pod> pods, boolean allowEmptyDir, boolean force) {
         String observed = Instant.now().toString();
         LinkedHashMap<GroupKey, Group> groups = new LinkedHashMap<GroupKey, Group>();
@@ -67,6 +71,7 @@ final class DrainImpact {
         return new NodeDrainPreviewDTO(observed, workloads);
     }
 
+    /** 识别 Pod 的所属工作负载和就绪信息。 */
     private Owner owner(String ns, OwnerReference ref) {
         if (ref == null) {
             return new Owner("无控制器", null, "无控制器就绪副本数");
@@ -153,8 +158,10 @@ final class DrainImpact {
         }
     }
 
+    /** 中断预算对本次驱逐的约束和处理建议。 */
     record BudgetAssessment(String description, String action) {}
 
+    /** 记录中断预算的剩余额度及读取失败信息。 */
     static final class Budgets {
         private final List<PodDisruptionBudget> items;
         private final Map<String,Integer> remaining = new HashMap<>();
@@ -163,6 +170,7 @@ final class DrainImpact {
             this.items = items;
         }
 
+        /** 核对匹配的中断预算，判断当前 Pod 的驱逐限制。 */
         BudgetAssessment evaluate(Pod pod) {
             if (failure != null) {
                 return new BudgetAssessment(failure, "UNKNOWN");

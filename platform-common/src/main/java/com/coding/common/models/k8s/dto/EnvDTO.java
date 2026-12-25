@@ -3,6 +3,7 @@ package com.coding.common.models.k8s.dto;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
+/** K8s 环境变量定义。 */
 @Data
 @Schema(description = "K8s 环境变量定义")
 public class EnvDTO {

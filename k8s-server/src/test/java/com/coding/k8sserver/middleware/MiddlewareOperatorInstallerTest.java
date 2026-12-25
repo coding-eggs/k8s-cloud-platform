@@ -30,6 +30,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证区分安装是否完成和部分副本能否继续提供服务。 */
 class MiddlewareOperatorInstallerTest {
 
     private final HelmRunner helm = mock(HelmRunner.class);
@@ -112,6 +113,7 @@ class MiddlewareOperatorInstallerTest {
                 .withNewSpec().withReplicas(2).endSpec().withNewStatus().withReadyReplicas(1).endStatus().build());
         WorkloadStatus statefulSet = WorkloadStatus.of(new StatefulSetBuilder()
                 .withNewSpec().withReplicas(3).endSpec().withNewStatus().withReadyReplicas(2).endStatus().build());
+        /** 允许测试在两次状态查询之间切换工作负载的就绪情况。 */
         class WorkloadInstaller extends MiddlewareOperatorInstaller {
             WorkloadStatus second = statefulSet;
 

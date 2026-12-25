@@ -36,6 +36,7 @@ public class ResourceQuotaController extends AbstractNamespacedResourceControlle
         return ResourceType.RESOURCE_QUOTA;
     }
 
+    /** 声明本控制器采用 PLATFORM 访问边界，供端点授权检查使用。 */
     @Override
     public AccessBoundary accessBoundary() {
         return AccessBoundary.PLATFORM;

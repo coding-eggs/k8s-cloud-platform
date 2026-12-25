@@ -32,6 +32,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证中间件对外访问配置与入口资源的关联。 */
 class MiddlewareExposeServiceTest {
 
     private static final IngressPortService.PortRange POOL = new IngressPortService.PortRange(20000, 20999);

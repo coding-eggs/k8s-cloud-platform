@@ -12,6 +12,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证客户端身份与用户身份对应的令牌声明范围。 */
 class TokenClaimsPolicyTest {
 
     private static RegisteredClient client(boolean builtin) {

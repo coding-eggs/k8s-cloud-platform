@@ -11,6 +11,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证 Redis 实例配置到中间件资源定义的映射。 */
 class RedisMiddlewareAdapterTest {
 
     private final RedisMiddlewareAdapter adapter = new RedisMiddlewareAdapter();

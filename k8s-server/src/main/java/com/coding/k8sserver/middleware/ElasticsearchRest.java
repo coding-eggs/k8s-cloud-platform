@@ -207,6 +207,7 @@ final class ElasticsearchRest {
         } catch (CloudPlatformException e) {
             throw e;
         } catch (InterruptedException e) {
+            // 恢复当前线程的中断标记，让外层任务仍能感知取消信号。
             Thread.currentThread().interrupt();
             throw new CloudPlatformException(EnumResponseType.ERROR, "Elasticsearch 请求被中断");
         } catch (Exception e) {
@@ -393,6 +394,7 @@ final class ElasticsearchRest {
         try {
             return Integer.valueOf(v.trim());
         } catch (NumberFormatException e) {
+            // 数值格式不合法时按缺失值处理，不把它当成零。
             return null;
         }
     }
@@ -405,6 +407,7 @@ final class ElasticsearchRest {
         try {
             return Long.valueOf(v.trim());
         } catch (NumberFormatException e) {
+            // 数值格式不合法时按缺失值处理，不把它当成零。
             return null;
         }
     }

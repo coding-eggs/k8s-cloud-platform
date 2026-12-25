@@ -17,6 +17,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+/** 验证选定租户前后的资源查询范围。 */
 class ResourceContextServiceTest {
 
     private final PlatformTenantMapper tenantMapper = mock(PlatformTenantMapper.class);

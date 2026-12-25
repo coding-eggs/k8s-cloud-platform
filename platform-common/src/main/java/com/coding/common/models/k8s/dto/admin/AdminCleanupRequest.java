@@ -5,6 +5,7 @@ import lombok.Data;
 
 import java.util.List;
 
+/** 回收完成后清理租户 SA 和连接缓存。 */
 @Data
 @Schema(description = "回收完成后清理租户 SA 和连接缓存")
 public class AdminCleanupRequest {

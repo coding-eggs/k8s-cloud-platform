@@ -43,17 +43,24 @@ public class TraceService {
         this.clusters = clusters;
     }
 
+    /** 按集群/服务/时间查 trace 列表。 */
     public List<TraceSummaryDTO> search(TraceSearchRequest req, String forcedTenantId) {
         TraceSearchRequest r = req == null ? new TraceSearchRequest() : req;
         return tempo.search(r, scopes(StringUtils.hasText(forcedTenantId) ? forcedTenantId : r.getTenantId()));
     }
 
+    /**
+     * 读取链路查询可选的服务名称。
+     *
+     * @param namespace 资源所属的命名空间
+     */
     public List<String> serviceNames(String clusterName, String namespace, Long start, Long end,
                                      String requestedTenantId, String forcedTenantId) {
         String tenant = StringUtils.hasText(forcedTenantId) ? forcedTenantId : requestedTenantId;
         return tempo.serviceNames(clusterName, namespace, start, end, scopes(tenant));
     }
 
+    /** 查看一条 trace 的完整调用链（span 列表按开始时间排序）。 */
     public TraceDetailDTO get(String traceId, String forcedTenantId) {
         List<TraceScope> scopes = scopes(forcedTenantId);
         TraceDetailDTO detail = tempo.get(traceId);

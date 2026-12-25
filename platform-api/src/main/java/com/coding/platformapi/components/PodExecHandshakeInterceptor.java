@@ -28,6 +28,7 @@ import org.springframework.web.socket.server.HandshakeInterceptor;
 import java.time.Instant;
 import java.util.Map;
 
+/** 在 Pod 终端建立连接前核对用户权限、分配范围与集群状态。 */
 @Component
 @RequiredArgsConstructor
 @Slf4j
@@ -38,17 +39,22 @@ public final class PodExecHandshakeInterceptor {
     private final K8sClusterMapper clusters;
 
     // Only metadata goes into the audit log. Never log the handshake URI or bearer.
+    /** 终端连接的目标、调用身份、过期时间和关联分配信息。 */
     record Target(PodTerminalRoute route, String user, String tenant, String cluster,
                   String namespace, String pod, String container, String action, Instant expires,
                   String allocationId, String namespaceUid) {}
 
+    /** 终端握手时核对的用户与租户身份。 */
     record Identity(String user, String tenant) {}
 
+    /** 核对当前用户能否连接到目标 Pod 终端。 */
     boolean allowed(Target target) {
         return allowed(target, new HashMap<>());
     }
 
+    /** 核对当前用户能否连接到目标 Pod 终端。 */
     boolean allowed(Target target, Map<Identity, AuthorizationView> round) {
+        // 握手前拒绝已过期或缺少定位信息的目标，避免用不完整身份建立终端连接。
         if (target == null || target.expires() == null || !Instant.now().isBefore(target.expires())
                 || !StringUtils.hasText(target.user()) || !StringUtils.hasText(target.namespace())
                 || !StringUtils.hasText(target.pod()) || !StringUtils.hasText(target.cluster())
@@ -79,6 +85,7 @@ public final class PodExecHandshakeInterceptor {
         return cluster != null && Integer.valueOf(1).equals(cluster.getEnabled());
     }
 
+    /** 为指定终端路径创建执行握手授权检查的拦截器。 */
     public HandshakeInterceptor forRoute(PodTerminalRoute route) {
         return new HandshakeInterceptor() {
             @Override

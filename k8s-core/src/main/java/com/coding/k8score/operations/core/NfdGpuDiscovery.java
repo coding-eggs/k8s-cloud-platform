@@ -24,9 +24,15 @@ final class NfdGpuDiscovery {
 
     private NfdGpuDiscovery() {}
 
+    /**
+     * 核对节点特性发现提供的 GPU 证据是否完整。
+     *
+     * @param client 访问目标集群的客户端
+     */
     static void complete(KubernetesClient client, List<NodeDTO> nodes) {
         Map<String, NodeDTO> pending = new HashMap<>();
         for (NodeDTO node : nodes) {
+            // 只补查仍待发现且带有相应特征标签的节点。
             if (node.getGpu() != null && "PENDING".equals(node.getGpu().getDiscovery()) && node.getLabels() != null
                     && node.getLabels().keySet().stream().anyMatch(k -> k.startsWith("feature.node.kubernetes.io/")
                     || k.equals(NAMESPACE))) {

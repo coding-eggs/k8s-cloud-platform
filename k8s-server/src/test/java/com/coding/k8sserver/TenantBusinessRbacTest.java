@@ -18,6 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+/** 验证租户业务查询所需的集群资源访问权限。 */
 class TenantBusinessRbacTest {
     private final TenantRbacRules rules = TenantRbacRules.installed();
 

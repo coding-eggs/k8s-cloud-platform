@@ -35,6 +35,7 @@ public record BrowseResult(List<Crumb> breadcrumb, List<Node> children) {
         }
     }
 
+    /** 仓库浏览详情中的标签和值。 */
     public record Detail(String label, String value) {
     }
 }

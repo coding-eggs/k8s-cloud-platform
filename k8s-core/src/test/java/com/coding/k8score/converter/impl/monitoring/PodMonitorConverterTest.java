@@ -12,6 +12,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证采集端口号、端口名及超范围输入的映射。 */
 class PodMonitorConverterTest {
 
     private final PodMonitorConverter c = new PodMonitorConverter();

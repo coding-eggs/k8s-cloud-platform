@@ -58,6 +58,7 @@ public class ParentGatewayRefController implements AccessBoundaryAware {
 
     private static final String WAYPOINT_FOR_LABEL = "istio.io/waypoint-for";
 
+    /** 声明本控制器采用 TENANT 访问边界，供端点授权检查使用。 */
     @Override
     public AccessBoundary accessBoundary() {
         return AccessBoundary.TENANT;

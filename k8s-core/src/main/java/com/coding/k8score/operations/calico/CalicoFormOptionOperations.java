@@ -25,6 +25,7 @@ public class CalicoFormOptionOperations {
 
     private final KubernetesClient client;
 
+    /** 读取策略表单可引用的 Calico 资源选项。 */
     public CalicoFormOptionDTO listOptions() {
         CalicoFormOptionDTO out = new CalicoFormOptionDTO();
 

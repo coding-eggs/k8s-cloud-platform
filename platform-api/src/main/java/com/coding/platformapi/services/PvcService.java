@@ -38,18 +38,36 @@ public class PvcService {
     private final StorageClassService storageClasses;
     private final VolumeSnapshotClassClient snapshotClasses;
 
+    /** 列出 PVC。 */
     public List<PersistentVolumeClaimDTO> list(PersistentVolumeClaimDTO query) {
         return k8s.list(query);
     }
 
+    /**
+     * 查询 PVC。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public PersistentVolumeClaimDTO get(String name, String tenantId, String clusterId, String namespace) {
         return k8s.get(dto(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 查询 PVC YAML（只读展示）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public String yaml(String name, String tenantId, String clusterId, String namespace) {
         return k8s.yaml(dto(name, tenantId, clusterId, namespace));
     }
 
+    /** 创建 PVC。 */
     public PersistentVolumeClaimDTO create(PersistentVolumeClaimDTO body) {
         PersistentVolumeClaimDTO.DataSourceRef ref = body.getDataSourceRef();
         if (ref != null && SNAPSHOT_KIND.equals(ref.getKind())
@@ -189,6 +207,14 @@ public class PvcService {
         return k8s.update(current);
     }
 
+    /**
+     * 删除 PVC。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public void delete(String name, String tenantId, String clusterId, String namespace) {
         k8s.delete(dto(name, tenantId, clusterId, namespace));
     }

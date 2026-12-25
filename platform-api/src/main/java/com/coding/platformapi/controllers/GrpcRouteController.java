@@ -34,12 +34,27 @@ public class GrpcRouteController {
 
     private final GrpcRouteService grpcRouteService;
 
+    /**
+     * 列出 GRPCRoute。
+     *
+     * @param body 请求体
+     * @return 封装在统一响应中的 GrpcRouteDTO 列表
+     */
     @PostMapping("/list")
     @Operation(summary = "列出 GRPCRoute")
     public ResponseData<List<GrpcRouteDTO>> list(@RequestBody GrpcRouteDTO body) {
         return new ResponseData<>(grpcRouteService.list(body));
     }
 
+    /**
+     * 查询 GRPCRoute。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 统一响应，数据类型为 GrpcRouteDTO
+     */
     @GetMapping("/{name}")
     @Operation(summary = "查询 GRPCRoute")
     public ResponseData<GrpcRouteDTO> get(@PathVariable String name,
@@ -49,6 +64,15 @@ public class GrpcRouteController {
         return new ResponseData<>(grpcRouteService.get(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 查询 GRPCRoute YAML（只读全保真，未建模 filter/match 的逃生舱）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 资源的 YAML 文本
+     */
     @GetMapping("/{name}/yaml")
     @Operation(summary = "查询 GRPCRoute YAML（只读全保真，未建模 filter/match 的逃生舱）")
     public ResponseData<String> yaml(@PathVariable String name,
@@ -58,6 +82,12 @@ public class GrpcRouteController {
         return new ResponseData<>(grpcRouteService.yaml(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 创建 GRPCRoute。
+     *
+     * @param body 请求体
+     * @return 统一响应，数据类型为 GrpcRouteDTO
+     */
     @PostMapping
     @Operation(summary = "创建 GRPCRoute")
     @Auditable(action = AuditAction.GRPCROUTE_CREATE)
@@ -65,6 +95,13 @@ public class GrpcRouteController {
         return new ResponseData<>(grpcRouteService.create(body));
     }
 
+    /**
+     * 更新 GRPCRoute。
+     *
+     * @param name 目标名称
+     * @param body 请求体
+     * @return 统一响应，数据类型为 GrpcRouteDTO
+     */
     @PutMapping("/{name}")
     @Operation(summary = "更新 GRPCRoute")
     @Auditable(action = AuditAction.GRPCROUTE_UPDATE)
@@ -73,6 +110,15 @@ public class GrpcRouteController {
         return new ResponseData<>(grpcRouteService.update(body));
     }
 
+    /**
+     * 删除 GRPCRoute。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 操作状态，不携带业务数据
+     */
     @DeleteMapping("/{name}")
     @Operation(summary = "删除 GRPCRoute")
     @Auditable(action = AuditAction.GRPCROUTE_DELETE)

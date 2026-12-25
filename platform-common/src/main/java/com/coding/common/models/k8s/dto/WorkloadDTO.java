@@ -110,6 +110,7 @@ public class WorkloadDTO extends BaseResources {
         private Integer nodePort;
     }
 
+    /** 返回该资源在平台 API 中的路径。 */
     @Override
     public String getApiPath() {
         return "/workloads";

@@ -25,6 +25,7 @@ import static com.coding.k8score.operations.core.GpuRuntimeInventory.*;
 /** Join node observations to the running driver and DRA plugin by owner UID. */
 final class GpuNodeEvidence {
     private GpuNodeEvidence() {}
+    /** 汇总节点上的 GPU 观测证据。 */
     static void collectNodes(GpuOperatorPreflightDTO result, List<NodeDTO> nodes, List<Pod> pods,
                                      List<DaemonSet> daemonSets) {
         Map<String, NodePodStatDTO> stats = new HashMap<>();
@@ -71,6 +72,7 @@ final class GpuNodeEvidence {
     }
 
     static String availability(NodeDTO node) {
+        // 结合节点污点和状态判断离线情况，不能只看设备数量。
         if ((node.getTaints() != null && node.getTaints().stream().anyMatch(t ->
                 "node.kubernetes.io/unreachable".equals(t.getKey())))
                 || ("Unknown".equals(node.getStatus()) && node.getConditions() != null && node.getConditions().stream()
@@ -90,11 +92,13 @@ final class GpuNodeEvidence {
                 ? "AVAILABLE" : "NO_CAPACITY";
     }
 
+    /** 用于识别设备插件的版本和镜像标识。 */
     private record Plugin(String version, String imageId) {}
 
     private static final Pattern PLUGIN_TAG = Pattern.compile(
             "(?:^|/)dra-driver-nvidia-gpu:(v?[0-9][^@/]*)(?:@.*)?$");
 
+    /** 查找正在运行的设备插件。 */
     private static Map<String, Plugin> runningPlugins(List<Pod> pods, List<DaemonSet> sets) {
         Set<String> known = new HashSet<>();
         for (DaemonSet set : sets) {

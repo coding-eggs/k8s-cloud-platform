@@ -17,6 +17,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
+/** 验证按命名空间等来源信息定位告警规则。 */
 class RuleSourceResolverTest {
 
     private static PlatformAlertEvent event(String ns, String alert) {

@@ -171,6 +171,7 @@ public final class IstioGatewayCertificate {
         return false;
     }
 
+    /** 检查证书和私钥的匹配关系。 */
     private static void checkKeyPair(X509Certificate leaf, String key) {
         if (!KEY.matcher(key).matches()) {
             throw invalid(SECRET_NAME, "请提供一把未加密的 PEM 私钥");

@@ -17,6 +17,7 @@ import static com.coding.k8sserver.controllers.cluster.DaemonSetReadiness.check;
 import static com.coding.k8sserver.controllers.cluster.DaemonSetReadiness.offlineNodes;
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证 DaemonSet 就绪状态与补充查询的触发条件。 */
 class DaemonSetReadinessTest {
     private static final Map<String, String> BEFORE = Map.of("gpu", "gpu-uid");
 

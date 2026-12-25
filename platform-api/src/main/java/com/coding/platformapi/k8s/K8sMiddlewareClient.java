@@ -36,21 +36,25 @@ public class K8sMiddlewareClient {
         this.gateway = gateway;
     }
 
+    /** 通过执行面读取 Operator 安装状态。 */
     public List<MiddlewareOperatorStatusDTO> operatorStatus(MiddlewareOperatorStatusRequestDTO body) {
         return gateway.exchange(HttpMethod.POST, "/middleware/operators/status", null, body,
                 gateway.listResponseType(MiddlewareOperatorStatusDTO.class));
     }
 
+    /** 通过执行面提交 Operator 安装请求。 */
     public MiddlewareOperatorStatusDTO operatorInstall(MiddlewareOperatorInstallRequestDTO body) {
         return gateway.exchangeSlow(HttpMethod.POST, "/middleware/operators/install", null, body,
                 gateway.responseType(MiddlewareOperatorStatusDTO.class));
     }
 
+    /** 通过执行面创建中间件实例。 */
     public Boolean create(String code, MiddlewareCreateRequestDTO body) {
         return gateway.exchangeSlow(HttpMethod.POST, "/middleware/" + code + "/instances", null, body,
                 gateway.responseType(Boolean.class));
     }
 
+    /** 通过执行面调整实例规模。 */
     public Boolean scale(String code, MiddlewareScaleRequestDTO body) {
         return gateway.exchangeSlow(HttpMethod.POST, "/middleware/" + code + "/instances/scale", null, body,
                 gateway.responseType(Boolean.class));
@@ -68,11 +72,13 @@ public class K8sMiddlewareClient {
                 gateway.responseType(Boolean.class));
     }
 
+    /** 通过执行面删除中间件实例。 */
     public Boolean delete(String code, MiddlewareDeleteRequestDTO body) {
         return gateway.exchangeSlow(HttpMethod.POST, "/middleware/" + code + "/instances/delete", null, body,
                 gateway.responseType(Boolean.class));
     }
 
+    /** 通过执行面修改实例口令。 */
     public Boolean changePassword(String code, MiddlewarePasswordRequestDTO body) {
         return gateway.exchangeSlow(HttpMethod.POST, "/middleware/" + code + "/instances/password", null, body,
                 gateway.responseType(Boolean.class));
@@ -80,40 +86,48 @@ public class K8sMiddlewareClient {
 
     // ---------- 用户管理 ----------
 
+    /** 通过执行面读取中间件实例的账号信息。 */
     public List<MiddlewareUserView> listUsers(String code, MiddlewareUserListRequestDTO body) {
         return gateway.exchange(HttpMethod.POST, "/middleware/" + code + "/instances/users", null, body,
                 gateway.listResponseType(MiddlewareUserView.class));
     }
 
+    /** 通过执行面创建中间件用户。 */
     public MiddlewareUserCredentialDTO createUser(String code, MiddlewareUserCreateRequestDTO body) {
         return gateway.exchangeSlow(HttpMethod.POST, "/middleware/" + code + "/instances/users/create",
                 null, body, gateway.responseType(MiddlewareUserCredentialDTO.class));
     }
 
+    /** 通过执行面修改用户口令。 */
     public MiddlewareUserCredentialDTO changeUserPassword(String code, MiddlewareUserPasswordRequestDTO body) {
         return gateway.exchangeSlow(HttpMethod.POST, "/middleware/" + code + "/instances/users/password",
                 null, body, gateway.responseType(MiddlewareUserCredentialDTO.class));
     }
 
+    /** 通过执行面移除中间件用户。 */
     public Boolean deleteUser(String code, MiddlewareUserDeleteRequestDTO body) {
         return gateway.exchangeSlow(HttpMethod.POST, "/middleware/" + code + "/instances/users/delete",
                 null, body, gateway.responseType(Boolean.class));
     }
 
+    /** 通过执行面查询可用角色。 */
     public List<String> userRoles(String code, MiddlewareUserListRequestDTO body) {
         return gateway.exchange(HttpMethod.POST, "/middleware/" + code + "/instances/users/roles", null, body,
                 gateway.listResponseType(String.class));
     }
 
+    /** 通过执行面查询实例详情。 */
     public MiddlewareInstanceLiveDTO detail(String code, MiddlewareDetailRequestDTO body) {
         return gateway.exchange(HttpMethod.POST, "/middleware/" + code + "/detail", null, body,
                 gateway.responseType(MiddlewareInstanceLiveDTO.class));
     }
 
+    /** 通过执行面查询实例监控信息。 */
     public MiddlewareInstanceLiveDTO monitorDetail(String code, MiddlewareDetailRequestDTO body) {
         return gateway.monitor("/middleware/" + code + "/detail", body, gateway.responseType(MiddlewareInstanceLiveDTO.class));
     }
 
+    /** 通过执行面查询实例状态。 */
     public List<MiddlewareStatusResultDTO> status(String code, MiddlewareStatusRequestDTO body) {
         return gateway.exchange(HttpMethod.POST, "/middleware/" + code + "/status", null, body,
                 gateway.listResponseType(MiddlewareStatusResultDTO.class));

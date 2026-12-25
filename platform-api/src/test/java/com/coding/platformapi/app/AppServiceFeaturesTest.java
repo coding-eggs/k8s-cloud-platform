@@ -7,6 +7,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证组件依赖与应用功能开关的对应关系。 */
 class AppServiceFeaturesTest {
 
     private static Map<String, Object> d(Object... kv) {

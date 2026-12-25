@@ -18,6 +18,7 @@ import java.math.BigDecimal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证工作负载往返转换中 GPU 请求与初始化容器的处理。 */
 class WorkloadGpuRoundTripTest {
     @Test
     void restartableInitContributesToApplicationPhaseAfterEditing() {

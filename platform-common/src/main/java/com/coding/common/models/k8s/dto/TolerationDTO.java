@@ -3,6 +3,7 @@ package com.coding.common.models.k8s.dto;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
+/** 容忍度定义。 */
 @Data
 @Schema(description = "容忍度定义")
 public class TolerationDTO {

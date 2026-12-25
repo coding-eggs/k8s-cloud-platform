@@ -62,6 +62,7 @@ public class MilvusMiddlewareAdapter implements MiddlewareAdapter {
             .withGroup(GROUP).withVersion(VERSION).withKind("Milvus")
             .withPlural("milvuses").withScope("Namespaced").build();
 
+    /** 返回关联的中间件类型编码。 */
     @Override
     public String code() {
         return "milvus";
@@ -73,11 +74,17 @@ public class MilvusMiddlewareAdapter implements MiddlewareAdapter {
         return false;
     }
 
+    /**
+     * 确定附加凭据资源的名称。
+     *
+     * @param name 目标名称
+     */
     @Override
     public String extraSecretName(String name) {
         return name + STORAGE_SECRET_SUFFIX;
     }
 
+    /** 组装附加凭据的数据项。 */
     @Override
     public Map<String, String> extraSecretData(MiddlewareCreateRequestDTO req) {
         if (isBlank(req.getObjectStorageAccessKey()) || isBlank(req.getObjectStorageSecretKey())) {
@@ -94,6 +101,7 @@ public class MilvusMiddlewareAdapter implements MiddlewareAdapter {
         return name + AUTH_SECRET_SUFFIX;
     }
 
+    /** 组装实例认证所需的凭据数据。 */
     @Override
     public Map<String, String> authSecretData(MiddlewareCreateRequestDTO req) {
         if (!Boolean.TRUE.equals(req.getAuthEnabled())) {
@@ -105,6 +113,7 @@ public class MilvusMiddlewareAdapter implements MiddlewareAdapter {
         return Map.of("username", AUTH_USERNAME, "password", req.getPassword());
     }
 
+    /** 将实例创建参数转换为待提交的资源定义。 */
     @Override
     public List<CrSpec> buildCreate(MiddlewareCreateRequestDTO req) {
         if (isBlank(req.getObjectStorageEndpoint()) || isBlank(req.getObjectStorageBucket())) {
@@ -166,11 +175,13 @@ public class MilvusMiddlewareAdapter implements MiddlewareAdapter {
         return List.of(new CrSpec(CRD, res));
     }
 
+    /** 声明实例操作使用的自定义资源上下文。 */
     @Override
     public List<CustomResourceDefinitionContext> contexts() {
         return List.of(CRD);
     }
 
+    /** 将目标规模写入实例资源配置。 */
     @Override
     public void applyScale(GenericKubernetesResource live, CustomResourceDefinitionContext context,
                            MiddlewareScaleRequestDTO req) {
@@ -193,16 +204,27 @@ public class MilvusMiddlewareAdapter implements MiddlewareAdapter {
         spec.put("components", components);
     }
 
+    /**
+     * 生成查询实例状态使用的资源选择条件。
+     *
+     * @param name 目标名称
+     */
     @Override
     public String statusSelector(String name, String kind) {
         return "app.kubernetes.io/instance=" + name + ",app.kubernetes.io/name=milvus";
     }
 
+    /**
+     * 构造实例的指标采集配置。
+     *
+     * @param name 目标名称
+     */
     @Override
     public MetricsSpec metricsSpec(String name, String kind, String instanceId) {
         return new MetricsSpec(METRICS_PORT, "/metrics", "http", statusSelector(name, kind));
     }
 
+    /** 计算实例期望的 Pod 数量。 */
     @Override
     public Integer desiredPods(GenericKubernetesResource live, String kind) {
         Map<String, Object> spec = specOf(live);

@@ -38,6 +38,7 @@ public record AppSnapshot(Map<String, Map<String, Object>> services, List<Platfo
         return publishing;
     }
 
+    /** 筛选需要保留的快照节点。 */
     public Set<String> retainedNodes() {
         // 保留服务对应的灰度节点也要加入集合，节点名由原服务键派生。
         LinkedHashSet<String> nodes = new LinkedHashSet<>(retained);
@@ -59,6 +60,7 @@ public record AppSnapshot(Map<String, Map<String, Object>> services, List<Platfo
         this(services, dependencies, null);
     }
 
+    /** 构造不含已有配置的初始快照。 */
     public static AppSnapshot empty() {
         return new AppSnapshot(new TreeMap<>(), List.of());
     }
@@ -68,6 +70,7 @@ public record AppSnapshot(Map<String, Map<String, Object>> services, List<Platfo
         return AppSettings.effective(services.get(key), app);
     }
 
+    /** 将快照内容还原为应用快照。 */
     @SuppressWarnings("unchecked")
     public static AppSnapshot parse(String json) {
         if (json == null || json.isBlank()) {
@@ -112,6 +115,7 @@ public record AppSnapshot(Map<String, Map<String, Object>> services, List<Platfo
         return new AppSnapshot(services, deps, app, Set.copyOf(retained));
     }
 
+    /** 将应用快照序列化为 JSON。 */
     public String toJson() {
         Map<String, Object> root = new LinkedHashMap<>();
         root.put("services", new TreeMap<>(services));
@@ -154,6 +158,7 @@ public record AppSnapshot(Map<String, Map<String, Object>> services, List<Platfo
         return out;
     }
 
+    /** 将快照字段解析为键值映射。 */
     @SuppressWarnings("unchecked")
     public static Map<String, Object> parseMap(String json) {
         return json == null || json.isBlank() ? new LinkedHashMap<>() : JSON.readValue(json, Map.class);

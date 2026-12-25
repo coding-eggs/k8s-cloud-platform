@@ -26,36 +26,43 @@ public class GoBuildNode implements PipelineNode {
     /** 见类注释：默认值不是可有可无的美化，是这个集群能不能拉到依赖的分界线。 */
     static final String DEFAULT_GOPROXY = "https://goproxy.cn,direct";
 
+    /** 返回画布用于标识节点类型的编码。 */
     @Override
     public String type() {
         return "go";
     }
 
+    /** 提供节点在画布上的展示名称。 */
     @Override
     public String label() {
         return "Go 构建";
     }
 
+    /** 提供节点用途说明。 */
     @Override
     public String description() {
         return "go build，依赖缓存在共享卷里跨运行复用";
     }
 
+    /** 指定画布节点使用的图标。 */
     @Override
     public String icon() {
         return "Lightning";
     }
 
+    /** 指定节点在画布上的强调色。 */
     @Override
     public String accent() {
         return "info";
     }
 
+    /** 列出节点摘要中显示的字段。 */
     @Override
     public List<String> summaryFields() {
         return List.of("command");
     }
 
+    /** 定义节点配置表单的字段和选项。 */
     @Override
     public NodeSchema formSchema() {
         return BuildStep.schema(DEFAULT_IMAGE, DEFAULT_COMMAND, "构建命令",
@@ -68,6 +75,7 @@ public class GoBuildNode implements PipelineNode {
                                 + "走 `direct` 又会直连各个仓库、慢且容易被卡。内网有 Athens 之类就填它。")));
     }
 
+    /** 将节点配置渲染为流水线执行片段。 */
     @Override
     public RenderedStep render(NodeContext ctx) {
         String proxy = ctx.value("goproxy");

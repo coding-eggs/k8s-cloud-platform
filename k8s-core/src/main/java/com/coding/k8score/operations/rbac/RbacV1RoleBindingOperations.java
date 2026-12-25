@@ -16,6 +16,7 @@ import org.springframework.util.StringUtils;
 
 import java.util.List;
 
+/** 通过 Kubernetes 客户端管理 RoleBinding 资源。 */
 @Slf4j
 @RequiredArgsConstructor
 public class RbacV1RoleBindingOperations implements NamespacedOperations<RoleBindingDTO> {
@@ -25,6 +26,7 @@ public class RbacV1RoleBindingOperations implements NamespacedOperations<RoleBin
     private final KubernetesClient client;
     private final CommonConverter<RoleBinding, RoleBindingDTO> converter;
 
+    /** 返回当前资源操作使用的 Kubernetes API 版本。 */
     @Override
     public String apiVersion() {
         return apiVersion;
@@ -81,6 +83,12 @@ public class RbacV1RoleBindingOperations implements NamespacedOperations<RoleBin
         return converter.revert(roleBinding);
     }
 
+    /**
+     * 创建 RoleBinding 资源，通过 Server-Side Apply 提交变更。
+     *
+     * @param dto 待写入的资源描述
+     * @return 创建操作的返回结果
+     */
     @Override
     public RoleBindingDTO create(RoleBindingDTO dto) {
         String namespace = dto.getNamespace();
@@ -96,6 +104,12 @@ public class RbacV1RoleBindingOperations implements NamespacedOperations<RoleBin
         return converter.revert(created);
     }
 
+    /**
+     * 更新 RoleBinding 资源，通过 Server-Side Apply 提交变更。
+     *
+     * @param dto 待写入的资源描述
+     * @return 更新操作的返回结果
+     */
     @Override
     public RoleBindingDTO update(RoleBindingDTO dto) {
         String namespace = dto.getNamespace();
@@ -116,6 +130,12 @@ public class RbacV1RoleBindingOperations implements NamespacedOperations<RoleBin
         return existing != null;
     }
 
+    /**
+     * 删除指定的 RoleBinding 资源。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     */
     @Override
     public void delete(String namespace, String name) {
         if (!checkExist(namespace, name)) {
@@ -127,6 +147,13 @@ public class RbacV1RoleBindingOperations implements NamespacedOperations<RoleBin
                 .delete();
     }
 
+    /**
+     * 导出 YAML 格式的 RoleBinding 资源，序列化前移除 managedFields。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     * @return 资源清单文本
+     */
     @Override
     public String yaml(String namespace, String name) {
         if (!StringUtils.hasText(namespace) || !StringUtils.hasText(name)) {

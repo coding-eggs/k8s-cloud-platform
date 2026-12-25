@@ -47,6 +47,7 @@ public class AuditTargetResolver {
     public record Scope(String tenantId, String clusterId, String namespace) {
     }
 
+    /** 从审计调用参数解析出的操作目标。 */
     record ResolvedTarget(String name, Scope scope) {
     }
 

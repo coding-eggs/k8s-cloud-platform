@@ -6,10 +6,12 @@ import io.fabric8.kubernetes.api.model.Node;
 import java.time.Instant;
 import java.util.Map;
 
+/** 从节点信息提取 GPU 资源及归属信息，供节点视图使用。 */
 final class NodeGpuInventory {
     private static final String BASE = "platform.node-restriction.kubernetes.io/gpu-";
     private NodeGpuInventory() {}
 
+    /** 根据节点资源和标签生成 GPU 观测视图。 */
     static NodeGpuDTO observe(Node node) {
         Map<String, String> labels = node.getMetadata() == null ? Map.of() : node.getMetadata().getLabels();
         String product = labels.get("nvidia.com/gpu.product");

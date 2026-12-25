@@ -39,7 +39,9 @@ public class PermissionController {
     private final PermissionService permissionService;
     private final StringRedisTemplate redis;
 
+    /** 区分无需刷新、已发送刷新通知和仍待通知的状态。 */
     public enum Refresh { NOT_REQUIRED, NOTIFIED, PENDING }
+    /** 新建权限及网关刷新通知的处理结果。 */
     public record Created(@JsonUnwrapped PlatformPermission permission, Refresh refresh) {}
 
     // PermissionRowWriter has committed before the service returns. A broadcast is not an acknowledgement.
@@ -59,24 +61,46 @@ public class PermissionController {
         return Refresh.PENDING;
     }
 
+    /**
+     * 权限点目录。
+     *
+     * @return 封装在统一响应中的 PlatformPermission 列表
+     */
     @Operation(summary = "权限点目录")
     @PostMapping("/list")
     public ResponseData<List<PlatformPermission>> list() {
         return new ResponseData<>(permissionService.list());
     }
 
+    /**
+     * 权限点目录（按 code 分组，供折叠列表）。
+     *
+     * @return 封装在统一响应中的 PermissionGroup 列表
+     */
     @Operation(summary = "权限点目录（按 code 分组，供折叠列表）")
     @PostMapping("/catalog")
     public ResponseData<List<PermissionGroup>> catalog() {
         return new ResponseData<>(permissionService.catalog());
     }
 
+    /**
+     * 按实际 URL 反查权限覆盖（与运行时判权同口径）。
+     *
+     * @param r 按 URL 反查权限覆盖
+     * @return 统一响应，数据类型为 PermissionMatchResponse
+     */
     @Operation(summary = "按实际 URL 反查权限覆盖（与运行时判权同口径）")
     @PostMapping("/match")
     public ResponseData<PermissionMatchResponse> match(@RequestBody PermissionMatchRequest r) {
         return new ResponseData<>(permissionService.match(r));
     }
 
+    /**
+     * 新建权限点（写前裸端点校验，提交后通知网关刷新）。
+     *
+     * @param r 权限点行字段
+     * @return 统一响应，数据类型为 Created
+     */
     @Operation(summary = "新建权限点（写前裸端点校验，提交后通知网关刷新）")
     @PostMapping("/create")
     @Auditable(action = AuditAction.PERMISSION_CREATE, target = "#r.code")
@@ -85,6 +109,12 @@ public class PermissionController {
         return new ResponseData<>(new Created(row, notifyGateways("API".equals(row.getDomain()))));
     }
 
+    /**
+     * 编辑权限点（全量重存该行）。
+     *
+     * @param r 权限点行字段
+     * @return 统一响应，数据类型为 Refresh
+     */
     @Operation(summary = "编辑权限点（全量重存该行）")
     @PostMapping("/update")
     @Auditable(action = AuditAction.PERMISSION_UPDATE, target = "#r.code")
@@ -92,6 +122,12 @@ public class PermissionController {
         return new ResponseData<>(notifyGateways(permissionService.update(r)));
     }
 
+    /**
+     * 删除权限点（软删；端点唯一覆盖行被裸端点保护拒绝）。
+     *
+     * @param r 权限点 id 请求
+     * @return 统一响应，数据类型为 Refresh
+     */
     @Operation(summary = "删除权限点（软删；端点唯一覆盖行被裸端点保护拒绝）")
     @PostMapping("/delete")
     @Auditable(action = AuditAction.PERMISSION_DELETE, target = "#r.id")
@@ -99,6 +135,11 @@ public class PermissionController {
         return new ResponseData<>(notifyGateways(permissionService.delete(r.getId())));
     }
 
+    /**
+     * 重载运行时授权规则（SQL 直接改库后的对齐入口；通知所有网关刷新）。
+     *
+     * @return 统一响应，数据类型为 Refresh
+     */
     @Operation(summary = "重载运行时授权规则（SQL 直接改库后的对齐入口；通知所有网关刷新）")
     @PostMapping("/reload")
     @Auditable(action = AuditAction.PERMISSION_RELOAD)

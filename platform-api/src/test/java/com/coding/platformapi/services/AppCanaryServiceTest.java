@@ -46,6 +46,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证灰度更新的调度约束。 */
 class AppCanaryServiceTest {
 
     private static final ObjectMapper JSON = JsonMapper.builder().build();

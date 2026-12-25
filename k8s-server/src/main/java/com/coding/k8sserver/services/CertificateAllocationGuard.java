@@ -15,6 +15,12 @@ public class CertificateAllocationGuard {
     private final PlatformTenantNamespaceMapper allocations;
     private final KubernetesClientFactory clients;
 
+    /**
+     * 检查证书目标命名空间的分配关系。
+     *
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public void checkNamespace(String clusterId, String namespace) {
         if (clusterId == null || clusterId.isBlank()) {
             throw invalid("请选择集群");
@@ -22,6 +28,11 @@ public class CertificateAllocationGuard {
         issuers.requireNoSigningKey(clients.getAdminClient(clusterId), namespace);
     }
 
+    /**
+     * 核对当前身份与租户的成员关系。
+     *
+     * @param tenantId 租户标识
+     */
     public void checkMembership(String tenantId) {
         if (tenantId == null || tenantId.isBlank()) {
             throw invalid("请选择租户");

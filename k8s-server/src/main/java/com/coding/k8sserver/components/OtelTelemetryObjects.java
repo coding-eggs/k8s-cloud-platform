@@ -37,6 +37,12 @@ public final class OtelTelemetryObjects {
     private OtelTelemetryObjects() {
     }
 
+    /**
+     * 构造遥测组件使用的 Telemetry 资源。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     */
     public static GenericKubernetesResource build(String namespace, String name,
                                                   String gatewayName, int samplingPercentage) {
         Map<String, Object> spec = Map.of(

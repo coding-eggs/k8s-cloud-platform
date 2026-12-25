@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证角色分配范围与受影响用户查询的对应关系。 */
 class AuthorizationTargetMapperTest {
     @Test void scopesMatchTheRoleAssignmentsAndAffectedPermission() throws Exception {
         JdbcDataSource db = new JdbcDataSource();

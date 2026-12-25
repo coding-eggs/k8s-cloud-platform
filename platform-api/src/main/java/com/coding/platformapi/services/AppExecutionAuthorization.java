@@ -22,6 +22,7 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
+/** 为应用执行建立授权上下文并核对权限与命名空间分配。 */
 @Component
 @RequiredArgsConstructor
 class AppExecutionAuthorization {
@@ -30,6 +31,7 @@ class AppExecutionAuthorization {
     private final PermissionClosureService permissions;
     private final PlatformTenantNamespaceMapper allocations;
 
+    /** 应用执行授权检查未通过。 */
     static final class Denied extends CloudPlatformException {
         Denied(String message) { super(EnumResponseType.NAMESPACE_NOT_ACCESSIBLE, message); }
     }
@@ -37,6 +39,7 @@ class AppExecutionAuthorization {
     @Value("${jwt.data-key:data}")
     private String dataKey = "data";
 
+    /** 使用完毕后需要关闭的执行授权上下文。 */
     interface Scope extends AutoCloseable {
         /** 结束当前发布授权上下文。 */
         @Override void close();
@@ -52,6 +55,7 @@ class AppExecutionAuthorization {
         return () -> SecurityContextHolder.setContext(previous);
     }
 
+    /** 复核应用执行所需的身份、权限及原分配关系。 */
     Authentication check(String bearer, PlatformApplication app) {
         try {
             if (bearer == null || !bearer.regionMatches(true, 0, "Bearer ", 0, 7)) {
@@ -65,6 +69,7 @@ class AppExecutionAuthorization {
                     new PlatformJwtAuthenticationConverter(dataKey, permissions).convert(jwt);
             TokenUserInfo user = auth.current(identity);
             String tenant = user == null || user.getTenantInfo() == null ? null : user.getTenantInfo().getTenantId();
+            // 执行时再次检查当前用户和授权范围，不能只依赖提交时的身份。
             if (user == null || (user.getTenantInfo() != null && (!StringUtils.hasText(tenant) || !tenant.equals(app.getTenantId())))
                     || identity.getAuthorities().stream().noneMatch(a ->
                         PermissionAuthorityNames.perm("tenant:application:write").equals(a.getAuthority()))) {
@@ -73,6 +78,7 @@ class AppExecutionAuthorization {
             // 分配 ID 和命名空间 UID 必须同时匹配，重新分配或同名重建后都不能沿用原发布授权。
             PlatformTenantNamespace allocation =
                     allocations.selectByTenantClusterNs(app.getTenantId(), app.getClusterId(), app.getNamespace());
+            // 使用原分配标识和命名空间 UID 识别执行目标，防止空间重建后沿用旧权限。
             if (allocation == null || !StringUtils.hasText(app.getAllocationId()) || !StringUtils.hasText(app.getNamespaceUid())
                     || !app.getAllocationId().equals(allocation.getId()) || !app.getNamespaceUid().equals(allocation.getNamespaceUid())) {
                 throw new Denied("应用原命名空间分配已失效或变更，请核对归属");

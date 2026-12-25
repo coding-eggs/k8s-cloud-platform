@@ -4,6 +4,7 @@ import com.coding.data.models.system.PlatformAppCopy;
 import org.apache.ibatis.annotations.Param;
 import org.springframework.stereotype.Repository;
 
+/** 通过 MyBatis 映射访问应用复制关系记录。 */
 @Repository
 public interface PlatformAppCopyMapper {
     /**

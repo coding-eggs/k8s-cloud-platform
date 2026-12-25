@@ -282,16 +282,19 @@ public class ElasticsearchMiddlewareAdapter implements MiddlewareAdapter {
         return true;
     }
 
+    /** 返回关联的中间件类型编码。 */
     @Override
     public String code() {
         return "elasticsearch";
     }
 
+    /** 声明实例是否使用平台提供的口令。 */
     @Override
     public boolean usesPlatformPassword() {
         return false;
     }
 
+    /** 将实例创建参数转换为待提交的资源定义。 */
     @Override
     public List<CrSpec> buildCreate(MiddlewareCreateRequestDTO req) {
         int count = Math.max(1, req.getReplicas() == null ? 1 : req.getReplicas());
@@ -404,16 +407,19 @@ public class ElasticsearchMiddlewareAdapter implements MiddlewareAdapter {
         return true;
     }
 
+    /** 声明实例操作使用的自定义资源上下文。 */
     @Override
     public List<CustomResourceDefinitionContext> contexts() {
         return List.of(CRD);
     }
 
+    /** 声明关联资源使用的操作上下文。 */
     @Override
     public List<CustomResourceDefinitionContext> accessoryContexts() {
         return List.of(KIBANA);
     }
 
+    /** 将目标规模写入实例资源配置。 */
     @Override
     @SuppressWarnings("unchecked")
     public void applyScale(GenericKubernetesResource live, CustomResourceDefinitionContext context,
@@ -518,6 +524,11 @@ public class ElasticsearchMiddlewareAdapter implements MiddlewareAdapter {
                 : "Operator 报告健康状况为 red：" + detail;
     }
 
+    /**
+     * 生成查询实例状态使用的资源选择条件。
+     *
+     * @param name 目标名称
+     */
     @Override
     public String statusSelector(String name, String kind) {
         return "elasticsearch.k8s.elastic.co/cluster-name=" + name;
@@ -529,6 +540,7 @@ public class ElasticsearchMiddlewareAdapter implements MiddlewareAdapter {
         return new MetricsSpec(EXPORTER_PORT, "/metrics", "http", statusSelector(name, kind));
     }
 
+    /** 计算实例期望的 Pod 数量。 */
     @Override
     public Integer desiredPods(GenericKubernetesResource live, String kind) {
         Object nodeSets = specOf(live).get("nodeSets");
@@ -544,6 +556,11 @@ public class ElasticsearchMiddlewareAdapter implements MiddlewareAdapter {
         return sum > 0 ? sum : null;
     }
 
+    /**
+     * 生成识别实例持久卷声明的选择条件。
+     *
+     * @param name 目标名称
+     */
     @Override
     public String pvcSelector(String name, String instanceId) {
         return "elasticsearch.k8s.elastic.co/cluster-name=" + name;

@@ -303,6 +303,7 @@ class ChartImageRenderGuardTest {
         }
     }
 
+    /** 汇集 GPU 模板渲染出的镜像引用与策略配置。 */
     private record GpuRender(Map<String, String> images, JsonNode policy) {}
 
     /** GPUCluster 的 image 是仓库下的短名。控制器与钩子通过 Pod 模板和环境变量引用完整镜像。 */

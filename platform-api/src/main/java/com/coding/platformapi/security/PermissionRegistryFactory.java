@@ -22,6 +22,7 @@ public class PermissionRegistryFactory {
 
     private final PlatformPermissionMapper permissionMapper;
 
+    /** 创建端点与权限码的映射表。 */
     @Bean
     public PermissionRegistry permissionRegistry() {
         List<PermissionRegistry.Rule> rules = permissionMapper.selectAllActive().stream()

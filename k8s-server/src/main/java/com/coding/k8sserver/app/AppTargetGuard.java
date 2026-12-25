@@ -32,6 +32,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.BinaryOperator;
 
+/** 校验应用操作的目标和资源引用，并按归属限制清理范围。 */
 @Component
 @RequiredArgsConstructor
 @Slf4j
@@ -53,6 +54,12 @@ public class AppTargetGuard {
         return new CloudPlatformException(EnumResponseType.NAMESPACE_NOT_ACCESSIBLE, message);
     }
 
+    /**
+     * 检查应用操作所需的目标范围。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param appId 应用标识
+     */
     public KubernetesClient require(AppExecutionContext ctx, String cluster, String namespace, String appId) {
         if (ctx == null || !StringUtils.hasText(ctx.appId()) || !StringUtils.hasText(ctx.tenantId())
                 || !StringUtils.hasText(ctx.namespaceUid()) || !StringUtils.hasText(ctx.allocationId())
@@ -63,6 +70,7 @@ public class AppTargetGuard {
         access.assertTenantOrPlatform(ctx.tenantId());
         PlatformApplication app = applications.selectById(ctx.appId());
         PlatformTenantNamespace allocation = allocations.selectByTenantClusterNs(ctx.tenantId(), cluster, namespace);
+        // 执行上下文、分配记录和命名空间 UID 必须同时匹配，防止旧任务作用于同名新空间。
         if (app == null || app.getDeletedAt() != null || !ctx.equals(AppExecutionContext.from(app))
                 || allocation == null || !ctx.allocationId().equals(allocation.getId())
                 || !ctx.namespaceUid().equals(allocation.getNamespaceUid())) {
@@ -80,6 +88,7 @@ public class AppTargetGuard {
         return clients.getTenantClient(cluster, ctx.tenantId());
     }
 
+    /** 获取访问应用目标的集群客户端。 */
     public KubernetesClient client(AppExecutionContext ctx, String cluster) {
         if (ctx == null) {
             throw deny("缺少应用执行上下文");
@@ -94,12 +103,14 @@ public class AppTargetGuard {
         }
     }
 
+    /** 校验应用引用的资源范围。 */
     public void validateRefs(AppExecutionContext ctx, List<AppObjectRefDTO> refs) {
         for (AppObjectRefDTO ref : refs) {
             validate(ctx, ref.getNamespace(), ref.getApiVersion(), ref.getKind(), ref.getName());
         }
     }
 
+    /** 在目标范围内按版本、资源种类和名称定位对象。 */
     private record ObjectKey(String version, String kind, String name) {}
 
     // 新版本先登记再下发，不能让尚无 UID 的记录遮住历史版本已确认的对象身份。
@@ -134,10 +145,20 @@ public class AppTargetGuard {
         }
     }
 
+    /**
+     * 在写入前检查目标资源及归属。
+     *
+     * @param client 访问目标集群的客户端
+     */
     public void preflight(KubernetesClient client, AppExecutionContext ctx, String manifest) {
         preflight(client, ctx, manifest, false);
     }
 
+    /**
+     * 在写入前检查目标资源及归属。
+     *
+     * @param client 访问目标集群的客户端
+     */
     void preflight(KubernetesClient client, AppExecutionContext ctx, String manifest, boolean previewOnly) {
         List<GenericKubernetesResource> objects = ManifestApplier.parse(manifest);
         for (GenericKubernetesResource obj : objects) {
@@ -167,6 +188,11 @@ public class AppTargetGuard {
         }
     }
 
+    /**
+     * 收集已应用对象的资源引用。
+     *
+     * @param client 访问目标集群的客户端
+     */
     public List<AppObjectRefDTO> appliedRefs(KubernetesClient client, AppExecutionContext ctx, String manifest) {
         return refs(client, ctx, manifest, null);
     }
@@ -195,6 +221,11 @@ public class AppTargetGuard {
         }).toList();
     }
 
+    /**
+     * 按归属检查结果删除应用资源。
+     *
+     * @param client 访问目标集群的客户端
+     */
     public void deleteOwned(KubernetesClient client, AppExecutionContext ctx, AppObjectRefDTO ref) {
         String uid = expectedUid(ledger(ctx), ref.getKind(), ref.getName(), ref.getApiVersion());
         Resource<GenericKubernetesResource> resource = client.genericKubernetesResources(ref.getApiVersion(), ref.getKind())

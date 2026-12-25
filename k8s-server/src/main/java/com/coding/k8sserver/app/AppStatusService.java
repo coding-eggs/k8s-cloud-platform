@@ -60,6 +60,7 @@ public class AppStatusService {
         this.clients = clients;
     }
 
+    /** 现读这些对象的就绪状态。 */
     public AppStatusResultDTO status(AppStatusRequestDTO req) {
         List<AppObjectStatusDTO> out = new ArrayList<>();
         KubernetesClient client = clients.getTenantClient(req.getClusterId(), req.getContext().tenantId());
@@ -71,6 +72,11 @@ public class AppStatusService {
         return r;
     }
 
+    /**
+     * 根据工作负载的期望状态与实际就绪情况推导应用状态。
+     *
+     * @param client 访问目标集群的客户端
+     */
     private AppObjectStatusDTO stateOf(KubernetesClient client, AppObjectRefDTO ref) {
         AppObjectStatusDTO s = new AppObjectStatusDTO();
         s.setKind(ref.getKind());

@@ -20,6 +20,11 @@ public class PermissionClosureService implements JwtPermissionResolver {
     private final PlatformUserTenantRoleMapper userTenantRoleMapper;
     private final PlatformPermissionMapper permissionMapper;
 
+    /**
+     * 读取当前身份对应的授权视图。
+     *
+     * @param tenantId 租户标识
+     */
     @Override
     public AuthorizationView view(String username, @Nullable String tenantId) {
         AuthorizationView direct = directView(username, tenantId);
@@ -33,6 +38,7 @@ public class PermissionClosureService implements JwtPermissionResolver {
         return userTenantRoleMapper.enabledTenant(tenantId);
     }
 
+    /** 汇总用户在当前范围内的直接授权信息。 */
     AuthorizationView directView(String username, @Nullable String tenantId) {
         if (!StringUtils.hasText(username)) {
             return null;
@@ -56,11 +62,21 @@ public class PermissionClosureService implements JwtPermissionResolver {
         return new AuthorizationView(roles, roles.isEmpty() ? List.of() : codesOf(userRoleMapper.selectRoleIdsByUser(id)));
     }
 
+    /**
+     * 解析当前身份的权限集合。
+     *
+     * @param tenantId 租户标识
+     */
     @Override
     public List<String> resolve(String username, @Nullable String tenantId) {
         return permissions(username, tenantId);
     }
 
+    /**
+     * 查询授权范围内的权限。
+     *
+     * @param tenantId 租户标识
+     */
     public List<String> permissions(String username, @Nullable String tenantId) {
         AuthorizationView current = view(username, tenantId);
         return current == null ? List.of() : current.permissions();

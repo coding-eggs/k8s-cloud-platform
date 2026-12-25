@@ -4,6 +4,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Getter;
 import lombok.Setter;
 
+/** 封装接口响应码、消息及业务数据。 */
 @Getter
 public class ResponseData<T> {
 
@@ -57,6 +58,7 @@ public class ResponseData<T> {
         this.data = data;
     }
 
+    /** 更新响应码，同时按新响应码重新查找提示消息。 */
     public void setCode(Integer code) {
         this.code = code;
         this.msg = EnumResponseType.getMsgByCode(code);

@@ -25,6 +25,7 @@ public class OverviewPermissions {
     private final AuthContext auth;
     private final JwtPermissionResolver resolver;
 
+    /** 核对概览所需的权限，缺少当前身份时不放行。 */
     public boolean has(String code) {
         TokenUserInfo t = auth.current();
         if (t == null) {

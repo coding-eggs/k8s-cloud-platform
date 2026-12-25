@@ -10,6 +10,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+/** 验证入口端口池的边界、重叠和关闭条件。 */
 class IngressPortPoolTest {
 
     @Test

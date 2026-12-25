@@ -9,9 +9,15 @@ import io.fabric8.kubernetes.client.KubernetesClient;
 import java.time.Instant;
 import java.util.List;
 
+/** 从集群读取工作节点状态，供扩容任务核对实际结果。 */
 public final class WorkerExpansionObservation {
     private WorkerExpansionObservation() {}
 
+    /**
+     * 读取集群中工作节点的实际状态，供扩容流程核对。
+     *
+     * @param client 访问目标集群的客户端
+     */
     public static WorkerExpansion.Observation read(KubernetesClient client) {
         Namespace namespace = client.namespaces().withName("kube-system").get();
         if (namespace == null || namespace.getMetadata().getUid() == null) {

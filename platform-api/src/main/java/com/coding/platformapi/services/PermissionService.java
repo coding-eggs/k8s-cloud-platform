@@ -56,6 +56,7 @@ public class PermissionService {
     private final PermissionRegistry registry;
     private final RequestMappingHandlerMapping requestMappingHandlerMapping;
 
+    /** 权限点目录。 */
     public List<PlatformPermission> list() {
         return permMapper.selectAllActive();
     }
@@ -132,6 +133,7 @@ public class PermissionService {
     private record GroupKey(String domain, String code) {
     }
 
+    /** 新增权限定义。 */
     public PlatformPermission create(PermissionPointRequest req) {
         validateFields(req);
         PlatformPermission row = toRow(ULIDGenerator.generateULID(), new Date(), req);
@@ -141,6 +143,7 @@ public class PermissionService {
         return row;
     }
 
+    /** 变更现有权限定义。 */
     public boolean update(PermissionPointRequest req) {
         validateFields(req);
         PlatformPermission existing = requireOwnRow(req.getId());
@@ -152,6 +155,7 @@ public class PermissionService {
         return "API".equals(existing.getDomain()) || "API".equals(merged.getDomain());
     }
 
+    /** 删除指定权限定义。 */
     public boolean delete(String id) {
         PlatformPermission existing = requireOwnRow(id);
         assertCoversAllEndpoints(withCandidate(permMapper.selectAllActive(), id, null));
@@ -220,6 +224,7 @@ public class PermissionService {
                 .toList();
     }
 
+    /** 校验权限定义中的字段组合。 */
     private void validateFields(PermissionPointRequest req) {
         String code = trimToEmpty(req.getCode());
         if (code.isEmpty() || !(code.startsWith("platform:") || code.startsWith("tenant:"))) {

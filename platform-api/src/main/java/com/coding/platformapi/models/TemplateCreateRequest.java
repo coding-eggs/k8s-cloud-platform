@@ -6,6 +6,7 @@ import lombok.Data;
 
 import java.util.List;
 
+/** 创建 RBAC 模板请求。 */
 @Data
 @Schema(description = "创建 RBAC 模板请求")
 public class TemplateCreateRequest {

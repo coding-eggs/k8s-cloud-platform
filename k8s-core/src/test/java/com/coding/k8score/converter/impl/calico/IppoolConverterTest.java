@@ -11,6 +11,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证 IP 池资源的作用域及配置转换。 */
 class IppoolConverterTest {
 
     private final IppoolConverter c = new IppoolConverter();

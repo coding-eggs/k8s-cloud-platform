@@ -39,6 +39,7 @@ public class ChartImageCatalogService {
         this.charts = charts;
     }
 
+    /** 收集组件引用的上游镜像。 */
     private static Set<String> upstreamImages(Path file, String chart) throws IOException {
         if (chart.startsWith("components/tekton-operator/") && chart.endsWith("/chart/values.yaml")) {
             // 平台关闭两个 pruner。其余组件由 Operator 下发，运行时镜像与 Helm 和同步脚本共用一份清单。
@@ -74,6 +75,7 @@ public class ChartImageCatalogService {
         return images;
     }
 
+    /** 汇总组件 Chart 使用的镜像清单。 */
     public List<ImageListItemDTO> list(String host, String project) {
         Path root = charts.root();
         if (!Files.isDirectory(root)) {

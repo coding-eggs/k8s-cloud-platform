@@ -23,6 +23,12 @@ import static com.coding.k8sserver.services.CertificateRules.invalid;
 public class CertificateReferences {
     private final CertificateUsageService usage;
 
+    /**
+     * 查询资源对证书的引用。
+     *
+     * @param reader 访问目标集群的客户端
+     * @param name 目标名称
+     */
     public List<Usage> usages(Scope scope, KubernetesClient reader, String name) {
         CertificateRules.name(name);
         GenericKubernetesResource cert = scope.client().genericKubernetesResources(CertificateManagement.CERT)
@@ -35,6 +41,11 @@ public class CertificateReferences {
         return usage.find(reader, scope.ns(), Set.of(secretName));
     }
 
+    /**
+     * 列出可供挂载的证书选项。
+     *
+     * @param reader 访问目标集群的客户端
+     */
     public List<Mountable> options(Scope scope, KubernetesClient reader) {
         // 控制器读取 Certificate，Secret 必须在调用方自身可读的同一命名空间内。
         List<GenericKubernetesResource> certs = CertificateManagement.list(scope);

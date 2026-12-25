@@ -71,6 +71,7 @@ public class PlatformOverviewService {
     private final PlatformHealthProbe health;
     private final NamespaceProtectionProperties protection;
 
+    /** 按当前权限汇总平台概览信息。 */
     public PlatformOverviewView overview() {
         List<K8sCluster> enabled = clusters.list().stream()
                 .filter(c -> Integer.valueOf(1).equals(c.getEnabled()))

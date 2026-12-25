@@ -19,6 +19,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证集群调度字段的持久化与兼容读取。 */
 class ClusterControlPlaneSchedulingMapperTest {
     @Test
     void clusterMapperWorksDuringRollingUpgradeAndAfterDroppingTheSwitch() throws Exception {

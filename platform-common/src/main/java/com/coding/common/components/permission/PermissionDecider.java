@@ -18,6 +18,7 @@ public final class PermissionDecider {
     public sealed interface Decision permits Allow, Deny {
     }
 
+    /** 表示当前权限判定通过。 */
     public record Allow() implements Decision {
     }
 

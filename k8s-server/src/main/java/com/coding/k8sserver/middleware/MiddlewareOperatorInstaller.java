@@ -60,10 +60,20 @@ public class MiddlewareOperatorInstaller {
         this.catalog = catalog;
     }
 
+    /**
+     * 安装中间件 Operator 并处理对应的发布配置。
+     *
+     * @param clusterId 目标集群标识
+     */
     public MiddlewareOperatorStatusDTO install(String clusterId, String code) {
         return install(clusterId, code, null, null);
     }
 
+    /**
+     * 安装中间件 Operator 并处理对应的发布配置。
+     *
+     * @param clusterId 目标集群标识
+     */
     public MiddlewareOperatorStatusDTO install(String clusterId, String code,
                                                String imageRegistryHost, String imageRegistryProject) {
         installHelm(clusterId, code, imageRegistryHost, imageRegistryProject);
@@ -75,6 +85,7 @@ public class MiddlewareOperatorInstaller {
         installHelm(clusterId, code, null, null);
     }
 
+    /** 组装 Operator 安装参数并调用 Helm。 */
     void installHelm(String clusterId, String code, String imageRegistryHost, String imageRegistryProject) {
         MiddlewareOperatorCatalog.Entry entry = catalog.require(code);
         assertCrdsNotForeign(clusterId, entry);
@@ -87,6 +98,7 @@ public class MiddlewareOperatorInstaller {
         } catch (IOException e) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "无法创建临时 values：" + e.getMessage());
         }
+        // 安装命令结束后清理临时 values 文件，异常退出时也执行。
         try {
             String kubeconfig = clients.adminKubeconfig(clusterId);
             HelmResult r = helm.apply(kubeconfig, chartDir, values,
@@ -141,6 +153,11 @@ public class MiddlewareOperatorInstaller {
         }
     }
 
+    /**
+     * 综合发布、CRD 和工作负载的观测结果判断安装状态。
+     *
+     * @param clusterId 目标集群标识
+     */
     public MiddlewareOperatorStatusDTO status(String clusterId, String code) {
         MiddlewareOperatorCatalog.Entry entry = catalog.require(code);
         KubernetesClient client = clients.getAdminClient(clusterId);
@@ -286,6 +303,7 @@ public class MiddlewareOperatorInstaller {
                 .inNamespace(MiddlewareOperatorCatalog.NAMESPACE).withName(name).get());
     }
 
+    /** 就绪与期望副本数及工作负载是否有状态。 */
     record WorkloadStatus(Integer ready, Integer desired, boolean stateful) {
         static final WorkloadStatus UNKNOWN = new WorkloadStatus(null, null, false);
 

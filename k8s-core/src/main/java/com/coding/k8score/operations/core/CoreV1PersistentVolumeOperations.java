@@ -28,6 +28,7 @@ public class CoreV1PersistentVolumeOperations implements ClusterOperations<Persi
     private final KubernetesClient client;
     private final CommonConverter<PersistentVolume, PersistentVolumeDTO> converter;
 
+    /** 返回当前资源操作使用的 Kubernetes API 版本。 */
     @Override
     public String apiVersion() {
         return apiVersion;
@@ -47,6 +48,12 @@ public class CoreV1PersistentVolumeOperations implements ClusterOperations<Persi
                 .map(converter::revert).toList();
     }
 
+    /**
+     * 按名称读取 PersistentVolume 资源。
+     *
+     * @param name 目标名称
+     * @return 查得的资源信息
+     */
     @Override
     public PersistentVolumeDTO get(String name) {
         if (!StringUtils.hasText(name)) {
@@ -55,6 +62,12 @@ public class CoreV1PersistentVolumeOperations implements ClusterOperations<Persi
         return converter.revert(client.persistentVolumes().withName(name).get());
     }
 
+    /**
+     * 创建 PersistentVolume 资源。
+     *
+     * @param dto 待写入的资源描述
+     * @return 创建操作的返回结果
+     */
     @Override
     public PersistentVolumeDTO create(PersistentVolumeDTO dto) {
         String name = dto.getName();
@@ -65,6 +78,12 @@ public class CoreV1PersistentVolumeOperations implements ClusterOperations<Persi
         return converter.revert(client.persistentVolumes().resource(in).create());
     }
 
+    /**
+     * 更新 PersistentVolume 资源，通过 Server-Side Apply 提交变更。
+     *
+     * @param dto 待写入的资源描述
+     * @return 更新操作的返回结果
+     */
     @Override
     public PersistentVolumeDTO update(PersistentVolumeDTO dto) {
         String name = dto.getName();
@@ -76,6 +95,11 @@ public class CoreV1PersistentVolumeOperations implements ClusterOperations<Persi
                 .fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply());
     }
 
+    /**
+     * 删除指定的 PersistentVolume 资源。
+     *
+     * @param name 目标名称
+     */
     @Override
     public void delete(String name) {
         if (!checkExist(name)) {
@@ -84,6 +108,12 @@ public class CoreV1PersistentVolumeOperations implements ClusterOperations<Persi
         client.persistentVolumes().withName(name).delete();
     }
 
+    /**
+     * 导出 YAML 格式的 PersistentVolume 资源，序列化前移除 managedFields。
+     *
+     * @param name 目标名称
+     * @return 资源清单文本
+     */
     @Override
     public String yaml(String name) {
         if (!StringUtils.hasText(name)) {

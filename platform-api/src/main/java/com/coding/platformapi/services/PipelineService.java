@@ -95,6 +95,11 @@ public class PipelineService {
         k8s.clearCache(clusterId, tenantId, namespace);
     }
 
+    /**
+     * 核对流水线名称约束。
+     *
+     * @param name 目标名称
+     */
     public void validateName(String name) {
         if (name == null || !NAME.matcher(name).matches()) {
             throw new CloudPlatformException(EnumResponseType.PIPELINE_INVALID,
@@ -250,12 +255,14 @@ public class PipelineService {
         return out;
     }
 
+    /** 流水线详情（含画布 JSON）。 */
     public PipelineDTO get(String id) {
         PlatformPipeline p = require(id);
         access.assertAccessible(p.getClusterId(), p.getNamespace());
         return toDto(p);
     }
 
+    /** 新建流水线。 */
     public PipelineDTO create(PipelineDTO req) {
         access.assertAccessible(req.getClusterId(), req.getNamespace());
         validateName(req.getName());
@@ -301,6 +308,7 @@ public class PipelineService {
         return toDto(p);
     }
 
+    /** 删除流水线。 */
     public void delete(String id) {
         PlatformPipeline p = require(id);
         access.assertAccessible(p.getClusterId(), p.getNamespace());

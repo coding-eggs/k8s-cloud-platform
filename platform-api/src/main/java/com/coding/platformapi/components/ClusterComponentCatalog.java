@@ -99,10 +99,12 @@ public class ClusterComponentCatalog {
             new ComponentDef("gpu-operator", "NVIDIA GPU Operator", "nvidia.com",
                     List.of(), List.of("gpu-operator-management")));
 
+    /** 列出目录中的集群组件。 */
     public List<ComponentDef> all() {
         return COMPONENTS;
     }
 
+    /** 按组件编码查找定义。 */
     public ComponentDef byCode(String code) {
         return COMPONENTS.stream().filter(d -> d.code().equals(code)).findFirst().orElse(null);
     }

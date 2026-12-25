@@ -33,12 +33,27 @@ public class PrometheusRuleController {
 
     private final PrometheusRuleService ruleService;
 
+    /**
+     * 列出 PrometheusRule。
+     *
+     * @param body 请求体
+     * @return 封装在统一响应中的 PrometheusRuleDTO 列表
+     */
     @PostMapping("/list")
     @Operation(summary = "列出 PrometheusRule")
     public ResponseData<List<PrometheusRuleDTO>> list(@RequestBody PrometheusRuleDTO body) {
         return new ResponseData<>(ruleService.list(body));
     }
 
+    /**
+     * 查询 PrometheusRule。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 统一响应，数据类型为 PrometheusRuleDTO
+     */
     @GetMapping("/{name}")
     @Operation(summary = "查询 PrometheusRule")
     public ResponseData<PrometheusRuleDTO> get(@PathVariable String name,
@@ -48,6 +63,15 @@ public class PrometheusRuleController {
         return new ResponseData<>(ruleService.get(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 查询 PrometheusRule YAML（只读展示）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 资源的 YAML 文本
+     */
     @GetMapping("/{name}/yaml")
     @Operation(summary = "查询 PrometheusRule YAML（只读展示）")
     public ResponseData<String> yaml(@PathVariable String name,
@@ -57,6 +81,12 @@ public class PrometheusRuleController {
         return new ResponseData<>(ruleService.yaml(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 创建 PrometheusRule。
+     *
+     * @param body 请求体
+     * @return 统一响应，数据类型为 PrometheusRuleDTO
+     */
     @PostMapping
     @Operation(summary = "创建 PrometheusRule")
     @Auditable(action = AuditAction.PROMETHEUSRULE_CREATE)
@@ -64,6 +94,13 @@ public class PrometheusRuleController {
         return new ResponseData<>(ruleService.create(body));
     }
 
+    /**
+     * 更新 PrometheusRule。
+     *
+     * @param name 目标名称
+     * @param body 请求体
+     * @return 统一响应，数据类型为 PrometheusRuleDTO
+     */
     @PutMapping("/{name}")
     @Operation(summary = "更新 PrometheusRule")
     @Auditable(action = AuditAction.PROMETHEUSRULE_UPDATE)
@@ -72,6 +109,15 @@ public class PrometheusRuleController {
         return new ResponseData<>(ruleService.update(body));
     }
 
+    /**
+     * 删除 PrometheusRule。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 操作状态，不携带业务数据
+     */
     @DeleteMapping("/{name}")
     @Operation(summary = "删除 PrometheusRule")
     @Auditable(action = AuditAction.PROMETHEUSRULE_DELETE)

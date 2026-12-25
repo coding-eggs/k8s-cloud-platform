@@ -21,6 +21,11 @@ public class ResourceContextController {
 
     private final ResourceContextService contextService;
 
+    /**
+     * 资源管理上下文。
+     *
+     * @return 统一响应，数据类型为 ResourceContextDTO
+     */
     @GetMapping
     @Operation(summary = "资源管理上下文", description = "租户 → 集群 → 命名空间级联数据（顶栏 chip 用）；租户帽态仅返回本租户")
     public ResponseData<ResourceContextDTO> context() {

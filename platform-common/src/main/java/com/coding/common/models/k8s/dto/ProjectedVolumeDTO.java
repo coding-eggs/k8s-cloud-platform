@@ -5,6 +5,7 @@ import lombok.Data;
 
 import java.util.List;
 
+/** projected 卷配置（把多个来源投影到同一目录）。 */
 @Data
 @Schema(description = "projected 卷配置（把多个来源投影到同一目录）")
 public class ProjectedVolumeDTO {

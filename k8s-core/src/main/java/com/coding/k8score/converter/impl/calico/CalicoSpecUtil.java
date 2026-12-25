@@ -56,6 +56,7 @@ final class CalicoSpecUtil {
             try {
                 return Integer.parseInt(s.trim());
             } catch (NumberFormatException ignored) {
+                // 数值格式不合法时按缺失值处理，不把它当成零。
                 return null;
             }
         }

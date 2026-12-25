@@ -33,12 +33,27 @@ public class PvcController {
 
     private final PvcService pvcService;
 
+    /**
+     * 列出 PVC。
+     *
+     * @param body 请求体
+     * @return 封装在统一响应中的 PersistentVolumeClaimDTO 列表
+     */
     @PostMapping("/list")
     @Operation(summary = "列出 PVC")
     public ResponseData<List<PersistentVolumeClaimDTO>> list(@RequestBody PersistentVolumeClaimDTO body) {
         return new ResponseData<>(pvcService.list(body));
     }
 
+    /**
+     * 查询 PVC。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 统一响应，数据类型为 PersistentVolumeClaimDTO
+     */
     @GetMapping("/{name}")
     @Operation(summary = "查询 PVC")
     public ResponseData<PersistentVolumeClaimDTO> get(@PathVariable String name,
@@ -48,6 +63,15 @@ public class PvcController {
         return new ResponseData<>(pvcService.get(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 查询 PVC YAML（只读展示）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 资源的 YAML 文本
+     */
     @GetMapping("/{name}/yaml")
     @Operation(summary = "查询 PVC YAML（只读展示）")
     public ResponseData<String> yaml(@PathVariable String name,
@@ -57,6 +81,12 @@ public class PvcController {
         return new ResponseData<>(pvcService.yaml(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 创建 PVC。
+     *
+     * @param body 请求体
+     * @return 统一响应，数据类型为 PersistentVolumeClaimDTO
+     */
     @PostMapping
     @Operation(summary = "创建 PVC")
     @Auditable(action = AuditAction.PVC_CREATE)
@@ -64,6 +94,13 @@ public class PvcController {
         return new ResponseData<>(pvcService.create(body));
     }
 
+    /**
+     * 更新 PVC（**仅同步标签**）。
+     *
+     * @param name 目标名称
+     * @param body 请求体
+     * @return 统一响应，数据类型为 PersistentVolumeClaimDTO
+     */
     @PutMapping("/{name}")
     @Operation(summary = "更新 PVC（**仅同步标签**）",
             description = "容量改不了 —— 带上变化的 storage 会明确报错并指向 /{name}/resize。"
@@ -75,6 +112,13 @@ public class PvcController {
         return new ResponseData<>(pvcService.update(body));
     }
 
+    /**
+     * 扩容 PVC。
+     *
+     * @param name 目标名称
+     * @param body PVC 扩容请求
+     * @return 统一响应，数据类型为 PersistentVolumeClaimDTO
+     */
     @PostMapping("/{name}/resize")
     @Operation(summary = "扩容 PVC",
             description = "在线扩容量：**只能往大改**（相等也拒 —— 那等于没改），"
@@ -88,6 +132,15 @@ public class PvcController {
         return new ResponseData<>(pvcService.resize(name, body));
     }
 
+    /**
+     * 删除 PVC。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 操作状态，不携带业务数据
+     */
     @DeleteMapping("/{name}")
     @Operation(summary = "删除 PVC")
     @Auditable(action = AuditAction.PVC_DELETE)

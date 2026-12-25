@@ -23,6 +23,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证流水线重试关联的工作区信息。 */
 class PipelineRetryWorkspaceTest {
 
     private final PlatformPipelineRunMapper runMapper = mock(PlatformPipelineRunMapper.class);

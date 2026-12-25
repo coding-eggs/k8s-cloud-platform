@@ -21,6 +21,7 @@ public class CoreV1SecretConverter implements CommonConverter<Secret, SecretDTO>
 
     private static final String CERTIFICATE_NAME = "cert-manager.io/certificate-name";
 
+    /** 生成用于展示的 Secret 副本。 */
     public static Secret displayCopy(Secret source) {
         if (source == null) {
             return null;
@@ -59,6 +60,12 @@ public class CoreV1SecretConverter implements CommonConverter<Secret, SecretDTO>
         return copy;
     }
 
+    /**
+     * 将 SecretDTO 转换为 集群资源对象。
+     *
+     * @param in 待转换的资源描述
+     * @return 转换后的 Secret
+     */
     @Override
     public Secret convert(SecretDTO in) {
         return new SecretBuilder()
@@ -74,6 +81,12 @@ public class CoreV1SecretConverter implements CommonConverter<Secret, SecretDTO>
                 .build();
     }
 
+    /**
+     * 将 Secret 转换为 平台资源视图。
+     *
+     * @param secret 集群返回的资源对象
+     * @return 转换后的 SecretDTO，输入为空时返回 null
+     */
     @Override
     public SecretDTO revert(Secret secret) {
         if (secret == null) {

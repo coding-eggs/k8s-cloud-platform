@@ -14,6 +14,11 @@ import java.util.stream.Stream;
 final class DraPodClaims {
     private DraPodClaims() {}
 
+    /**
+     * 收集 Pod 关联的动态资源申请。
+     *
+     * @param client 访问目标集群的客户端
+     */
     static List<Claim> read(KubernetesClient client, Pod pod) {
         if (pod == null || pod.getSpec() == null || pod.getMetadata() == null) {
             return List.of();
@@ -68,6 +73,12 @@ final class DraPodClaims {
         return result;
     }
 
+    /**
+     * 将资源申请的分配结果关联到实际设备。
+     *
+     * @param client 访问目标集群的客户端
+     * @param name 目标名称
+     */
     private static Claim resolve(KubernetesClient client, Pod pod, String name, List<Request> uses, boolean generated) {
         ObjectMeta meta = pod.getMetadata();
         String phase = pod.getStatus() == null ? null : pod.getStatus().getPhase();

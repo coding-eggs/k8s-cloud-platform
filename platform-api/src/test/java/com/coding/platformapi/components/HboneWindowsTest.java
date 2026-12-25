@@ -7,6 +7,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证连接窗口与流窗口之间的容量约束。 */
 class HboneWindowsTest {
 
     private static final long MIB = HboneWindows.MIB;

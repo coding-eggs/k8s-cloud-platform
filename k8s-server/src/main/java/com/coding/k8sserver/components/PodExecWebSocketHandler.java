@@ -70,6 +70,7 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
     private final JsonMapper jsonMapper;
     private final PlatformAuditLogMapper audits;
 
+    /** 终端会话所持有的执行连接、输入流和关闭状态。 */
     private record ExecState(ExecWatch watch, StdinStream stdin, AtomicBoolean closed, WebSocketSession session,
                              String tenantId, String clusterId, String namespace) {
     }
@@ -82,6 +83,7 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
         return AccessBoundary.TENANT;
     }
 
+    /** 在握手成功后接入终端会话。 */
     @Override
     public void afterConnectionEstablished(WebSocketSession session) {
         PlatformAuditLog row = new PlatformAuditLog();
@@ -105,6 +107,7 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
         }
     }
 
+    /** 将终端会话连接到目标容器。 */
     private void connect(WebSocketSession session, PlatformAuditLog row, Authentication auth, PodTerminalRoute route) {
         String tenantId;
         String clusterId;
@@ -211,6 +214,7 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
         }
     }
 
+    /** 解析终端会话中的文本消息并分派处理。 */
     @Override
     protected void handleTextMessage(WebSocketSession session, TextMessage message) {
         ExecState state = states.get(session.getId());
@@ -242,11 +246,13 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
         }
     }
 
+    /** 连接关闭后释放关联会话。 */
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) {
         cleanup(session.getId());
     }
 
+    /** 处理终端传输错误并结束关联连接。 */
     @Override
     public void handleTransportError(WebSocketSession session, Throwable exception) {
         log.debug("exec WS 传输错误 {}: {}", session.getId(), exception.getMessage());
@@ -266,11 +272,13 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
         }
     }
 
+    /** 服务停止时清理终端连接。 */
     @PreDestroy
     public void shutdown() {
         states.keySet().forEach(this::cleanup);
     }
 
+    /** 清理过期的终端会话。 */
     @Scheduled(fixedDelay = 1000)
     public void closeExpiredSessions() {
         for (ExecState state : states.values()) {
@@ -301,11 +309,13 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
             this.closed = closed;
         }
 
+        /** 将终端输出字节发送给当前 WebSocket 会话。 */
         @Override
         public void write(int b) {
             sendOutput(session, new byte[]{(byte) b}, closed);
         }
 
+        /** 将终端输出字节发送给当前 WebSocket 会话。 */
         @Override
         public void write(byte[] b, int off, int len) {
             sendOutput(session, Arrays.copyOfRange(b, off, off + len), closed);
@@ -346,6 +356,7 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
             }
         }
 
+        /** 在输入锁保护下读取当前可用字节数。 */
         @Override
         public int available() {
             synchronized (lock) {
@@ -353,6 +364,7 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
             }
         }
 
+        /** 在会话输入锁内读取终端输入，处理缓冲区耗尽和流结束。 */
         @Override
         public int read(byte[] b, int off, int length) {
             synchronized (lock) {
@@ -367,6 +379,7 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
             }
         }
 
+        /** 在会话输入锁内读取终端输入，处理缓冲区耗尽和流结束。 */
         @Override
         public int read() {
             synchronized (lock) {
@@ -404,6 +417,7 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
     }
 
     private void closeQuietly(WebSocketSession session, CloseStatus status) {
+        // 关闭会话时忽略 I/O 失败，不让清理异常覆盖原处理结果。
         try {
             session.close(status);
         } catch (IOException ignored) {
@@ -423,6 +437,7 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
             if (idx <= 0) {
                 continue;
             }
+            // 单个参数解码失败时跳过该项，继续解析其余参数。
             try {
                 params.put(URLDecoder.decode(pair.substring(0, idx), StandardCharsets.UTF_8),
                         URLDecoder.decode(pair.substring(idx + 1), StandardCharsets.UTF_8));

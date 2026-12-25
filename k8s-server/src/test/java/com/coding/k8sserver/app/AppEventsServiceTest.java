@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
+/** 验证依据当前对象 UID 筛选应用事件。 */
 class AppEventsServiceTest {
     @Test void readsCurrentObjectUidsAndFiltersWarningsBeforeApplyingLimit() throws Exception {
         try (KubernetesApiFixture api = new KubernetesApiFixture()) {

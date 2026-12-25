@@ -5,6 +5,7 @@ import lombok.Data;
 
 import java.util.List;
 
+/** Pod 亲和性。 */
 @Data
 @Schema(description = "Pod 亲和性")
 public class PodAffinityDTO {

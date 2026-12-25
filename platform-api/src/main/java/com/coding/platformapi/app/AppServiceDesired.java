@@ -94,6 +94,7 @@ public final class AppServiceDesired {
     private AppServiceDesired() {
     }
 
+    /** 整理服务期望配置并检查字段之间的约束。 */
     @SuppressWarnings("unchecked")
     public static Map<String, Object> normalize(Map<String, Object> raw) {
         return normalize(raw, Set.of());
@@ -104,6 +105,7 @@ public final class AppServiceDesired {
         return normalize(raw, retainedSlots, null);
     }
 
+    /** 整理服务期望配置并检查字段之间的约束。 */
     public static Map<String, Object> normalize(Map<String, Object> raw, Set<String> retainedSlots, Integer previousNodePort) {
         if (raw == null) {
             throw bad("服务配置为空");
@@ -356,11 +358,13 @@ public final class AppServiceDesired {
         return "tcp".equals(desired.get("probeType")) ? "TCP" : "HTTP";
     }
 
+    /** 读取服务指定的节点端口。 */
     public static Integer nodePort(Map<String, Object> desired) {
         return desired != null && EXPOSE_NODEPORT.equals(desired.get("expose"))
                 && desired.get("nodePort") instanceof Number n ? n.intValue() : null;
     }
 
+    /** 校验并整理应用环境变量配置。 */
     static List<Map<String, Object>> normalizeEnv(Object raw) {
         List<Map<String, Object>> out = new ArrayList<>();
         if (raw == null) {
@@ -476,6 +480,7 @@ public final class AppServiceDesired {
         return out;
     }
 
+    /** 检查配置文件的挂载路径是否可用。 */
     private static void assertFilePath(String path) {
         if (path.isEmpty()) {
             throw bad("请填写配置文件路径");
@@ -549,14 +554,17 @@ public final class AppServiceDesired {
         return desired != null && desired.get("port") instanceof Number ? "SERVICE" : "WORKER";
     }
 
+    /** 提取服务镜像配置。 */
     public static String image(Map<String, Object> desired) {
         return text(desired.get("imageRepo")) + ":" + text(desired.get("imageTag"));
     }
 
+    /** 提取服务端口配置。 */
     public static Integer port(Map<String, Object> desired) {
         return desired.get("port") instanceof Number n ? n.intValue() : null;
     }
 
+    /** 将服务环境变量整理为配置行。 */
     public static List<AppEnvRow> envRows(Map<String, Object> desired) {
         List<AppEnvRow> rows = new ArrayList<>();
         if (desired != null && desired.get("env") instanceof List<?> list) {
@@ -654,6 +662,7 @@ public final class AppServiceDesired {
         return out.isEmpty() ? null : out;
     }
 
+    /** 规范化节点污点容忍配置。 */
     private static List<Map<String, Object>> normalizeTolerations(Object raw) {
         if (raw == null) {
             return List.of();
@@ -709,6 +718,7 @@ public final class AppServiceDesired {
         return out;
     }
 
+    /** 整理亲和性配置并校验约束。 */
     private static Map<String, Object> normalizeAffinity(Object raw) {
         if (raw == null) {
             return null;

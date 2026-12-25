@@ -8,6 +8,11 @@ import java.util.Set;
 public enum NamespaceCategory {
     SYSTEM, ALLOCATED, UNALLOCATED;
 
+    /**
+     * 按命名空间保护与分配情况归类，缺少命名空间时归为未分配。
+     *
+     * @param namespace 资源所属的命名空间
+     */
     public static NamespaceCategory of(String namespace, Set<String> allocated, NamespaceProtectionProperties protection) {
         if (namespace == null) {
             return UNALLOCATED;

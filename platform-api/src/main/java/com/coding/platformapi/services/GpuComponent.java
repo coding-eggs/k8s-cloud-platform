@@ -11,9 +11,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+/** 在组件配置、展示摘要和 Helm 输入之间转换 GPU 安装选项。 */
 final class GpuComponent {
     private GpuComponent() {}
 
+    /** 将 GPU 组件配置投影到安装参数。 */
     static void project(ComponentStatusDTO row, GpuOperatorPreflightDTO p) {
         row.setGpuPreflight(p);
         row.setGpuBlockReason(GpuOperatorPolicy.helmBlock(p));

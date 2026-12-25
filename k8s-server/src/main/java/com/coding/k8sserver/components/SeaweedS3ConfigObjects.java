@@ -47,6 +47,7 @@ public final class SeaweedS3ConfigObjects {
         return write(Map.of("identities", List.of(admin)));
     }
 
+    /** 解析 SeaweedFS 的 S3 配置。 */
     public static Map<String, Object> parse(String json) {
         if (json == null || json.isBlank()) {
             return new LinkedHashMap<>(Map.of("identities", new ArrayList<>()));
@@ -59,6 +60,7 @@ public final class SeaweedS3ConfigObjects {
         return cfg;
     }
 
+    /** 将 S3 配置转换为写入格式。 */
     public static String write(Map<String, Object> config) {
         return JSON.writeValueAsString(config);
     }

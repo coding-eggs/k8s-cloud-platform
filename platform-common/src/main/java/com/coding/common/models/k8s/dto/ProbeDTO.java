@@ -3,6 +3,7 @@ package com.coding.common.models.k8s.dto;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
+/** 探针定义。 */
 @Data
 @Schema(description = "探针定义")
 public class ProbeDTO {

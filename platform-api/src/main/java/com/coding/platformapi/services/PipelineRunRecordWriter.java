@@ -9,6 +9,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+/** 写入流水线重试记录并清理运行历史及关联日志。 */
 @Service
 @RequiredArgsConstructor
 public class PipelineRunRecordWriter {
@@ -26,6 +27,7 @@ public class PipelineRunRecordWriter {
         runs.insert(child);
     }
 
+    /** 清理流水线运行记录与关联日志。 */
     @Transactional
     public boolean deleteHistory(String id) {
         logs.deleteByRunId(id);

@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
+/** 集中处理证书操作的输入规则。 */
 final class CertificateRules {
     private static final Pattern LABEL = Pattern.compile("[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?");
     private CertificateRules() {}
@@ -43,6 +44,7 @@ final class CertificateRules {
         name(issuer);
     }
 
+    /** 整理证书覆盖的名称。 */
     private static List<String> names(List<String> entries, boolean ip) {
         if (entries == null) {
             return List.of();

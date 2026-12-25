@@ -12,10 +12,12 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证 BGP 过滤规则列表的解析。 */
 class BgpFilterConverterTest {
 
     private final BgpFilterConverter c = new BgpFilterConverter();
 
+    /** 分开校验四组规则，避免扁平字段在转换时串到其他方向。 */
     @Test
     void revert_parses_four_rule_lists_with_flattened_fields() {
         GenericKubernetesResource res = new GenericKubernetesResource();

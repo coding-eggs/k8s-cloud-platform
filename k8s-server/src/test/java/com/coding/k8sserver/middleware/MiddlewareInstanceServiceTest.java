@@ -14,6 +14,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证实例资源归属、状态解析与元数据清理。 */
 class MiddlewareInstanceServiceTest {
 
     @Test

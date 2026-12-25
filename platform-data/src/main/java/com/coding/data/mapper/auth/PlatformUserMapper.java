@@ -7,6 +7,7 @@ import org.springframework.stereotype.Repository;
 import java.time.LocalDateTime;
 import java.util.List;
 
+/** 通过 MyBatis 映射访问用户记录。 */
 @Repository
 public interface PlatformUserMapper {
     /**

@@ -43,6 +43,13 @@ public class CalicoIpamAdminController implements AccessBoundaryAware {
         this.accessResolver = accessResolver;
     }
 
+    /**
+     * 池 IPAM 汇总（capacity/allocated/free/reserved/blockCount）。
+     *
+     * @param clusterId 目标集群标识
+     * @param poolName 资源池名称
+     * @return 统一响应，数据类型为 PoolIpamSummaryDTO
+     */
     @GetMapping("/summary")
     @Operation(summary = "池 IPAM 汇总（capacity/allocated/free/reserved/blockCount）")
     public ResponseData<PoolIpamSummaryDTO> summary(@RequestParam String clusterId,
@@ -51,6 +58,14 @@ public class CalicoIpamAdminController implements AccessBoundaryAware {
         return new ResponseData<>(ops(clusterId).poolSummary(poolName));
     }
 
+    /**
+     * 已物化块表（可选按池 / 关键字过滤；每块 cidr/node/free 数）。
+     *
+     * @param clusterId 目标集群标识
+     * @param poolName 资源池名称
+     * @param search 检索条件
+     * @return 封装在统一响应中的 IpamBlockStatDTO 列表
+     */
     @GetMapping("/blocks")
     @Operation(summary = "已物化块表（可选按池 / 关键字过滤；每块 cidr/node/free 数）")
     public ResponseData<List<IpamBlockStatDTO>> blocks(@RequestParam String clusterId,
@@ -60,6 +75,13 @@ public class CalicoIpamAdminController implements AccessBoundaryAware {
         return new ResponseData<>(ops(clusterId).listBlocks(poolName, search));
     }
 
+    /**
+     * 点查某 IP/块当前是否空闲（jump-to 定位）。
+     *
+     * @param clusterId 目标集群标识
+     * @param cidrOrIp 网络地址段或 IP 地址
+     * @return 布尔值及接口响应状态
+     */
     @GetMapping("/is-free")
     @Operation(summary = "点查某 IP/块当前是否空闲（jump-to 定位）")
     public ResponseData<Boolean> isFree(@RequestParam String clusterId,
@@ -68,6 +90,15 @@ public class CalicoIpamAdminController implements AccessBoundaryAware {
         return new ResponseData<>(ops(clusterId).isFree(cidrOrIp));
     }
 
+    /**
+     * 下一批空闲块 CIDR（从池起点 walk、跳过已认领，分页）。
+     *
+     * @param clusterId 目标集群标识
+     * @param poolName 资源池名称
+     * @param offset 起始偏移
+     * @param limit 数量上限
+     * @return 封装在统一响应中的 String 列表
+     */
     @GetMapping("/next-free-blocks")
     @Operation(summary = "下一批空闲块 CIDR（从池起点 walk、跳过已认领，分页）")
     public ResponseData<List<String>> nextFreeBlocks(@RequestParam String clusterId,
@@ -78,6 +109,13 @@ public class CalicoIpamAdminController implements AccessBoundaryAware {
         return new ResponseData<>(ops(clusterId).nextFreeBlocks(poolName, offset, limit));
     }
 
+    /**
+     * 单块 per-IP（free/reserved/allocated + pod/ns/node；未物化合成全 free）。
+     *
+     * @param clusterId 目标集群标识
+     * @param cidr 网络地址段
+     * @return 封装在统一响应中的 IpamIpDetailDTO 列表
+     */
     @GetMapping("/block-ips")
     @Operation(summary = "单块 per-IP（free/reserved/allocated + pod/ns/node；未物化合成全 free）")
     public ResponseData<List<IpamIpDetailDTO>> blockIps(@RequestParam String clusterId,

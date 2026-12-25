@@ -14,10 +14,12 @@ import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+/** 读取和应用 GPU 配额，并提供可选的设备配置。 */
 @Service
 @RequiredArgsConstructor
 public class GpuQuotaManagement {
     private final KubernetesClientFactory clients;
+    /** 绑定命名空间名称、UID 和访问客户端的配额目标。 */
     private record Target(String ns, String uid, KubernetesClient client) {}
 
     private Target target(String cluster,String ns) {
@@ -54,6 +56,7 @@ public class GpuQuotaManagement {
         return hard;
     }
 
+    /** 将申请的 GPU 配额写入目标范围。 */
     public View apply(Change change) {
         Target t = target(change.clusterId(),change.namespace());
         ResourceQuota live = GpuNativeQuota.read(t.client,t.ns);
@@ -98,11 +101,13 @@ public class GpuQuotaManagement {
         return view(t,rules);
     }
 
+    /** 读取当前 GPU 配额。 */
     public View read(Query query) {
         Target t = target(query.clusterId(),query.namespace());
         return view(t,GpuQuotaRules.observe(t.client));
     }
 
+    /** 读取当前 GPU 配额。 */
     View read(Query query,GpuQuotaRules rules) { return view(target(query.clusterId(),query.namespace()),rules); }
 
     private static View view(Target t,GpuQuotaRules rules) {
@@ -134,6 +139,7 @@ public class GpuQuotaManagement {
         return state;
     }
 
+    /** 提供 GPU 配额可选的设备规格。 */
     public GpuRequestOptions options(Query query) {
         KubernetesClient client = clients.getAdminClient(query.clusterId());
         // 此接口也用于提交、审批和重试，读取当前供给，避免沿用预览时的缓存。

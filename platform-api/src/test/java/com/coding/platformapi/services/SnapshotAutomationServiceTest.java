@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+/** 验证快照操作对真实租户归属的核对。 */
 class SnapshotAutomationServiceTest {
     final AuthContext auth=mock();
     final PlatformTenantNamespaceMapper allocations=mock();

@@ -27,6 +27,7 @@ public class SecurityRole implements GrantedAuthority, Serializable {
     private String serviceAccount;
 
 
+    /** 提供 Spring Security 识别的授权名称。 */
     @Override
     public @Nullable String getAuthority() {
         return tenantName + ":" + roleCode;

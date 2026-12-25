@@ -111,6 +111,11 @@ public class TenantOverviewService {
         return result;
     }
 
+    /**
+     * 按租户可见范围汇总概览数据。
+     *
+     * @param tenantId 租户标识
+     */
     private TenantOverviewDTO assemble(String tenantId, List<NamespaceSnapshotDTO> all,
                                        List<TenantClusterSummaryDTO> clusters, List<String> unavailable) {
         TenantOverviewDTO out = new TenantOverviewDTO();

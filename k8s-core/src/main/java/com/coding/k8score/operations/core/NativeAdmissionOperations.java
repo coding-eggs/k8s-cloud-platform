@@ -64,10 +64,16 @@ public final class NativeAdmissionOperations {
         };
     }
 
+    /**
+     * 按查询条件列出 NativeAdmission 资源。
+     *
+     * @return 符合条件的资源列表
+     */
     public NativeAdmissionDTO list() {
         try {
             return new NativeAdmissionDTO(true, entries(ValidatingAdmissionPolicy), entries(ValidatingAdmissionPolicyBinding));
         } catch (KubernetesClientException e) {
+            // 用 404 区分接口不可用和请求成功但没有策略两种情况。
             if (e.getCode() == 404) {
                 return new NativeAdmissionDTO(false, List.of(), List.of());
             }
@@ -108,14 +114,17 @@ public final class NativeAdmissionOperations {
         return new Entry(kind, meta.getName(), meta.getUid(), meta.getResourceVersion(), managed, spec, warnings, pending);
     }
 
+    /** 预览准入配置变更，供提交前核对影响范围。 */
     public Preview preview(Request request) {
         return execute(request, false);
     }
 
+    /** 向集群提交准入配置变更。 */
     public void change(Request request) {
         execute(request, true);
     }
 
+    /** 复用准入策略的预览与写入流程，按调用参数决定是否提交。 */
     private Preview execute(Request r, boolean commit) {
         if (r.kind() == null || r.action() == null || !validName(r.name())) {
             throw error("请核对资源类型、操作和名称");

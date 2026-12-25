@@ -48,6 +48,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+/** 核对命名空间回收进度并处理重试。 */
 @Slf4j
 @Service
 @ConfigurationProperties(prefix = "platform.namespace")
@@ -64,6 +65,7 @@ public class NamespaceRecoveryWorker {
     @Getter
     private List<String> protectedNamespaces = List.of();
 
+    /** 核对回收任务和集群资源的实际状态。 */
     @Scheduled(fixedDelayString = "${platform.namespace.recovery-interval-ms:30000}")
     public void reconcile() {
         for (String id : allocations.due()) {
@@ -75,6 +77,7 @@ public class NamespaceRecoveryWorker {
         }
     }
 
+    /** 重新发起命名空间回收。 */
     public void retry(String id, String expectedState) {
         if (id == null || expectedState == null) {
             throw new IllegalArgumentException("请刷新回收列表");
@@ -82,6 +85,7 @@ public class NamespaceRecoveryWorker {
         process(id, expectedState);
     }
 
+    /** 处理单条回收记录并推进当前阶段。 */
     private void process(String id, String expectedState) {
         try {
             tx.executeWithoutResult(ignored -> {
@@ -116,6 +120,7 @@ public class NamespaceRecoveryWorker {
         }
     }
 
+    /** 记录核对失败的阶段与过期时间。 */
     private static final class ReconcileFailure extends RuntimeException {
         private final String state;
         private final Long expiresAt;
@@ -126,6 +131,7 @@ public class NamespaceRecoveryWorker {
         }
     }
 
+    /** 根据当前回收阶段选择下一步操作。 */
     void advance(PlatformTenantNamespace row) {
         String state = row.getLifecycle();
         if ("ACTIVE".equals(state) && (row.getExpiresAt() == null || row.getExpiresAt() > System.currentTimeMillis())) {
@@ -309,6 +315,11 @@ public class NamespaceRecoveryWorker {
         }
     }
 
+    /**
+     * 推进回收范围内 Pod 的停止流程。
+     *
+     * @param client 访问目标集群的客户端
+     */
     private void stopPods(PlatformTenantNamespace row, KubernetesClient client, String ns) {
         ResourceQuota quota = client.resourceQuotas().inNamespace(ns).withName(QUOTA).get();
         if (quota == null) {
@@ -320,6 +331,7 @@ public class NamespaceRecoveryWorker {
         if (!row.getId().equals(quota.getMetadata().getLabels().get(MARKER))) {
             throw new IllegalStateException("存在同名回收配额，归属不符");
         }
+        // 核实配额确实把 Pod 数量限制为零，并检查作用范围，不能只确认配额对象存在。
         if (quota.getSpec() == null || quota.getSpec().getHard() == null
                 || !new Quantity("0").equals(quota.getSpec().getHard().get("count/pods"))
                 || (quota.getSpec().getScopes() != null && !quota.getSpec().getScopes().isEmpty())
@@ -337,6 +349,7 @@ public class NamespaceRecoveryWorker {
             throw new IllegalStateException("有 Pod 使用临时 PVC，需先迁移数据");
         }
         Set<String> podUids = pods.stream().map(p -> p.getMetadata().getUid()).collect(Collectors.toSet());
+        // 删除 Pod 前检查由其持有的 PVC，避免连带回收卷声明。
         if (client.persistentVolumeClaims().inNamespace(ns).list().getItems().stream().anyMatch(pvc -> pvc.getMetadata()
                 .getOwnerReferences().stream().anyMatch(owner -> "Pod".equals(owner.getKind()) && podUids.contains(owner.getUid())))) {
             throw new IllegalStateException("存在由 Pod 持有的 PVC，需先迁移数据");
@@ -360,6 +373,7 @@ public class NamespaceRecoveryWorker {
 
     private void checkExclusive(PlatformTenantNamespace row) {
         List<PlatformTenantNamespace> owners = allocations.selectByClusterAndNs(row.getClusterId(), row.getNamespace());
+        // 回收必须能唯一定位到原分配，租户和命名空间 UID 也要一致。
         if (owners.size() != 1 || !row.getId().equals(owners.getFirst().getId())
                 || !row.getTenantId().equals(owners.getFirst().getTenantId())
                 || !row.getNamespaceUid().equals(owners.getFirst().getNamespaceUid())) {

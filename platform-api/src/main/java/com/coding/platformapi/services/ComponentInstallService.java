@@ -175,6 +175,13 @@ public class ComponentInstallService {
     @Value("${platform.alert.webhook.gateway-urls:}")
     private String alertGatewayUrls;
 
+    /**
+     * 核对集群与组件配置，建立安装操作记录。返回操作标识不代表安装已经完成。
+     *
+     * @param req 安装或升级请求
+     * @param operator 本次操作的发起人
+     * @return 组件操作记录标识
+     */
     public Long apply(ComponentApplyRequest req, String operator) {
         String profile = clusterService.requireProfile(req.getClusterId());
         ComponentRecipe recipe = recipes.recipeOf(req.getComponentCode(), profile);
@@ -269,6 +276,7 @@ public class ComponentInstallService {
         if (recipe.seaweedStorage()) {
             requireSeaweed(seaweed);
             SeaweedInstallRequest old = last == null ? null : resolveSeaweed(null, previousPlatform.get("seaweed"));
+            // 新建、切换存储类或增加副本时都可能产生新的卷申请，需要核对供应能力。
             if (old == null || !seaweed.getStorageClass().equals(old.getStorageClass())
                     || seaweed.getMasterReplicas() > old.getMasterReplicas()
                     || seaweed.getVolumeReplicas() > old.getVolumeReplicas()
@@ -506,14 +514,25 @@ public class ComponentInstallService {
         return client.listImages(clusterId, registry.host(), registry.project());
     }
 
+    /**
+     * 获取当前平台镜像源的配置问题。
+     *
+     * @param clusterId 目标集群标识
+     */
     public String platformImageIssue(String clusterId) {
         return imageRegistry.platformIssue(clusterId);
     }
 
+    /**
+     * 读取目标集群的平台镜像源。
+     *
+     * @param clusterId 目标集群标识
+     */
     public ImageRegistryService.PlatformSource platformImageSource(String clusterId) {
         return imageRegistry.platformSource(clusterId);
     }
 
+    /** 使用临时 Pod 检查 Longhorn 节点和数据盘。 */
     public LonghornPlan.Report longhornPreflight(LonghornPlan.Query query) {
         clusterService.requireProfile(query.clusterId());
         if (query.plan() == null) {
@@ -1019,6 +1038,7 @@ public class ComponentInstallService {
     /** requested 仅供异步安装下发证书，快照与 Helm 都不得接收它。 */
     private record IstioHttps(AppGatewayHttps.Settings settings, IstioHttpsInstallRequest requested, boolean changed) {}
 
+    /** 核对网关 HTTPS 配置与证书信息。 */
     private IstioHttps resolveIstioHttps(ComponentApplyRequest req, AppGatewayHttps.Settings previous) {
         IstioHttpsInstallRequest input = req.getIstioHttps();
         if (!"istio".equals(req.getComponentCode())) {
@@ -1062,8 +1082,14 @@ public class ComponentInstallService {
     /** resolveOtel 的产物：可落库的配置 + 只在内存里的平台凭据 */
     private record ResolvedOtel(OtelInstallRequest request, TempoPlatformStorage tempoPlatform) {}
 
+    /** 解析后的 Tempo 存储配置及平台关联信息。 */
     private record ResolvedTempoStorage(TempoStorageConfig config, TempoPlatformStorage platform) {}
 
+    /**
+     * 解析遥测组件的安装配置。
+     *
+     * @param clusterId 目标集群标识
+     */
     private ResolvedOtel resolveOtel(String clusterId, String operator, OtelInstallRequest requested,
                                      Object previous, OtelRecipe recipe) {
         OtelInstallRequest req = requested == null ? new OtelInstallRequest() : requested;
@@ -1277,6 +1303,7 @@ public class ComponentInstallService {
                         "还没有任何租户：平台对象存储的桶必须归属某个租户，请先创建租户"));
     }
 
+    /** 解析组件所需的 Elasticsearch 配置。 */
     private static EsConfig resolveEs(EsConfig requested, EsConfig prev, Boolean logs) {
         EsConfig out = new EsConfig();
         out.setEndpoint(firstNonBlank(
@@ -1419,6 +1446,7 @@ public class ComponentInstallService {
             try {
                 return Integer.parseInt(s.trim());
             } catch (NumberFormatException ignored) {
+                // 数值格式不合法时按缺失值处理，不把它当成零。
                 return null;
             }
         }
@@ -1938,6 +1966,7 @@ public class ComponentInstallService {
         return expose;
     }
 
+    /** 将 Harbor 配置合入安装参数。 */
     private static List<ReleaseSpec> applyHarborValues(List<ReleaseSpec> releases, HarborInstallRequest h) {
         boolean https = Boolean.TRUE.equals(h.getHttps());
 
@@ -2277,6 +2306,12 @@ public class ComponentInstallService {
         return requested;
     }
 
+    /**
+     * 执行已建立的组件操作，按组件选择发布配置并回写执行结果。
+     *
+     * @param clusterId 目标集群标识
+     * @param componentCode 组件编码
+     */
     private void run(String authorization, Long id, String clusterId, String componentCode, String action,
                      List<ReleaseSpec> releases, boolean platformAlerting, String alertWebhookUrl,
                      ThanosInstallRequest thanos, CalicoInstallRequest calico, OtelInstallRequest otel,
@@ -2513,6 +2548,11 @@ public class ComponentInstallService {
         }
     }
 
+    /**
+     * 应用网关配置并处理本次请求中的 HTTPS 设置。
+     *
+     * @param clusterId 目标集群标识
+     */
     private void applyIstioGateway(String clusterId, List<ReleaseSpec> releases, IstioHttps https) {
         if (https.requested() != null) {
             try {
@@ -2887,6 +2927,7 @@ public class ComponentInstallService {
         return stale.size();
     }
 
+    /** 按主键查询组件操作记录。 */
     public PlatformComponentOperation get(Long id) {
         return mapper.selectByPrimaryKey(id);
     }
@@ -2936,6 +2977,11 @@ public class ComponentInstallService {
         mapper.updateById(upd);
     }
 
+    /**
+     * 查询集群最近的组件操作，并核对是否有超时记录。
+     *
+     * @param clusterId 目标集群标识
+     */
     public List<PlatformComponentOperation> latestByCluster(String clusterId) {
         // 惰性标定：页面每次加载都会经过这里，比"只在启动时扫一次"更能兜住"重启时还没超时"的情况。
         // （platform-api 当前没有 @EnableScheduling，故不用定时任务。）

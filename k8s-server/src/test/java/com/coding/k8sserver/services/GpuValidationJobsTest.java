@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+/** 验证 GPU 验收任务状态及结果判断。 */
 class GpuValidationJobsTest {
     static final String KEY = "deviceclass.resource.kubernetes.io/nvidia-geforce-rtx-4090-24gb";
     final GpuValidationJobs jobs = new GpuValidationJobs();
@@ -243,6 +244,7 @@ class GpuValidationJobsTest {
         assertThat(jobs.evaluate(req,job,pod,runtime).getStatus()).isEqualTo("BLOCKED");
     }
 
+    /** 核对同一验收尝试的恢复方式以及清理时的 UID 约束。 */
     @Test
     void recoversTheSameAttemptAndUsesUidGuardedForegroundDeletion() throws Exception {
         GpuValidationJobDTO req = request();

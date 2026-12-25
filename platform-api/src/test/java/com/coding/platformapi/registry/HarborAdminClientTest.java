@@ -22,6 +22,7 @@ import static org.springframework.test.web.client.match.MockRestRequestMatchers.
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
+/** 验证管理端更新时已有配置的保留。 */
 class HarborAdminClientTest {
 
     private final RestClient.Builder builder = RestClient.builder();

@@ -31,6 +31,7 @@ import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+/** 验证扩容任务及节点记录的持久化。 */
 class WorkerExpansionPersistenceTest {
     private JdbcTemplate db;
     private TransactionTemplate tx;
@@ -44,6 +45,7 @@ class WorkerExpansionPersistenceTest {
     private final WorkerExpansion.Host b = new WorkerExpansion.Host("wk-b", "10.0.0.3", "ops", 22);
     private final WorkerExpansion.Request request = new WorkerExpansion.Request("a", List.of(a,b));
 
+    /** 为本组查询构造 H2 测试表和所需的持久化环境，表结构只服务于这里覆盖的场景。 */
     @BeforeEach void setup() throws Exception {
         DriverManagerDataSource ds =
                 new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");

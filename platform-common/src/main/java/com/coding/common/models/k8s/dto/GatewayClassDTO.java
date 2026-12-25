@@ -44,6 +44,7 @@ public class GatewayClassDTO extends BaseResources {
         private String namespace;
     }
 
+    /** 返回该资源在平台 API 中的路径。 */
     @Override
     public String getApiPath() {
         return "/gatewayclasses";

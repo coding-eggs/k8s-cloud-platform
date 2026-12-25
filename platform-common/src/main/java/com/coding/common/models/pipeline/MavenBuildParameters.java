@@ -11,14 +11,17 @@ public final class MavenBuildParameters {
 
     private MavenBuildParameters() { }
 
+    /** 判断是否允许指定 Maven Profile。 */
     public static boolean allowsProfile(String command) {
         return command.isBlank() || command.contains("${MAVEN_PROFILE}");
     }
 
+    /** 判断是否允许配置跳过测试。 */
     public static boolean allowsSkipTests(String command) {
         return command.isBlank() || command.contains("${SKIP_TESTS}");
     }
 
+    /** 校验构建使用的 Profile 参数。 */
     public static void validateProfile(String profile) {
         if (profile == null || profile.length() > 128 || !PROFILES.matcher(profile).matches()) {
             throw new CloudPlatformException(EnumResponseType.PIPELINE_INVALID,

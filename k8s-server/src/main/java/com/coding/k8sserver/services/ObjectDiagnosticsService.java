@@ -19,8 +19,14 @@ import org.springframework.stereotype.Service;
 import java.util.*;
 import java.util.function.Supplier;
 
+/** 读取指定集群对象的诊断信息。 */
 @Service
 public class ObjectDiagnosticsService {
+    /**
+     * 查询资源事件与诊断提示。
+     *
+     * @param client 访问目标集群的客户端
+     */
     public ObjectDiagnostics read(KubernetesClient client, Query query) {
         String ns = query.namespace(), name = query.name();
         String kind = query.kind().toLowerCase(Locale.ROOT);

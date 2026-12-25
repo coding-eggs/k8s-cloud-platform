@@ -18,6 +18,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证长提交信息和补充说明的保存。 */
 class AppReleaseNotesTest {
     @Test
     void longCommitAndSupplementSurviveReleaseStatusUpdates() throws Exception {

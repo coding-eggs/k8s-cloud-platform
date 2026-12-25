@@ -108,6 +108,7 @@ public class CredentialService {
 
     private final JsonMapper jsonMapper = JsonMapper.builder().build();
 
+    /** 凭据列表。 */
     public List<CredentialView> list() {
         return list(null, null);
     }
@@ -132,6 +133,7 @@ public class CredentialService {
         return out;
     }
 
+    /** 新建凭据。 */
     public CredentialView create(CredentialCreateRequest req) {
         return create(req, null);
     }
@@ -187,6 +189,7 @@ public class CredentialService {
         return update(req, null);
     }
 
+    /** 更新凭据。 */
     public CredentialView update(CredentialUpdateRequest req, String hatTenantId) {
         PlatformCredential old = mapper.selectById(req.getId());
         if (old == null) {
@@ -224,10 +227,12 @@ public class CredentialService {
         return toView(c);
     }
 
+    /** 删除凭据。 */
     public void delete(String id) {
         delete(id, null);
     }
 
+    /** 删除凭据。 */
     public void delete(String id, String hatTenantId) {
         PlatformCredential old = mapper.selectById(id);
         if (old == null) {
@@ -270,6 +275,7 @@ public class CredentialService {
         }
     }
 
+    /** 测试连接。 */
     public CredentialTestResult test(CredentialTestRequest req) {
         return test(req, null);
     }
@@ -630,6 +636,7 @@ public class CredentialService {
         return pipelineUsableRegistryConnections(null);
     }
 
+    /** 筛选流水线可用的镜像仓库连接。 */
     public List<ConnectionView> pipelineUsableRegistryConnections(String hatTenantId) {
         Map<String, String> projectByCredential = projectByCredential();
         Map<String, HarborInstallLocator.Gate> gates = new HashMap<>();
@@ -685,6 +692,7 @@ public class CredentialService {
         return endpointOnlyRef(id, expectedType, null);
     }
 
+    /** 核实流水线的凭据使用权限后提取端点引用。 */
     public PipelineConnectionRef endpointOnlyRef(String id,
                                                                                   String expectedType,
                                                                                   String hatTenantId) {
@@ -694,11 +702,13 @@ public class CredentialService {
                 c.getId(), c.getEndpoint(), null, null, projectOf(c.getId()));
     }
 
+    /** 在流水线访问范围内解析凭据引用。 */
     public PipelineConnectionRef resolveForPipeline(String id,
                                                                                        String expectedType) {
         return resolveForPipeline(id, expectedType, null);
     }
 
+    /** 在流水线访问范围内解析凭据引用。 */
     public PipelineConnectionRef resolveForPipeline(String id,
                                                                                        String expectedType,
                                                                                        String hatTenantId) {

@@ -34,6 +34,12 @@ public class TraceController {
     private final TraceService traces;
     private final AuthContext auth;
 
+    /**
+     * 按集群/服务/时间查 trace 列表。
+     *
+     * @param body 请求体
+     * @return 封装在统一响应中的 TraceSummaryDTO 列表
+     */
     @PostMapping("/search")
     @Operation(summary = "按集群/服务/时间查 trace 列表",
             description = "TraceQL 过滤 resource.cluster.name / resource.service.name；缺省最近 1 小时，limit ≤ 200。"
@@ -43,6 +49,14 @@ public class TraceController {
                 body == null ? new TraceSearchRequest() : body, auth.hatTenantId()));
     }
 
+    /**
+     * 某集群下出现过的服务名（Tempo 标签值，供页面下拉）。
+     *
+     * @param clusterName 集群名称
+     * @param namespace 资源所属的命名空间
+     * @param tenantId 租户标识
+     * @return 封装在统一响应中的 String 列表
+     */
     @GetMapping("/services")
     @Operation(summary = "某集群下出现过的服务名（Tempo 标签值，供页面下拉）",
             description = "service.name 是 OTel 的服务名（平台默认写工作负载名），不是 K8s Service 对象")
@@ -55,6 +69,11 @@ public class TraceController {
                 tenantId, auth.hatTenantId()));
     }
 
+    /**
+     * 查看一条 trace 的完整调用链（span 列表按开始时间排序）。
+     *
+     * @return 统一响应，数据类型为 TraceDetailDTO
+     */
     @GetMapping("/{traceId}")
     @Operation(summary = "查看一条 trace 的完整调用链（span 列表按开始时间排序）",
             description = "租户用户只返回其被分配命名空间内的 span")

@@ -55,6 +55,7 @@ public record MonitoringStorage(String release, String name, String prefix, Stri
         return name + (key.equals(nodeKey()) ? " 部署节点" : key.equals(sizeKey()) ? " 存储容量" : " 存储类");
     }
 
+    /** 识别配置中与节点选择有关的键。 */
     public static boolean isNode(String key) {
         return key.endsWith(".nodeSelector") && forField(key) != null;
     }
@@ -109,6 +110,11 @@ public record MonitoringStorage(String release, String name, String prefix, Stri
         }
     }
 
+    /**
+     * 核对监控存储的配置和可用条件。
+     *
+     * @param clusterId 目标集群标识
+     */
     public static void check(List<ReleaseSpec> releases, Map<String, Object> edits,
                              Map<String, Map<String, Object>> previous, String clusterId, K8sClient k8s) {
         if (edits == null || edits.isEmpty()) {

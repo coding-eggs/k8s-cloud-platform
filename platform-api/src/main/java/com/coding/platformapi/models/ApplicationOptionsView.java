@@ -17,6 +17,7 @@ public class ApplicationOptionsView {
      */
     private List<Target> targets;
 
+    /** 应用可选择的部署目标。 */
     @Data
     public static class Target {
         private String clusterId;

@@ -3,6 +3,7 @@ package com.coding.common.models.k8s.dto;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
+/** 环境变量值来源。 */
 @Data
 @Schema(description = "环境变量值来源")
 public class ValueFromDTO {

@@ -14,6 +14,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.*;
 
+/** 验证设备类清理范围和依赖检查。 */
 class GpuDeviceClassCleanupTest {
     private static final String BASE = "/apis/resource.k8s.io/v1/";
     private static final String ID = "nvidia-geforce-rtx-5090-d-32gb";

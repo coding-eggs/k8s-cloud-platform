@@ -40,16 +40,19 @@ public class KafkaMiddlewareAdapter implements MiddlewareAdapter {
             .withGroup(GROUP).withVersion(VERSION).withKind("KafkaNodePool")
             .withPlural("kafkanodepools").withScope("Namespaced").build();
 
+    /** 返回关联的中间件类型编码。 */
     @Override
     public String code() {
         return "kafka";
     }
 
+    /** 声明实例是否使用平台提供的口令。 */
     @Override
     public boolean usesPlatformPassword() {
         return false;   // 内网 KRaft 监听器不开认证
     }
 
+    /** 将实例创建参数转换为待提交的资源定义。 */
     @Override
     public List<CrSpec> buildCreate(MiddlewareCreateRequestDTO req) {
         int replicas = Math.max(3, req.getReplicas() == null ? 3 : req.getReplicas());
@@ -144,11 +147,13 @@ public class KafkaMiddlewareAdapter implements MiddlewareAdapter {
         return true;
     }
 
+    /** 声明实例操作使用的自定义资源上下文。 */
     @Override
     public List<CustomResourceDefinitionContext> contexts() {
         return List.of(NODE_POOL, KAFKA);
     }
 
+    /** 将目标规模写入实例资源配置。 */
     @Override
     public void applyScale(GenericKubernetesResource live, CustomResourceDefinitionContext context,
                            MiddlewareScaleRequestDTO req) {
@@ -165,12 +170,22 @@ public class KafkaMiddlewareAdapter implements MiddlewareAdapter {
         spec.put("resources", resources);
     }
 
+    /**
+     * 生成查询实例状态使用的资源选择条件。
+     *
+     * @param name 目标名称
+     */
     @Override
     public String statusSelector(String name, String kind) {
         // strimzi.io/name=<cluster>-kafka 只命中 broker/controller Pod，不把 Entity Operator 算进来
         return "strimzi.io/cluster=" + name + ",strimzi.io/name=" + name + "-kafka";
     }
 
+    /**
+     * 生成识别实例持久卷声明的选择条件。
+     *
+     * @param name 目标名称
+     */
     @Override
     public String pvcSelector(String name, String instanceId) {
         return "strimzi.io/cluster=" + name;

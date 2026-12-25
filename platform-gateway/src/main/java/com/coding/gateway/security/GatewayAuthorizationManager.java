@@ -34,6 +34,7 @@ public class GatewayAuthorizationManager implements ReactiveAuthorizationManager
         this.decider = decider;
     }
 
+    /** 依据网关路由、请求方法和权限映射判定是否放行。 */
     @Override
     public Mono<AuthorizationResult> authorize(Mono<Authentication> authentication, AuthorizationContext context) {
         ServerWebExchange exchange = context.getExchange();

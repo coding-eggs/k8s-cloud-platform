@@ -19,6 +19,7 @@ import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证未认证请求及不同权限组合的放行结果。 */
 class GatewayAuthorizationManagerTest {
 
     private final PlatformRouteResolver routes = new PlatformRouteResolver(List.of(

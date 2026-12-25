@@ -54,6 +54,7 @@ public class AlertWebhookRequest {
 
     private List<Alert> alerts;
 
+    /** 单条告警的状态、标签及附加说明。 */
     @Data
     public static class Alert {
         /** firing | resolved —— **字符串**（见类注释第 2 条坑） */

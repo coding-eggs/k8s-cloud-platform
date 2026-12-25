@@ -40,6 +40,7 @@ public class PermissionCrossCheckRunner implements SmartInitializingSingleton {
     private final RequestMappingHandlerMapping requestMappingHandlerMapping;
     private final PermissionRegistry registry;
 
+    /** 在单例初始化后核对已注册端点与权限声明。 */
     @Override
     public void afterSingletonsInstantiated() {
         List<Endpoint> eps = new ArrayList<>(MvcEndpoints.live(requestMappingHandlerMapping));

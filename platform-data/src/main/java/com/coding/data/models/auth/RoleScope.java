@@ -4,6 +4,7 @@ package com.coding.data.models.auth;
 public enum RoleScope {
     PLATFORM, TENANT;
 
+    /** 判断输入是否与某个角色范围枚举名一致。 */
     public static boolean isValid(String v) {
         for (RoleScope s : values()) {
             if (s.name().equals(v)) {

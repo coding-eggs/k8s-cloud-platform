@@ -35,6 +35,12 @@ public final class BusinessPodPolicy {
         }
     }
 
+    /**
+     * 检查业务 Pod 是否符合平台限制。
+     *
+     * @param namespace 资源所属的命名空间
+     * @param client 访问目标集群的客户端
+     */
     public static void enforce(PodSpec spec, String namespace, KubernetesClient client, BusinessCredentials.Scope scope) {
         if (spec == null) {
             throw deny("缺少 Pod 模板");
@@ -104,6 +110,11 @@ public final class BusinessPodPolicy {
         return manifest(yaml, app, client, credentials, false);
     }
 
+    /**
+     * 检查清单中的业务工作负载及其 Pod 配置。
+     *
+     * @param client 访问目标集群的客户端
+     */
     public static String manifest(String yaml, AppExecutionContext app, KubernetesClient client,
                                   BusinessCredentials credentials, boolean preview) {
         List<GenericKubernetesResource> objects = ManifestApplier.parse(yaml);

@@ -7,6 +7,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证采集目标选择器与 Operator 生成资源的匹配。 */
 class OtelServiceMonitorObjectsTest {
 
     @Test

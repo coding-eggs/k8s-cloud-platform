@@ -42,6 +42,7 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+/** 验证证书操作的接口契约。 */
 class CertificateControllerTest {
     private static final Query QUERY = new Query("c", "demo");
     private static final UsageQuery USAGES = new UsageQuery("c", "demo", "web");

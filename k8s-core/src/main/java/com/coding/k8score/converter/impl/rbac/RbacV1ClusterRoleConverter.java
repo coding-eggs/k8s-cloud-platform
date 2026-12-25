@@ -18,6 +18,12 @@ import java.util.Map;
  */
 public class RbacV1ClusterRoleConverter implements CommonConverter<ClusterRole, ClusterRoleDTO> {
 
+    /**
+     * 将 ClusterRoleDTO 转换为 集群资源对象。
+     *
+     * @param dto K8s ClusterRole 资源定义，集群级别的 RBAC 角色
+     * @return 转换后的 ClusterRole
+     */
     @Override
     public ClusterRole convert(ClusterRoleDTO dto) {
         ClusterRole clusterRole = new ClusterRole();
@@ -43,6 +49,12 @@ public class RbacV1ClusterRoleConverter implements CommonConverter<ClusterRole, 
         return clusterRole;
     }
 
+    /**
+     * 将 ClusterRole 转换为 平台资源视图。
+     *
+     * @param clusterRole 集群返回的资源对象
+     * @return 转换后的 ClusterRoleDTO，输入为空时返回 null
+     */
     @Override
     public ClusterRoleDTO revert(ClusterRole clusterRole) {
         if (clusterRole == null) {

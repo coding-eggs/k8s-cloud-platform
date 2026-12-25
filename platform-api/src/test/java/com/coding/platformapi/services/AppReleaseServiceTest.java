@@ -70,6 +70,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证发布任务的执行归属和状态管理。 */
 class AppReleaseServiceTest {
 
     static final ObjectMapper JSON = JsonMapper.builder().build();
@@ -346,6 +347,7 @@ class AppReleaseServiceTest {
                 .containsExactlyInAnyOrder("imageTag", "buildSource");
     }
 
+    /** 关联测试中的流水线运行、目标服务、仓库记录和镜像。 */
     private record Batch(PlatformPipelineRun run, List<BuildArtifact> targets, Map<String, String> repositories,
                          List<PlatformAppService> rows, Map<String, PipelineImageArtifact> images) {}
 

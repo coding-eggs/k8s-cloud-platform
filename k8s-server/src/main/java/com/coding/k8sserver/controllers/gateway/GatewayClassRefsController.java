@@ -27,11 +27,18 @@ public class GatewayClassRefsController implements AccessBoundaryAware {
     private final KubernetesOperationsFactory operationsFactory;
     private final ResourceAccessResolver accessResolver;
 
+    /** 声明本控制器采用 UPSTREAM 访问边界，供端点授权检查使用。 */
     @Override
     public AccessBoundary accessBoundary() {
         return AccessBoundary.UPSTREAM;
     }
 
+    /**
+     * 列出可供 Gateway 引用的 GatewayClass。
+     *
+     * @param clusterId 目标集群标识
+     * @return 封装在统一响应中的 GatewayClassDTO 列表
+     */
     @Operation(summary = "列出可供 Gateway 引用的 GatewayClass")
     @PostMapping("/refs")
     public ResponseData<List<GatewayClassDTO>> refs(@RequestParam String clusterId) {

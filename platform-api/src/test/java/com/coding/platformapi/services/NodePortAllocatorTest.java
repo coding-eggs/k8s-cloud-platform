@@ -32,6 +32,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证服务端口预留的归属和复用条件。 */
 class NodePortAllocatorTest {
 
     private final K8sAppClient client = mock(K8sAppClient.class);

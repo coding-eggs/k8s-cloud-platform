@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+/** 验证未登记集群的 GPU 配额访问限制。 */
 class GpuQuotaAccessTest {
     @Test void unregisteredClusterCannotReadOrApply() {
         ResourceAccessResolver access = mock(ResourceAccessResolver.class);

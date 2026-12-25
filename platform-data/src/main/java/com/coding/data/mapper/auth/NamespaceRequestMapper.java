@@ -5,7 +5,9 @@ import com.coding.data.models.auth.PlatformTenantNamespace;
 import org.apache.ibatis.annotations.Param;
 import java.util.List;
 
+/** 通过 MyBatis 映射访问命名空间申请和回收记录。 */
 public interface NamespaceRequestMapper {
+    /** 命名空间回收队列中的查询记录。 */
     record RecoveryRow(String id, String tenantId, String tenantName, String clusterId, String clusterName,
                        String namespace, Long expiresAt, String lifecycle, String lifecycleError, Long lifecycleAttemptAt, boolean requested) {}
 
@@ -16,6 +18,7 @@ public interface NamespaceRequestMapper {
      */
     List<RecoveryRow> recoveryQueue();
 
+    /** 申请可选的集群标识与名称。 */
     record ClusterChoice(String clusterId, String clusterName) {}
 
     /**

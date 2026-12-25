@@ -35,6 +35,7 @@ public class SecretDTO extends BaseResources {
     /** 创建时间（仅查询返回，ISO-8601 字符串） */
     private String creationTime;
 
+    /** 返回该资源在平台 API 中的路径。 */
     @Override
     public String getApiPath() {
         return "/secrets";

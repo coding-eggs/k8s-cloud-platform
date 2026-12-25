@@ -49,12 +49,17 @@ public class AppCopyBindings {
 
     private static final String PREFIX = "@copy-"; // Invalid Kubernetes resource name, even if sent to another renderer.
     private static final Pattern NAME = Pattern.compile("[a-z0-9](?:[-a-z0-9]*[a-z0-9])?(?:\\.[a-z0-9](?:[-a-z0-9]*[a-z0-9])?)*");
+    /** 标识服务内待绑定的资源及所在字段。 */
     record Resource(String serviceKey, String path, String kind, String logicalName) {}
+    /** 描述复制时涉及的依赖类型和原使用情况。 */
     record Dependency(String kind, String productType, boolean initiallyUsed) {}
+    /** 复制后仍待处理的资源和依赖绑定。 */
     record Pending(Map<String, Resource> resources, Map<String, Dependency> dependencies, Set<String> entryPorts,
                    Set<String> hostPathChecks) {}
+    /** 整理后的服务配置、应用设置及待绑定数据。 */
     public record Prepared(Map<String, Map<String, Object>> services, Map<String, Object> settings, String pendingJson) {}
 
+    /** 准备应用复制所用的依赖绑定。 */
     public Prepared prepare(AppSnapshot snapshot) {
         Map<String, Map<String, Object>> drafts = new LinkedHashMap<>();
         Map<String, Resource> resources = new LinkedHashMap<>();
@@ -146,6 +151,11 @@ public class AppCopyBindings {
         retire(appId, pending -> pending.hostPathChecks().removeAll(selected));
     }
 
+    /**
+     * 解除已记录的依赖关联。
+     *
+     * @param appId 应用标识
+     */
     @Transactional
     public void forgetDependency(String appId, String key) {
         retire(appId, pending -> pending.dependencies().remove(key) != null);
@@ -178,6 +188,12 @@ public class AppCopyBindings {
                 .filter(s -> s.startsWith(PREFIX)).collect(Collectors.toSet());
     }
 
+    /**
+     * 查询复制绑定的当前状态。
+     *
+     * @param appId 应用标识
+     * @param tenantId 租户标识
+     */
     public AppCopyStatus status(String appId, String tenantId) {
         PlatformApplication app = AppGuard.require(apps, appId, tenantId);
         PlatformAppCopy copy = copies.selectByTarget(appId);
@@ -332,6 +348,7 @@ public class AppCopyBindings {
         }
     }
 
+    /** 整理复制后仍需处理的绑定提示。 */
     private static void reminders(List<Item> items, String key, Map<String, Object> desired) {
         if (!AppServiceDesired.image(desired).contains("@sha256:")) {
             reminder(items, key, "imageTag", "IMAGE_TAG", "镜像缺少摘要");

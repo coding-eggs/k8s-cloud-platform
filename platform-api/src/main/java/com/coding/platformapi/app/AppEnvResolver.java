@@ -28,9 +28,11 @@ public final class AppEnvResolver {
     public record AppEnvRow(String name, String kind, String value, String secretName, String secretKey) {
     }
 
+    /** 依赖服务的主机和端口。 */
     public record ServiceAddr(String host, int port) {
     }
 
+    /** 环境变量解析结果及发现的配置问题。 */
     public record Result(List<AppInjectDTO> env, List<AppProblemDTO> problems) {
     }
 
@@ -107,6 +109,7 @@ public final class AppEnvResolver {
         }
     }
 
+    /** 解析环境变量中的依赖引用，区分明文值与凭据来源。 */
     public static Result resolve(List<AppEnvRow> rows, Map<String, ConnInfo> deps,
                                  Map<String, ServiceAddr> services) {
         List<AppInjectDTO> env = new ArrayList<>();
@@ -218,6 +221,7 @@ public final class AppEnvResolver {
         return out;
     }
 
+    /** 从已解析的依赖中查找环境变量引用的字段。 */
     private static Resolved lookup(String who, String dep, String field, Map<String, ConnInfo> deps,
                                    Map<String, ServiceAddr> services, List<AppProblemDTO> problems) {
         ConnInfo c = deps.get(dep);

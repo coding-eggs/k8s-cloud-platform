@@ -3,6 +3,7 @@ package com.coding.common.models.k8s.dto;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
+/** Deployment 按名称查询/删除请求参数。 */
 @Data
 @Schema(description = "Deployment 按名称查询/删除请求参数")
 public class DeploymentKeyDTO {

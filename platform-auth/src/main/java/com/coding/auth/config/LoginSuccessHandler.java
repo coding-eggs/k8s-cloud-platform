@@ -30,6 +30,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
+/** 处理认证成功后的登录流程。 */
 @Slf4j
 @Component
 public class LoginSuccessHandler extends SavedRequestAwareAuthenticationSuccessHandler {
@@ -41,6 +42,11 @@ public class LoginSuccessHandler extends SavedRequestAwareAuthenticationSuccessH
     @Autowired
     private PlatformUserMapper userMapper;
 
+    /**
+     * 处理用户认证成功后的会话及响应。
+     *
+     * @throws IOException 读写过程中发生 I/O 错误
+     */
     @Override
     public void onAuthenticationSuccess(HttpServletRequest request,
                                         HttpServletResponse response, Authentication authentication)

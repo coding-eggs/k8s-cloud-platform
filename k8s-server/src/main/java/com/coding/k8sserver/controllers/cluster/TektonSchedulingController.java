@@ -53,6 +53,12 @@ public class TektonSchedulingController implements AccessBoundaryAware {
         return AccessBoundary.UPSTREAM;
     }
 
+    /**
+     * Tekton 调度配置窄投影。
+     *
+     * @param clusterId 目标集群标识
+     * @return 统一响应，数据类型为 TektonSchedulingDTO
+     */
     @PostMapping("/coschedule")
     @Operation(summary = "Tekton 调度配置窄投影",
             description = "只回 coschedule 的值与「允不允许一个 TaskRun 挂两块 PVC workspace」；"

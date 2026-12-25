@@ -10,10 +10,12 @@ import java.util.*;
 public final class GpuScheduling {
     private GpuScheduling() {}
 
+    /** 汇总调度所需的 GPU 请求量。 */
     public static Map<String,Long> requests(Pod pod) {
         return GpuPodInventory.requests(pod);
     }
 
+    /** 计算已分配的 GPU 资源。 */
     public static Map<String,Map<String,Long>> allocated(List<Pod> pods) {
         HashMap<String, Map<String, Long>> allocated = new HashMap<String,Map<String,Long>>();
         for (Pod pod : pods) {
@@ -31,6 +33,11 @@ public final class GpuScheduling {
         return allocated;
     }
 
+    /**
+     * 检查直接绑定节点与 GPU 调度约束的冲突。
+     *
+     * @param name 目标名称
+     */
     public static String directBindingError(List<NodeDTO> nodes, GpuQuotaRules rules, String specId, String name) {
         if (name == null || name.isBlank()) {
             return null;
@@ -48,6 +55,7 @@ public final class GpuScheduling {
         return "请清空「节点名称」（nodeName），让调度器分配 GPU。如需限定节点，请使用节点选择器或节点亲和性。";
     }
 
+    /** 根据调度要求预览 GPU 放置结果。 */
     public static GpuSchedulingPreview preview(String observedAt, List<NodeDTO> nodes,
             Map<String,Map<String,Long>> allocated, GpuQuotaRules rules, Pod pod, String id, String key) {
         PodSpec spec = pod.getSpec();
@@ -109,6 +117,7 @@ public final class GpuScheduling {
                 directBindingError(nodes,rules,id,spec.getNodeName()),notes);
     }
 
+    /** 判断节点是否符合指定放置条件。 */
     public static boolean matchesPlacement(NodeDTO n, PodSpec spec) {
         NodeAffinity affinity = spec.getAffinity() == null ? null : spec.getAffinity().getNodeAffinity();
         NodeSelector required = affinity == null ? null : affinity.getRequiredDuringSchedulingIgnoredDuringExecution();

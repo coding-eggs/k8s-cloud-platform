@@ -19,6 +19,11 @@ public class PlatformOverviewController {
 
     private final PlatformOverviewService overviewService;
 
+    /**
+     * 平台总览。
+     *
+     * @return 统一响应，数据类型为 PlatformOverviewView
+     */
     @PostMapping("/platform")
     @Operation(summary = "平台总览", description = "全部可用集群按资源类型汇总 + 平台服务健康 + 租户；不可用集群只计数、不计入 k8s 侧合计")
     public ResponseData<PlatformOverviewView> platform() {

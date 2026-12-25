@@ -25,6 +25,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+/** 验证安装预览中阻断项的返回。 */
 class ChartInstallServiceTest {
 
     @TempDir

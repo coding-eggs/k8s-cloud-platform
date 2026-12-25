@@ -7,6 +7,7 @@ import java.util.List;
 /** Resolve only the views affected by an authorization change, without scanning Redis. */
 @Repository
 public interface AuthorizationTargetMapper {
+    /** 按用户名和租户定位授权目标。 */
     record Target(String username, String tenantId) {}
 
     /**

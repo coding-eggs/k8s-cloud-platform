@@ -31,6 +31,7 @@ public final class ExecutionIdentity {
         this.currentAccess = new PlatformJwtAuthenticationConverter(dataKey, permissions);
     }
 
+    /** 将认证信息转换为执行面使用的身份表示。 */
     public JwtAuthenticationToken convert(Jwt jwt) {
         if (!(jwt.getClaim(dataKey) instanceof Map<?, ?> data)
                 || !(data.get("username") instanceof String username) || username.isBlank()) {

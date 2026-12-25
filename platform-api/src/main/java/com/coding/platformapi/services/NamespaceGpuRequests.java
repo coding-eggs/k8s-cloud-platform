@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.util.*;
 
+/** 为命名空间申请整理 GPU 选项、配额快照和审核确认结果。 */
 @Service
 @RequiredArgsConstructor
 public class NamespaceGpuRequests {
@@ -21,6 +22,7 @@ public class NamespaceGpuRequests {
         return client.gpuOptions(new GpuNamespaceQuota.Query(cluster,namespace));
     }
 
+    /** 记录申请时所选设备的规格和空间身份。 */
     static List<GpuItem> snapshot(List<GpuItem> input,GpuRequestOptions options) {
         Map<String, Option> catalog = index(options);
         ArrayList<GpuItem> result = new ArrayList<GpuItem>();
@@ -48,6 +50,7 @@ public class NamespaceGpuRequests {
     }
 
     private static long cards(BigDecimal number) {
+        // 仅接受能精确转换为整数的数量，转换失败时进入后续参数错误分支。
         try {
             if (number != null && number.signum() > 0) {
                 return number.longValueExact();
@@ -71,6 +74,7 @@ public class NamespaceGpuRequests {
         for (int i = 0; i < submitted.size(); i++) {
             GpuItem old = submitted.get(i);
             GpuItem fresh = checked.get(i);
+            // 对照申请时记录的资源和当前观测值，规格或命名空间变化时要求重新确认。
             if (!Objects.equals(old.namespaceUid(),fresh.namespaceUid()) || !Objects.equals(old.resourceKey(),fresh.resourceKey())
                     || !Objects.equals(old.product(),fresh.product()) || !Objects.equals(old.nominalGb(),fresh.nominalGb())
                     || !Objects.equals(old.mode(),fresh.mode())) {
@@ -82,10 +86,12 @@ public class NamespaceGpuRequests {
         return result;
     }
 
+    /** 设备申请尚需确认时报告的状态。 */
     static class AwaitingConfirmation extends IllegalStateException {
         AwaitingConfirmation(String reason) { super(reason); }
     }
 
+    /** 将确认的 GPU 资源配置应用到命名空间配额。 */
     void apply(NamespaceRequest request,String allocationUid) {
         String cluster = request.getClusterId(), ns = request.getNamespace();
         GpuNamespaceQuota.Query query = new GpuNamespaceQuota.Query(cluster,ns);
@@ -98,6 +104,7 @@ public class NamespaceGpuRequests {
         LinkedHashMap<String, BigDecimal> changes = new LinkedHashMap<String,BigDecimal>();
         for (GpuItem item : request.getGpuItems()) {
             Option spec = catalog.get(item.specId());
+            // 配额落地前再次核对空间身份和设备规格，避免把原申请套用到变化后的资源。
             if (item.namespaceUid() != null && !uid.equals(item.namespaceUid()) || spec == null
                     || !Objects.equals(spec.product(),item.product()) || !Objects.equals(spec.nominalGb(),item.nominalGb())
                     || !Objects.equals(spec.resourceKey(),item.resourceKey())

@@ -29,11 +29,19 @@ public class CoreV1NamespaceOperations implements ClusterOperations<NamespaceDTO
 
     private final CoreV1NamespaceConverter converter;
 
+    /** 返回当前资源操作使用的 Kubernetes API 版本。 */
     @Override
     public String apiVersion() {
         return apiVersion;
     }
 
+    /**
+     * 按查询条件列出 Namespace 资源。
+     *
+     * @param labelSelector 标签选择条件
+     * @param fieldSelector 字段选择条件
+     * @return 符合条件的资源列表
+     */
     @Override
     public List<NamespaceDTO> list(String labelSelector, String fieldSelector) {
         ListOptions options = new ListOptions();
@@ -47,6 +55,12 @@ public class CoreV1NamespaceOperations implements ClusterOperations<NamespaceDTO
         return items.stream().map(converter::revert).toList();
     }
 
+    /**
+     * 按名称读取 Namespace 资源。
+     *
+     * @param name 目标名称
+     * @return 查得的资源信息
+     */
     @Override
     public NamespaceDTO get(String name) {
         if (!StringUtils.hasText(name)) {
@@ -55,6 +69,12 @@ public class CoreV1NamespaceOperations implements ClusterOperations<NamespaceDTO
         return converter.revert(client.namespaces().withName(name).get());
     }
 
+    /**
+     * 创建 Namespace 资源，通过 Server-Side Apply 提交变更。
+     *
+     * @param dto 待写入的资源描述
+     * @return 创建操作的返回结果
+     */
     @Override
     public NamespaceDTO create(NamespaceDTO dto) {
         if (checkExist(dto.getName())) {
@@ -64,6 +84,12 @@ public class CoreV1NamespaceOperations implements ClusterOperations<NamespaceDTO
         return converter.revert(created);
     }
 
+    /**
+     * 更新 Namespace 资源，通过 Server-Side Apply 提交变更。
+     *
+     * @param dto 待写入的资源描述
+     * @return 更新操作的返回结果
+     */
     @Override
     public NamespaceDTO update(NamespaceDTO dto) {
         Namespace live = client.namespaces().withName(dto.getName()).get();
@@ -76,6 +102,11 @@ public class CoreV1NamespaceOperations implements ClusterOperations<NamespaceDTO
         return converter.revert(updated);
     }
 
+    /**
+     * 删除指定的 Namespace 资源。
+     *
+     * @param name 目标名称
+     */
     @Override
     public void delete(String name) {
         if (!checkExist(name)) {
@@ -84,6 +115,12 @@ public class CoreV1NamespaceOperations implements ClusterOperations<NamespaceDTO
         client.namespaces().withName(name).delete();
     }
 
+    /**
+     * 导出 YAML 格式的 Namespace 资源，序列化前移除 managedFields。
+     *
+     * @param name 目标名称
+     * @return 资源清单文本
+     */
     @Override
     public String yaml(String name) {
         if (!StringUtils.hasText(name)) {
@@ -96,6 +133,12 @@ public class CoreV1NamespaceOperations implements ClusterOperations<NamespaceDTO
         return Serialization.asYaml(ns);
     }
 
+    /**
+     * 检查 Namespace 资源是否存在。
+     *
+     * @param name 目标名称
+     * @return 资源存在时为 true
+     */
     public boolean checkExist(String name) {
         return client.namespaces().withName(name).get() != null;
     }

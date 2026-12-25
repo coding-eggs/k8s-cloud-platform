@@ -5,6 +5,7 @@ import lombok.Data;
 
 import java.util.Map;
 
+/** 入口灰度操作请求（开始 / 调整；全量、回退、指标只用 appId、serviceKey、note / window）。 */
 @Data
 @Schema(description = "入口灰度操作请求（开始 / 调整；全量、回退、指标只用 appId、serviceKey、note / window）")
 public class AppCanaryRequest {

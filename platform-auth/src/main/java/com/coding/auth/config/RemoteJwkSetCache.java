@@ -86,6 +86,7 @@ public class RemoteJwkSetCache {
         }
     }
 
+    /** 根据客户端密钥地址构建远程 JWK 来源。 */
     public static JWKSource<SecurityContext> createRemoteJWKSet(String jwkSetUri) throws MalformedURLException {
         DefaultResourceRetriever retriever = new DefaultResourceRetriever(30000, 30000);
 

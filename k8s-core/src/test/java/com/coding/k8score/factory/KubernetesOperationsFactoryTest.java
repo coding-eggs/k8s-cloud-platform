@@ -14,6 +14,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+/** 验证不同客户端下命名空间资源的操作分派。 */
 class KubernetesOperationsFactoryTest {
 
     private KubernetesOperationsFactory factory;

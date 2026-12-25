@@ -11,6 +11,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+/** 验证 Postgresql 实例配置到中间件资源定义的映射。 */
 class PostgresqlMiddlewareAdapterTest {
 
     private final PostgresqlMiddlewareAdapter adapter = new PostgresqlMiddlewareAdapter();

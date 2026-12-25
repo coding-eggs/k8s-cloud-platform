@@ -20,6 +20,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 
+/** 验证执行期间权限和原分配关系的重新核对。 */
 class AppExecutionAuthorizationTest {
     @Test void rechecksPermissionAndOriginalAllocationAtEveryStage() {
         JwtDecoder jwt = mock(JwtDecoder.class);

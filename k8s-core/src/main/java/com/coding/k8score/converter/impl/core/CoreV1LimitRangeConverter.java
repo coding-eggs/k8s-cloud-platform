@@ -43,6 +43,12 @@ public class CoreV1LimitRangeConverter implements CommonConverter<LimitRange, Li
     public static final List<String> MODELED_ITEM_FIELDS =
             List.of("max", "min", "default", "defaultRequest");
 
+    /**
+     * 将 LimitRangeDTO 转换为 集群资源对象。
+     *
+     * @param dto 命名空间限制范围
+     * @return 转换后的 LimitRange
+     */
     @Override
     public LimitRange convert(LimitRangeDTO dto) {
         List<LimitRangeItem> items = new ArrayList<>();
@@ -60,6 +66,12 @@ public class CoreV1LimitRangeConverter implements CommonConverter<LimitRange, Li
                 .build();
     }
 
+    /**
+     * 将 LimitRange 转换为 平台资源视图。
+     *
+     * @param lr 集群返回的资源对象
+     * @return 转换后的 LimitRangeDTO，输入为空时返回 null
+     */
     @Override
     public LimitRangeDTO revert(LimitRange lr) {
         if (lr == null) {

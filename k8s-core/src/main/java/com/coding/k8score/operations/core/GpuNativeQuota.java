@@ -16,6 +16,7 @@ public final class GpuNativeQuota {
 
     static void checkNamespace(KubernetesClient client, String ns, String uid) {
         Namespace namespace = client.namespaces().withName(ns).get();
+        // 同名空间可能已重建，写入配额前必须核对原 UID 和删除状态。
         if (uid == null || namespace == null || !uid.equals(namespace.getMetadata().getUid())
                 || namespace.getMetadata().getDeletionTimestamp() != null) {
             throw new IllegalStateException("GPU 配额的命名空间身份不匹配或已进入删除流程");
@@ -23,6 +24,7 @@ public final class GpuNativeQuota {
     }
 
     static void checkOwner(HasMetadata obj, String ns, String uid) {
+        // 归属注解和所有者引用都要指向当前命名空间，仅对象名称相同不足以确认归属。
         if (!uid.equals(obj.getMetadata().getAnnotations().get(OWNER))
                 || obj.getMetadata().getOwnerReferences().stream().noneMatch(o -> "v1".equals(o.getApiVersion())
                 && "Namespace".equals(o.getKind()) && ns.equals(o.getName()) && uid.equals(o.getUid()))) {
@@ -34,6 +36,7 @@ public final class GpuNativeQuota {
         return new OwnerReferenceBuilder().withApiVersion("v1").withKind("Namespace").withName(ns).withUid(uid).build();
     }
 
+    /** 识别专用于 GPU 的配额。 */
     public static boolean isDedicated(ResourceQuota rq) {
         ObjectMeta meta = rq.getMetadata();
         if (meta == null || !NAME.equals(meta.getName()) || rq.getSpec() == null) {
@@ -51,15 +54,30 @@ public final class GpuNativeQuota {
                     && "Namespace".equals(o.getKind()) && uid.equals(o.getUid()) && Objects.equals(meta.getNamespace(),o.getName()));
     }
 
+    /**
+     * 读取命名空间原生 GPU 配额。
+     *
+     * @param client 访问目标集群的客户端
+     */
     public static ResourceQuota read(KubernetesClient client,String ns) {
         return client.resourceQuotas().inNamespace(ns).withName(NAME).get();
     }
 
+    /**
+     * 将 GPU 配额变更应用到命名空间。
+     *
+     * @param client 访问目标集群的客户端
+     */
     public static ResourceQuota apply(KubernetesClient client, String ns, String uid, Map<String,Long> hard) {
         checkNamespace(client,ns,uid);
         return apply(client,ns,uid,hard,read(client,ns));
     }
 
+    /**
+     * 将 GPU 配额变更应用到命名空间。
+     *
+     * @param client 访问目标集群的客户端
+     */
     public static ResourceQuota apply(KubernetesClient client, String ns, String uid, Map<String,Long> hard, ResourceQuota live) {
         checkNamespace(client,ns,uid);
         ResourceQuota next = desired(live,ns,uid,hard);
@@ -78,6 +96,7 @@ public final class GpuNativeQuota {
         return api.resource(next).lockResourceVersion(live.getMetadata().getResourceVersion()).update();
     }
 
+    /** 构造本次写入的 GPU 配额对象。 */
     static ResourceQuota desired(ResourceQuota live,String ns,String uid,Map<String,Long> hard) {
         ResourceQuota next;
         if (live == null) {
@@ -110,11 +129,17 @@ public final class GpuNativeQuota {
         return next;
     }
 
+    /**
+     * 核对命名空间的实际配额是否已按期望生效。
+     *
+     * @param client 访问目标集群的客户端
+     */
     public static boolean effective(KubernetesClient client,String ns,String uid,Map<String,Long> hard) {
         checkNamespace(client,ns,uid);
         return effective(read(client,ns),ns,uid,hard);
     }
 
+    /** 核对命名空间的实际配额是否已按期望生效。 */
     public static boolean effective(ResourceQuota live,String ns,String uid,Map<String,Long> hard) {
         if (live == null || live.getStatus() == null || live.getMetadata().getDeletionTimestamp() != null) {
             return false;
@@ -135,6 +160,14 @@ public final class GpuNativeQuota {
         return a != null && b != null && a.getNumericalAmount().compareTo(b.getNumericalAmount()) == 0;
     }
 
+    /**
+     * 从配额状态中读取 requests 前缀对应的资源使用量。
+     *
+     * @param live 实际查询到的配额对象
+     * @param resourceKey 待统计的资源键
+     * @return 精确的整数用量，缺少状态或对应使用量时返回 null
+     * @throws ArithmeticException 用量不能精确表示为 long 时抛出
+     */
     public static Long used(ResourceQuota live,String resourceKey) {
         if (live == null || live.getStatus() == null) {
             return null;

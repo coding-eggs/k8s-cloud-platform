@@ -47,6 +47,12 @@ import java.util.Map;
  */
 public class HpaV2Converter implements CommonConverter<HorizontalPodAutoscaler, HpaDTO> {
 
+    /**
+     * 将 HpaDTO 转换为 集群资源对象。
+     *
+     * @param in 待转换的资源描述
+     * @return 转换后的 HorizontalPodAutoscaler
+     */
     @Override
     public HorizontalPodAutoscaler convert(HpaDTO in) {
         HorizontalPodAutoscalerSpec spec = new HorizontalPodAutoscalerSpec();
@@ -66,6 +72,12 @@ public class HpaV2Converter implements CommonConverter<HorizontalPodAutoscaler, 
                 .build();
     }
 
+    /**
+     * 将 HorizontalPodAutoscaler 转换为 平台资源视图。
+     *
+     * @param hpa 集群返回的资源对象
+     * @return 转换后的 HpaDTO，输入为空时返回 null
+     */
     @Override
     public HpaDTO revert(HorizontalPodAutoscaler hpa) {
         if (hpa == null) {
@@ -114,6 +126,7 @@ public class HpaV2Converter implements CommonConverter<HorizontalPodAutoscaler, 
         return r;
     }
 
+    /** 在平台指标配置与 HPA 指标结构之间转换。 */
     private List<MetricSpec> toMetricSpecs(List<HpaMetricSpecDTO> metrics) {
         if (metrics == null || metrics.isEmpty()) {
             return null;
@@ -167,6 +180,7 @@ public class HpaV2Converter implements CommonConverter<HorizontalPodAutoscaler, 
         return mi;
     }
 
+    /** 在资源转换中将 HpaMetricTargetDTO 映射为 MetricTarget，输入为 null 时返回 null。 */
     private MetricTarget toMetricTarget(HpaMetricTargetDTO t) {
         if (t == null) {
             return null;
@@ -193,6 +207,7 @@ public class HpaV2Converter implements CommonConverter<HorizontalPodAutoscaler, 
         return bh;
     }
 
+    /** 在资源转换中将 HpaScalingRulesDTO 映射为 HPAScalingRules，输入为 null 时返回 null。 */
     private HPAScalingRules toScalingRules(HpaScalingRulesDTO r) {
         if (r == null) {
             return null;
@@ -227,6 +242,7 @@ public class HpaV2Converter implements CommonConverter<HorizontalPodAutoscaler, 
         return d;
     }
 
+    /** 在平台指标配置与 HPA 指标结构之间转换。 */
     private List<HpaMetricSpecDTO> fromMetricSpecs(List<MetricSpec> specs) {
         if (specs == null || specs.isEmpty()) {
             return null;
@@ -283,6 +299,7 @@ public class HpaV2Converter implements CommonConverter<HorizontalPodAutoscaler, 
         return ls.getMatchLabels();
     }
 
+    /** 在资源转换中将 MetricTarget 映射为 HpaMetricTargetDTO，输入为 null 时返回 null。 */
     private HpaMetricTargetDTO fromMetricTarget(MetricTarget mt) {
         if (mt == null) {
             return null;
@@ -309,6 +326,7 @@ public class HpaV2Converter implements CommonConverter<HorizontalPodAutoscaler, 
         return d;
     }
 
+    /** 在资源转换中将 HPAScalingRules 映射为 HpaScalingRulesDTO，输入为 null 时返回 null。 */
     private HpaScalingRulesDTO fromScalingRules(HPAScalingRules rules) {
         if (rules == null) {
             return null;

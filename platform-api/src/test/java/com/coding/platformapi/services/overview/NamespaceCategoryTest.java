@@ -8,6 +8,7 @@ import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证系统保护与普通命名空间的分类依据。 */
 class NamespaceCategoryTest {
 
     private final NamespaceProtectionProperties protection = new NamespaceProtectionProperties();

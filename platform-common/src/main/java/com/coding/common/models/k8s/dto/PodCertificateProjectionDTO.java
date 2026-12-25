@@ -5,6 +5,7 @@ import lombok.Data;
 
 import java.util.Map;
 
+/** Pod 证书投影（Kubelet 自动生成密钥并向 signer 申请证书，自动轮换；credentialBundlePath 与 keyPath+certificateChainPath 二选一）。 */
 @Data
 @Schema(description = "Pod 证书投影（Kubelet 自动生成密钥并向 signer 申请证书，自动轮换；credentialBundlePath 与 keyPath+certificateChainPath 二选一）")
 public class PodCertificateProjectionDTO {

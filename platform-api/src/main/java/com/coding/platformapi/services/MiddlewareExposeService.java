@@ -63,6 +63,11 @@ public class MiddlewareExposeService {
         this.guard = guard;
     }
 
+    /**
+     * 列出中间件对外访问配置。
+     *
+     * @param tenantId 租户标识
+     */
     public MiddlewareExposeView list(String instanceId, String tenantId) {
         PlatformMiddlewareInstance instance = require(instanceId, tenantId);
         MiddlewareExposeCatalog.Result catalog = MiddlewareExposeCatalog.of(instance);
@@ -98,6 +103,11 @@ public class MiddlewareExposeService {
         return new MiddlewareExposeView(null, gatewayUnavailable(instance.getClusterId()), unauthenticated, out);
     }
 
+    /**
+     * 更新中间件对外访问配置。
+     *
+     * @param tenantId 租户标识
+     */
     public MiddlewareExposeView update(String instanceId, String endpointKey, String mode, String tenantId) {
         PlatformMiddlewareInstance instance = require(instanceId, tenantId);
         MiddlewareExposeCatalog.Result catalog = MiddlewareExposeCatalog.of(instance);

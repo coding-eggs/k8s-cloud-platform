@@ -21,6 +21,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+/** 验证权限重载失败后旧规则的保留。 */
 class PermissionRegistryReloaderTest {
 
     private final PlatformPermissionMapper mapper = mock(PlatformPermissionMapper.class);

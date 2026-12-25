@@ -37,6 +37,7 @@ public class WorkloadProbeOperations {
 
     private final KubernetesClient client;
 
+    /** 探测目标工作负载的运行状态。 */
     public List<WorkloadProbeResultDTO> probe(List<WorkloadProbeTargetDTO> targets) {
         // ⭐ 两件事分开：**成本**按候选归并（同一 (namespace, kind) 只 list 一次；CRD 每个名字一次 get），
         //    **结果顺序**严格跟着入参走。消费方（ClusterComponentService）按下标把结果贴回组件 code。
@@ -166,6 +167,7 @@ public class WorkloadProbeOperations {
         return v == null ? 0 : v;
     }
 
+    /** 比对探测目标与候选工作负载。 */
     private WorkloadProbeResultDTO match(WorkloadProbeTargetDTO t, List<Cand> listed) {
         List<Cand> matched = candidates(t, listed);
 

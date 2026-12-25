@@ -9,6 +9,7 @@ import java.lang.reflect.Method;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证镜像仓库连接视图的字段边界。 */
 class RegistryControllerTest {
 
     // 只允许这四个公开字段，新增字段时必须确认不会泄露凭据。

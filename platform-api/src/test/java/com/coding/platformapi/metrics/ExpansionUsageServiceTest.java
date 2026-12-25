@@ -20,6 +20,7 @@ import static com.coding.platformapi.metrics.ExpansionUsageService.Part.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+/** 验证扩容查询对不同集群同名命名空间的区分。 */
 class ExpansionUsageServiceTest {
     final PlatformTenantNamespaceMapper allocations = mock(PlatformTenantNamespaceMapper.class);
     final NamespaceRequestMapper requests = mock(NamespaceRequestMapper.class);

@@ -46,16 +46,19 @@ public class MysqlMiddlewareAdapter implements MiddlewareAdapter {
             .withKind("PerconaServerMySQL").withPlural("perconaservermysqls")
             .withScope("Namespaced").build();
 
+    /** 返回关联的中间件类型编码。 */
     @Override
     public String code() {
         return "mysql";
     }
 
+    /** 声明实例是否使用平台提供的口令。 */
     @Override
     public boolean usesPlatformPassword() {
         return false;
     }
 
+    /** 将实例创建参数转换为待提交的资源定义。 */
     @Override
     public List<CrSpec> buildCreate(MiddlewareCreateRequestDTO req) {
         int size = sizeOf(req);
@@ -123,11 +126,13 @@ public class MysqlMiddlewareAdapter implements MiddlewareAdapter {
         return true;
     }
 
+    /** 声明实例操作使用的自定义资源上下文。 */
     @Override
     public List<CustomResourceDefinitionContext> contexts() {
         return List.of(CRD);
     }
 
+    /** 将目标规模写入实例资源配置。 */
     @Override
     public void applyScale(GenericKubernetesResource live, CustomResourceDefinitionContext context,
                            MiddlewareScaleRequestDTO req) {
@@ -168,6 +173,11 @@ public class MysqlMiddlewareAdapter implements MiddlewareAdapter {
         }
     }
 
+    /**
+     * 生成查询实例状态使用的资源选择条件。
+     *
+     * @param name 目标名称
+     */
     @Override
     public String statusSelector(String name, String kind) {
         // 数据 Pod 与 HAProxy Pod 都算实例的组成部分（HAProxy 是统一入口，它挂了这个实例就用不了）；
@@ -175,6 +185,7 @@ public class MysqlMiddlewareAdapter implements MiddlewareAdapter {
         return "app.kubernetes.io/instance=" + name;
     }
 
+    /** 计算实例期望的 Pod 数量。 */
     @Override
     public Integer desiredPods(GenericKubernetesResource live, String kind) {
         Object mysql = specOf(live).get("mysql");
@@ -185,6 +196,11 @@ public class MysqlMiddlewareAdapter implements MiddlewareAdapter {
         return null;
     }
 
+    /**
+     * 生成识别实例持久卷声明的选择条件。
+     *
+     * @param name 目标名称
+     */
     @Override
     public String pvcSelector(String name, String instanceId) {
         // Percona 给数据卷打的标签

@@ -21,6 +21,12 @@ public class GatewayClassConverter {
 
     private static final List<String> MODELED_SPEC_KEYS = List.of("controllerName", "parametersRef", "description");
 
+    /**
+     * 将 GatewayClassDTO 转换为 集群资源对象。
+     *
+     * @param dto 待转换的资源描述
+     * @return 转换后的 GenericKubernetesResource
+     */
     public GenericKubernetesResource convert(GatewayClassDTO dto) {
         GenericKubernetesResource res = new GenericKubernetesResource();
         res.setApiVersion(API_VERSION);
@@ -40,6 +46,12 @@ public class GatewayClassConverter {
         return res;
     }
 
+    /**
+     * 将 GenericKubernetesResource 转换为 平台资源视图。
+     *
+     * @param res 集群返回的资源对象
+     * @return 转换后的 GatewayClassDTO
+     */
     @SuppressWarnings("unchecked")
     public GatewayClassDTO revert(GenericKubernetesResource res) {
         GatewayClassDTO dto = new GatewayClassDTO();

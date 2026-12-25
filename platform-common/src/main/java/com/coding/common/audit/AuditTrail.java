@@ -22,20 +22,26 @@ public final class AuditTrail implements AutoCloseable {
         CURRENT.set(this);
     }
 
+    /** 建立本次操作的审计上下文。 */
     public static AuditTrail open(String request, BiConsumer<String,String> publish) {
         return new AuditTrail(request, publish);
     }
 
+    /** 判断标识能否用于审计关联。 */
     public static String validId(String id) {
         if (id != null && id.length() == 36) {
+            // 无法解析为 UUID 的输入与缺失标识一样，都会重新生成审计标识。
             try { return UUID.fromString(id).toString(); } catch (IllegalArgumentException ignored) { }
         }
         return UUID.randomUUID().toString();
     }
 
+    /** 读取审计关联的请求标识。 */
     public static String requestId() { return CURRENT.get() == null ? null : CURRENT.get().request; }
+    /** 读取关联的执行标识。 */
     public static String executionId() { return CURRENT.get() == null ? null : CURRENT.get().execution; }
 
+    /** 记录执行关联信息。 */
     public static void execution(Long id) {
         AuditTrail s = CURRENT.get();
         if (s != null && id != null) {
@@ -43,15 +49,18 @@ public final class AuditTrail implements AutoCloseable {
         }
     }
 
+    /** 记录核验阶段的审计信息。 */
     public static <T> T verifying(Supplier<T> check) {
         AuditTrail s = CURRENT.get();
         if (s == null) {
             return check.get();
         }
         CURRENT.remove();
+        // 临时切换的审计上下文只对本次调用生效，结束后恢复原值。
         try { return check.get(); } finally { CURRENT.set(s); }
     }
 
+    /** 记录本次操作的目标。 */
     public static void target(String tenant, String cluster, String ns) {
         AuditTrail s = CURRENT.get();
         if (s == null || cluster == null || ns == null || s.cluster != null) {
@@ -65,6 +74,7 @@ public final class AuditTrail implements AutoCloseable {
         }
     }
 
+    /** 接收审计目标信息。 */
     public static void acceptTarget(String target) {
         if (target == null) {
             return;
@@ -75,6 +85,7 @@ public final class AuditTrail implements AutoCloseable {
         }
     }
 
+    /** 补充审计身份信息。 */
     public static void identity(String value) {
         AuditTrail s = CURRENT.get();
         if (s == null || value == null || !value.matches("ADMIN|MULTIPLE|SA:[a-z0-9.-]{1,63}")) {
@@ -86,6 +97,7 @@ public final class AuditTrail implements AutoCloseable {
         }
     }
 
+    /** 确定审计记录中的操作模式。 */
     public static void mode(PlatformAuditLog row, Authentication auth, String hat) {
         if (hat != null) {
             row.setViewType("TENANT");
@@ -99,6 +111,7 @@ public final class AuditTrail implements AutoCloseable {
         }
     }
 
+    /** 将已收集的上下文应用到审计记录。 */
     public static void apply(PlatformAuditLog row) {
         AuditTrail s = CURRENT.get();
         if (s == null) {
@@ -114,6 +127,7 @@ public final class AuditTrail implements AutoCloseable {
         }
     }
 
+    /** 结束当前审计上下文。 */
     @Override public void close() {
         if (previous == null) {
             CURRENT.remove();

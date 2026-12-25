@@ -15,11 +15,16 @@ public record LonghornPlan(List<String> nodes, String diskPath, int replicas, in
     public static final String LABEL = "platform.coding/longhorn";
     public static final String PROBE_IMAGE = "docker.io/library/busybox:1.37.0";
 
+    /** 安装预检的目标和配置。 */
     public record Query(String clusterId, LonghornPlan plan, String imageSource) {}
+    /** 节点探测所需的信息。 */
     public record Probe(String clusterId, LonghornPlan plan, String host, String project) {}
+    /** 预检中的单项结果。 */
     public record Result(String node, boolean passed, String message) {}
+    /** 汇总存储安装前的检查结果。 */
     public record Report(List<Result> results) {}
 
+    /** 校验存储安装计划中的节点和磁盘配置。 */
     public void validate() {
         if (nodes == null || nodes.isEmpty() || nodes.size() > 100 || new HashSet<>(nodes).size() != nodes.size()
                 || nodes.stream().anyMatch(n -> n == null || n.length() > 253 || !n.matches("[a-z0-9]([a-z0-9.-]*[a-z0-9])?"))) {
@@ -37,6 +42,7 @@ public record LonghornPlan(List<String> nodes, String diskPath, int replicas, in
         }
     }
 
+    /** 核对存储计划与目标环境的兼容性。 */
     public void requireCompatible(LonghornPlan previous) {
         if (previous != null && (!nodes.containsAll(previous.nodes()) || !diskPath.equals(previous.diskPath())
                 || replicas != previous.replicas() || reservedPercentage != previous.reservedPercentage())) {
@@ -48,6 +54,7 @@ public record LonghornPlan(List<String> nodes, String diskPath, int replicas, in
         throw new CloudPlatformException(EnumResponseType.ERROR, reason);
     }
 
+    /** 生成安装存储组件所需的配置。 */
     public Map<String, Object> values() {
         validate();
         return Map.of("global", Map.of("nodeSelector", Map.of(LABEL, "true")),

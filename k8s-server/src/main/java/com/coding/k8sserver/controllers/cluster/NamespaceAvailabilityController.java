@@ -11,12 +11,14 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
+/** 命名空间可用性的集群执行接口。 */
 @Tag(name = "命名空间可用性")
 @RestController
 @RequiredArgsConstructor
 public class NamespaceAvailabilityController implements AccessBoundaryAware {
     private final K8sProvisioningService provisioning;
 
+    /** 声明本控制器采用 UPSTREAM 访问边界，供端点授权检查使用。 */
     @Override
     public AccessBoundary accessBoundary() {
         return AccessBoundary.UPSTREAM;

@@ -13,6 +13,7 @@ import org.mockito.MockedStatic;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 
+/** 验证设备类依赖在操作前发生变化时的返回结果。 */
 class GpuDeviceClassControllerTest {
     @Test void changedDependenciesAreReportedAsAnActionableBusinessError() {
         ResourceAccessResolver resolver = mock(ResourceAccessResolver.class);

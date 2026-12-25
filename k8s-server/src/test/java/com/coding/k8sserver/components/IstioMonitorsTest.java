@@ -35,11 +35,13 @@ import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+/** 验证组件安装顺序不同情况下监控对象的创建。 */
 class IstioMonitorsTest {
     private static final OwnerReference GATEWAY_OWNER =
             new OwnerReferenceBuilder().withApiVersion("apps/v1")
                     .withKind("Deployment").withName("external-gateway").withUid("uid").build();
 
+    /** 分别覆盖先装网格和先装监控的顺序，检查最终的采集配置。 */
     @Test
     void installsTheMonitorAfterEitherComponentAndReusesItOnUpgrade() throws Exception {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);

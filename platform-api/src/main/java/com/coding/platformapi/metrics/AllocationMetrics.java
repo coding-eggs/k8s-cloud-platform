@@ -49,6 +49,7 @@ public final class AllocationMetrics {
                 || "kube_namespace_labels".equals(record) || METRICS.contains(record);
     }
 
+    /** 构造命名空间分配使用的指标规则。 */
     public static Map<String, Object> rules() {
         List<Map<String, String>> rules = new ArrayList<>();
         String labels = "kube_namespace_labels{" + KSM + "," + LABEL + "!=\"\"}";

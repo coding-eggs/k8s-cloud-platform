@@ -21,6 +21,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证日志查询时间范围与日期索引的对应关系。 */
 class LogQueryServiceTest {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();

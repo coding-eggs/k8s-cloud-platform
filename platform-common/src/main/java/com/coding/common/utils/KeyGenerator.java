@@ -22,10 +22,16 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Base64;
 
+/** 生成签名和加密所需的密钥。 */
 @Slf4j
 public class KeyGenerator {
 
 
+    /**
+     * 生成用于签名的密钥。
+     *
+     * @throws JOSEException 令牌加解密或签名处理失败
+     */
     public static String generateSigningKey(String sigAlg, Curve curve, String keyId) throws JOSEException {
 
         JWSAlgorithm jwsAlgorithm = JWSAlgorithm.parse(sigAlg);
@@ -71,6 +77,11 @@ public class KeyGenerator {
         throw new JWKException("不支持的签名算法");
     }
 
+    /**
+     * 生成用于加密的密钥。
+     *
+     * @throws JOSEException 令牌加解密或签名处理失败
+     */
     public static String generateEncryptionKey(String alg, String keyId, Curve curve) throws JOSEException {
 
         JWEAlgorithm jweAlgorithm = JWEAlgorithm.parse(alg);
@@ -140,6 +151,7 @@ public class KeyGenerator {
     }
 
 
+    /** 关联同一密钥对的私钥与公钥。 */
     @Data
     @AllArgsConstructor
     public static class StaticKeyPair {
@@ -147,6 +159,11 @@ public class KeyGenerator {
         private String publicKey;
     }
 
+    /**
+     * 运行本地标识生成示例并输出生成结果。
+     *
+     * @throws JOSEException 令牌加解密或签名处理失败
+     */
     public static void main(String[] args) throws JOSEException, NoSuchAlgorithmException {
 
         LocalDateTime localDateTime = LocalDateTime.now();

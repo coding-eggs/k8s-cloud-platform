@@ -11,6 +11,7 @@ import java.util.Map;
  */
 public record AppCanaryMetricsView(String window, String protocol, Group internal, Group external) {
 
+    /** 同一指标下稳定版本和灰度版本的对照。 */
     public record Group(Map<String, Double> stable, Map<String, Double> canary) {
     }
 }

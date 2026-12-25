@@ -67,11 +67,18 @@ public class AppController implements AccessBoundaryAware {
         this.events = events;
     }
 
+    /** 声明本控制器采用 UPSTREAM 访问边界，供端点授权检查使用。 */
     @Override
     public AccessBoundary accessBoundary() {
         return AccessBoundary.UPSTREAM;
     }
 
+    /**
+     * 逐节点渲染并合并成一份清单（不写集群）。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 AppRenderResultDTO
+     */
     @PostMapping("/render")
     @Operation(summary = "逐节点渲染并合并成一份清单（不写集群）")
     public ResponseData<AppRenderResultDTO> render(@RequestBody AppRenderRequestDTO request) {
@@ -84,18 +91,36 @@ public class AppController implements AccessBoundaryAware {
         return new ResponseData<>(result);
     }
 
+    /**
+     * 把合并后的清单 SSA 到集群（fieldManager=platform-app）。
+     *
+     * @param request 请求参数
+     * @return 封装在统一响应中的 AppObjectRefDTO 列表
+     */
     @PostMapping("/apply")
     @Operation(summary = "把合并后的清单 SSA 到集群（fieldManager=platform-app）")
     public ResponseData<List<AppObjectRefDTO>> apply(@RequestBody AppApplyRequestDTO request) {
         return new ResponseData<>(apply.apply(request));
     }
 
+    /**
+     * 删除差集对象（PVC 默认跳过）。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 Integer
+     */
     @PostMapping("/prune")
     @Operation(summary = "删除差集对象（PVC 默认跳过）")
     public ResponseData<Integer> prune(@RequestBody AppPruneRequestDTO request) {
         return new ResponseData<>(apply.prune(request));
     }
 
+    /**
+     * 跑一次中间件初始化（一次性 Job，等完成并取日志）。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 AppInitResultDTO
+     */
     @PostMapping("/init")
     @Operation(summary = "跑一次中间件初始化（一次性 Job，等完成并取日志）")
     public ResponseData<AppInitResultDTO> init(@RequestBody AppInitRequestDTO request) {
@@ -104,6 +129,12 @@ public class AppController implements AccessBoundaryAware {
         return new ResponseData<>(init.run(request));
     }
 
+    /**
+     * 把跨命名空间依赖的凭据 Secret 对齐到应用命名空间。
+     *
+     * @param request 请求参数
+     * @return 操作状态，不携带业务数据
+     */
     @PostMapping("/dependency-secrets")
     @Operation(summary = "把跨命名空间依赖的凭据 Secret 对齐到应用命名空间",
             description = "幂等 SSA；副本带平台标签，本应用不再需要的副本会被删掉。发布 / 初始化前由 platform-api 调用")
@@ -113,6 +144,12 @@ public class AppController implements AccessBoundaryAware {
         return new ResponseData<>();
     }
 
+    /**
+     * 现读这些对象的就绪状态。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 AppStatusResultDTO
+     */
     @PostMapping("/status")
     @Operation(summary = "现读这些对象的就绪状态")
     public ResponseData<AppStatusResultDTO> status(@RequestBody AppStatusRequestDTO request) {
@@ -121,6 +158,12 @@ public class AppController implements AccessBoundaryAware {
         return new ResponseData<>(status.status(request));
     }
 
+    /**
+     * 应用自己的 Kubernetes 事件（排障第一现场）。
+     *
+     * @param request 请求参数
+     * @return 封装在统一响应中的 AppEventDTO 列表
+     */
     @PostMapping("/events")
     @Operation(summary = "应用自己的 Kubernetes 事件（排障第一现场）",
             description = "按平台标签 platform.coding/app 找对象，工作负载建出来的 ReplicaSet/Pod 按名字前缀并入；"
@@ -130,6 +173,12 @@ public class AppController implements AccessBoundaryAware {
         return new ResponseData<>(events.events(request));
     }
 
+    /**
+     * 下发/删除命名空间的应用端口池 ListenerSet。
+     *
+     * @param request 请求参数
+     * @return 布尔值及接口响应状态
+     */
     @PostMapping("/ingress-listenerset")
     @Operation(summary = "下发/删除命名空间的应用端口池 ListenerSet",
             description = "幂等 SSA；listeners 为空 = 删除并去掉命名空间放行标签；ListenerSet CRD 缺失返回 false")
@@ -137,6 +186,14 @@ public class AppController implements AccessBoundaryAware {
         return new ResponseData<>(ingress.apply(request));
     }
 
+    /**
+     * 查询命名空间应用端口池 ListenerSet 状态。
+     *
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     * @return 统一响应，数据类型为 IngressListenerSetStatusDTO
+     */
     @GetMapping("/ingress-listenerset")
     @Operation(summary = "查询命名空间应用端口池 ListenerSet 状态")
     public ResponseData<IngressListenerSetStatusDTO> ingressListenerSetStatus(@RequestParam String clusterId,
@@ -145,6 +202,14 @@ public class AppController implements AccessBoundaryAware {
         return new ResponseData<>(ingress.status(clusterId, namespace, name));
     }
 
+    /**
+     * 查询 Service 声明的端口（应用端口池只分配网关 Service 上已声明的端口）。
+     *
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @param name 目标名称
+     * @return 封装在统一响应中的 Integer 列表
+     */
     @GetMapping("/service-ports")
     @Operation(summary = "查询 Service 声明的端口（应用端口池只分配网关 Service 上已声明的端口）")
     public ResponseData<List<Integer>> servicePorts(@RequestParam String clusterId,
@@ -153,6 +218,12 @@ public class AppController implements AccessBoundaryAware {
         return new ResponseData<>(ingress.servicePorts(clusterId, namespace, name));
     }
 
+    /**
+     * 查询集群里所有 Service 已占用的 nodePort（平台给 NodePort 暴露挑端口时避让）。
+     *
+     * @param clusterId 目标集群标识
+     * @return 封装在统一响应中的 NodePortUseDTO 列表
+     */
     @GetMapping("/node-ports")
     @Operation(summary = "查询集群里所有 Service 已占用的 nodePort（平台给 NodePort 暴露挑端口时避让）")
     public ResponseData<List<NodePortUseDTO>> usedNodePorts(

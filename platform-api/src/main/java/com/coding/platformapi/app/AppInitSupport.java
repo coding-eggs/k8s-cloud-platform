@@ -16,6 +16,7 @@ public final class AppInitSupport {
     private AppInitSupport() {
     }
 
+    /** 判断依赖类型是否支持初始化。 */
     public static boolean supports(String code) {
         return code != null && SUPPORTED.contains(code);
     }

@@ -48,6 +48,12 @@ public class TcpRouteConverter {
 
     // ==================== 正向：DTO → CRD ====================
 
+    /**
+     * 将 TcpRouteDTO 转换为 集群资源对象。
+     *
+     * @param dto 待转换的资源描述
+     * @return 转换后的 GenericKubernetesResource
+     */
     public GenericKubernetesResource convert(TcpRouteDTO dto) {
         GenericKubernetesResource res = new GenericKubernetesResource();
         res.setApiVersion(apiVersion());
@@ -68,6 +74,12 @@ public class TcpRouteConverter {
 
     // ==================== 反向：CRD → DTO ====================
 
+    /**
+     * 将 GenericKubernetesResource 转换为 平台资源视图。
+     *
+     * @param res 集群返回的资源对象
+     * @return 转换后的 TcpRouteDTO
+     */
     public TcpRouteDTO revert(GenericKubernetesResource res) {
         TcpRouteDTO dto = new TcpRouteDTO();
         if (res == null) {

@@ -18,6 +18,7 @@ import org.springframework.transaction.annotation.EnableTransactionManagement;
 
 import java.util.List;
 
+/** 认证服务的 Spring Boot 入口，提供签发令牌使用的 JWK 来源。 */
 @EnableScheduling
 @EnableTransactionManagement
 @ComponentScan(basePackages = {"com.coding.common", "com.coding.auth", "com.coding.data"})
@@ -29,6 +30,7 @@ import java.util.List;
 @Import(ServletAuditConfiguration.class)
 public class PlatformAuthApplication {
 
+    /** 启动 platform-auth 服务并初始化 Spring 应用上下文。 */
     public static void main(String[] args) {
         SpringApplication.run(PlatformAuthApplication.class, args);
     }

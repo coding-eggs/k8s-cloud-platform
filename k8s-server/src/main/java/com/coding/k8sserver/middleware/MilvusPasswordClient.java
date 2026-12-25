@@ -74,6 +74,7 @@ final class MilvusPasswordClient {
         try {
             response = CLIENT.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         } catch (InterruptedException e) {
+            // 恢复当前线程的中断标记，让外层任务仍能感知取消信号。
             Thread.currentThread().interrupt();
             throw new CloudPlatformException(EnumResponseType.ERROR, "改密码请求被中断");
         } catch (Exception e) {

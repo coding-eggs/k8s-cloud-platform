@@ -15,6 +15,7 @@ public record PipelineGitCommit(String sha, String message) {
     // 多读一个字节判断截断。Base64 最多 2788 字节，给 Tekton 的结果封装留余量。
     public static final int CAPTURE_BYTES = HEADER_BYTES + MESSAGE_BYTES + 1;
 
+    /** 从流水线结果提取提交信息。 */
     public static PipelineGitCommit fromResult(String encoded) {
         if (encoded == null || encoded.length() > 4 * ((CAPTURE_BYTES + 2) / 3)) {
             return null;

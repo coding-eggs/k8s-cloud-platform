@@ -27,6 +27,13 @@ import java.io.IOException;
 @RestController
 public class TestController {
 
+    /**
+     * 接收 OAuth2 授权回调并返回临时重定向。
+     *
+     * @param code 回调携带的授权码
+     * @param response 用于写入响应的 HTTP 对象
+     * @throws IOException 读写过程中发生 I/O 错误
+     */
     @Operation(summary = "接收 OAuth2 授权回调并返回临时重定向", description = "联调占位接口。请勿传入真实授权码。")
     @GetMapping("/callback")
     public void callback(@RequestParam(value = "code", required = false) String code, HttpServletResponse response) throws IOException {

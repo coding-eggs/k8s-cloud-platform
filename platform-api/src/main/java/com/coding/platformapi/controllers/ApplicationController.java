@@ -72,6 +72,12 @@ public class ApplicationController {
         this.canary = canary;
     }
 
+    /**
+     * 应用列表（租户按归属收窄；管理员不传 tenantId 看全部）。
+     *
+     * @param request 请求参数
+     * @return 封装在统一响应中的 ApplicationView 列表
+     */
     @PostMapping("/list")
     @Operation(summary = "应用列表（租户按归属收窄；管理员不传 tenantId 看全部）")
     public ResponseData<List<ApplicationView>> list(@RequestBody ApplicationQueryRequest request) {
@@ -79,6 +85,12 @@ public class ApplicationController {
                 auth.effectiveTenantId(request.getTenantId())));
     }
 
+    /**
+     * 应用详情（台账字段与线上发布号）。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 ApplicationView
+     */
     @PostMapping("/get")
     @Operation(summary = "应用详情（台账字段与线上发布号）")
     public ResponseData<ApplicationView> get(@RequestBody ApplicationQueryRequest request) {
@@ -86,6 +98,12 @@ public class ApplicationController {
                 auth.effectiveTenantId(request.getTenantId())));
     }
 
+    /**
+     * 创建应用（只建台账，不部署）。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 ApplicationView
+     */
     @PostMapping("/create")
     @Auditable(action = AuditAction.APPLICATION_CREATE, target = "#request.name")
     @Operation(summary = "创建应用（只建台账，不部署）")
@@ -94,6 +112,12 @@ public class ApplicationController {
                 auth.effectiveTenantId(request.getTenantId())));
     }
 
+    /**
+     * 删除应用（先删集群对象，PVC 保留）。
+     *
+     * @param request 请求参数
+     * @return 操作状态，不携带业务数据
+     */
     @PostMapping("/delete")
     @Auditable(action = AuditAction.APPLICATION_DELETE, target = "#request.appId")
     @Operation(summary = "删除应用（先删集群对象，PVC 保留）")
@@ -102,6 +126,12 @@ public class ApplicationController {
         return new ResponseData<>();
     }
 
+    /**
+     * 新建应用的可选项（命名空间）。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 ApplicationOptionsView
+     */
     @PostMapping("/options")
     @Operation(summary = "新建应用的可选项（命名空间）")
     public ResponseData<ApplicationOptionsView> options(@RequestBody ApplicationQueryRequest request) {
@@ -111,6 +141,12 @@ public class ApplicationController {
 
     // ---- 服务、依赖、发布与执行 ----
 
+    /**
+     * 添加服务（只写期望配置，不发布）。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 AppServiceView
+     */
     @PostMapping("/service/create")
     @Auditable(action = AuditAction.APPLICATION_SERVICE_CREATE, target = "#request.appId + '/' + #request.serviceKey")
     @Operation(summary = "添加服务（只写期望配置，不发布）")
@@ -118,6 +154,12 @@ public class ApplicationController {
         return new ResponseData<>(serviceConfig.create(request, auth.effectiveTenantId(request.getTenantId())));
     }
 
+    /**
+     * 修改服务期望配置（version 乐观锁；key 不可改）。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 AppServiceView
+     */
     @PostMapping("/service/update")
     @Auditable(action = AuditAction.APPLICATION_SERVICE_UPDATE, target = "#request.appId + '/' + #request.serviceKey")
     @Operation(summary = "修改服务期望配置（version 乐观锁；key 不可改）")
@@ -125,6 +167,12 @@ public class ApplicationController {
         return new ResponseData<>(serviceConfig.update(request, auth.effectiveTenantId(request.getTenantId())));
     }
 
+    /**
+     * 移除服务（已发布过的标记待删除，下次发布勾选后生效）。
+     *
+     * @param request 请求参数
+     * @return 操作状态，不携带业务数据
+     */
     @PostMapping("/service/remove")
     @Auditable(action = AuditAction.APPLICATION_SERVICE_REMOVE, target = "#request.appId + '/' + #request.serviceKey")
     @Operation(summary = "移除服务（已发布过的标记待删除，下次发布勾选后生效）")
@@ -133,6 +181,12 @@ public class ApplicationController {
         return new ResponseData<>();
     }
 
+    /**
+     * 修改应用设置（链路追踪 / 服务网格；只写期望值，发布勾选「应用设置」后生效；version 乐观锁）。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 AppSettingsView
+     */
     @PostMapping("/settings/update")
     @Auditable(action = AuditAction.APPLICATION_SETTINGS_UPDATE, target = "#request.appId")
     @Operation(summary = "修改应用设置（链路追踪 / 服务网格；只写期望值，发布勾选「应用设置」后生效；version 乐观锁）")
@@ -140,6 +194,12 @@ public class ApplicationController {
         return new ResponseData<>(serviceConfig.updateSettings(request, auth.effectiveTenantId(request.getTenantId())));
     }
 
+    /**
+     * 添加依赖：新建 / 绑定中间件实例，或登记外部连接（只收 Secret 引用，不收明文口令）。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 AppOverviewView.DependencyRow
+     */
     @PostMapping("/dependency/add")
     @Auditable(action = AuditAction.APPLICATION_DEPENDENCY_ADD, target = "#request.appId + '/' + #request.key")
     @Operation(summary = "添加依赖：新建 / 绑定中间件实例，或登记外部连接（只收 Secret 引用，不收明文口令）")
@@ -147,6 +207,12 @@ public class ApplicationController {
         return new ResponseData<>(dependency.add(request, operator(), auth.effectiveTenantId(request.getTenantId())));
     }
 
+    /**
+     * 修改外部连接（地址 / 端口 / Secret 登记；依赖名与协议不可改；引用方下次发布生效）。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 AppOverviewView.DependencyRow
+     */
     @PostMapping("/dependency/update")
     @Auditable(action = AuditAction.APPLICATION_DEPENDENCY_UPDATE, target = "#request.appId + '/' + #request.key")
     @Operation(summary = "修改外部连接（地址 / 端口 / Secret 登记；依赖名与协议不可改；引用方下次发布生效）")
@@ -154,6 +220,12 @@ public class ApplicationController {
         return new ResponseData<>(dependency.update(request, auth.effectiveTenantId(request.getTenantId())));
     }
 
+    /**
+     * 移除依赖（仍被引用时拒绝；CREATED 实例可选删除，默认保留）。
+     *
+     * @param request 请求参数
+     * @return 操作状态，不携带业务数据
+     */
     @PostMapping("/dependency/remove")
     @Auditable(action = AuditAction.APPLICATION_DEPENDENCY_REMOVE, target = "#request.appId + '/' + #request.key")
     @Operation(summary = "移除依赖（仍被引用时拒绝；CREATED 实例可选删除，默认保留）")
@@ -162,6 +234,12 @@ public class ApplicationController {
         return new ResponseData<>();
     }
 
+    /**
+     * 手动触发依赖初始化（实例就绪后；异步，状态与日志见 overview）。
+     *
+     * @param request 请求参数
+     * @return 操作状态，不携带业务数据
+     */
     @PostMapping("/dependency/init")
     @Auditable(action = AuditAction.APPLICATION_DEPENDENCY_INIT, target = "#request.appId + '/' + #request.key")
     @Operation(summary = "手动触发依赖初始化（实例就绪后；异步，状态与日志见 overview）")
@@ -170,6 +248,12 @@ public class ApplicationController {
         return new ResponseData<>();
     }
 
+    /**
+     * 应用概览：服务现读状态、依赖、待发布与执行进度。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 AppOverviewView
+     */
     @PostMapping("/overview")
     @Operation(summary = "应用概览：服务现读状态、依赖、待发布与执行进度")
     public ResponseData<AppOverviewView> overview(@RequestBody AppReleaseRequest request) {
@@ -177,6 +261,12 @@ public class ApplicationController {
                 auth.effectiveTenantId(request.getTenantId())));
     }
 
+    /**
+     * 应用自己的 Kubernetes 事件（排障第一现场）。
+     *
+     * @param request 请求参数
+     * @return 封装在统一响应中的 AppEventDTO 列表
+     */
     @PostMapping("/events")
     @Operation(summary = "应用自己的 Kubernetes 事件（排障第一现场）",
             description = "现读，按时间倒序；apiserver 默认只保留 1 小时事件。serviceKey 由服务端按对象名前缀回填")
@@ -185,6 +275,12 @@ public class ApplicationController {
                 auth.effectiveTenantId(request.getTenantId()), request.getLimit(), request.getWarningsOnly()));
     }
 
+    /**
+     * 发布预览：待发布改动、需一并勾选的服务、对象增删（不写集群）。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 AppReleasePreviewView
+     */
     @PostMapping("/release/preview")
     @Operation(summary = "发布预览：待发布改动、需一并勾选的服务、对象增删（不写集群）")
     public ResponseData<AppReleasePreviewView> releasePreview(@RequestBody AppReleaseRequest request) {
@@ -192,6 +288,12 @@ public class ApplicationController {
                 request.getImages(), auth.effectiveTenantId(request.getTenantId()), request.getArtifact()));
     }
 
+    /**
+     * 创建发布（异步执行，返回执行 id）。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 Long
+     */
     @PostMapping("/release/create")
     @Auditable(action = AuditAction.APPLICATION_RELEASE_CREATE, target = "#request.appId")
     @Operation(summary = "创建发布（异步执行，返回执行 id）")
@@ -200,6 +302,12 @@ public class ApplicationController {
                 request.getNote(), operator(), auth.effectiveTenantId(request.getTenantId()), request.getArtifact()));
     }
 
+    /**
+     * 回滚：以历史发布的快照生成一条新发布（异步执行，返回执行 id）。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 Long
+     */
     @PostMapping("/release/rollback")
     @Auditable(action = AuditAction.APPLICATION_RELEASE_ROLLBACK,
             target = "#request.appId + '@' + #request.releaseNo")
@@ -209,6 +317,12 @@ public class ApplicationController {
                 operator(), auth.effectiveTenantId(request.getTenantId())));
     }
 
+    /**
+     * 下线：删除应用在集群里的全部对象（持久化数据卷保留），记一条下线发布（异步执行，返回执行 id）。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 Long
+     */
     @PostMapping("/release/offline")
     @Auditable(action = AuditAction.APPLICATION_RELEASE_OFFLINE, target = "#request.appId")
     @Operation(summary = "下线：删除应用在集群里的全部对象（持久化数据卷保留），记一条下线发布（异步执行，返回执行 id）")
@@ -219,6 +333,12 @@ public class ApplicationController {
 
     // ------------------------------------------------------------------ 入口灰度
 
+    /**
+     * 开始入口灰度：线上快照为底，给该服务加灰度版本与加权路由（异步执行，返回执行 id）。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 Long
+     */
     @PostMapping("/canary/start")
     @Auditable(action = AuditAction.APPLICATION_CANARY_START, target = "#request.appId + '/' + #request.serviceKey")
     @Operation(summary = "开始入口灰度：线上快照为底，给该服务加灰度版本与加权路由（异步执行，返回执行 id）")
@@ -226,6 +346,12 @@ public class ApplicationController {
         return new ResponseData<>(canary.start(request, operator(), auth.effectiveTenantId(request.getTenantId())));
     }
 
+    /**
+     * 调整灰度：权重 / header / 灰度版本配置，只改给出的字段（异步执行，返回执行 id）。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 Long
+     */
     @PostMapping("/canary/update")
     @Auditable(action = AuditAction.APPLICATION_CANARY_UPDATE, target = "#request.appId + '/' + #request.serviceKey")
     @Operation(summary = "调整灰度：权重 / header / 灰度版本配置，只改给出的字段（异步执行，返回执行 id）")
@@ -233,6 +359,12 @@ public class ApplicationController {
         return new ResponseData<>(canary.update(request, operator(), auth.effectiveTenantId(request.getTenantId())));
     }
 
+    /**
+     * 灰度全量：灰度版本成为新的 stable，删除灰度版本（异步执行，返回执行 id）。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 Long
+     */
     @PostMapping("/canary/promote")
     @Auditable(action = AuditAction.APPLICATION_CANARY_PROMOTE, target = "#request.appId + '/' + #request.serviceKey")
     @Operation(summary = "灰度全量：灰度版本成为新的 stable，删除灰度版本（异步执行，返回执行 id）")
@@ -241,6 +373,12 @@ public class ApplicationController {
                 operator(), auth.effectiveTenantId(request.getTenantId())));
     }
 
+    /**
+     * 灰度回退：回到灰度开始前（stable 恢复为灰度前配置），删除灰度版本（异步执行，返回执行 id）。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 Long
+     */
     @PostMapping("/canary/abort")
     @Auditable(action = AuditAction.APPLICATION_CANARY_ABORT, target = "#request.appId + '/' + #request.serviceKey")
     @Operation(summary = "灰度回退：回到灰度开始前（stable 恢复为灰度前配置），删除灰度版本（异步执行，返回执行 id）")
@@ -249,6 +387,12 @@ public class ApplicationController {
                 operator(), auth.effectiveTenantId(request.getTenantId())));
     }
 
+    /**
+     * 灰度指标对比：stable / canary 两个版本的网关侧即时指标（window：5m / 15m / 1h）。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 AppCanaryMetricsView
+     */
     @PostMapping("/canary/metrics")
     @Operation(summary = "灰度指标对比：stable / canary 两个版本的网关侧即时指标（window：5m / 15m / 1h）")
     public ResponseData<AppCanaryMetricsView> canaryMetrics(@RequestBody AppCanaryRequest request) {
@@ -256,6 +400,12 @@ public class ApplicationController {
                 auth.effectiveTenantId(request.getTenantId())));
     }
 
+    /**
+     * 发布记录（新到旧）。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 PageResult&lt;AppReleaseView&gt
+     */
     @PostMapping("/release/list")
     @Operation(summary = "发布记录（新到旧）", description = "带 page/size 走 PageHelper 分页，都不给 = 返回全量")
     public ResponseData<PageResult<AppReleaseView>> releaseList(@RequestBody AppReleaseListRequest request) {
@@ -263,6 +413,12 @@ public class ApplicationController {
                 request.getPage(), request.getSize()));
     }
 
+    /**
+     * 发布详情（快照 + 对象清单）。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 AppReleaseView
+     */
     @PostMapping("/release/get")
     @Operation(summary = "发布详情（快照 + 对象清单）")
     public ResponseData<AppReleaseView> releaseGet(@RequestBody AppReleaseRequest request) {
@@ -270,6 +426,12 @@ public class ApplicationController {
                 auth.effectiveTenantId(request.getTenantId())));
     }
 
+    /**
+     * 当前活动执行（无则 data 为空）。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 AppExecutionView
+     */
     @PostMapping("/execution/active")
     @Operation(summary = "当前活动执行（无则 data 为空）")
     public ResponseData<AppExecutionView> executionActive(@RequestBody AppReleaseRequest request) {
@@ -277,6 +439,12 @@ public class ApplicationController {
                 auth.effectiveTenantId(request.getTenantId())));
     }
 
+    /**
+     * 某次发布的过程日志（每阶段做了什么、健康检查卡在哪），按时间正序。
+     *
+     * @param request 请求参数
+     * @return 封装在统一响应中的 AppExecutionLogView 列表
+     */
     @PostMapping("/execution/logs")
     @Operation(summary = "某次发布的过程日志（每阶段做了什么、健康检查卡在哪），按时间正序")
     public ResponseData<List<AppExecutionLogView>> executionLogs(@RequestBody AppReleaseRequest request) {
@@ -284,6 +452,12 @@ public class ApplicationController {
                 auth.effectiveTenantId(request.getTenantId())));
     }
 
+    /**
+     * 继续失败或中断的执行（用当前登录身份接着跑）。
+     *
+     * @param request 请求参数
+     * @return 操作状态，不携带业务数据
+     */
     @PostMapping("/execution/resume")
     @Auditable(action = AuditAction.APPLICATION_EXECUTION_RESUME, target = "#request.executionId")
     @Operation(summary = "继续失败或中断的执行（用当前登录身份接着跑）")
@@ -292,6 +466,12 @@ public class ApplicationController {
         return new ResponseData<>();
     }
 
+    /**
+     * 取消正在进行的发布。
+     *
+     * @param request 请求参数
+     * @return 操作状态，不携带业务数据
+     */
     @PostMapping("/execution/cancel")
     @Auditable(action = AuditAction.APPLICATION_RELEASE_CANCEL, target = "#request.appId")
     @Operation(summary = "取消正在进行的发布",

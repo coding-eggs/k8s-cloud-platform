@@ -37,6 +37,7 @@ public class ClientSecretSealer {
 
     private final JwtProperties jwtProperties;
 
+    /** 按加密用途选取密钥，将客户端密钥封装为 JWE。 */
     public String seal(String plain) {
         try {
             List<JWK> keys = jwkSource.get(new JWKSelector(new JWKMatcher.Builder()

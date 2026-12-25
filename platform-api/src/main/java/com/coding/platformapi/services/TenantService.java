@@ -45,6 +45,7 @@ public class TenantService {
     private final TransactionTemplate transaction;
     private final AuthorizationInvalidation invalidation;
 
+    /** 创建租户。 */
     public PlatformTenant create(TenantCreateRequest req) {
         if (!StringUtils.hasText(req.getName())) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION, "租户名称不能为空");
@@ -86,14 +87,17 @@ public class TenantService {
         return tenant;
     }
 
+    /** 租户列表。 */
     public List<PlatformTenant> list() {
         return tenantMapper.listAll();
     }
 
+    /** 租户详情。 */
     public PlatformTenant get(TenantKeyRequest req) {
         return require(req.getId());
     }
 
+    /** 更新租户。 */
     public PlatformTenant update(TenantUpdateRequest req) {
         PlatformTenant existing = require(req.getId());
         PlatformTenant upd = new PlatformTenant();
@@ -138,6 +142,7 @@ public class TenantService {
         return tenantMapper.selectByPrimaryKey(req.getId());
     }
 
+    /** 删除租户。 */
     public void delete(TenantKeyRequest req) {
         // 在同一事务内锁定租户、检查剩余空间分配并标记删除。集群和 Harbor 清理在事务回调结束后执行。
         PlatformTenant tenant = transaction.execute(tx -> {

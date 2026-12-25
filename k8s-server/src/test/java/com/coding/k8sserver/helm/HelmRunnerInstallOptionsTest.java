@@ -12,6 +12,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证租户安装参数及跳过 CRD 的条件。 */
 class HelmRunnerInstallOptionsTest {
 
     @TempDir

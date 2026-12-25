@@ -42,10 +42,12 @@ public class RoleService {
     private final PlatformRolePermissionMapper rpMapper;
     private final AuthorizationInvalidation invalidation;
 
+    /** 角色列表。 */
     public List<PlatformRole> list() {
         return roleMapper.listAllActive();
     }
 
+    /** 创建角色。 */
     public PlatformRole create(RoleCreateRequest req) {
         if (!StringUtils.hasText(req.getName()) || !StringUtils.hasText(req.getCode())) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION, "角色名称与编码必填");
@@ -91,6 +93,11 @@ public class RoleService {
         invalidation.role(r.getId());
     }
 
+    /**
+     * 删除角色（内置角色拒绝）。
+     *
+     * @param roleId 角色标识
+     */
     @Transactional
     public void delete(String roleId) {
         PlatformRole r = require(roleId);

@@ -3,6 +3,7 @@ package com.coding.platformapi.services;
 import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.*;
 
+/** 验证告警网关注册信息与访问范围的核对。 */
 class AlertGatewayTest {
     @Test void onlyRegisteredGatewayCanReceiveCredentials() {
         String gateway = "https://gateway.example/api/alert/webhook";

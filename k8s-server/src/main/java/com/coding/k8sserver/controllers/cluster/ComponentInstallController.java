@@ -141,11 +141,18 @@ public class ComponentInstallController implements AccessBoundaryAware {
         this.imageCatalog = imageCatalog;
     }
 
+    /** 声明本控制器采用 PLATFORM 访问边界，供端点授权检查使用。 */
     @Override
     public AccessBoundary accessBoundary() {
         return AccessBoundary.PLATFORM;
     }
 
+    /**
+     * 读取 Calico 默认 HostEndpoint 自动创建配置。
+     *
+     * @param clusterId 目标集群标识
+     * @return 统一响应，数据类型为 CalicoHostEndpointStatusDTO
+     */
     @GetMapping("/calico-host-endpoint")
     @Operation(summary = "读取 Calico 默认 HostEndpoint 自动创建配置")
     public ResponseData<CalicoHostEndpointStatusDTO> calicoHostEndpoint(@RequestParam String clusterId) {
@@ -153,6 +160,12 @@ public class ComponentInstallController implements AccessBoundaryAware {
         return new ResponseData<>(CalicoHostEndpoints.status(clientFactory.getAdminClient(clusterId)));
     }
 
+    /**
+     * 检查 Longhorn 安装前置条件。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 LonghornPlan.Report
+     */
     @Operation(summary = "检查 Longhorn 安装前置条件")
     @PostMapping("/longhorn/preflight")
     public ResponseData<LonghornPlan.Report> longhornPreflight(@RequestBody LonghornPlan.Probe request) {
@@ -161,6 +174,12 @@ public class ComponentInstallController implements AccessBoundaryAware {
                 request.plan(), request.host(), request.project()));
     }
 
+    /**
+     * 安装/升级组件（helm upgrade --install）。
+     *
+     * @param request 请求参数
+     * @return 统一响应，数据类型为 ComponentInstallResultDTO
+     */
     @PostMapping("/apply")
     @Operation(summary = "安装/升级组件（helm upgrade --install）",
             description = "先 helm template 硬预检，再执行；每个 release 独立回报成功/失败")
@@ -676,6 +695,12 @@ public class ComponentInstallController implements AccessBoundaryAware {
                 request.getImageRegistryHost(), request.getImageRegistryProject()));
     }
 
+    /**
+     * 校验或导入 Istio 应用网关 HTTPS 证书。
+     *
+     * @param request 请求参数
+     * @return 操作状态，不携带业务数据
+     */
     @PostMapping("/istio-https")
     @Operation(summary = "校验或导入 Istio 应用网关 HTTPS 证书")
     public ResponseData<Void> istioHttps(@RequestBody IstioHttpsRequestDTO request) {
@@ -688,6 +713,12 @@ public class ComponentInstallController implements AccessBoundaryAware {
         return new ResponseData<>();
     }
 
+    /**
+     * 下发 TLS 证书 Secret（幂等 SSA）。
+     *
+     * @param request 请求参数
+     * @return 操作状态，不携带业务数据
+     */
     @PostMapping("/tls-secret")
     @Operation(summary = "下发 TLS 证书 Secret（幂等 SSA）",
             description = "由 platform-api 在 Harbor 开 HTTPS 之前调用；证书不落 values、不进快照")
@@ -704,6 +735,12 @@ public class ComponentInstallController implements AccessBoundaryAware {
         return new ResponseData<>();
     }
 
+    /**
+     * 下发 Tempo 对象存储凭证 Secret。
+     *
+     * @param request 请求参数
+     * @return 操作状态，不携带业务数据
+     */
     @PostMapping("/tempo-objstore")
     @Operation(summary = "下发 Tempo 对象存储凭证 Secret",
             description = "幂等 SSA；由 platform-api 在管理集群安装 Tempo 前调用")
@@ -783,6 +820,7 @@ public class ComponentInstallController implements AccessBoundaryAware {
         // collector 的 Pod 由 otel-operator 从 CR 生成：给那个 Deployment 打注解会被 reconcile 改回去，
         // 正确的手柄是 CR 的 spec.podAnnotations（collector 同样只在启动时读环境变量）。
         try {
+            // 凭据内容变化时同步采集器配置，让后续滚动更新使用新凭据。
             if (SecretConsumers.alignCollector(client, request.getTargetNamespace(),
                     request.getCollectorName(), request.getTargetSecretName(),
                     SecretConsumers.hashOf(Map.of(
@@ -1072,6 +1110,7 @@ public class ComponentInstallController implements AccessBoundaryAware {
                     && !"platform-gpu-operator".equals(spec.getReleaseName())) {
                 continue;
             }
+            // GPU 安装入口限定单个发布，并核对 Chart、安装空间和发布标识。
             if (!gpu || request.getReleases().size() != 1 || !"gpu-operator".equals(spec.getChartCode())
                     || !"gpu-operator".equals(spec.getNamespace()) || !"platform-gpu-operator".equals(spec.getReleaseName())
                     || spec.getApplyMode() != null || !("INSTALL".equals(request.getAction()) || "UPGRADE".equals(request.getAction()))) {

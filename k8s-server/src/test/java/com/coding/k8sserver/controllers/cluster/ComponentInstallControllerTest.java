@@ -64,6 +64,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+/** 验证不同组件安装顺序下的前置条件。 */
 class ComponentInstallControllerTest {
 
     @ParameterizedTest
@@ -582,6 +583,7 @@ class ComponentInstallControllerTest {
                 mock(ResourceAccessResolver.class), mock(ChartImageCatalogService.class), auth);
     }
 
+    /** 验证 Istio 和 Harbor 的入口更新不会相互覆盖监听器。 */
     @Test
     @SuppressWarnings({"unchecked", "rawtypes"})
     void istioAndHarborPreserveEachOthersListenersAndCertificateSettings() {

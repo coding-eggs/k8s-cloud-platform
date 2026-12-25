@@ -24,7 +24,9 @@ import java.util.concurrent.TimeoutException;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+/** 验证并发重试和删除时工作区的引用保护。 */
 class PipelineWorkspaceReferenceConcurrencyTest {
+    /** 让删除和重试竞争同一工作区，核对删除方能否看到重试提交后的引用。 */
     @Test
     void deletionWaitsForTheRetryAndReadsItsCommittedReference() throws Exception {
         DriverManagerDataSource ds =

@@ -49,6 +49,15 @@ public class SecretController extends AbstractNamespacedResourceController<Secre
         return ((CoreV1SecretOperations) super.ops(ctx, clusterId)).withPolicy(scope::purpose);
     }
 
+    /**
+     * 查看 Secret 原值。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 统一响应，数据类型为 SecretDTO
+     */
     @Operation(summary = "查看 Secret 原值", description = "需要 tenant:secret:reveal 权限。响应包含敏感数据。")
     @PostMapping("/{name}/reveal")
     public ResponseData<SecretDTO> reveal(@PathVariable String name, @RequestParam(required = false) String tenantId,

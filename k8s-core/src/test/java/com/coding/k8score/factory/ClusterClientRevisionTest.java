@@ -23,6 +23,7 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证集群连接版本变化后各副本的客户端更新行为。 */
 class ClusterClientRevisionTest {
     private final K8sClusterMapper store = mock(K8sClusterMapper.class);
 

@@ -32,21 +32,25 @@ public class K8sAppClient {
         this.gateway = gateway;
     }
 
+    /** 通过执行面渲染应用清单。 */
     public AppRenderResultDTO render(AppRenderRequestDTO body) {
         return gateway.exchange(HttpMethod.POST, "/application/render", Map.of(), body,
                 gateway.responseType(AppRenderResultDTO.class));
     }
 
+    /** 通过执行面提交应用清单。 */
     public List<AppObjectRefDTO> apply(AppApplyRequestDTO body) {
         return gateway.exchange(HttpMethod.POST, "/application/apply", Map.of(), body,
                 gateway.listResponseType(AppObjectRefDTO.class));
     }
 
+    /** 通过执行面清理不再保留的资源。 */
     public Integer prune(AppPruneRequestDTO body) {
         return gateway.exchange(HttpMethod.POST, "/application/prune", Map.of(), body,
                 gateway.responseType(Integer.class));
     }
 
+    /** 通过执行面执行依赖初始化。 */
     public AppInitResultDTO init(AppInitRequestDTO body) {
         // 初始化最长等 10 分钟，常规通道的 120s 读超时会提前掐断
         return gateway.exchangeSlow(HttpMethod.POST, "/application/init", Map.of(), body,
@@ -59,6 +63,7 @@ public class K8sAppClient {
                 gateway.responseType(Void.class));
     }
 
+    /** 通过执行面读取应用运行状态。 */
     public AppStatusResultDTO status(AppStatusRequestDTO body) {
         return gateway.exchange(HttpMethod.POST, "/application/status", Map.of(), body,
                 gateway.responseType(AppStatusResultDTO.class));

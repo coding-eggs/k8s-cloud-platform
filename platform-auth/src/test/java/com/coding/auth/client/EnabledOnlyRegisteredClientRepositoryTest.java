@@ -12,6 +12,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证停用客户端在不同查询入口的可见性。 */
 class EnabledOnlyRegisteredClientRepositoryTest {
 
     private final RegisteredClientRepository delegate = mock(RegisteredClientRepository.class);

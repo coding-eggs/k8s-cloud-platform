@@ -23,6 +23,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
+/** 按命名空间分配范围管理快照计划和恢复验证。 */
 @Service
 @RequiredArgsConstructor
 public class SnapshotAutomationService {
@@ -34,9 +35,11 @@ public class SnapshotAutomationService {
     private final NotificationChannelService notifications;
     private final PermissionClosureService rights;
 
+    /** 快照自动化操作的租户和目标空间参数。 */
     public record Request(String tenantId, String clusterId, String namespace, String pvcName, String className,
                           String localTime, String zoneId, Integer retainCount, String channel, String id,
                           Boolean paused, String snapshotName, String storageClassName, String accessMode, String size) {}
+    /** 快照计划及源卷信息。 */
     public record PlanView(String id,String pvcName,String className,String localTime,String zoneId,
                            int retainCount,String channel,boolean paused,long nextAt) {
         static PlanView from(SnapshotPlan p) {
@@ -44,6 +47,7 @@ public class SnapshotAutomationService {
                     p.getRetainCount(),p.getChannel(),p.isPaused(),p.getNextAt());
         }
     }
+    /** 快照任务运行的展示信息。 */
     public record RunView(String id,String kind,String planId,String snapshotName,String state,long dueAt,
                           Long finishedAt,String message,boolean cleanupPending,String noticeState,String noticeError) {
         static RunView from(SnapshotRun r) {
@@ -51,14 +55,17 @@ public class SnapshotAutomationService {
                     r.getFinishedAt(),r.getMessage(),r.isCleanupPending(),r.getNoticeState(),r.getNoticeError());
         }
     }
+    /** 当前范围内的快照计划、运行及通知渠道。 */
     public record Overview(List<PlanView> plans, List<RunView> runs, List<NotificationChannelOption> channels) {}
 
+    /** 查询快照计划和执行记录。 */
     public Overview overview(Request q) {
         PlatformTenantNamespace scope = scope(q,"tenant:volumesnapshot:read");
         return new Overview(records.plans(scope.getId()).stream().map(PlanView::from).toList(),
                 records.history(scope.getId()).stream().map(RunView::from).toList(),notifications.options(scope.getTenantId()));
     }
 
+    /** 校验分配范围和快照配置并建立自动化计划。 */
     public void create(Request q) {
         PlatformTenantNamespace scope = scope(q,"tenant:volumesnapshot:plan");
         if (q.retainCount()==null || q.retainCount()<1 || q.retainCount()>100) {
@@ -105,6 +112,7 @@ public class SnapshotAutomationService {
         records.insertPlan(plan);
     }
 
+    /** 暂停或恢复定时快照计划。 */
     @Transactional
     public void pause(Request q) {
         PlatformTenantNamespace scope = scope(q,"tenant:volumesnapshot:plan");
@@ -141,6 +149,7 @@ public class SnapshotAutomationService {
         records.schedule(plan);
     }
 
+    /** 发起快照恢复验证。 */
     @Transactional
     public void verify(Request q) {
         PlatformTenantNamespace scope = scope(q,"tenant:volumesnapshot:verify");
@@ -154,6 +163,7 @@ public class SnapshotAutomationService {
             throw invalid("请选择快照、存储类、访问模式和有效容量");
         }
         VolumeSnapshotDTO snapshot = snapshots.get(q.snapshotName(),scope.getTenantId(),q.clusterId(),q.namespace());
+        // 恢复验证必须绑定到已就绪且未开始删除的快照，名称之外还需要 UID。
         if (snapshot==null || !has(snapshot.getUid()) || !Boolean.TRUE.equals(snapshot.getReadyToUse()) || has(snapshot.getDeletionTimestamp())) {
             throw invalid("只有就绪且未删除的快照可以验证");
         }

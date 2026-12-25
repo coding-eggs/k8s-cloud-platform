@@ -36,6 +36,12 @@ public class SessionController {
     /** 用于触发 Redis 会话保存的属性名（值 = 最近一次 keepalive 的 epoch millis） */
     private static final String LAST_KEEPALIVE_ATTR = "lastKeepaliveAt";
 
+    /**
+     * 会话滑动续期（刷新会话空闲超时）。
+     *
+     * @param request 当前 HTTP 请求
+     * @return 统一响应，数据类型为 Map&lt;String, Object&gt
+     */
     @GetMapping("/keepalive")
     @Operation(summary = "会话滑动续期（刷新会话空闲超时）")
     public ResponseData<Map<String, Object>> keepalive(HttpServletRequest request) {

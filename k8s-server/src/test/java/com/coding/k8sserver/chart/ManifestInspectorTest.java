@@ -6,6 +6,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证跨命名空间、未知资源和集群级清单的处理。 */
 class ManifestInspectorTest {
 
     /** 测试用 scope 表：Deployment 命名空间级，ClusterRole/CRD 集群级，未知 kind 一律 UNKNOWN */

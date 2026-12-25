@@ -58,6 +58,7 @@ public class BoundaryAuthorizationManager implements AuthorizationManager<Reques
      */
     private final List<HandlerMapping> handlerMappings;
 
+    /** 按端点声明及当前身份判定是否允许进入执行面。 */
     @Override
     public AuthorizationResult authorize(Supplier<? extends Authentication> authSupplier,
                                          RequestAuthorizationContext ctx) {

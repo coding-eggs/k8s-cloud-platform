@@ -29,6 +29,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** 验证卷快照自定义资源的访问。 */
 class VolumeSnapshotOperationsTest {
 
     private KubernetesClient client;

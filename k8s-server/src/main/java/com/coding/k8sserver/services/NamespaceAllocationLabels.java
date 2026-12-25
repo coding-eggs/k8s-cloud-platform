@@ -16,6 +16,7 @@ import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
+/** 为命名空间补齐分配记录对应的归属标签。 */
 @Service
 @Slf4j
 @RequiredArgsConstructor
@@ -24,6 +25,7 @@ public class NamespaceAllocationLabels {
     private final KubernetesClientFactory clients;
     private final TransactionTemplate transaction;
 
+    /** 为已有分配记录补齐命名空间归属标签。 */
     @EventListener(ApplicationReadyEvent.class)
     public void backfill() {
         Thread.startVirtualThread(() -> {
@@ -44,6 +46,7 @@ public class NamespaceAllocationLabels {
         });
     }
 
+    /** 核对目标命名空间上的分配标识。 */
     public void ensure(String id) {
         if (id == null || id.isBlank()) {
             throw NamespaceOwnership.mismatch();

@@ -23,6 +23,7 @@ import java.util.List;
 @RequiredArgsConstructor
 public class PodService {
 
+    /** 读取当前对象的创建、调度和运行事件。 */
     public ObjectDiagnostics diagnostics(ObjectDiagnostics.Query query) {
         return podClient.diagnostics(query);
     }
@@ -30,6 +31,7 @@ public class PodService {
     private final K8sClient k8s;
     private final K8sPodClient podClient;
 
+    /** 列出 Pod。 */
     public List<PodDTO> list(PodDTO query) {
         return k8s.list(query);
     }
@@ -39,14 +41,38 @@ public class PodService {
         return k8s.listAll(query);
     }
 
+    /**
+     * 查询 Pod。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public PodDTO get(String name, String tenantId, String clusterId, String namespace) {
         return k8s.get(dto(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 查询 Pod YAML（只读展示）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public String yaml(String name, String tenantId, String clusterId, String namespace) {
         return k8s.yaml(dto(name, tenantId, clusterId, namespace));
     }
 
+    /**
+     * 删除 Pod（由控制器重建）。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     */
     public void delete(String name, String tenantId, String clusterId, String namespace) {
         k8s.delete(dto(name, tenantId, clusterId, namespace));
     }

@@ -13,6 +13,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+/** 验证监控数据卷的独立配置和存储限制。 */
 class MonitoringStorageTest {
     private final List<ReleaseSpec> releases = new ComponentRecipeCatalog()
             .recipeOf("prometheus-operator", "MANAGEMENT").releases();

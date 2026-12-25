@@ -11,6 +11,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证命名空间标识、阶段和描述的还原。 */
 class CoreV1NamespaceConverterTest {
 
     private final CoreV1NamespaceConverter c = new CoreV1NamespaceConverter();

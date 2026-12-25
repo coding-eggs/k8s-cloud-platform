@@ -155,6 +155,14 @@ public class PipelineRunController extends AbstractNamespacedResourceController<
         return new ResponseData<>(pipelineRunOps(ctx, clusterId).cacheStatus(namespace));
     }
 
+    /**
+     * 清掉这个命名空间的构建缓存（删卷，下次运行自动重建）。
+     *
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 操作状态，不携带业务数据
+     */
     @PostMapping("/cache/clear")
     @Operation(summary = "清掉这个命名空间的构建缓存（删卷，下次运行自动重建）",
             description = "删的是那块卷而不是里面的文件 —— 精确清目录得起一个 Pod 去 rm，比删卷重得多")
@@ -202,6 +210,15 @@ public class PipelineRunController extends AbstractNamespacedResourceController<
         return new ResponseData<>(runOps.steps(namespace, name));
     }
 
+    /**
+     * 释放流水线工作区 PVC。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @param namespace 资源所属的命名空间
+     * @return 操作状态，不携带业务数据
+     */
     @PostMapping("/workspaces/{name}/delete")
     @Operation(summary = "释放流水线工作区 PVC")
     public ResponseData<Void> deleteWorkspace(@PathVariable String name,

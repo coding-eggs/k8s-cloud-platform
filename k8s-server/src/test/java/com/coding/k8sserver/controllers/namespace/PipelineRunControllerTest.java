@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证流水线运行端点声明与取消操作的权限约束。 */
 class PipelineRunControllerTest {
 
     @Test

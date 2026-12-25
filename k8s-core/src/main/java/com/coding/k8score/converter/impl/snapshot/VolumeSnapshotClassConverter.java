@@ -14,6 +14,12 @@ public class VolumeSnapshotClassConverter {
 
     public static final String DEFAULT_ANNOTATION = "snapshot.storage.kubernetes.io/is-default-class";
 
+    /**
+     * 将 GenericKubernetesResource 转换为 平台资源视图。
+     *
+     * @param res 集群返回的资源对象
+     * @return 转换后的 VolumeSnapshotClassDTO
+     */
     public VolumeSnapshotClassDTO revert(GenericKubernetesResource res) {
         VolumeSnapshotClassDTO dto = new VolumeSnapshotClassDTO();
         boolean isDefault = false;

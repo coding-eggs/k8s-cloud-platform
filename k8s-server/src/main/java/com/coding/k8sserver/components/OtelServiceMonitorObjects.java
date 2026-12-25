@@ -33,6 +33,11 @@ public final class OtelServiceMonitorObjects {
     private OtelServiceMonitorObjects() {
     }
 
+    /**
+     * 构造遥测组件的 ServiceMonitor 采集配置。
+     *
+     * @param namespace 资源所属的命名空间
+     */
     public static GenericKubernetesResource build(String namespace) {
         Map<String, Object> spec = Map.of(
                 "selector", Map.of("matchLabels", Map.of(

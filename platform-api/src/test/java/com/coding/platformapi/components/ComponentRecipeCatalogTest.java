@@ -13,6 +13,7 @@ import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证不同部署配置下组件目录与安装定义的对应。 */
 class ComponentRecipeCatalogTest {
 
     private final ComponentRecipeCatalog catalog = new ComponentRecipeCatalog();

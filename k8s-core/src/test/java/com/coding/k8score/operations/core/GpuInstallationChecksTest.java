@@ -20,6 +20,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证根据运行时版本识别 CDI 支持条件。 */
 class GpuInstallationChecksTest {
     private static final String METRIC = "kubernetes_feature_enabled{name=\"DRAExtendedResource\",stage=\"\"} ";
 
@@ -95,6 +96,7 @@ class GpuInstallationChecksTest {
         assertThat(GpuOperatorPolicy.helmBlock(p)).contains("API Server");
     }
 
+    /** 限定探测的目标节点，并核对探测资源不会作为持久配置留下。 */
     @Test void checksOnlyGpuTargetsAndNeverPersistsTheProbe() throws Exception {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         List<String> requests = new CopyOnWriteArrayList<>();

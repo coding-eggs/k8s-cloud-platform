@@ -14,11 +14,13 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.*;
 
+/** 验证命名空间回收期间旧任务的写入限制。 */
 class NamespaceRetirementTest {
     JdbcTemplate db;
     PlatformTenantNamespaceMapper mapper;
     PlatformTenantNamespace row = new PlatformTenantNamespace();
 
+    /** 为本组查询构造 H2 测试表和所需的持久化环境，表结构只服务于这里覆盖的场景。 */
     @BeforeEach void setup() throws Exception {
         DriverManagerDataSource ds =
                 new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");

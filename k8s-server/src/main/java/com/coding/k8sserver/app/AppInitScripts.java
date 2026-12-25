@@ -30,6 +30,7 @@ public final class AppInitScripts {
     private AppInitScripts() {
     }
 
+    /** 判断中间件类型是否支持脚本初始化。 */
     public static boolean supports(String code) {
         return code != null && SUPPORTED.contains(code);
     }
@@ -39,6 +40,7 @@ public final class AppInitScripts {
         return req.getJobName() + "-sql";
     }
 
+    /** 构造用于挂载初始化脚本的 ConfigMap。 */
     public static String configMapFor(AppInitRequestDTO req) {
         return """
                 apiVersion: v1
@@ -54,6 +56,7 @@ public final class AppInitScripts {
                 """.formatted(configMapName(req), req.getNamespace(), indent(req.getPayload(), 4));
     }
 
+    /** 构造执行初始化脚本的 Job。 */
     public static String jobFor(AppInitRequestDTO req) {
         String image;
         String shell;

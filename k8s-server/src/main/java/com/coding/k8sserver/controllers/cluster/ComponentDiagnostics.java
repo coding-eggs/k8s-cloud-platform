@@ -39,6 +39,7 @@ import java.util.stream.Stream;
 @RequiredArgsConstructor
 final class ComponentDiagnostics {
     private final KubernetesClient client;
+    /** 诊断对象所在的命名空间及资源种类。 */
     private record Scope(String namespace, String kind) {}
     private final Map<Scope, Optional<List<? extends HasMetadata>>> workloads = new HashMap<>();
     private final Map<String, List<Pod>> pods = new HashMap<>();
@@ -111,6 +112,7 @@ final class ComponentDiagnostics {
         return new Workload(meta.getName(), t.namespace(), t.kind(), live.ready(), live.desired(), List.copyOf(issues));
     }
 
+    /** 控制器身份及期望与就绪副本的观测信息。 */
     private record Controller(String uid, Integer ready, Integer desired, Integer configured) {}
 
     private Controller controller(Target t) {
@@ -135,10 +137,12 @@ final class ComponentDiagnostics {
         };
     }
 
+    /** 汇总组件工作负载、事件和运行状态中的诊断信息。 */
     private List<Issue> diagnose(Target t) {
         return diagnose(t, controller(t));
     }
 
+    /** 汇总组件工作负载、事件和运行状态中的诊断信息。 */
     private List<Issue> diagnose(Target t, Controller workload) {
         // 组件列表有短期缓存，不能把最新的 Pod 故障强行解释成上一次的数量差异。
         if (workload == null || workload.uid() == null || !t.ready().equals(Objects.requireNonNullElse(workload.ready(), 0))
@@ -167,6 +171,7 @@ final class ComponentDiagnostics {
         LinkedHashMap<Issue, List<String>> failures = new LinkedHashMap<Issue, List<String>>();
         int affected = 0;
         for (Pod p : pods.computeIfAbsent(t.namespace(), ns -> client.pods().inNamespace(ns).list().getItems())) {
+            // 统计诊断信息时排除其他工作负载的 Pod 和已开始删除的实例。
             if (!ownedBy(p, owners) || p.getMetadata().getDeletionTimestamp() != null || p.getStatus() == null
                     || "Succeeded".equals(p.getStatus().getPhase()) || "Failed".equals(p.getStatus().getPhase())
                     || condition(p, "Ready", "True")) {
@@ -213,6 +218,7 @@ final class ComponentDiagnostics {
         return p.getStatus().getConditions().stream().anyMatch(c -> type.equals(c.getType()) && status.equals(c.getStatus()));
     }
 
+    /** 提取组件异常的具体原因。 */
     private Issue reason(Pod p, String node) {
         if (node != null && !node.isBlank()) {
             if (nodeIssues == null) {
@@ -244,6 +250,7 @@ final class ComponentDiagnostics {
         return new Issue("UNKNOWN", "尚未就绪，请检查 Pod 事件。");
     }
 
+    /** 识别容器运行失败的状态信息。 */
     private static String containerFailure(ContainerStatus container) {
         ContainerState state = container.getState();
         if (state == null) {

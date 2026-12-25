@@ -8,6 +8,7 @@ import java.util.Base64;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证提交信息截断时的字符与长度边界。 */
 class PipelineGitCommitTest {
     private static final String HEADER = "b".repeat(40) + "\n";
 

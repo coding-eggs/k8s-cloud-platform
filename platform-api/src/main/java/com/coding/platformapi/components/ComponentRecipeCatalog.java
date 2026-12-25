@@ -925,6 +925,7 @@ public class ComponentRecipeCatalog {
             Map.entry(HboneWindows.ZTUNNEL_STREAM_KEY, HboneWindows.ZTUNNEL_GROUP),
             Map.entry(HboneWindows.ZTUNNEL_CONNECTION_KEY, HboneWindows.ZTUNNEL_GROUP));
 
+    /** 查找组件所属的分组。 */
     public static String groupOf(String key) {
         MonitoringStorage volume = MonitoringStorage.forField(key);
         if (volume != null) {
@@ -941,6 +942,7 @@ public class ComponentRecipeCatalog {
             CSI_NFS_RECLAIM_KEY, List.of("Retain", "Delete"),
             "volumeSnapshotClass.deletionPolicy", List.of("Delete", "Retain"));
 
+    /** 读取组件展示名称。 */
     public static String labelOf(String key) {
         MonitoringStorage volume = MonitoringStorage.forField(key);
         if (volume != null) {
@@ -949,6 +951,7 @@ public class ComponentRecipeCatalog {
         return EDITABLE_LABELS.getOrDefault(key, key);
     }
 
+    /** 读取组件可选配置。 */
     public static List<String> optionsOf(String key) {
         return EDITABLE_OPTIONS.getOrDefault(key, List.of());
     }
@@ -962,6 +965,7 @@ public class ComponentRecipeCatalog {
         return byProfile == null ? null : byProfile.get(profile);
     }
 
+    /** 判断目录是否支持指定组件。 */
     public boolean supports(String code) {
         return RECIPES.containsKey(code);
     }

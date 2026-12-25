@@ -24,6 +24,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
+/** 调度 GPU 验收，处理结果查询、日志读取和重新测试。 */
 @Service
 @Slf4j
 @RequiredArgsConstructor
@@ -37,12 +38,15 @@ public class GpuValidationWorker {
     private final TransactionTemplate tx;
     private final AtomicBoolean scanning = new AtomicBoolean();
 
+    /** 调度待处理的 GPU 验收任务。 */
     @Scheduled(fixedDelayString="${platform.gpu.validation.interval-ms:60000}", initialDelayString="${platform.gpu.validation.initial-delay-ms:30000}")
     public void schedule() {
+        // 以原子标记避免同一实例重复启动扫描，这里只约束当前进程。
         if (!scanning.compareAndSet(false,true)) {
             return;
         }
         Thread.startVirtualThread(() -> {
+            // 无论本轮验收扫描是否成功，都允许后续调度再次进入。
             try { tick(); }
             catch (RuntimeException e) { log.warn("GPU 验收盘点暂不可用，下一轮重试",e); }
             finally { scanning.set(false); }
@@ -63,6 +67,7 @@ public class GpuValidationWorker {
         return groups.stream().collect(Collectors.toMap(Group::groupKey, Function.identity(), (a,b) -> a, LinkedHashMap::new));
     }
 
+    /** 查询设备组的验收记录。 */
     public List<GpuValidationView> list(String cluster, String key) {
         if (has(key)) {
             return records.history(cluster,key).stream()
@@ -85,11 +90,13 @@ public class GpuValidationWorker {
         return groups.stream().map(g -> view(g, latest.get(g.groupKey()))).toList();
     }
 
+    /** 读取验收任务的日志。 */
     public String log(String cluster, String id) {
         String content = records.archivedLog(cluster, id);
         return content == null ? "" : content;
     }
 
+    /** 为指定设备组重新发起验收。 */
     public GpuValidationView retest(String cluster, String key) {
         Map<String, Group> groups = indexed(inventory.current(cluster, clients.getAdminClient(cluster)));
         Group group = groups.get(key);
@@ -103,6 +110,7 @@ public class GpuValidationWorker {
         return view(group, row);
     }
 
+    /** 根据集群观测结果核对验收记录。 */
     void reconcile(String cluster) {
         KubernetesClient client = clients.getAdminClient(cluster);
         Map<String, Group> groups = indexed(inventory.current(cluster, client));
@@ -227,6 +235,11 @@ public class GpuValidationWorker {
         }
     }
 
+    /**
+     * 在锁保护下推进单次验收状态。
+     *
+     * @param client 访问目标集群的客户端
+     */
     private void advanceLocked(KubernetesClient client, GpuValidationRun row, Map<String,Group> groups) {
         row.setRecoveryMessage(null);
         GpuValidationJobDTO req = JSON.readValue(row.getRequestJson(), GpuValidationJobDTO.class);
@@ -321,6 +334,7 @@ public class GpuValidationWorker {
         finally { result.setLog(logs); }
     }
 
+    /** 将验收记录与设备信息组合成展示结果。 */
     static GpuValidationView view(Group g, GpuValidationRun row) {
         GpuValidationView view = new GpuValidationView();
         view.setGroupKey(g.groupKey());

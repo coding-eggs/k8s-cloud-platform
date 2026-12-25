@@ -66,6 +66,12 @@ public class HttpRouteConverter {
 
     // ==================== 正向：DTO → CRD ====================
 
+    /**
+     * 将 HttpRouteDTO 转换为 集群资源对象。
+     *
+     * @param dto 待转换的资源描述
+     * @return 转换后的 GenericKubernetesResource
+     */
     public GenericKubernetesResource convert(HttpRouteDTO dto) {
         GenericKubernetesResource res = new GenericKubernetesResource();
         res.setApiVersion(API_VERSION);
@@ -93,6 +99,12 @@ public class HttpRouteConverter {
 
     // ==================== 反向：CRD → DTO ====================
 
+    /**
+     * 将 GenericKubernetesResource 转换为 平台资源视图。
+     *
+     * @param res 集群返回的资源对象
+     * @return 转换后的 HttpRouteDTO
+     */
     public HttpRouteDTO revert(GenericKubernetesResource res) {
         HttpRouteDTO dto = new HttpRouteDTO();
         if (res == null) {
@@ -274,6 +286,7 @@ public class HttpRouteConverter {
         return out;
     }
 
+    /** 构造 HTTP 路由单条匹配条件。 */
     private Map<String, Object> toMatchMap(HttpRouteDTO.Match match) {
         Map<String, Object> m = new LinkedHashMap<>();
         if (match.getPath() != null) {
@@ -419,6 +432,7 @@ public class HttpRouteConverter {
         return out.isEmpty() ? null : out;
     }
 
+    /** 将路由匹配字段还原为平台匹配条件。 */
     private List<HttpRouteDTO.Match> fromMatchMaps(Object raw) {
         if (!(raw instanceof List)) {
             return null;

@@ -26,11 +26,19 @@ public class VolumeSnapshotClusterService {
     private final K8sClient k8s;
     private final VolumeSnapshotClassClient classClient;
 
+    /** 列出快照类。 */
     public List<VolumeSnapshotClassDTO> listClasses(VolumeSnapshotClassDTO query) {
         VolumeSnapshotApi.CLASS.require(classClient.discovery(query.getClusterId()));
         return k8s.list(query);
     }
 
+    /**
+     * 查询快照类。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     */
     public VolumeSnapshotClassDTO getClass(String name, String tenantId, String clusterId) {
         VolumeSnapshotApi.CLASS.require(classClient.discovery(clusterId));
         VolumeSnapshotClassDTO d = new VolumeSnapshotClassDTO();
@@ -67,6 +75,13 @@ public class VolumeSnapshotClusterService {
         return contents;
     }
 
+    /**
+     * 查询快照内容。
+     *
+     * @param name 目标名称
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     */
     public VolumeSnapshotContentDTO getContent(String name, String tenantId, String clusterId) {
         VolumeSnapshotApi.CONTENT.require(classClient.discovery(clusterId));
         VolumeSnapshotContentDTO d = new VolumeSnapshotContentDTO();

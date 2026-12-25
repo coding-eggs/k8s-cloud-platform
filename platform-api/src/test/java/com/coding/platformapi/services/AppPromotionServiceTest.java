@@ -19,6 +19,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+/** 验证跨集群晋级时历史发布和目标资源的选择。 */
 class AppPromotionServiceTest {
     private static final String TAG = "build@sha256:" + "f".repeat(64);
     private final PlatformApplicationMapper apps = mock(PlatformApplicationMapper.class);

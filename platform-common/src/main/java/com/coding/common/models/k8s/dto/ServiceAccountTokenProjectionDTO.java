@@ -3,6 +3,7 @@ package com.coding.common.models.k8s.dto;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
+/** ServiceAccount Token 投影配置。 */
 @Data
 @Schema(description = "ServiceAccount Token 投影配置")
 public class ServiceAccountTokenProjectionDTO {

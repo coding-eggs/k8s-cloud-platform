@@ -7,6 +7,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证遥测资源与网关所需权限的生成。 */
 class OtelObjectsTest {
 
     @Test

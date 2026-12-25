@@ -88,6 +88,7 @@ public class ObjectStorageService {
         return rows.stream().map(b -> toView(b, credentials.selectActiveByBucket(b.getId()).size())).toList();
     }
 
+    /** 创建指定范围内的存储桶。 */
     public ObjectStorageBucketView createBucket(ObjectStorageCreateBucket req, String operator) {
         requireCluster(req.getClusterId());
         if (isBlank(req.getTenantId())) {
@@ -173,6 +174,7 @@ public class ObjectStorageService {
         return target.isEmpty() ? List.of() : s3.bucketStats(clusterId, endpoint(clusterId), target);
     }
 
+    /** 删除指定存储桶。 */
     public void deleteBucket(ObjectStorageBucketRef req, String operator) {
         PlatformObjectBucket bucket = requireBucket(req.getBucketId(), null);
         String endpoint = configuredEndpoint(bucket.getClusterId());
@@ -204,6 +206,12 @@ public class ObjectStorageService {
 
     // ==================== 配额 ====================
 
+    /**
+     * 某租户的桶配额与用量。
+     *
+     * @param clusterId 目标集群标识
+     * @param tenantId 租户标识
+     */
     public ObjectStorageQuotaView quota(String clusterId, String tenantId) {
         requireCluster(clusterId);
         if (isBlank(tenantId)) {
@@ -217,6 +225,7 @@ public class ObjectStorageService {
                 row == null ? null : row.getUpdatedAt());
     }
 
+    /** 设置某租户的桶数上限（仅管理员）。 */
     public void setQuota(ObjectStorageQuotaSet req, String operator) {
         requireCluster(req.getClusterId());
         requireStorage(req.getClusterId());
@@ -238,6 +247,11 @@ public class ObjectStorageService {
 
     // ==================== 凭据 ====================
 
+    /**
+     * 列出目标存储桶关联的访问凭据。
+     *
+     * @param tenantId 租户标识
+     */
     public List<ObjectStorageCredentialView> listCredentials(String bucketId, String tenantId) {
         PlatformObjectBucket bucket = requireBucket(bucketId, tenantId);
         return credentials.selectActiveByBucket(bucket.getId()).stream()
@@ -286,11 +300,17 @@ public class ObjectStorageService {
         return new ObjectCredentialDTO(accessKey, all == null ? null : all.getSecretKey());
     }
 
+    /**
+     * 查看对象存储访问凭据。
+     *
+     * @param tenantId 租户标识
+     */
     public ObjectCredentialDTO viewCredential(ObjectStorageCredentialRef req, String tenantId) {
         PlatformObjectCredential row = requireCredential(req.getCredentialId(), tenantId);
         return s3.getCredential(row.getClusterId(), row.getSecretName());
     }
 
+    /** 撤销对象存储访问凭据。 */
     public void revokeCredential(ObjectStorageCredentialRef req, String operator) {
         PlatformObjectCredential row = requireCredential(req.getCredentialId(), null);
         s3.revokeCredential(row.getClusterId(), configuredEndpoint(row.getClusterId()),
@@ -301,6 +321,11 @@ public class ObjectStorageService {
 
     // ==================== 对象（只读） ====================
 
+    /**
+     * 按当前租户范围查询存储桶内的对象。
+     *
+     * @param tenantId 租户标识
+     */
     public ObjectListResultDTO listObjects(ObjectStorageObjectQuery req, String tenantId) {
         PlatformObjectBucket bucket = requireBucket(req.getBucketId(), tenantId);
         return s3.listObjects(bucket.getClusterId(), endpoint(bucket.getClusterId()), bucket.getBucket(),
@@ -378,6 +403,11 @@ public class ObjectStorageService {
                 new AuditTargetResolver.Scope(bucket.getTenantId(), bucket.getClusterId(), null));
     }
 
+    /**
+     * 查询对象元数据。
+     *
+     * @param tenantId 租户标识
+     */
     public ObjectStatDTO statObject(ObjectStorageObjectRef req, String tenantId) {
         PlatformObjectBucket bucket = requireBucket(req.getBucketId(), tenantId);
         return s3.statObject(bucket.getClusterId(), endpoint(bucket.getClusterId()),

@@ -16,6 +16,7 @@ import org.mockito.ArgumentCaptor;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+/** 验证驱逐失败时强制选项的适用范围。 */
 class NodeEvictionTest {
     private final KubernetesClient client = mock(KubernetesClient.class);
     private final CoreV1NodeOperations ops = new CoreV1NodeOperations(client, null);

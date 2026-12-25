@@ -31,14 +31,22 @@ public class UdpRouteConverter {
         this.crdVersion = crdVersion;
     }
 
+    /** 返回当前路由使用的 CRD 版本。 */
     public String crdVersion() {
         return crdVersion;
     }
 
+    /** 返回当前资源操作使用的 Kubernetes API 版本。 */
     public String apiVersion() {
         return GROUP + "/" + crdVersion;
     }
 
+    /**
+     * 将 UdpRouteDTO 转换为 集群资源对象。
+     *
+     * @param dto 待转换的资源描述
+     * @return 转换后的 GenericKubernetesResource
+     */
     public GenericKubernetesResource convert(UdpRouteDTO dto) {
         GenericKubernetesResource res = new GenericKubernetesResource();
         res.setApiVersion(apiVersion());
@@ -57,6 +65,12 @@ public class UdpRouteConverter {
         return res;
     }
 
+    /**
+     * 将 GenericKubernetesResource 转换为 平台资源视图。
+     *
+     * @param res 集群返回的资源对象
+     * @return 转换后的 UdpRouteDTO
+     */
     public UdpRouteDTO revert(GenericKubernetesResource res) {
         UdpRouteDTO dto = new UdpRouteDTO();
         if (res == null) {
@@ -81,6 +95,7 @@ public class UdpRouteConverter {
         return dto;
     }
 
+    /** 构造用于更新已有路由的资源对象。 */
     public GenericKubernetesResource convertForUpdate(UdpRouteDTO dto, GenericKubernetesResource live) {
         GenericKubernetesResource res = convert(dto);
         Map<String, Object> dtoSpec = GatewaySpecUtil.mapOf(res.getAdditionalProperties().get("spec"));

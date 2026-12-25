@@ -21,6 +21,7 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+/** 验证应用监控对租户归属和分配状态的限制。 */
 class AppMonitoringServiceTest {
     private final PlatformApplicationMapper apps = mock();
     private final PlatformAppReleaseMapper releases = mock();

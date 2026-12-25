@@ -22,6 +22,7 @@ import io.fabric8.kubernetes.client.KubernetesClientBuilder;
 import java.io.OutputStream;
 import java.util.stream.IntStream;
 
+/** 验证节点缺失与节点上没有 Pod 两种情况的区别。 */
 class DrainImpactTest {
     @Test
     void missingNodeIsNotAnEmptyNodeAndCannotBeDrained() throws Exception {

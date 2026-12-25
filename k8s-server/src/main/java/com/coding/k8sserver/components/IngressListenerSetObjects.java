@@ -53,6 +53,7 @@ public final class IngressListenerSetObjects {
     private IngressListenerSetObjects() {
     }
 
+    /** 校验入口监听器配置。 */
     public static void validate(IngressListenerSetRequestDTO req) {
         if (req == null || isBlank(req.getNamespace()) || isBlank(req.getName())
                 || isBlank(req.getParentName()) || isBlank(req.getParentNamespace())) {
@@ -88,6 +89,7 @@ public final class IngressListenerSetObjects {
         }
     }
 
+    /** 识别平台管理的入口。 */
     public static boolean isPlatformIngress(IngressListenerSetRequestDTO req) {
         return PLATFORM_LISTENER_SET.equals(req.getName()) && GATEWAY_NAMESPACE.equals(req.getParentNamespace())
                 && GATEWAY_NAME.equals(req.getParentName());
@@ -103,10 +105,12 @@ public final class IngressListenerSetObjects {
         }
     }
 
+    /** 构建入口监听器集合。 */
     public static GenericKubernetesResource build(IngressListenerSetRequestDTO req) {
         return build(req, AppGatewayHttps.DEFAULTS);
     }
 
+    /** 构建入口监听器集合。 */
     public static GenericKubernetesResource build(IngressListenerSetRequestDTO req, AppGatewayHttps.Settings settings) {
         List<Map<String, Object>> specs = new ArrayList<>();
         for (IngressListenerDTO l : req.getListeners()) {
@@ -150,6 +154,7 @@ public final class IngressListenerSetObjects {
         return status(r, AppGatewayHttps.DEFAULTS);
     }
 
+    /** 从监听器状态条件提取入口可用性与失败信息。 */
     @SuppressWarnings("unchecked")
     public static IngressListenerSetStatusDTO status(GenericKubernetesResource r, AppGatewayHttps.Settings settings) {
         IngressListenerSetStatusDTO out = new IngressListenerSetStatusDTO();
@@ -191,6 +196,7 @@ public final class IngressListenerSetObjects {
             l.setProtocol(m.get("protocol") == null ? null : String.valueOf(m.get("protocol")));
             if ("HTTPS".equals(l.getProtocol())) {
                 l.setHostname(m.get("hostname") instanceof String host ? host : null);
+                // 只有网关、主机名、TLS 终止方式和证书引用均匹配，才认作当前配置的监听器。
                 if (platformGateway && settings.hostname().equals(l.getHostname())
                         && m.get("tls") instanceof Map<?, ?> tls && "Terminate".equals(tls.get("mode"))
                         && certificateRefs(settings).equals(tls.get("certificateRefs"))) {
@@ -238,6 +244,7 @@ public final class IngressListenerSetObjects {
         return null;
     }
 
+    /** 将集群返回的条件合并到监听器状态。 */
     private static void applyConditions(IngressListenerSetStatusDTO.Listener l,
                                         Map<String, Map<?, ?>> current, Map<?, ?> setFailure) {
         // 优先展示监听自身原因。父 Gateway 拒绝整个 ListenerSet 时也不能显示已生效。

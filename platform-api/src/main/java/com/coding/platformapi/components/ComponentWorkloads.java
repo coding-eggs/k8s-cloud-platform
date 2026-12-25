@@ -14,8 +14,10 @@ import java.util.Map;
 public final class ComponentWorkloads {
     private ComponentWorkloads() {}
 
+    /** 标识待探测对象及其是否必需。 */
     public record Probe(Target target, boolean required) {}
 
+    /** 列出判断指定组件状态时需要观测的工作负载。 */
     public static List<Probe> forComponent(ComponentStatusDTO row) {
         String ns = row.getNamespace();
         String code = row.getCode();
@@ -96,6 +98,7 @@ public final class ComponentWorkloads {
         return probes.targets.values().stream().toList();
     }
 
+    /** 组件关联的探测目标集合。 */
     private static final class Probes {
         private final String code;
         private final boolean managed;

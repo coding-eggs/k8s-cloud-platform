@@ -24,6 +24,7 @@ public class PlatformRouteResolver {
                 .toList();
     }
 
+    /** 根据外部请求路径查找上游服务和服务内路径。 */
     public Optional<ResolvedRoute> resolve(String externalPath) {
         for (PlatformRouteProperties.Route r : routes) {
             if (externalPath.startsWith(r.externalPrefix())) {

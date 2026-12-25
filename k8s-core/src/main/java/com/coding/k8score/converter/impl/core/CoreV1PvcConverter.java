@@ -22,6 +22,12 @@ import java.util.HashMap;
  */
 public class CoreV1PvcConverter implements CommonConverter<PersistentVolumeClaim, PersistentVolumeClaimDTO> {
 
+    /**
+     * 将 PersistentVolumeClaimDTO 转换为 集群资源对象。
+     *
+     * @param in 待转换的资源描述
+     * @return 转换后的 PersistentVolumeClaim
+     */
     @Override
     public PersistentVolumeClaim convert(PersistentVolumeClaimDTO in) {
         BigDecimal storageBytes = in.getStorage() != null ? in.getStorage() : new BigDecimal("1073741824"); // 缺省 1Gi
@@ -49,6 +55,12 @@ public class CoreV1PvcConverter implements CommonConverter<PersistentVolumeClaim
                 .build();
     }
 
+    /**
+     * 将 PersistentVolumeClaim 转换为 平台资源视图。
+     *
+     * @param pvc 集群返回的资源对象
+     * @return 转换后的 PersistentVolumeClaimDTO，输入为空时返回 null
+     */
     @Override
     public PersistentVolumeClaimDTO revert(PersistentVolumeClaim pvc) {
         if (pvc == null) {

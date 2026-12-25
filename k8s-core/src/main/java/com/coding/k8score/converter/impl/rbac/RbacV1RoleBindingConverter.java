@@ -21,6 +21,12 @@ import java.util.Map;
  */
 public class RbacV1RoleBindingConverter implements CommonConverter<RoleBinding, RoleBindingDTO> {
 
+    /**
+     * 将 RoleBindingDTO 转换为 集群资源对象。
+     *
+     * @param dto K8s RoleBinding 资源定义，将角色绑定到主体
+     * @return 转换后的 RoleBinding
+     */
     @Override
     public RoleBinding convert(RoleBindingDTO dto) {
         RoleBinding roleBinding = new RoleBinding();
@@ -56,6 +62,12 @@ public class RbacV1RoleBindingConverter implements CommonConverter<RoleBinding, 
         return roleBinding;
     }
 
+    /**
+     * 将 RoleBinding 转换为 平台资源视图。
+     *
+     * @param roleBinding 集群返回的资源对象
+     * @return 转换后的 RoleBindingDTO，输入为空时返回 null
+     */
     @Override
     public RoleBindingDTO revert(RoleBinding roleBinding) {
         if (roleBinding == null) {

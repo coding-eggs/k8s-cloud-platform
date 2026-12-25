@@ -46,6 +46,7 @@ public class VolumeSnapshotDTO extends BaseResources {
     /** metadata.deletionTimestamp：非空表示正在删除 */
     private String deletionTimestamp;
 
+    /** 返回该资源在平台 API 中的路径。 */
     @Override
     public String getApiPath() {
         return "/volumesnapshots";
