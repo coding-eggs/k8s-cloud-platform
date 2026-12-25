@@ -324,7 +324,13 @@ public class ClusterComponentService {
     // ---------- 派生 ----------
 
     // 同一次批量探测内按功能检查依赖；不参与组件本身的“任一探针命中”安装判定。
-    /** 关联组件功能与该功能依赖的探测目标。 */
+    /**
+     * 关联组件功能与该功能依赖的探测目标。
+     *
+     * @param feature 待探测的功能
+     * @param label 功能显示名称
+     * @param target 探测目标
+     */
     record FeatureProbe(String feature, String label, ComponentProbe target) {}
     static final String HARBOR_ROUTE = "harbor-route";
     // 外部部署可以没有 Tigera Operator。它的就绪状态只影响降级提示，不能作为安装判据。

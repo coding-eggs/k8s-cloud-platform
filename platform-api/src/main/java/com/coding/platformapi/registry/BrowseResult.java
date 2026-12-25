@@ -13,13 +13,19 @@ import java.util.List;
  */
 public record BrowseResult(List<Crumb> breadcrumb, List<Node> children) {
 
-    /** 面包屑的一节。{@code path} 是**累积**路径，点击即回到该层。 */
+    /**
+     * 面包屑的一节。{@code path} 是**累积**路径，点击即回到该层。
+     *
+     * @param label 导航项显示名称
+     * @param path 导航项指向的路径
+     */
     public record Crumb(String label, List<String> path) {
     }
 
     /**
      * 当前层的一个节点。
      *
+     * @param name 当前层节点名称
      * @param hasChildren 前端据此决定这一行能不能点进去
      * @param copyText    非空 = 这一行可「复制镜像地址」（叶子节点才有）
      * @param details     [{label, value}]，**前端表格的列由它决定**，不写死
@@ -35,7 +41,12 @@ public record BrowseResult(List<Crumb> breadcrumb, List<Node> children) {
         }
     }
 
-    /** 仓库浏览详情中的标签和值。 */
+    /**
+     * 仓库浏览详情中的标签和值。
+     *
+     * @param label 详情项显示名称
+     * @param value 详情项的值
+     */
     public record Detail(String label, String value) {
     }
 }

@@ -317,7 +317,11 @@ class SourcePreviewServiceTest {
         void apply(ChangeSet files) throws IOException;
     }
 
-    /** 在测试目录中准备源码变更的辅助对象。 */
+    /**
+     * 在测试目录中准备源码变更的辅助对象。
+     *
+     * @param dir 测试用源码目录
+     */
     private record ChangeSet(Path dir) {
         void write(String name, String content) throws IOException {
             Files.writeString(dir.resolve(name), content);

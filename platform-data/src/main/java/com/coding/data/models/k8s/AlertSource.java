@@ -5,6 +5,9 @@ package com.coding.data.models.k8s;
  *
  * <p>不是表字段 —— 查询时按 {@code (namespace, alertname)} 反查 PrometheusRule 补上，
  * 所以规则改名/删除之后的历史告警查不到（前端显示「—」），这是反查方案的固有边界。
+ *
+ * @param cr PrometheusRule 资源名称
+ * @param group 规则组名称
  */
 public record AlertSource(String cr, String group) {
 }

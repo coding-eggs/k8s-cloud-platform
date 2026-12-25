@@ -65,7 +65,16 @@ public class NodeGpuDTO {
     @JsonIgnore
     private Set<String> boundContainers = Set.of();
 
-    /** 单个设备的显存观测结果。 */
+    /**
+     * 单个设备的显存观测结果。
+     *
+     * @param uuid 设备唯一标识
+     * @param totalMiB 显存总量（MiB）
+     * @param usedMiB 已用显存（MiB）
+     * @param freeMiB 空闲显存（MiB）
+     * @param sampledAt 采样时间
+     * @param workloads 关联工作负载
+     */
     public record DeviceMemory(String uuid, Long totalMiB, Long usedMiB, Long freeMiB, String sampledAt,
                                Set<String> workloads) {}
 }

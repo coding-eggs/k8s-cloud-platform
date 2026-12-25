@@ -110,11 +110,26 @@ public class ChartFetcher {
         return HexFormat.of().formatHex(bytes);
     }
 
-    /** 本次拉取的 chart（tgz 在临时目录，调用方负责清理） */
+    /**
+     * 本次拉取的 chart（tgz 在临时目录，调用方负责清理）
+     *
+     * @param tgz Chart 压缩包内容
+     * @param digest 压缩包摘要
+     */
     public record FetchedChart(Path tgz, String digest) {
     }
 
-    /** chart 引用：source=HARBOR 时 ref 是 OCI 地址，否则 ref 是 HTTP repo URL。 */
+    /**
+     * chart 引用：source=HARBOR 时 ref 是 OCI 地址，否则 ref 是 HTTP repo URL。
+     *
+     * @param source Chart 来源
+     * @param ref Chart 引用地址
+     * @param chartName Chart 名称
+     * @param version Chart 版本
+     * @param digest Chart 摘要
+     * @param username 仓库用户名
+     * @param password 仓库密码
+     */
     public record ChartRef(String source, String ref, String chartName, String version,
                            String digest, String username, String password) {
     }

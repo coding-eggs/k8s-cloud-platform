@@ -11,7 +11,14 @@ import java.util.Set;
 @Repository
 public interface PlatformAppServiceMapper {
 
-    /** 用于核对工作负载名称占用的服务及快照信息。 */
+    /**
+     * 用于核对工作负载名称占用的服务及快照信息。
+     *
+     * @param slug 工作负载短名
+     * @param serviceKey 服务键
+     * @param snapshotJson 应用快照 JSON
+     * @param objectName 资源对象名称
+     */
     record WorkloadClaim(String slug, String serviceKey, String snapshotJson, String objectName) {}
 
     /**

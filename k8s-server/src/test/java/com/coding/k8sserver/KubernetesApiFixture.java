@@ -15,7 +15,12 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /** Loopback Kubernetes API. Writes require explicit method and path fixtures. */
 public final class KubernetesApiFixture implements AutoCloseable {
-    /** 向测试客户端返回的预设状态码与 JSON 内容。 */
+    /**
+     * 向测试客户端返回的预设状态码与 JSON 内容。
+     *
+     * @param status 模拟的 HTTP 状态码
+     * @param json 响应的 JSON 内容
+     */
     private record Reply(int status,String json) {}
     private final Map<String,Reply> dryRuns = new ConcurrentHashMap<>();
     private final Map<String,Reply> paths = new ConcurrentHashMap<>();

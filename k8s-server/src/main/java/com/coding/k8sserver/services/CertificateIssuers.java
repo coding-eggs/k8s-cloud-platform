@@ -59,7 +59,13 @@ public class CertificateIssuers {
         return clusterResourceNamespace;
     }
 
-    /** 可选签发方及其关联的 CA 信息。 */
+    /**
+     * 可选签发方及其关联的 CA 信息。
+     *
+     * @param issuers 可用签发机构
+     * @param clusterCa 集群证书颁发机构
+     * @param localCaBlockedReason 本地 CA 不可用的原因
+     */
     public record Catalog(List<Issuer> issuers, CaStorage clusterCa, String localCaBlockedReason) {}
 
     /**

@@ -10,7 +10,19 @@ import java.util.*;
 
 /** 提取设备显存的最新采样值。 */
 final class GpuMemorySamples {
-    /** 识别设备与指标序列的标签。 */
+    /**
+     * 识别设备与指标序列的标签。
+     *
+     * @param metric 指标名
+     * @param uuid GPU 唯一标识
+     * @param partition GPU 分区
+     * @param namespace 命名空间名称
+     * @param pod Pod 名称
+     * @param container 容器名称
+     * @param exportedNamespace 导出指标中的命名空间
+     * @param exportedPod 导出指标中的 Pod 名称
+     * @param exportedContainer 导出指标中的容器名称
+     */
     record Labels(@JsonProperty("__name__") String metric, @JsonProperty("UUID") @JsonAlias("gpu_uuid") String uuid,
                   @JsonProperty("GPU_I_ID") @JsonAlias("gpu_i_id") String partition,
                   @JsonAlias("pod_namespace") String namespace, @JsonAlias("pod_name") String pod,

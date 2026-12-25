@@ -14,7 +14,12 @@ import java.util.Map;
 public final class ComponentWorkloads {
     private ComponentWorkloads() {}
 
-    /** 标识待探测对象及其是否必需。 */
+    /**
+     * 标识待探测对象及其是否必需。
+     *
+     * @param target 探测目标
+     * @param required 是否必须存在
+     */
     public record Probe(Target target, boolean required) {}
 
     /** 列出判断指定组件状态时需要观测的工作负载。 */

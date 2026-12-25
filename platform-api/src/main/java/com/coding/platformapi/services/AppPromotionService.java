@@ -33,14 +33,45 @@ public class AppPromotionService {
     private final AppFeatureGate gate;
     private final K8sAppClient client;
 
-    /** 目标应用及所在集群。 */
+    /**
+     * 目标应用及所在集群。
+     *
+     * @param appId 应用标识
+     * @param name 目标名称
+     * @param displayName 目标显示名称
+     * @param clusterId 集群标识
+     * @param namespace 命名空间名称
+     * @param liveReleaseNo 当前线上版本号
+     */
     public record Target(String appId, String name, String displayName, String clusterId, String namespace,
                          Integer liveReleaseNo) {}
-    /** 关联镜像、摘要和来源运行的制品。 */
+    /**
+     * 关联镜像、摘要和来源运行的制品。
+     *
+     * @param key 服务键
+     * @param image 构建镜像
+     * @param digest 镜像摘要
+     * @param runName 流水线运行名称
+     */
     public record Artifact(String key, String image, String digest, String runName) {}
-    /** 晋级时可选择的目标与服务。 */
+    /**
+     * 晋级时可选择的目标与服务。
+     *
+     * @param targets 可选晋级目标
+     * @param services 可选服务
+     */
     public record Options(List<Target> targets, List<Artifact> services) {}
-    /** 包含目标在用版本与预览令牌的晋级预览。 */
+    /**
+     * 包含目标在用版本与预览令牌的晋级预览。
+     *
+     * @param targetLiveReleaseNo 目标应用线上版本号
+     * @param previewToken 预览校验令牌
+     * @param services 服务变更明细
+     * @param dependencyKeys 依赖键
+     * @param pendingKeys 待发布项的键
+     * @param problems 阻断晋级的问题
+     * @param warnings 晋级警告
+     */
     public record Preview(int targetLiveReleaseNo, String previewToken, List<AppPromotionPlan.ServiceChange> services,
                           List<String> dependencyKeys, List<String> pendingKeys, List<String> problems,
                           List<String> warnings) {}
@@ -87,7 +118,15 @@ public class AppPromotionService {
         return snapshot;
     }
 
-    /** 选定的来源、目标及服务绑定。 */
+    /**
+     * 选定的来源、目标及服务绑定。
+     *
+     * @param target 晋级目标
+     * @param source 来源应用快照
+     * @param keys 选中的服务键
+     * @param bindings 环境绑定关系
+     * @param requestHash 请求内容哈希
+     */
     private record Selection(PlatformApplication target, AppSnapshot source, List<String> keys,
                              Map<String,List<Map<String,Object>>> bindings, String requestHash) {}
 
@@ -118,7 +157,15 @@ public class AppPromotionService {
                 target.getId(), keys, bindings)));
     }
 
-    /** 计算晋级计划所需的当前发布和依赖状态。 */
+    /**
+     * 计算晋级计划所需的当前发布和依赖状态。
+     *
+     * @param live 线上应用快照
+     * @param rows 服务记录
+     * @param dependencies 依赖记录
+     * @param maxReleaseNo 最大发布版本号
+     * @param token 状态校验令牌
+     */
     private record State(AppSnapshot live, List<PlatformAppService> rows, List<PlatformAppDependency> dependencies,
                          int maxReleaseNo, String token) {}
 

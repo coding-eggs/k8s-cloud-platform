@@ -184,8 +184,10 @@ public class PipelineCapabilityService {
     }
 
     /**
+     * @param available 流水线能力是否可用
      * @param reason 不可用时**必须**给原因 —— 不然用户只看到"功能没了"
      * @param cache  构建缓存的状态；{@code null} = 没问/没探到（前端显示「—」，不当作"不可用"）
+     * @param warning 能力检查警告
      */
     public record Capability(boolean available, String reason, PipelineCacheStatusDTO cache, String warning) {
         public Capability(boolean available, String reason, PipelineCacheStatusDTO cache) {

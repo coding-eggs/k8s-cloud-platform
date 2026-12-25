@@ -369,7 +369,13 @@ public class TempoTraceClient {
         return v.toString();
     }
 
-    /** 链路查询的筛选及投影条件。 */
+    /**
+     * 链路查询的筛选及投影条件。
+     *
+     * @param selector 链路选择条件
+     * @param projection 查询投影字段
+     * @param scopeCount 查询涉及的作用域数量
+     */
     private record TraceQuery(String selector, String projection, int scopeCount) {
         String search() {
             return selector + projection;

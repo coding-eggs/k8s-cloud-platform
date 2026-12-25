@@ -110,7 +110,13 @@ public class AppTargetGuard {
         }
     }
 
-    /** 在目标范围内按版本、资源种类和名称定位对象。 */
+    /**
+     * 在目标范围内按版本、资源种类和名称定位对象。
+     *
+     * @param version 资源 API 版本
+     * @param kind 资源类型
+     * @param name 资源名称
+     */
     private record ObjectKey(String version, String kind, String name) {}
 
     // 新版本先登记再下发，不能让尚无 UID 的记录遮住历史版本已确认的对象身份。

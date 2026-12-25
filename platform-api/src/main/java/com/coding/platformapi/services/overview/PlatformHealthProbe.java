@@ -30,7 +30,13 @@ public class PlatformHealthProbe {
     private static final Duration TIMEOUT = Duration.ofSeconds(2);
     private static final ObjectMapper JSON = JsonMapper.builder().build();
 
-    /** 平台服务的可用数量和故障信息。 */
+    /**
+     * 平台服务的可用数量和故障信息。
+     *
+     * @param up 可用服务数
+     * @param total 探测服务总数
+     * @param down 不可用服务列表
+     */
     public record ServiceHealth(int up, int total, List<String> down) {
     }
 

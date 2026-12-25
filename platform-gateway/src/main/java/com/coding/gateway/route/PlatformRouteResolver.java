@@ -7,7 +7,10 @@ import java.util.Optional;
 /** 外部路径 → (路由, 服务内路径)。按外部前缀最长优先，与配置书写顺序无关。 */
 public class PlatformRouteResolver {
 
-    /** @param internalPath 服务内路径（权限表按它匹配） */
+    /**
+     * @param route 匹配到的平台路由
+     * @param internalPath 服务内路径（权限表按它匹配）
+     */
     public record ResolvedRoute(PlatformRouteProperties.Route route, String internalPath) {
 
         /** 上游实际收到的路径 = context-path + 服务内路径 */

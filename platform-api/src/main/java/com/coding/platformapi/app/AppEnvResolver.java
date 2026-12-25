@@ -24,19 +24,42 @@ import java.util.regex.Pattern;
  */
 public final class AppEnvResolver {
 
-    /** kind：LITERAL / REF / SECRET。含 "${" 的 LITERAL 视作 REF。 */
+    /**
+     * kind：LITERAL / REF / SECRET。含 "${" 的 LITERAL 视作 REF。
+     *
+     * @param name 环境变量名
+     * @param kind 变量来源类型
+     * @param value 变量值
+     * @param secretName Secret 名称
+     * @param secretKey Secret 中的数据键
+     */
     public record AppEnvRow(String name, String kind, String value, String secretName, String secretKey) {
     }
 
-    /** 依赖服务的主机和端口。 */
+    /**
+     * 依赖服务的主机和端口。
+     *
+     * @param host 服务主机地址
+     * @param port 服务端口
+     */
     public record ServiceAddr(String host, int port) {
     }
 
-    /** 环境变量解析结果及发现的配置问题。 */
+    /**
+     * 环境变量解析结果及发现的配置问题。
+     *
+     * @param env 解析后的环境变量
+     * @param problems 解析过程中发现的问题
+     */
     public record Result(List<AppInjectDTO> env, List<AppProblemDTO> problems) {
     }
 
-    /** 文本替换结果：有问题时 value 为 null。 */
+    /**
+     * 文本替换结果：有问题时 value 为 null。
+     *
+     * @param value 解析后的文本
+     * @param problems 解析过程中发现的问题
+     */
     public record TextResult(String value, List<AppProblemDTO> problems) {
     }
 
@@ -102,7 +125,13 @@ public final class AppEnvResolver {
     private AppEnvResolver() {
     }
 
-    /** 一个已解析的字段：普通值或 Secret 位置。 */
+    /**
+     * 一个已解析的字段：普通值或 Secret 位置。
+     *
+     * @param value 解析出的变量值
+     * @param secretName Secret 名称
+     * @param secretKey Secret 中的数据键
+     */
     private record Resolved(String value, String secretName, String secretKey) {
         boolean isSecret() {
             return secretName != null;

@@ -122,7 +122,15 @@ public class WorkloadProbeOperations {
 
     // ---------- 内部 ----------
 
-    /** 一个候选命中的统一视图：不同 kind 的对象在这里被拍平成同样的四件事 */
+    /**
+     * 一个候选命中的统一视图：不同 kind 的对象在这里被拍平成同样的四件事
+     *
+     * @param name 候选工作负载名称
+     * @param containers 工作负载的容器列表
+     * @param versionLabel 版本标签值
+     * @param ready 就绪副本数
+     * @param desired 期望副本数
+     */
     private record Cand(String name, List<Container> containers, String versionLabel,
                         Integer ready, Integer desired) {}
 

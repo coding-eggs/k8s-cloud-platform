@@ -57,12 +57,27 @@ public class HarborRegistryService {
     private final RegistryPullSecretService pullSecrets;
     private final HarborProjectLock projectLock;
 
-    /** 单个租户项目的同步结果。 */
+    /**
+     * 单个租户项目的同步结果。
+     *
+     * @param tenantId 租户标识
+     * @param tenantName 租户名称
+     * @param project 仓库项目
+     * @param status 同步状态
+     * @param message 同步结果说明
+     */
     public record SyncItem(String tenantId, String tenantName, String project, String status,
                            String message) {
     }
 
-    /** 集群仓库同步结果及失败情况。 */
+    /**
+     * 集群仓库同步结果及失败情况。
+     *
+     * @param clusterId 集群标识
+     * @param host 仓库主机地址
+     * @param items 逐项同步结果
+     * @param failed 失败项数
+     */
     public record SyncResult(String clusterId, String host, List<SyncItem> items, int failed) {
     }
 
@@ -347,7 +362,12 @@ public class HarborRegistryService {
 
     // ==================== 内部 ====================
 
-    /** 访问 Harbor 使用的用户名和口令。 */
+    /**
+     * 访问 Harbor 使用的用户名和口令。
+     *
+     * @param user 基本认证用户名
+     * @param pass 基本认证密码
+     */
     private record Basic(String user, String pass) {
     }
 

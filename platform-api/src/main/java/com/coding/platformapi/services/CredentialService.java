@@ -736,6 +736,13 @@ public class CredentialService {
     /**
      * 窄投影：身份、地址与镜像项目名（Harbor 自动凭据才有），**没有认证方式的任何痕迹**。
      * 老调用/测试用 3 参构造（project 为 null）。
+     *
+     * @param id 连接标识
+     * @param name 连接名称
+     * @param endpoint 服务地址
+     * @param project 仓库项目
+     * @param componentIssue 组件异常信息
+     * @param componentWarning 组件警告信息
      */
     public record ConnectionView(String id, String name, String endpoint, String project,
                                  String componentIssue, String componentWarning) {

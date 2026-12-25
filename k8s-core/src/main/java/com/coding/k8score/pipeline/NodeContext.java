@@ -12,6 +12,10 @@ import java.util.Map;
  * 到渲染这一步时 config 里已经是用户最终确认的值。所以这里没有 schema 回落：
  * 「字段没填 → 用什么默认值」是表单的事，不是渲染器的事。
  *
+ * @param nodeId 节点标识
+ * @param nodeName 节点名称
+ * @param workspaceName 工作区名称
+ * @param node 待渲染的画布节点
  * @param connections 本次运行可用的连接（**已授权、已解密**），按 id 索引。
  *                    ⚠️ 预览与保存校验时是空的 —— 那种路径不该拿到凭据。
  * @param renderedAt  **这次渲染发生的时刻**（渲染器在整张画布上只取一次）。

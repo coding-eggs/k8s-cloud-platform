@@ -19,6 +19,11 @@ import java.util.TreeMap;
  *
  * <p>不含任何口令值：服务侧由 {@link AppServiceDesired} 白名单保证，
  * 外部依赖只留连接地址和 Secret 名/键（{@link #scrubExternal} 白名单之外的字段一律丢掉）。
+ *
+ * @param services 按服务键保存的期望配置，引用尚未解析
+ * @param dependencies 应用依赖清单
+ * @param app 应用级设置
+ * @param retained 保留且不参与本次发布的服务键
  */
 public record AppSnapshot(Map<String, Map<String, Object>> services, List<PlatformAppDependency> dependencies,
                           Map<String, Object> app, Set<String> retained) {

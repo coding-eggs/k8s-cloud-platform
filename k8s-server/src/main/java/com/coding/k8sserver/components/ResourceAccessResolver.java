@@ -38,7 +38,12 @@ public class ResourceAccessResolver {
     private final PlatformTenantNamespaceMapper allocations;
     private final KubernetesClientFactory clients;
 
-    /**解析结果：生效租户 + 是否 admin 模式（决定 client 选择） */
+    /**
+     * 解析结果：生效租户 + 是否 admin 模式（决定 client 选择）
+     *
+     * @param tenantId 租户标识
+     * @param adminMode 是否使用管理员模式
+     */
     public record AccessContext(String tenantId, boolean adminMode) {
     }
 

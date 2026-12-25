@@ -56,7 +56,12 @@ public class ImageRegistryService {
         return source == null ? MISSING_SOURCE : harborRegistry.imageSourceIssue(source.host());
     }
 
-    /** 管理端仅展示来源类型，不将内部仓库地址、项目或集群标识带入功能旗标。 */
+    /**
+     * 管理端仅展示来源类型，不将内部仓库地址、项目或集群标识带入功能旗标。
+     *
+     * @param label 镜像来源显示名称
+     * @param gate Harbor 可用性检查结果
+     */
     public record PlatformSource(String label, HarborInstallLocator.Gate gate) {}
 
     /**
@@ -110,7 +115,12 @@ public class ImageRegistryService {
         return new ImageRegistry(source.host(), project == null ? "" : project);
     }
 
-    /** 镜像源的主机地址和展示名称。 */
+    /**
+     * 镜像源的主机地址和展示名称。
+     *
+     * @param host 镜像源主机地址
+     * @param label 来源显示名称
+     */
     private record Source(String host, String label) {
         static Source of(String raw, String label) {
             String host = stripScheme(raw);

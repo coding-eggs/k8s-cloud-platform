@@ -171,6 +171,11 @@ public class ClusterService {
      * 集群下拉选项（窄投影）：定位与渲染所必需的最小字段集 ——
      * id/名称/启停（选择框）+ ipStack（命名空间编辑器的 IP 池候选门禁要用）。
      * 刻意<b>不含</b> version/描述/prometheusUrl/grafanaUrl 等集群登记信息与内网拓扑。
+     *
+     * @param clusterId 集群标识
+     * @param clusterName 集群名称
+     * @param enabled 是否启用
+     * @param ipStack 集群 IP 协议栈
      */
     public record ClusterOption(String clusterId, String clusterName, Integer enabled,
                                 K8sCluster.IPStack ipStack) {

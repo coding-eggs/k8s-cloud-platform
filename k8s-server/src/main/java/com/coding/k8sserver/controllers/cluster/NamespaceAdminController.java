@@ -56,7 +56,12 @@ public class NamespaceAdminController implements AccessBoundaryAware {
         return new ResponseData<>();
     }
 
-    /** 指明要重试的分配记录及生命周期阶段。 */
+    /**
+     * 指明要重试的分配记录及生命周期阶段。
+     *
+     * @param allocationId 命名空间分配记录标识
+     * @param lifecycle 重试涉及的生命周期信息
+     */
     public record Retry(String allocationId, String lifecycle) {}
 
     /**
@@ -109,7 +114,14 @@ public class NamespaceAdminController implements AccessBoundaryAware {
         return new ResponseData<>(provisioning.recoveryPreview(req.getClusterId(), req.getNamespace()));
     }
 
-    /** 指定目标集群和命名空间的操作请求。 */
+    /**
+     * 指定目标集群和命名空间的操作请求。
+     *
+     * @param clusterId 集群标识
+     * @param namespace 命名空间名称
+     * @param requestId 请求标识
+     * @param expectedUid 用于核对命名空间身份的 UID
+     */
     public record RequestNamespace(String clusterId, String namespace, String requestId, String expectedUid) {}
 
     /**

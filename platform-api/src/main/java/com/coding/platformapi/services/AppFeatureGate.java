@@ -37,7 +37,12 @@ import java.util.stream.Collectors;
 @Service
 public class AppFeatureGate {
 
-    /** 区分应用功能检查中的错误和警告。 */
+    /**
+     * 区分应用功能检查中的错误和警告。
+     *
+     * @param problems 阻断操作的问题
+     * @param warnings 非阻断警告
+     */
     public record Report(List<String> problems, List<String> warnings) {
     }
 

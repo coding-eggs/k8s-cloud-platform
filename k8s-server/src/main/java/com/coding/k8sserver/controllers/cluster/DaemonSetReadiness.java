@@ -25,7 +25,12 @@ final class DaemonSetReadiness {
 
     private DaemonSetReadiness() {}
 
-    /** 区分等待就绪与节点离线的检查结果。 */
+    /**
+     * 区分等待就绪与节点离线的检查结果。
+     *
+     * @param waiting 等待就绪的提示
+     * @param offline 离线节点列表
+     */
     record Result(String waiting, List<String> offline) {}
 
     private static Result waitFor(String reason) {

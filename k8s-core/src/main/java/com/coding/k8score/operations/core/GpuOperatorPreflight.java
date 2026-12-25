@@ -77,7 +77,13 @@ public class GpuOperatorPreflight {
         return result;
     }
 
-    /** 预检所需的资源组、资源名及作用域。 */
+    /**
+     * 预检所需的资源组、资源名及作用域。
+     *
+     * @param group 资源所属 API 组
+     * @param resource 需要检查权限的资源
+     * @param namespaced 是否为命名空间级资源
+     */
     private record Permission(String group, String resource, boolean namespaced) {}
 
     /** 在安装前逐项检查所需的资源访问权限。 */

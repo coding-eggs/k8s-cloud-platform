@@ -17,7 +17,12 @@ public interface PlatformTenantNamespaceMapper {
         }
     }
 
-    /** 命名空间操作的影响类别及明细。 */
+    /**
+     * 命名空间操作的影响类别及明细。
+     *
+     * @param category 影响类别
+     * @param detail 影响详情
+     */
     record Impact(String category, String detail) {}
     /**
      * 查询空间回收涉及的资源以及阻止回收的对象。

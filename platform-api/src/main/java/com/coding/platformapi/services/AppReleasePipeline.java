@@ -474,7 +474,12 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
         return out;
     }
 
-    /** 发布流水线所用的连接和地址信息。 */
+    /**
+     * 发布流水线所用的连接和地址信息。
+     *
+     * @param connections 连接信息
+     * @param addrs 服务地址
+     */
     private record Context(Map<String, ConnInfo> connections, Map<String, ServiceAddr> addrs) {
     }
 

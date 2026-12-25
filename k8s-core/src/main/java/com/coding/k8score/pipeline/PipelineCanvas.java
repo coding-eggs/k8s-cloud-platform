@@ -10,6 +10,9 @@ import java.util.Map;
 /**
  * 画布：**流水线的唯一真相源**（spec §3.2）。集群里不留 {@code Pipeline} 对象，
  * 每次运行即时把它渲染成 {@code PipelineSpec}。
+ *
+ * @param nodes 画布上的节点列表
+ * @param edges 节点之间的有向连线
  */
 public record PipelineCanvas(List<CanvasNode> nodes, List<CanvasEdge> edges) {
 
@@ -21,6 +24,7 @@ public record PipelineCanvas(List<CanvasNode> nodes, List<CanvasEdge> edges) {
      * @param id     <b>身份</b> —— 进 Tekton 的 task 名，也是日志与运行状态的键（{@code stepsJson} 的 key）。
      *               前端生成，形如 {@code git-l8x31}：**不可读是它的必然**，因为它得满足 K8s 的
      *               DNS-1123（小写字母/数字/连字符），中文名根本进不来。
+     * @param type 流水线节点类型
      * @param name   <b>显示名</b> —— 用户在属性面板里起的名字，**可空、可中文**。给人看的那一个：
      *               画布卡片、运行详情、以及渲染出的 {@code taskSpec.displayName}。
      *               空 = 没起名，各处一律退回显示 {@code id}。
@@ -65,10 +69,20 @@ public record PipelineCanvas(List<CanvasNode> nodes, List<CanvasEdge> edges) {
         }
     }
 
-    /** 画布坐标。整数像素，前端 Vue Flow 的坐标系。 */
+    /**
+     * 画布坐标。整数像素，前端 Vue Flow 的坐标系。
+     *
+     * @param x 画布横坐标
+     * @param y 画布纵坐标
+     */
     public record Position(double x, double y) { }
 
-    /** 画布中从起始节点指向目标节点的连线。 */
+    /**
+     * 画布中从起始节点指向目标节点的连线。
+     *
+     * @param from 起点节点标识
+     * @param to 终点节点标识
+     */
     public record CanvasEdge(String from, String to) { }
 
     /** 将画布结构序列化为 JSON。 */

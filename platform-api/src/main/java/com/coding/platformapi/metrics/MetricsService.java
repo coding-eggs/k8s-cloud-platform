@@ -417,7 +417,12 @@ public class MetricsService {
     /** Istio 解析不到工作负载时给的占位值；把它当节点名画出来只会让人困惑。 */
     private static final String UNKNOWN_WORKLOAD = "unknown";
 
-    /** 边两端（都已拼成 `命名空间/工作负载`）。 */
+    /**
+     * 边两端（都已拼成 `命名空间/工作负载`）。
+     *
+     * @param source 来源命名空间及工作负载
+     * @param target 目标命名空间及工作负载
+     */
     private record Pair(String source, String target) { }
 
     /**
@@ -724,7 +729,12 @@ public class MetricsService {
                 AppMonitorQueries.literal(owner.nameRegex()));
     }
 
-    /** 按资源种类与名称模式匹配工作负载。 */
+    /**
+     * 按资源种类与名称模式匹配工作负载。
+     *
+     * @param kind 所属资源类型
+     * @param nameRegex 匹配所属资源名称的正则表达式
+     */
     private record Owner(String kind, String nameRegex) { }
 
     /**

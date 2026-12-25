@@ -49,14 +49,40 @@ public class AppCopyBindings {
 
     private static final String PREFIX = "@copy-"; // Invalid Kubernetes resource name, even if sent to another renderer.
     private static final Pattern NAME = Pattern.compile("[a-z0-9](?:[-a-z0-9]*[a-z0-9])?(?:\\.[a-z0-9](?:[-a-z0-9]*[a-z0-9])?)*");
-    /** 标识服务内待绑定的资源及所在字段。 */
+    /**
+     * 标识服务内待绑定的资源及所在字段。
+     *
+     * @param serviceKey 服务键
+     * @param path 资源引用字段路径
+     * @param kind 资源类型
+     * @param logicalName 资源逻辑名称
+     */
     record Resource(String serviceKey, String path, String kind, String logicalName) {}
-    /** 描述复制时涉及的依赖类型和原使用情况。 */
+    /**
+     * 描述复制时涉及的依赖类型和原使用情况。
+     *
+     * @param kind 依赖类型
+     * @param productType 产品类型
+     * @param initiallyUsed 初始配置是否使用此依赖
+     */
     record Dependency(String kind, String productType, boolean initiallyUsed) {}
-    /** 复制后仍待处理的资源和依赖绑定。 */
+    /**
+     * 复制后仍待处理的资源和依赖绑定。
+     *
+     * @param resources 待绑定资源
+     * @param dependencies 复制涉及的依赖
+     * @param entryPorts 入口端口
+     * @param hostPathChecks 待检查的宿主机路径
+     */
     record Pending(Map<String, Resource> resources, Map<String, Dependency> dependencies, Set<String> entryPorts,
                    Set<String> hostPathChecks) {}
-    /** 整理后的服务配置、应用设置及待绑定数据。 */
+    /**
+     * 整理后的服务配置、应用设置及待绑定数据。
+     *
+     * @param services 复制后的服务配置
+     * @param settings 应用级设置
+     * @param pendingJson 待处理项的 JSON 表示
+     */
     public record Prepared(Map<String, Map<String, Object>> services, Map<String, Object> settings, String pendingJson) {}
 
     /** 准备应用复制所用的依赖绑定。 */

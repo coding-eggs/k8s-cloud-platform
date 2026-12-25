@@ -18,9 +18,23 @@ public interface PlatformAlertEventMapper {
      */
     int upsert(PlatformAlertEvent event);
 
-    /** 按集群定位告警恢复查询的监控端点。 */
+    /**
+     * 按集群定位告警恢复查询的监控端点。
+     *
+     * @param clusterId 集群标识
+     * @param prometheusUrl 查询告警规则的 Prometheus 地址
+     */
     record RecoveryTarget(String clusterId, String prometheusUrl) {}
-    /** 仍处于触发状态的告警周期。 */
+    /**
+     * 仍处于触发状态的告警周期。
+     *
+     * @param id 告警记录标识
+     * @param alertname 告警名称
+     * @param labels 告警标签
+     * @param startsAt 本次告警开始时间
+     * @param receivedAt 告警接收时间
+     * @param nextStart 下一次告警开始时间
+     */
     record FiringEpisode(long id, String alertname, String labels, Date startsAt, Date receivedAt, Date nextStart) {}
 
     /** 仅扫描已配置 Prometheus 且有待核对告警的启用集群。 */
@@ -67,7 +81,14 @@ public interface PlatformAlertEventMapper {
      */
     PlatformAlertEvent lockEvent(@Param("id") long id, @Param("tenantId") String tenantId);
 
-    /** 告警处理人、动作和备注。 */
+    /**
+     * 告警处理人、动作和备注。
+     *
+     * @param actor 处理人
+     * @param kind 处理操作类型
+     * @param note 处理备注
+     * @param createdAt 创建时间
+     */
     record HandlingEntry(String actor, String kind, String note, Date createdAt) {}
 
     /**
@@ -106,6 +127,12 @@ public interface PlatformAlertEventMapper {
                                                        @Param("namespaces") Collection<String> namespaces,
                                                        @Param("tenantId") String tenantId);
 
-    /** 按命名空间与严重程度分组的告警数量。 */
+    /**
+     * 按命名空间与严重程度分组的告警数量。
+     *
+     * @param namespace 命名空间名称
+     * @param severity 告警严重级别
+     * @param count 对应级别的告警数量
+     */
     record NamespaceSeverityCount(String namespace, String severity, long count) {}
 }

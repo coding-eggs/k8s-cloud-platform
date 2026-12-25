@@ -443,7 +443,14 @@ public class RegistryService {
     /**
      * 一个镜像仓库**来源** —— 内置档，或者一行凭据。
      *
+     * @param id 来源标识
+     * @param name 来源名称
+     * @param type 仓库类型
+     * @param endpoint 仓库地址
      * @param ciphertext 凭据行的密文；**内置档恒为 null**（它没有凭据可言）
+     * @param project 仓库项目
+     * @param verifyError 验证错误信息
+     * @param managed 是否由平台管理
      */
     private record Source(String id, String name, String type, String endpoint, String ciphertext,
                           /** 凭据归属的 Harbor project（平台建的租户项目才有；手工连接为 null） */

@@ -219,7 +219,13 @@ public class AppReleaseService {
                 artifact == null ? List.of() : List.of(artifact), null);
     }
 
-    /** 自动部署只能替换已有服务的镜像。绑定执行号与发布在同一事务内，任何一项失败均回滚。 */
+    /**
+     * 自动部署只能替换已有服务的镜像。绑定执行号与发布在同一事务内，任何一项失败均回滚。
+     *
+     * @param liveReleaseNo 线上版本号
+     * @param note 自动发布备注
+     * @param bindExecution 在发布事务中绑定执行号的操作
+     */
     record AutomaticRelease(int liveReleaseNo, String note, Consumer<Long> bindExecution) {}
 
     /** 根据自动部署请求创建应用发布。 */
@@ -312,7 +318,13 @@ public class AppReleaseService {
         return launch(app, authorization, plannedLive, snapshotJson, type, sourceNo, note, operator, writes, null);
     }
 
-    /** 本次发布的晋级来源和所选服务。 */
+    /**
+     * 本次发布的晋级来源和所选服务。
+     *
+     * @param sourceAppId 来源应用标识
+     * @param key 用于查找已有晋级执行记录的键
+     * @param services 选中的服务
+     */
     record PromotionOrigin(String sourceAppId, String key, List<String> services) {}
 
     /** 根据发布计划准备执行参数并启动发布。 */
@@ -571,7 +583,12 @@ public class AppReleaseService {
         return out;
     }
 
-    /** 同步期望配置时需要更新及新增的记录。 */
+    /**
+     * 同步期望配置时需要更新及新增的记录。
+     *
+     * @param updates 待更新的服务记录
+     * @param inserts 待新增的服务记录
+     */
     private record DesiredSync(List<PlatformAppService> updates, List<PlatformAppService> inserts) {
     }
 
@@ -891,7 +908,19 @@ public class AppReleaseService {
 
     // ------------------------------------------------------------------ 计划
 
-    /** 汇总下一版应用快照、所选服务、依赖和发布前检查结果。 */
+    /**
+     * 汇总下一版应用快照、所选服务、依赖和发布前检查结果。
+     *
+     * @param next 下一版应用快照
+     * @param changes 变更明细
+     * @param selected 已选服务
+     * @param required 必须一并发布的服务
+     * @param errors 发布前检查错误
+     * @param overridden 被覆盖的服务记录
+     * @param desiredByKey 按服务键组织的期望配置
+     * @param live 线上快照
+     * @param commitMessages 关联提交信息
+     */
     private record Plan(AppSnapshot next, List<AppPending.Change> changes, List<String> selected,
                         List<String> required, List<String> errors, List<PlatformAppService> overridden,
                         Map<String, Map<String, Object>> desiredByKey, AppSnapshot live,

@@ -19,7 +19,13 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class GpuQuotaManagement {
     private final KubernetesClientFactory clients;
-    /** 绑定命名空间名称、UID 和访问客户端的配额目标。 */
+    /**
+     * 绑定命名空间名称、UID 和访问客户端的配额目标。
+     *
+     * @param ns 命名空间名称
+     * @param uid 命名空间 UID
+     * @param client 操作目标集群的客户端
+     */
     private record Target(String ns, String uid, KubernetesClient client) {}
 
     private Target target(String cluster,String ns) {

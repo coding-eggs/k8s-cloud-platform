@@ -17,8 +17,12 @@ import java.util.List;
 public class MiddlewareCatalog {
 
     /**
+     * @param mode 部署模式标识
+     * @param label 模式显示名称
+     * @param minReplicas 最少副本数
      * @param fixedReplicas 非空 = 该形态节点数固定，表单只读（单节点/单实例）
      * @param replicasLabel 节点数在该形态下的含义（主节点数 / 数据节点数 / Broker 数 ...）
+     * @param help 模式说明
      */
     public record Mode(String mode, String label, int minReplicas, Integer fixedReplicas,
                        String replicasLabel, String help) {
@@ -30,6 +34,9 @@ public class MiddlewareCatalog {
     /**
      * 业务指标声明：前端按它渲染，后端按它拼 PromQL。
      *
+     * @param key 指标键
+     * @param label 指标显示名称
+     * @param unit 指标单位
      * @param query           PromQL 模板，三个 {@code %s} 依次是 cluster_name / namespace / pod 名正则
      * @param kind            CHART=时序图；STAT=当前值卡片；STATE=状态标签（如存活/集群状态）
      * @param goodWhenNonZero 仅 STATE：value&gt;0 表示正常（存活=1）；false 时 value==0 才是正常（告警数、流控）
@@ -55,6 +62,10 @@ public class MiddlewareCatalog {
     }
 
     /**
+     * @param code 产品编码
+     * @param name 产品名称
+     * @param description 产品说明
+     * @param modes 可选部署模式
      * @param versions 平台支持的可选版本（第一项为默认）；空 = 版本由实现固定，表单不展示版本字段
      * @param metrics  业务指标声明；空 = 详情页不展示业务指标区
      */

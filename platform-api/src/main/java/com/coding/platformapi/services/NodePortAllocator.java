@@ -206,7 +206,15 @@ public class NodePortAllocator {
                 && app.getNamespace().equals(r.namespace()));
     }
 
-    /** 节点端口的预留及其归属信息。 */
+    /**
+     * 节点端口的预留及其归属信息。
+     *
+     * @param port 预留的节点端口
+     * @param namespace 命名空间名称
+     * @param service 关联服务
+     * @param owner 端口归属方
+     * @param key 预留记录的键
+     */
     private record Reservation(int port, String namespace, String service, String owner, String key) {
         boolean matches(String ns, String name, String id, String endpoint) {
             return (name != null && name.equals(service) && Objects.equals(ns, namespace))

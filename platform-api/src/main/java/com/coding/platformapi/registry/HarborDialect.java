@@ -167,6 +167,10 @@ public class HarborDialect implements RegistryDialect {
     /**
      * 一个 artifact 的全部 tag 与推送时间（只给新版本判断用；{@link #parseArtifacts} 只取 tags[0]，
      * 在「同一个 artifact 挂着 latest 和 1.1.0」时会丢信息）。
+     *
+     * @param tags 镜像标签集合
+     * @param pushedAt 推送时间
+     * @param digest 镜像摘要
      */
     public record Pushed(List<String> tags, Instant pushedAt, String digest) {
     }

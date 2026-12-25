@@ -14,6 +14,12 @@ package com.coding.common.models.pipeline;
  *
  * <p>它在**同机回环**上走一趟（platform-api → k8s-server），用的是已有那条带共享密钥之外的服务内通道；
  * 不落盘、不缓存。
+ *
+ * @param id 连接标识
+ * @param endpoint 服务地址
+ * @param username 认证用户名
+ * @param secret 已解密的认证凭据
+ * @param project 仓库项目
  */
 public record PipelineConnectionRef(String id, String endpoint, String username, String secret,
                                     /**

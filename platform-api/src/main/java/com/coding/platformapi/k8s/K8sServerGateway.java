@@ -375,7 +375,12 @@ public class K8sServerGateway {
         }
     }
 
-    /**code + msg */
+    /**
+     * code + msg
+     *
+     * @param code 错误码
+     * @param msg 错误说明
+     */
     private record ErrorInfo(int code, String msg) {
     }
 

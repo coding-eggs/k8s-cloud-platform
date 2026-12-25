@@ -59,7 +59,13 @@ public class HarborAdminClient {
         this.restClient = restClient;
     }
 
-    /** 仓库机器人账号标识、名称与密钥。 */
+    /**
+     * 仓库机器人账号标识、名称与密钥。
+     *
+     * @param id 机器人账户标识
+     * @param name 机器人账户名称
+     * @param secret 机器人账户密钥
+     */
     public record HarborRobot(long id, String name, String secret) {
     }
 

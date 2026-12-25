@@ -9,6 +9,11 @@ import java.util.Optional;
  *
  * <p>所以没有预设的语言（Rust / PHP / Scala…）→ 选 {@code custom} 或任意一项、改掉镜像与命令即可，
  * <b>平台零代码改动</b>。「加一种语言」= 加**一行**。
+ *
+ * @param key 构建预设标识
+ * @param label 预设显示名称
+ * @param image 构建镜像
+ * @param command 构建命令
  */
 public record BuildPreset(String key, String label, String image, String command) {
 

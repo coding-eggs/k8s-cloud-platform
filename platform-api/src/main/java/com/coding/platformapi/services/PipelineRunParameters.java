@@ -15,7 +15,16 @@ import java.util.regex.Pattern;
 import static com.coding.platformapi.services.PipelineCanvasMask.invalid;
 import static com.coding.platformapi.services.PipelineCanvasMask.text;
 
-/** 单次运行的覆盖项。客户端只能按节点指定这些值，不能提交替代画布、脚本或连接。 */
+/**
+ * 单次运行的覆盖项。客户端只能按节点指定这些值，不能提交替代画布、脚本或连接。
+ *
+ * @param revisionOverrides 各节点的源码版本覆盖值
+ * @param mavenProfiles Maven 构建配置选择
+ * @param skipTests 跳过测试的设置
+ * @param imageTags 镜像标签覆盖值
+ * @param imageTagSources 镜像标签来源
+ * @param autoDeploy 自动部署配置
+ */
 @JsonInclude(JsonInclude.Include.NON_EMPTY)
 public record PipelineRunParameters(Map<String, String> revisionOverrides,
                                     Map<String, String> mavenProfiles,

@@ -204,7 +204,19 @@ public class ClusterAggregationOperations {
                 orEmpty(o.pvcs()).size(), orEmpty(o.pvs()).size(), orEmpty(o.nodes()).size());
     }
 
-    /** 包内可见：一次 pass 的原始对象快照，单测直接构造，不依赖 client。 */
+    /**
+     * 包内可见：一次 pass 的原始对象快照，单测直接构造，不依赖 client。
+     *
+     * @param pods Pod 列表
+     * @param deployments Deployment 列表
+     * @param statefulSets StatefulSet 列表
+     * @param daemonSets DaemonSet 列表
+     * @param services Service 列表
+     * @param quotas 资源配额列表
+     * @param pvcs 持久卷声明列表
+     * @param pvs 持久卷列表
+     * @param nodes 节点列表
+     */
     record ClusterObjects(List<Pod> pods,
                           List<Deployment> deployments,
                           List<StatefulSet> statefulSets,

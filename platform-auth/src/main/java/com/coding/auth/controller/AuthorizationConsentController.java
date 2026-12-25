@@ -109,7 +109,12 @@ public class AuthorizationConsentController {
         return new ScopeList(scopesToApproveList, previouslyApprovedList);
     }
 
-    /** unChoseScopeList 为本次待确认的范围，choseScopeList 为本次请求中此前已批准的范围。 */
+    /**
+     * unChoseScopeList 为本次待确认的范围，choseScopeList 为本次请求中此前已批准的范围。
+     *
+     * @param unChoseScopeList 未选的授权范围
+     * @param choseScopeList 已选的授权范围
+     */
     public record ScopeList(List<OAuth2Scope> unChoseScopeList, List<OAuth2Scope> choseScopeList) {}
 
 

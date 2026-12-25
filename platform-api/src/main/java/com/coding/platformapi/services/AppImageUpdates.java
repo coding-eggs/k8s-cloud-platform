@@ -42,7 +42,12 @@ public class AppImageUpdates {
     /** 「查过了，没有新版本 / 没查成」的占位值（RedisJsonCache 不缓存 null，也不能让空值与未命中混淆） */
     private static final String NONE = "";
 
-    /** 一个服务线上正在跑的镜像：仓库（不含 tag）+ tag */
+    /**
+     * 一个服务线上正在跑的镜像：仓库（不含 tag）+ tag
+     *
+     * @param imageRepo 镜像仓库
+     * @param liveTag 线上镜像标签
+     */
     public record Probe(String imageRepo, String liveTag) {
     }
 

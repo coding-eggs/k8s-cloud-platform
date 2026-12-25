@@ -303,7 +303,13 @@ public class MiddlewareOperatorInstaller {
                 .inNamespace(MiddlewareOperatorCatalog.NAMESPACE).withName(name).get());
     }
 
-    /** 就绪与期望副本数及工作负载是否有状态。 */
+    /**
+     * 就绪与期望副本数及工作负载是否有状态。
+     *
+     * @param ready 就绪副本数
+     * @param desired 期望副本数
+     * @param stateful 是否为有状态工作负载
+     */
     record WorkloadStatus(Integer ready, Integer desired, boolean stateful) {
         static final WorkloadStatus UNKNOWN = new WorkloadStatus(null, null, false);
 
@@ -368,7 +374,12 @@ public class MiddlewareOperatorInstaller {
         return s.length() <= 800 ? s : s.substring(s.length() - 800);
     }
 
-    /** release 清单里的一个工作负载。 */
+    /**
+     * release 清单里的一个工作负载。
+     *
+     * @param kind 工作负载类型
+     * @param name 工作负载名称
+     */
     record Workload(String kind, String name) {
     }
 }

@@ -7,7 +7,21 @@ import java.util.List;
 
 /** 通过 MyBatis 映射访问命名空间申请和回收记录。 */
 public interface NamespaceRequestMapper {
-    /** 命名空间回收队列中的查询记录。 */
+    /**
+     * 命名空间回收队列中的查询记录。
+     *
+     * @param id 分配记录标识
+     * @param tenantId 租户标识
+     * @param tenantName 租户名称
+     * @param clusterId 集群标识
+     * @param clusterName 集群名称
+     * @param namespace 命名空间名称
+     * @param expiresAt 到期时间
+     * @param lifecycle 生命周期阶段
+     * @param lifecycleError 生命周期处理错误
+     * @param lifecycleAttemptAt 最近一次处理尝试时间
+     * @param requested 是否存在对应的命名空间申请记录
+     */
     record RecoveryRow(String id, String tenantId, String tenantName, String clusterId, String clusterName,
                        String namespace, Long expiresAt, String lifecycle, String lifecycleError, Long lifecycleAttemptAt, boolean requested) {}
 
@@ -18,7 +32,12 @@ public interface NamespaceRequestMapper {
      */
     List<RecoveryRow> recoveryQueue();
 
-    /** 申请可选的集群标识与名称。 */
+    /**
+     * 申请可选的集群标识与名称。
+     *
+     * @param clusterId 集群标识
+     * @param clusterName 集群名称
+     */
     record ClusterChoice(String clusterId, String clusterName) {}
 
     /**

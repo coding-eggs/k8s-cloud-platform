@@ -447,13 +447,31 @@ public class CalicoIpamOperations {
 
     private static final BigInteger ONE = BigInteger.ONE;
 
-    /** 已解析块视图：cidr + 空闲集（绝对 IP，由 unallocated 偏移折算）+ 归属节点 + 软删标记。 */
+    /**
+     * 已解析块视图：cidr + 空闲集（绝对 IP，由 unallocated 偏移折算）+ 归属节点 + 软删标记。
+     *
+     * @param cidr 地址块的 CIDR
+     * @param unallocated 空闲地址集合，已将块内偏移转换为绝对 IP
+     * @param node 地址块归属节点
+     * @param deleted 是否已软删除
+     */
     public record BlockInfo(String cidr, Set<BigInteger> unallocated, String node, boolean deleted) {}
 
-    /** 可分配地址闭区间 [start, end]（BigInteger；Calico 用满整块，含传统 network/broadcast）。 */
+    /**
+     * 可分配地址闭区间 [start, end]（BigInteger；Calico 用满整块，含传统 network/broadcast）。
+     *
+     * @param start 范围起始地址
+     * @param end 范围结束地址
+     */
     public record IpRange(BigInteger start, BigInteger end) {}
 
-    /** allocated IP 反查到的 Pod 引用。 */
+    /**
+     * allocated IP 反查到的 Pod 引用。
+     *
+     * @param name Pod 名称
+     * @param namespace 命名空间名称
+     * @param node Pod 所在节点
+     */
     public record PodRef(String name, String namespace, String node) {}
 
     private static int prefixOf(String cidr) {

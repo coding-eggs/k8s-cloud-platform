@@ -8,13 +8,44 @@ import com.coding.common.models.k8s.dto.GpuNamespaceQuota;
 import com.coding.common.models.k8s.dto.NodePodStatDTO;
 import java.util.*;
 
-/** Cluster-local catalog built from the same unfiltered node observation as the inventory table. */
+/**
+ * Cluster-local catalog built from the same unfiltered node observation as the inventory table.
+ *
+ * @param nodes 节点清单
+ * @param specs GPU 规格列表
+ * @param classesKnown 是否已知设备类信息
+ */
 public record GpuCatalog(List<NodeDTO> nodes, List<Spec> specs, boolean classesKnown) {
-    /** 节点提供的资源键和实测显存。 */
+    /**
+     * 节点提供的资源键和实测显存。
+     *
+     * @param node 供给所在节点
+     * @param resourceKey 资源键
+     * @param measuredMiB 实测显存（MiB）
+     */
     public record Supply(String node, String resourceKey, Long measuredMiB) {}
-    /** 设备与节点、命名空间、Pod 及容器的关联。 */
+    /**
+     * 设备与节点、命名空间、Pod 及容器的关联。
+     *
+     * @param node 绑定节点
+     * @param namespace 命名空间名称
+     * @param pod 绑定的 Pod
+     * @param container 使用设备的容器
+     */
     public record Binding(String node, String namespace, String pod, String container) {}
-    /** 汇总同规格的供给、余量和绑定情况。 */
+    /**
+     * 汇总同规格的供给、余量和绑定情况。
+     *
+     * @param id 规格标识
+     * @param product GPU 型号
+     * @param nominalGb 标称显存容量（GB）
+     * @param supply 规格供给明细
+     * @param allocatable 可分配量
+     * @param remaining 剩余量
+     * @param quotaMode 配额模式
+     * @param deviceClass 设备类摘要
+     * @param bindings 设备绑定明细
+     */
     public record Spec(String id, String product, Long nominalGb, List<Supply> supply, Long allocatable,
                        Long remaining, String quotaMode, GpuDeviceClass.Summary deviceClass, List<Binding> bindings) {}
 

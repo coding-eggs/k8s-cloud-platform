@@ -111,15 +111,34 @@ public class PromRulesClient {
         return out;
     }
 
-    /** 一个规则组（已归一）。{@code file} 是 prometheus-operator 生成的文件路径。 */
+    /**
+     * 一个规则组（已归一）。{@code file} 是 prometheus-operator 生成的文件路径。
+     *
+     * @param name 规则组名称
+     * @param file 规则文件
+     * @param rules 组内规则列表
+     */
     public record RuleGroup(String name, String file, List<RuleView> rules) {
     }
 
-    /** 一条规则的运行状态（已归一）。{@code activeAlerts} 对 recording 规则恒为 null。 */
+    /**
+     * 一条规则的运行状态（已归一）。{@code activeAlerts} 对 recording 规则恒为 null。
+     *
+     * @param name 规则名称
+     * @param health 规则健康情况
+     * @param lastError 最近一次评估错误
+     * @param state 规则状态
+     * @param activeAlerts 活跃告警
+     */
     public record RuleView(String name, String health, String lastError, String state, Integer activeAlerts) {
     }
 
-    /** 同名规则最早一次评估时间，以及所有 pending / firing 实例的完整标签集合。 */
+    /**
+     * 同名规则最早一次评估时间，以及所有 pending / firing 实例的完整标签集合。
+     *
+     * @param evaluatedAt 同名规则最早的评估时间
+     * @param instances 等待中或触发中的告警实例标签
+     */
     public record AlertRuleSnapshot(Instant evaluatedAt, List<Map<String, String>> instances) {}
 
     /**

@@ -8,15 +8,50 @@ import java.util.*;
 public final class ExpansionUsage {
     private ExpansionUsage() {}
 
-    /** 扩容用量样本的标签维度。 */
+    /**
+     * 扩容用量样本的标签维度。
+     *
+     * @param metric 指标名
+     * @param pod Pod 名称
+     * @param replicaset ReplicaSet 名称
+     * @param job 任务标签值
+     * @param ownerKind 所属资源类型
+     * @param ownerName 所属资源名称
+     */
     public record Labels(String metric, String pod, String replicaset, @JsonProperty("job_name") String job,
                          @JsonProperty("owner_kind") String ownerKind, @JsonProperty("owner_name") String ownerName) {}
-    /** 统计中的观测缺口。 */
+    /**
+     * 统计中的观测缺口。
+     *
+     * @param workload 工作负载标识
+     * @param gap 资源请求量减去实际用量的平均值，保留正负号
+     * @param samples 该工作负载参与计算的有效采样次数
+     */
     public record Gap(String workload, double gap, long samples) {}
-    /** 单项资源的用量统计。 */
+    /**
+     * 单项资源的用量统计。
+     *
+     * @param mean 平均用量
+     * @param peak 峰值用量
+     * @param samples 样本数
+     * @param first 首次采样时间
+     * @param last 末次采样时间
+     * @param missingRequest 缺少资源请求的数量
+     * @param missingUsage 缺少用量数据的数量
+     * @param workloads 工作负载缺口明细
+     */
     public record Resource(Double mean, Double peak, int samples, Long first, Long last,
                            int missingRequest, int missingUsage, List<Gap> workloads) {}
-    /** 用量历史及采样信息。 */
+    /**
+     * 用量历史及采样信息。
+     *
+     * @param start 统计起始时间
+     * @param end 统计结束时间
+     * @param step 采样步长
+     * @param expected 预期采样点数
+     * @param cpu CPU 用量统计
+     * @param memory 内存用量统计
+     */
     public record History(long start, long end, int step, int expected, Resource cpu, Resource memory) {}
 
     /** 构造扩容用量查询。 */

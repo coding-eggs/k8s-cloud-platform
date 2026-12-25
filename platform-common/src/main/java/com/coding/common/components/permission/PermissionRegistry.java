@@ -20,7 +20,14 @@ import java.util.Set;
 public final class PermissionRegistry {
     public static final String RELOAD_CHANNEL = "platform:rbac:api-rules:reload";
 
-    /** 一条规则：所属服务 + HTTP 方法 + Ant 风格路径 + 权限 code。 */
+    /**
+     * 一条规则：所属服务 + HTTP 方法 + Ant 风格路径 + 权限 code。
+     *
+     * @param service 目标服务
+     * @param method HTTP 请求方法
+     * @param pattern 路径匹配模式
+     * @param code 规则对应的权限编码
+     */
     public record Rule(String service, String method, String pattern, String code) {
 
         /** 由权限行构造；service 为空（旧数据/未回填）按 platform-api 处理，与迁移的列默认值一致。 */

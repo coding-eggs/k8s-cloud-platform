@@ -70,7 +70,17 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
     private final JsonMapper jsonMapper;
     private final PlatformAuditLogMapper audits;
 
-    /** 终端会话所持有的执行连接、输入流和关闭状态。 */
+    /**
+     * 终端会话所持有的执行连接、输入流和关闭状态。
+     *
+     * @param watch 容器命令执行连接
+     * @param stdin 发送到容器的标准输入
+     * @param closed 连接关闭标记
+     * @param session 终端的 WebSocket 会话
+     * @param tenantId 租户标识
+     * @param clusterId 集群标识
+     * @param namespace 命名空间名称
+     */
     private record ExecState(ExecWatch watch, StdinStream stdin, AtomicBoolean closed, WebSocketSession session,
                              String tenantId, String clusterId, String namespace) {
     }

@@ -231,7 +231,13 @@ public class HelmRunner {
                 new InstallOptions(false, false, labels), wait, componentUpgradeTimeout);
     }
 
-    /** 安装选项：租户路径要收掉 chart 自带的 CRD 与 hook。 */
+    /**
+     * 安装选项：租户路径要收掉 chart 自带的 CRD 与 hook。
+     *
+     * @param skipCrds 是否跳过 CRD 安装
+     * @param noHooks 是否禁用 Helm 钩子
+     * @param labels 发布标签
+     */
     public record InstallOptions(boolean skipCrds, boolean noHooks, Map<String, String> labels) {
     }
 
@@ -348,7 +354,15 @@ public class HelmRunner {
         }
     }
 
-    /** 区分最近发布和已部署版本的历史记录。 */
+    /**
+     * 区分最近发布和已部署版本的历史记录。
+     *
+     * @param state 发布状态
+     * @param latest 最新修订号
+     * @param deployed 已部署的修订号
+     * @param superseded 已被替代的修订号
+     * @param description 发布状态说明
+     */
     private record ReleaseHistory(String state, long latest, long deployed, long superseded, String description) {
         boolean hasSuccessfulRevision() {
             return !"uninstalled".equals(state) && (deployed > 0 || superseded > 0);

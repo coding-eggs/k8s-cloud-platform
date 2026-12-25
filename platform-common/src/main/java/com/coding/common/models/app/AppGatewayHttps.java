@@ -16,7 +16,12 @@ public final class AppGatewayHttps {
     private static final Pattern IPV4 = Pattern.compile("[0-9]+(?:\\.[0-9]+){3}");
     public static final Settings DEFAULTS = new Settings(HOSTNAME, SECRET_NAME);
 
-    /** 非敏感配置，由 Istio 组件维护。Secret 仅允许在 istio-system 中引用。 */
+    /**
+     * 非敏感配置，由 Istio 组件维护。Secret 仅允许在 istio-system 中引用。
+     *
+     * @param hostname 应用网关的 HTTPS 主机名
+     * @param secretName Secret 名称
+     */
     public record Settings(String hostname, String secretName) {
         public Settings {
             hostname = hostname == null ? "" : hostname.trim().toLowerCase(Locale.ROOT);

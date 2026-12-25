@@ -167,7 +167,12 @@ public class ThanosQueryClient {
         return UriComponentsBuilder.fromUriString(baseUrl).path(path).build().toUri();
     }
 
-    /** HTTP 状态码 + 原始响应体 */
+    /**
+     * HTTP 状态码 + 原始响应体
+     *
+     * @param status HTTP 状态码
+     * @param body 响应正文
+     */
     private record StatusBody(int status, String body) {
     }
 }

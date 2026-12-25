@@ -268,7 +268,12 @@ public interface MiddlewareAdapter {
         return "platform.coding/middleware-instance=" + instanceId;
     }
 
-    /** 一个待创建的对象：CRD 上下文 + 资源体。 */
+    /**
+     * 一个待创建的对象：CRD 上下文 + 资源体。
+     *
+     * @param context 中间件操作上下文
+     * @param resource 自定义资源对象
+     */
     record CrSpec(CustomResourceDefinitionContext context, GenericKubernetesResource resource) {
     }
 }

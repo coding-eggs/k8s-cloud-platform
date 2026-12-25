@@ -20,7 +20,13 @@ public class AppReleaseRequest {
     private Map<String, String> images;
     private BuildArtifact artifact;
 
-    /** 把流水线运行和构建节点关联到待发布服务。 */
+    /**
+     * 把流水线运行和构建节点关联到待发布服务。
+     *
+     * @param runName 流水线运行名称
+     * @param nodeName 构建节点名称
+     * @param serviceKey 产物对应的服务键
+     */
     public record BuildArtifact(String runName, String nodeName, String serviceKey) {}
 
     /** 普通发布只接受用户的补充说明，提交信息由后端从构建归档生成。 */

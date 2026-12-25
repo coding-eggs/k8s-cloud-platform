@@ -28,14 +28,25 @@ final class DrainImpact {
     private final KubernetesClient client;
     private final Map<String, Owner> owners = new HashMap<>();
     private final Map<String, Budgets> budgets = new HashMap<>();
-    /** 驱逐预览所需的上级工作负载及其就绪信息。 */
+    /**
+     * 驱逐预览所需的上级工作负载及其就绪信息。
+     *
+     * @param name 上级工作负载名称
+     * @param ready 已就绪副本数
+     * @param note 就绪情况的补充说明
+     */
     private record Owner(String name, Integer ready, String note) {}
     /** 同组 Pod 与就绪数量的统计。 */
     private static final class Group {
         final List<PodImpact> pods = new ArrayList<>();
         int ready;
     }
-    /** 按命名空间和所属工作负载归并 Pod 的键。 */
+    /**
+     * 按命名空间和所属工作负载归并 Pod 的键。
+     *
+     * @param namespace 命名空间名称
+     * @param owner 用于分组的上级工作负载
+     */
     private record GroupKey(String namespace, Owner owner) {}
 
     DrainImpact(KubernetesClient client) {
@@ -158,7 +169,12 @@ final class DrainImpact {
         }
     }
 
-    /** 中断预算对本次驱逐的约束和处理建议。 */
+    /**
+     * 中断预算对本次驱逐的约束和处理建议。
+     *
+     * @param description 驱逐预算影响说明
+     * @param action 建议采取的操作
+     */
     record BudgetAssessment(String description, String action) {}
 
     /** 记录中断预算的剩余额度及读取失败信息。 */

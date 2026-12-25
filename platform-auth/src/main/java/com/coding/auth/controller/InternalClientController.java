@@ -33,15 +33,29 @@ public class InternalClientController {
 
     private final ClientAdminService clientAdminService;
 
-    /** id 是注册记录的内部主键，与 OAuth2 请求中的 client_id 分开使用。 */
+    /**
+     * id 是注册记录的内部主键，与 OAuth2 请求中的 client_id 分开使用。
+     *
+     * @param id 客户端注册记录的内部主键
+     */
     public record IdRequest(String id) {
     }
 
-    /** 指定待变更客户端和目标启用状态。 */
+    /**
+     * 指定待变更客户端和目标启用状态。
+     *
+     * @param id 客户端注册记录的内部主键
+     * @param enabled 是否启用客户端
+     */
     public record EnableRequest(String id, boolean enabled) {
     }
 
-    /** which 指定本次重置的密钥，client 用于客户端认证，jws 用于签名，jwe 用于加密。 */
+    /**
+     * which 指定本次重置的密钥，client 用于客户端认证，jws 用于签名，jwe 用于加密。
+     *
+     * @param id 客户端注册记录的内部主键
+     * @param which 需要重置的密钥类别
+     */
     public record ResetSecretRequest(String id, String which) {
     }
 

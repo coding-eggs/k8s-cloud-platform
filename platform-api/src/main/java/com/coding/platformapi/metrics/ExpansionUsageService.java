@@ -35,7 +35,13 @@ public class ExpansionUsageService {
 
     /** 区分当前用量和历史用量。 */
     public enum Part { CURRENT, HISTORY }
-    /** 申请内容与实际资源用量的对照。 */
+    /**
+     * 申请内容与实际资源用量的对照。
+     *
+     * @param current 当前用量
+     * @param sampledAt 当前用量采样时间
+     * @param history 历史用量统计
+     */
     public record Comparison(NamespaceStatDTO current, Long sampledAt, ExpansionUsage.History history) {}
 
     /**

@@ -33,7 +33,12 @@ public class TektonSchedulingProbe {
     private final KubernetesOperationsFactory operationsFactory;
     private final Map<String, Entry> cache = new ConcurrentHashMap<>();
 
-    /** 记录探测结果和对应时间的缓存项。 */
+    /**
+     * 记录探测结果和对应时间的缓存项。
+     *
+     * @param value 调度探测结果
+     * @param at 探测结果的缓存时间点
+     */
     private record Entry(TektonSchedulingDTO value, long at) {
     }
 

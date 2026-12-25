@@ -37,6 +37,11 @@ public final class OtelObjects {
 
     /**
      * collector gateway 的资源限制（表单可改）。默认值与原先写死的值一致，行为不变。
+     *
+     * @param cpuRequest CPU 请求量
+     * @param memoryRequest 内存请求量
+     * @param cpuLimit CPU 上限
+     * @param memoryLimit 内存上限
      */
     public record GatewayResources(String cpuRequest, String memoryRequest,
                                    String cpuLimit, String memoryLimit) {

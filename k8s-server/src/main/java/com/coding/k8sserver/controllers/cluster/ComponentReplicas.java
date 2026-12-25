@@ -12,7 +12,13 @@ import io.fabric8.kubernetes.api.model.apps.StatefulSetUpdateStrategy;
 
 import java.util.Objects;
 
-/** 就绪数与更新进度分开上报。滚动期间的实际副本总数不能充当期望数。 */
+/**
+ * 就绪数与更新进度分开上报。滚动期间的实际副本总数不能充当期望数。
+ *
+ * @param ready 已就绪副本数
+ * @param desired 期望副本数
+ * @param pending 副本更新尚未完成的提示
+ */
 record ComponentReplicas(Integer ready, Integer desired, String pending) {
     /** 读取工作负载的副本信息。 */
     static ComponentReplicas read(HasMetadata workload) {

@@ -133,7 +133,12 @@ public class SourcePreviewService {
 
     // ------------------------------------------------------------------ 对外
 
-    /** 远程仓库可用的分支与标签。 */
+    /**
+     * 远程仓库可用的分支与标签。
+     *
+     * @param branches 远端分支
+     * @param tags 远端标签
+     */
     public record RemoteRefs(List<String> branches, List<String> tags) {
     }
 
@@ -363,7 +368,19 @@ public class SourcePreviewService {
         }
     }
 
-    /** 历史运行按需算 diff 需要的全部输入（都来自运行行，不来自今天的流水线定义）。 */
+    /**
+     * 历史运行按需算 diff 需要的全部输入（都来自运行行，不来自今天的流水线定义）。
+     *
+     * @param nodeId 节点标识
+     * @param repo 源码仓库
+     * @param revision 请求的源码版本
+     * @param connectionId 仓库连接标识
+     * @param kind 版本引用类型
+     * @param sha 目标提交哈希
+     * @param baseSha 基准提交哈希
+     * @param baseKind 基准提交的来源类型
+     * @param baseRunName 基准提交对应的运行名称
+     */
     public record DiffTarget(String nodeId, String repo, String revision, String connectionId,
                              String kind, String sha, String baseSha, String baseKind,
                              String baseRunName) {
@@ -791,7 +808,14 @@ public class SourcePreviewService {
 
     // ------------------------------------------------------------------ 画布读取
 
-    /** 画布上的一个 git 节点（只取解析需要的四个字段）。 */
+    /**
+     * 画布上的一个 git 节点（只取解析需要的四个字段）。
+     *
+     * @param nodeId 节点标识
+     * @param repo 源码仓库
+     * @param revision 源码版本引用
+     * @param connectionId 仓库连接标识
+     */
     record GitNode(String nodeId, String repo, String revision, String connectionId) {
     }
 
@@ -858,24 +882,56 @@ public class SourcePreviewService {
         }
     }
 
-    /** 解析后的提交标识及引用类型。 */
+    /**
+     * 解析后的提交标识及引用类型。
+     *
+     * @param sha 解析出的提交哈希
+     * @param kind 版本引用类型
+     */
     private record Resolved(String sha, String kind) {
     }
 
-    /** 提交主题、作者和提交信息。 */
+    /**
+     * 提交主题、作者和提交信息。
+     *
+     * @param subject 提交标题
+     * @param author 提交作者
+     * @param committedAt 提交时间
+     * @param parentSha 父提交哈希
+     */
     private record CommitInfo(String subject, String author, String committedAt, String parentSha) {
     }
 
-    /** 差异比较所用的基准提交及来源运行。 */
+    /**
+     * 差异比较所用的基准提交及来源运行。
+     *
+     * @param sha 比较基准的提交哈希
+     * @param kind 基准来源，区分上次成功运行、父提交或无基准
+     * @param runName 流水线运行名称
+     */
     private record Baseline(String sha, String kind, String runName) {
     }
 
-    /** 文件变更列表和差异统计。 */
+    /**
+     * 文件变更列表和差异统计。
+     *
+     * @param files 文件变更列表
+     * @param fileCount 变更文件总数
+     * @param additions 新增行数
+     * @param deletions 删除行数
+     * @param truncated 结果是否被截断
+     */
     private record DiffResult(List<PipelineFileChangeDTO> files, int fileCount,
                               int additions, int deletions, boolean truncated) {
     }
 
-    /** 一个文件的补丁：正文 + 截断/二进制标记。 */
+    /**
+     * 一个文件的补丁：正文 + 截断/二进制标记。
+     *
+     * @param text 文件差异文本
+     * @param truncated 是否已截断
+     * @param binary 是否为二进制文件
+     */
     private record PatchText(String text, boolean truncated, boolean binary) {
     }
 

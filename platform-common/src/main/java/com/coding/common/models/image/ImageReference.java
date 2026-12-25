@@ -17,6 +17,11 @@ import java.util.Set;
  *   <li><b>保留上游主机名</b>作为路径的第一段，不同上游的同名仓库（redis）不会撞；</li>
  *   <li><b>幂等</b>：已经指向目标仓库的引用原样返回，重复改写不会叠加前缀。</li>
  * </ul>
+ *
+ * @param registry 镜像仓库主机地址
+ * @param repository 仓库内的镜像路径
+ * @param tagOrDigest 镜像标签或摘要
+ * @param original 原始镜像引用
  */
 public record ImageReference(String registry, String repository, String tagOrDigest, String original) {
 

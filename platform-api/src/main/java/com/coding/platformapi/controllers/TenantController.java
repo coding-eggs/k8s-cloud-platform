@@ -141,7 +141,11 @@ public class TenantController {
         return new ResponseData<>(allocationService.preview(request));
     }
 
-    /** 标识需要重试的分配记录。 */
+    /**
+     * 标识需要重试的分配记录。
+     *
+     * @param id 待重试的分配记录标识
+     */
     public record RetryAllocation(String id) {}
 
     /**

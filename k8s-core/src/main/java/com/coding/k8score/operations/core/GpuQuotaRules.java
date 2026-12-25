@@ -84,7 +84,13 @@ public final class GpuQuotaRules {
     /** 查询资源规格的标称显存容量。 */
     public Long nominalGb(String id) { return specs.containsKey(id) ? specs.get(id).getNominalGb() : null; }
 
-    /** 配额对应的产品、显存规格与状态。 */
+    /**
+     * 配额对应的产品、显存规格与状态。
+     *
+     * @param state 配额规格状态
+     * @param product GPU 型号
+     * @param nominalGb 标称显存容量（GB）
+     */
     public record QuotaSpec(String state, String product, Long nominalGb) {}
 
     /** 一次读取 DeviceClass。已退役规格只补充展示信息，不加入供给。 */

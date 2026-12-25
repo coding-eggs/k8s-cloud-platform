@@ -35,11 +35,41 @@ public class SnapshotAutomationService {
     private final NotificationChannelService notifications;
     private final PermissionClosureService rights;
 
-    /** 快照自动化操作的租户和目标空间参数。 */
+    /**
+     * 快照自动化操作的租户和目标空间参数。
+     *
+     * @param tenantId 租户标识
+     * @param clusterId 集群标识
+     * @param namespace 命名空间名称
+     * @param pvcName 持久卷声明名称
+     * @param className 卷快照类名称
+     * @param localTime 计划执行的当地时间
+     * @param zoneId 计划使用的时区
+     * @param retainCount 快照保留数量
+     * @param channel 通知渠道
+     * @param id 操作对象标识
+     * @param paused 是否暂停计划
+     * @param snapshotName 快照名称
+     * @param storageClassName 存储类名称
+     * @param accessMode 卷访问模式
+     * @param size 卷容量
+     */
     public record Request(String tenantId, String clusterId, String namespace, String pvcName, String className,
                           String localTime, String zoneId, Integer retainCount, String channel, String id,
                           Boolean paused, String snapshotName, String storageClassName, String accessMode, String size) {}
-    /** 快照计划及源卷信息。 */
+    /**
+     * 快照计划及源卷信息。
+     *
+     * @param id 计划标识
+     * @param pvcName 持久卷声明名称
+     * @param className 卷快照类名称
+     * @param localTime 计划执行的当地时间
+     * @param zoneId 计划使用的时区
+     * @param retainCount 快照保留数量
+     * @param channel 通知渠道
+     * @param paused 是否已暂停
+     * @param nextAt 下次执行时间
+     */
     public record PlanView(String id,String pvcName,String className,String localTime,String zoneId,
                            int retainCount,String channel,boolean paused,long nextAt) {
         static PlanView from(SnapshotPlan p) {
@@ -47,7 +77,21 @@ public class SnapshotAutomationService {
                     p.getRetainCount(),p.getChannel(),p.isPaused(),p.getNextAt());
         }
     }
-    /** 快照任务运行的展示信息。 */
+    /**
+     * 快照任务运行的展示信息。
+     *
+     * @param id 执行记录标识
+     * @param kind 执行类型
+     * @param planId 关联计划标识
+     * @param snapshotName 快照名称
+     * @param state 执行状态
+     * @param dueAt 计划执行时间
+     * @param finishedAt 完成时间
+     * @param message 执行结果说明
+     * @param cleanupPending 是否仍需清理
+     * @param noticeState 通知状态
+     * @param noticeError 通知错误信息
+     */
     public record RunView(String id,String kind,String planId,String snapshotName,String state,long dueAt,
                           Long finishedAt,String message,boolean cleanupPending,String noticeState,String noticeError) {
         static RunView from(SnapshotRun r) {
@@ -55,7 +99,13 @@ public class SnapshotAutomationService {
                     r.getFinishedAt(),r.getMessage(),r.isCleanupPending(),r.getNoticeState(),r.getNoticeError());
         }
     }
-    /** 当前范围内的快照计划、运行及通知渠道。 */
+    /**
+     * 当前范围内的快照计划、运行及通知渠道。
+     *
+     * @param plans 快照计划列表
+     * @param runs 执行记录列表
+     * @param channels 可用通知渠道
+     */
     public record Overview(List<PlanView> plans, List<RunView> runs, List<NotificationChannelOption> channels) {}
 
     /** 查询快照计划和执行记录。 */

@@ -70,6 +70,7 @@ final class PipelineCanvasRefs {
     /**
      * 一处连接引用。
      *
+     * @param id 被引用的连接标识
      * @param expectedType 这一处要的是哪种连接；{@code null} = 不校验类型
      *                     （镜像节点只要求「是一条被授权的镜像仓库连接」，它不关心对方是 Harbor 还是别的方言）
      */

@@ -92,7 +92,12 @@ final class GpuNodeEvidence {
                 ? "AVAILABLE" : "NO_CAPACITY";
     }
 
-    /** 用于识别设备插件的版本和镜像标识。 */
+    /**
+     * 用于识别设备插件的版本和镜像标识。
+     *
+     * @param version 设备插件版本
+     * @param imageId 插件容器的镜像标识
+     */
     private record Plugin(String version, String imageId) {}
 
     private static final Pattern PLUGIN_TAG = Pattern.compile(

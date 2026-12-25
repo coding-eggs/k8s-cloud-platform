@@ -27,6 +27,8 @@ import java.util.List;
  *                   没失败 / 没跳过 / Tekton 没给就是 null
  *                   （2026-10-15 加：真跑失败后运行历史里只有顶层那句 {@code Failed}，
  *                   对排障毫无信息量，真因就在这一层）
+ * @param artifact 构建的镜像产物
+ * @param gitCommit 源码提交信息
  */
 public record PipelineStepRefDTO(String nodeName, String status, String podName,
                                  List<String> containers, String message, PipelineImageArtifact artifact,

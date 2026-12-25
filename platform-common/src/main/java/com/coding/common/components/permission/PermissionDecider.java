@@ -25,6 +25,8 @@ public final class PermissionDecider {
     /**
      * 拒绝。{@code requiredCodes} 非空 = 命中了权限行但不持码（审计要记这些码）；
      * 空 = 匿名，或「无权限行且不豁免」（启动交叉校验本不该让后者发生，没有码可记）。
+     *
+     * @param requiredCodes 访问所需的权限编码
      */
     public record Deny(Set<String> requiredCodes) implements Decision {
     }

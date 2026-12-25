@@ -10,6 +10,9 @@ import java.util.List;
  * <p>出参放在 {@code ResponseData<PageResult<T>>} 里 —— 前端拿到的 shape 是
  * {@code { items: [...], total: N }}。不分页的调用方（page/size 没给）也回这个形状，
  * 只是 total = 全量条数、items = 全部行，前端不用为两种情况写两套解析。
+ *
+ * @param items 当前页数据
+ * @param total 记录总数
  */
 public record PageResult<T>(
         @Schema(description = "当前页数据") List<T> items,

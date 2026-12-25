@@ -26,7 +26,14 @@ public final class BrowseFormat {
         return String.format("%.1f MB", kb / 1024.0);
     }
 
-    /** 一个 tag 行（响应映射的中间形态，便于单测）。 */
+    /**
+     * 一个 tag 行（响应映射的中间形态，便于单测）。
+     *
+     * @param name 镜像标签名
+     * @param pushedAt 镜像推送时间
+     * @param size 镜像大小
+     * @param digest 镜像摘要
+     */
     public record TagInfo(String name, String pushedAt, long size, String digest) {
         /** 用标签名称和摘要构造镜像引用。 */
         public String reference() {

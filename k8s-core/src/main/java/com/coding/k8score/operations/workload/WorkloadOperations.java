@@ -833,7 +833,12 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
         throw new CloudPlatformException(EnumResponseType.ERROR, "不支持的工作负载类型: " + kind);
     }
 
-    /**kind + 原始 K8s 对象 */
+    /**
+     * kind + 原始 K8s 对象
+     *
+     * @param kind 解析出的工作负载类型
+     * @param object 对应的资源对象
+     */
     private record Resolved(String kind, HasMetadata object) {
     }
 

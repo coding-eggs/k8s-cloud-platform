@@ -18,6 +18,7 @@ public record RenderedStep(List<Step> steps, List<WorkspaceRef> workspaces) {
     /**
      * 一个额外要挂的 workspace。
      *
+     * @param name 额外挂载的工作区名称
      * @param mountPath 挂到容器里的哪个路径 —— **必须显式给**：Tekton 对没写 mountPath 的
      *                  workspace 默认挂到 {@code /workspace/<名字>}，而 {@code /workspace} 上
      *                  站着的是隐式共享 workspace 与 Tekton 自己的空目录（2026-10-15 踩过）。

@@ -195,7 +195,14 @@ public class K8sLifecycleClient {
      * @param namespace 资源所属的命名空间
      */
     public String ensureRequestedNamespace(String clusterId, String namespace, String requestId, String expectedUid) {
-        /** 传递到执行面的集群和命名空间操作参数。 */
+        /**
+         * 传递到执行面的集群和命名空间操作参数。
+         *
+         * @param clusterId 集群标识
+         * @param namespace 命名空间名称
+         * @param requestId 请求标识
+         * @param expectedUid 预期的命名空间 UID
+         */
         record Request(String clusterId, String namespace, String requestId, String expectedUid) {}
         return gateway.exchange(HttpMethod.POST, "/namespace/create-for-request", null,
                 new Request(clusterId, namespace, requestId, expectedUid), gateway.responseType(String.class));

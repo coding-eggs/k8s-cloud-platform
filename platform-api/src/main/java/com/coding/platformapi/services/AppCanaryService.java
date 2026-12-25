@@ -66,7 +66,16 @@ public class AppCanaryService {
         this.volumeGuard = volumeGuard;
     }
 
-    /** 当前线上状态 + 凭据：四个操作的公共前置 */
+    /**
+     * 当前线上状态 + 凭据：四个操作的公共前置
+     *
+     * @param app 应用记录
+     * @param authorization 授权信息
+     * @param plannedLive 计划对应的线上版本号
+     * @param live 线上应用快照
+     * @param key 灰度服务键
+     * @param liveService 服务的线上配置
+     */
     private record Ctx(PlatformApplication app, String authorization, int plannedLive, AppSnapshot live,
                        String key, Map<String, Object> liveService) {
     }

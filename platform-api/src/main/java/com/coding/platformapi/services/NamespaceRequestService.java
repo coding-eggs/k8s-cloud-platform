@@ -53,7 +53,12 @@ public class NamespaceRequestService {
     private final TransactionTemplate transaction;
 
     private final NamespaceGpuRequests gpu;
-    /** 查询 GPU 选项的集群与分配范围。 */
+    /**
+     * 查询 GPU 选项的集群与分配范围。
+     *
+     * @param clusterId 集群标识
+     * @param allocationId 命名空间分配记录标识
+     */
     public record GpuScope(String clusterId, String allocationId) {}
 
     /** 查询命名空间申请可选的 GPU 规格。 */
@@ -94,7 +99,14 @@ public class NamespaceRequestService {
         return result;
     }
 
-    /** 申请审核结论及原因。 */
+    /**
+     * 申请审核结论及原因。
+     *
+     * @param id 申请记录标识
+     * @param approve 是否批准
+     * @param reason 审核理由
+     * @param retry 是否重试
+     */
     public record Review(String id, boolean approve, String reason, boolean retry) {}
 
     /** 查询可供申请的集群。 */
@@ -104,7 +116,15 @@ public class NamespaceRequestService {
         }
         return requests.clusterChoices();
     }
-    /** 命名空间回收操作的目标标识和确认信息。 */
+    /**
+     * 命名空间回收操作的目标标识和确认信息。
+     *
+     * @param allocationId 命名空间分配记录标识
+     * @param uid 待回收命名空间的 UID
+     * @param confirmation 回收确认信息
+     * @param lifecycle 生命周期阶段
+     * @param expiresAt 到期时间
+     */
     public record Recovery(String allocationId, String uid, String confirmation,
                            String lifecycle, Long expiresAt) {}
 

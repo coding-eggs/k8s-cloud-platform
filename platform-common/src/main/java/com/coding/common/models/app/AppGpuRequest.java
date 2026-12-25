@@ -5,7 +5,13 @@ import com.coding.common.exception.EnumResponseType;
 import java.math.BigDecimal;
 import java.util.Map;
 
-/** Persist only the requested model and per-replica count. Resolve placement at release time. */
+/**
+ * Persist only the requested model and per-replica count. Resolve placement at release time.
+ *
+ * @param specId 请求的 GPU 规格标识
+ * @param cards 每个副本申请的 GPU 卡数
+ * @param releaseFirst 是否采用先释放再分配的策略
+ */
 public record AppGpuRequest(String specId, int cards, boolean releaseFirst) {
     /** 从原始应用配置提取 GPU 请求。 */
     public static AppGpuRequest from(Map<String, Object> params) {

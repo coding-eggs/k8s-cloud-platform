@@ -6,7 +6,12 @@ import java.nio.charset.CoderResult;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 
-/** Git 节点完成 checkout 后采集的实际提交。附加信息解析失败时仍然归档运行。 */
+/**
+ * Git 节点完成 checkout 后采集的实际提交。附加信息解析失败时仍然归档运行。
+ *
+ * @param sha 提交哈希
+ * @param message 提交说明
+ */
 public record PipelineGitCommit(String sha, String message) {
 
     public static final String RESULT_NAME = "git-commit";

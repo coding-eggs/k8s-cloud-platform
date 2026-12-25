@@ -27,10 +27,30 @@ public class NamespaceRequest {
     @JsonIgnore
     private String quotaItemsJson;
 
-    /** 单项配额的原值与目标值。 */
+    /**
+     * 单项配额的原值与目标值。
+     *
+     * @param key 配额项键
+     * @param baseline 申请前的基准值
+     * @param targetValue 申请的目标值
+     * @param approvedValue 审批通过的值
+     */
     public record QuotaItem(String key, BigDecimal baseline, BigDecimal targetValue, BigDecimal approvedValue) {}
 
-    /** 按设备规格记录的 GPU 申请量。 */
+    /**
+     * 按设备规格记录的 GPU 申请量。
+     *
+     * @param specId GPU 规格标识
+     * @param targetValue 申请的目标值
+     * @param baseline 申请前的基准值
+     * @param product GPU 型号
+     * @param nominalGb 标称显存容量（GB）
+     * @param resourceKey 配额资源键
+     * @param mode 配额模式
+     * @param used 已用配额
+     * @param namespaceUid 命名空间 UID
+     * @param revision 配额修订版本
+     */
     public record GpuItem(String specId, BigDecimal targetValue, Long baseline, String product, Long nominalGb,
                           String resourceKey, String mode, Long used, String namespaceUid, Long revision) {}
     private List<GpuItem> gpuItems;

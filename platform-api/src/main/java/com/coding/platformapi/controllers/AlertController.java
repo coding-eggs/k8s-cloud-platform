@@ -35,7 +35,13 @@ public class AlertController {
 
     private final AlertService alertService;
 
-    /** 指明告警、处理动作和备注。 */
+    /**
+     * 指明告警、处理动作和备注。
+     *
+     * @param id 告警标识
+     * @param action 处理动作
+     * @param note 处理备注
+     */
     public record HandlingRequest(long id, String action, String note) {}
 
     /**

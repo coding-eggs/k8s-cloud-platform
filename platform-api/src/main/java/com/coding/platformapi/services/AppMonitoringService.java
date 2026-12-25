@@ -41,19 +41,69 @@ import java.util.Objects;
 @Service
 @RequiredArgsConstructor
 public class AppMonitoringService {
-    /** 单个监控采样点的时间和值。 */
+    /**
+     * 单个监控采样点的时间和值。
+     *
+     * @param ts 采样时间戳
+     * @param value 指标值
+     */
     public record Point(long ts, double value) {}
-    /** 在监控时间线上标记发布版本。 */
+    /**
+     * 在监控时间线上标记发布版本。
+     *
+     * @param releaseNo 发布版本号
+     * @param ts 发布时间戳
+     */
     public record Marker(int releaseNo, long ts) {}
-    /** 工作负载与指标的标签组合。 */
+    /**
+     * 工作负载与指标的标签组合。
+     *
+     * @param workload 工作负载标签
+     * @param metric 指标名
+     */
     public record Labels(String workload, String metric) {}
-    /** 监控查询中区分服务、灰度版本及入口的工作负载信息。 */
+    /**
+     * 监控查询中区分服务、灰度版本及入口的工作负载信息。
+     *
+     * @param key 服务键
+     * @param name 工作负载名称
+     * @param canary 是否为灰度版本
+     * @param http 是否使用 HTTP
+     * @param ingress 是否配置入口
+     */
     public record Workload(String key, String name, boolean canary, boolean http, boolean ingress) {}
-    /** 监控指标的展示名称、单位和判定信息。 */
+    /**
+     * 监控指标的展示名称、单位和判定信息。
+     *
+     * @param key 指标键
+     * @param label 指标显示名称
+     * @param unit 指标单位
+     * @param kind 指标类别
+     * @param goodWhenNonZero 非零值是否表示正常
+     */
     public record Definition(String key, String label, String unit, String kind, boolean goodWhenNonZero) {}
-    /** 关联依赖实例的状态和指标。 */
+    /**
+     * 关联依赖实例的状态和指标。
+     *
+     * @param key 依赖键
+     * @param status 依赖状态
+     * @param instanceId 关联实例标识
+     * @param metrics 依赖监控指标
+     */
     public record Dependency(String key, String status, String instanceId, List<Definition> metrics) {}
-    /** 指定时间区间内的工作负载监控数据和发布信息。 */
+    /**
+     * 指定时间区间内的工作负载监控数据和发布信息。
+     *
+     * @param start 查询起始时间
+     * @param end 查询结束时间
+     * @param step 采样步长
+     * @param workloads 工作负载列表
+     * @param releases 发布标记
+     * @param objects 关联资源对象
+     * @param dependencies 依赖监控信息
+     * @param data 指标时间序列
+     * @param issues 查询异常信息
+     */
     public record View(long start, long end, int step, List<Workload> workloads, List<Marker> releases,
                        List<AppObjectRefDTO> objects,
                        List<Dependency> dependencies, Map<String, Map<String, List<Point>>> data, List<String> issues) {}

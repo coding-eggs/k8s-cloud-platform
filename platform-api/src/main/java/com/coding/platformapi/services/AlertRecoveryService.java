@@ -45,9 +45,21 @@ public class AlertRecoveryService {
     private final JsonMapper json = JsonMapper.builder().build();
     private final AtomicBoolean running = new AtomicBoolean();
 
-    /** 区分恢复目标与事件的组合键。 */
+    /**
+     * 区分恢复目标与事件的组合键。
+     *
+     * @param target 恢复目标
+     * @param id 关联记录标识
+     */
     private record Key(RecoveryTarget target, long id) {}
-    /** 用于核对告警恢复时序的观测时间。 */
+    /**
+     * 用于核对告警恢复时序的观测时间。
+     *
+     * @param receivedAt 告警接收时间
+     * @param nextStart 下一次告警开始时间
+     * @param evaluatedAt 规则评估时间
+     * @param seenAt 观测时间
+     */
     private record Observation(Date receivedAt, Date nextStart, Instant evaluatedAt, Instant seenAt) {
         boolean stillApplies(FiringEpisode event, Instant now) {
             return receivedAt.equals(event.receivedAt()) && Objects.equals(nextStart, event.nextStart())

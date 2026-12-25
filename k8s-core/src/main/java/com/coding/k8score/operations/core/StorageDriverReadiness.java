@@ -16,7 +16,12 @@ public final class StorageDriverReadiness {
     private final Set<String> registered;
     private final Map<String, ControllerStatus> deployments = new HashMap<>();
 
-    /** 区分控制器不可用与可继续运行但需要提示的状态。 */
+    /**
+     * 区分控制器不可用与可继续运行但需要提示的状态。
+     *
+     * @param unavailableReason 控制器不可用的原因
+     * @param warning 就绪检查警告
+     */
     private record ControllerStatus(String unavailableReason, String warning) {}
 
     public StorageDriverReadiness(KubernetesClient client, Set<String> registered) {

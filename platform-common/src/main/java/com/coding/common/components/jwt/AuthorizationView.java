@@ -2,7 +2,13 @@ package com.coding.common.components.jwt;
 
 import java.util.List;
 
-/** A non-member marker never contains grants. Resolve it against the current platform view before use. */
+/**
+ * A non-member marker never contains grants. Resolve it against the current platform view before use.
+ *
+ * @param platformRoles 平台角色
+ * @param permissions 权限集合
+ * @param requiresDelegation 是否需要委托授权
+ */
 public record AuthorizationView(List<String> platformRoles, List<String> permissions, boolean requiresDelegation) {
     public AuthorizationView(List<String> roles, List<String> permissions) {
         this(roles, permissions, false);

@@ -105,9 +105,20 @@ public final class DraInventory {
         return values.containsKey(name) ? values.get(name) : values.get(driver + "/" + name);
     }
 
-    /** 同一驱动下按名称区分的设备资源池。 */
+    /**
+     * 同一驱动下按名称区分的设备资源池。
+     *
+     * @param driver 资源驱动名称
+     * @param name 驱动下的资源池名称
+     */
     private record Pool(String driver, String name) {}
-    /** 同一资源池某一代的声明切片数与已收集切片。 */
+    /**
+     * 同一资源池某一代的声明切片数与已收集切片。
+     *
+     * @param id 资源池代次
+     * @param count 该代声明的切片总数
+     * @param slices 已收集的该代切片
+     */
     private record Generation(long id, int count, List<GenericKubernetesResource> slices) {}
 
     /** 按驱动和资源池分组，使用最新一代未删除的切片核对完整性，再汇总节点设备。 */

@@ -29,7 +29,15 @@ public final class AppCanary {
     public static final String DEFAULT_HEADER_NAME = "x-canary";
     public static final String DEFAULT_HEADER_VALUE = "true";
 
-    /** header 为 null = 不开 header 直达（TCP 恒为 null）；external = 网关流量参与灰度 */
+    /**
+     * header 为 null = 不开 header 直达（TCP 恒为 null）；external = 网关流量参与灰度
+     *
+     * @param desired 灰度版本期望配置
+     * @param replicas 灰度副本数
+     * @param weight 灰度流量权重
+     * @param header 直达灰度版本的请求头条件
+     * @param external 是否将网关流量纳入灰度
+     */
     public record Spec(Map<String, Object> desired, int replicas, int weight, Header header, boolean external) {
         /** external 缺省 true（入口灰度的语义） */
         public Spec(Map<String, Object> desired, int replicas, int weight, Header header) {
@@ -37,7 +45,12 @@ public final class AppCanary {
         }
     }
 
-    /** 用于区分灰度请求的请求头名称和值。 */
+    /**
+     * 用于区分灰度请求的请求头名称和值。
+     *
+     * @param name 请求头名称
+     * @param value 需要匹配的请求头值
+     */
     public record Header(String name, String value) {
     }
 

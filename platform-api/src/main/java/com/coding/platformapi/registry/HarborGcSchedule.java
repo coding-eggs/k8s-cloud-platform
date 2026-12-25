@@ -8,7 +8,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** GET 返回的 job_parameters 是 JSON 字符串，PUT 只接受用户策略，连接信息由 Core 注入。 */
+/**
+ * GET 返回的 job_parameters 是 JSON 字符串，PUT 只接受用户策略，连接信息由 Core 注入。
+ *
+ * @param schedule 垃圾回收调度配置
+ * @param parameters 回收任务参数
+ */
 record HarborGcSchedule(Map<String, String> schedule, Map<String, Object> parameters) {
 
     /** 从仓库响应提取垃圾回收计划，空对象或 JSON 空值表示没有计划。 */

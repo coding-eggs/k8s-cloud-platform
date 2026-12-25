@@ -16,7 +16,12 @@ import org.springframework.stereotype.Component;
 /** 为 GPU 验收提供当前设备清单。 */
 @Component
 public class GpuValidationInventory {
-    /** 用集群及对应客户端区分观测范围。 */
+    /**
+     * 用集群及对应客户端区分观测范围。
+     *
+     * @param cluster 集群标识
+     * @param client 访问集群的客户端
+     */
     private record Scope(String cluster, KubernetesClient client) {}
     private final Cache<Scope,List<GpuValidationGroups.Group>> recent = Caffeine.newBuilder()
             .maximumSize(128).expireAfterWrite(Duration.ofMinutes(2)).build();

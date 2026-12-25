@@ -63,7 +63,13 @@ public class RegistryPullSecretService {
 
     private final JsonMapper jsonMapper = JsonMapper.builder().build();
 
-    /** 全量重下发的结果：成功几个、失败几个、失败明细（明细会回给管理员看） */
+    /**
+     * 全量重下发的结果：成功几个、失败几个、失败明细（明细会回给管理员看）
+     *
+     * @param applied 已应用的数量
+     * @param failed 失败数量
+     * @param failures 失败明细
+     */
     public record ResyncResult(int applied, int failed, List<String> failures) {
     }
 

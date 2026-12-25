@@ -76,9 +76,20 @@ public class BusinessCredentials {
         return data;
     }
 
-    /** 按命名空间与名称定位凭据。 */
+    /**
+     * 按命名空间与名称定位凭据。
+     *
+     * @param namespace 命名空间名称
+     * @param name 凭据名称
+     */
     private record Key(String namespace, String name) {}
-    /** 关联允许使用的来源凭据信息。 */
+    /**
+     * 关联允许使用的来源凭据信息。
+     *
+     * @param sourceNamespace 凭据来源命名空间
+     * @param sourceName 源凭据名称
+     * @param targetName 目标凭据名称
+     */
     private record Grant(String sourceNamespace, String sourceName, String targetName) {}
 
     /** 业务应用访问凭据时所需的集群与租户范围。 */

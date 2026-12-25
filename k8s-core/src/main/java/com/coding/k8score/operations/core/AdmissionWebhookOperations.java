@@ -26,7 +26,21 @@ import java.util.stream.Collectors;
 public class AdmissionWebhookOperations {
     private final KubernetesClient client;
 
-    /** 单个 Webhook 及其所在配置的元数据。 */
+    /**
+     * 单个 Webhook 及其所在配置的元数据。
+     *
+     * @param type Webhook 类型
+     * @param metadata 配置资源的元数据
+     * @param name Webhook 名称
+     * @param config Webhook 客户端配置
+     * @param failure 调用失败策略
+     * @param timeout 调用超时时间
+     * @param match 匹配策略
+     * @param namespaceSelector 命名空间选择器
+     * @param objectSelector 对象选择器
+     * @param conditions 匹配条件
+     * @param rules 准入规则
+     */
     record Hook(String type, ObjectMeta metadata, String name, WebhookClientConfig config,
                         String failure, Integer timeout, String match, LabelSelector namespaceSelector,
                         LabelSelector objectSelector, List<MatchCondition> conditions, List<RuleWithOperations> rules) {}

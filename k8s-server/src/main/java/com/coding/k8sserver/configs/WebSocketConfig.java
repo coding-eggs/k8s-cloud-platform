@@ -37,8 +37,13 @@ public class WebSocketConfig implements WebSocketConfigurer {
         }
     }
 
-    /**握手期（HTTP 请求线程，SecurityContext 尚在）把 Authentication 存入 session attributes；
-     *  afterConnectionEstablished 在 WS worker 线程执行、thread-local 已空，只能从 attributes 取身份。 */
+    /**
+握手期（HTTP 请求线程，SecurityContext 尚在）把 Authentication 存入 session attributes；
+     *  afterConnectionEstablished 在 WS worker 线程执行、thread-local 已空，只能从 attributes 取身份。
+     *
+     * @param route 握手匹配的路由
+     * @param identity 握手身份信息
+     */
     record SecurityContextHandshakeInterceptor(PodTerminalRoute route, ExecutionIdentity identity) implements HandshakeInterceptor {
         /** 握手时再次核对当前认证信息，再传递给终端会话。 */
         @Override

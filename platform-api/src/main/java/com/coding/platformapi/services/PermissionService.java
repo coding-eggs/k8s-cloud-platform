@@ -129,7 +129,12 @@ public class PermissionService {
         return groups;
     }
 
-    /** 目录分组键：code 不唯一，但同一个 code 不应跨域；按 (domain, code) 分组以防脏数据把两域混在一起。 */
+    /**
+     * 目录分组键：code 不唯一，但同一个 code 不应跨域；按 (domain, code) 分组以防脏数据把两域混在一起。
+     *
+     * @param domain 权限域
+     * @param code 权限编码
+     */
     private record GroupKey(String domain, String code) {
     }
 

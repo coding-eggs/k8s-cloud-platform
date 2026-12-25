@@ -132,11 +132,22 @@ public class ClusterScopeIndex {
         };
     }
 
-    /** 一条 CRD 的 scope 事实（单测注入用） */
+    /**
+     * 一条 CRD 的 scope 事实（单测注入用）
+     *
+     * @param group 自定义资源的 API 组
+     * @param kind 自定义资源类型
+     * @param namespaced 是否为命名空间级资源
+     */
     public record CrdScope(String group, String kind, boolean namespaced) {
     }
 
-    /** 资源作用域索引及其加载时间。 */
+    /**
+     * 资源作用域索引及其加载时间。
+     *
+     * @param scopes 缓存的资源作用域信息
+     * @param loadedAt 作用域信息加载时间
+     */
     private record Entry(Map<String, Scope> scopes, long loadedAt) {
     }
 }

@@ -31,7 +31,14 @@ import java.util.*;
 final class WebhookMaintenance {
     private static final String PAUSE = "platform.coding.com/paused";
     private final KubernetesClient client;
-    /** 当前配置中的目标 Webhook 以及它在列表中的位置。 */
+    /**
+     * 当前配置中的目标 Webhook 以及它在列表中的位置。
+     *
+     * @param resource 当前配置资源
+     * @param hook 待维护的 Webhook
+     * @param index 在配置列表中的下标
+     * @param size 配置中的 Webhook 总数
+     */
     private record Live(HasMetadata resource, Hook hook, int index, int size) {}
 
 

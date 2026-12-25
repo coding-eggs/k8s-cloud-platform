@@ -64,7 +64,13 @@ public class CertificateUsageService {
         return List.copyOf(scan.rows());
     }
 
-    /** 汇集目标空间中的凭据及其使用记录。 */
+    /**
+     * 汇集目标空间中的凭据及其使用记录。
+     *
+     * @param namespace 命名空间名称
+     * @param secrets 扫描涉及的 Secret 名称集合
+     * @param rows 证书使用情况记录
+     */
     private record Scan(String namespace, Set<String> secrets, Set<Usage> rows) {
         <T extends HasMetadata> void templates(String resource, Supplier<List<T>> list,
                                               Function<T, PodTemplateSpec> template) {

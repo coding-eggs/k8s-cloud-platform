@@ -17,7 +17,12 @@ import java.util.List;
  */
 public final class PermissionCrossCheck {
 
-    /** 一个已注册的 handler 端点：HTTP 方法名（无方法限定为 "*"）+ URL pattern。 */
+    /**
+     * 一个已注册的 handler 端点：HTTP 方法名（无方法限定为 "*"）+ URL pattern。
+     *
+     * @param method HTTP 请求方法
+     * @param pattern 路径匹配模式
+     */
     public record Endpoint(String method, String pattern) {}
 
     private PermissionCrossCheck() {}

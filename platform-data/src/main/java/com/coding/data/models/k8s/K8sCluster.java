@@ -53,7 +53,12 @@ public class K8sCluster {
     @JsonIgnore
     private String probedVersionsJson;
     private Map<String, Observation> probedVersions;
-    /** 单次集群观测值及采样时间。 */
+    /**
+     * 单次集群观测值及采样时间。
+     *
+     * @param value 观测值
+     * @param sampledAt 采样时间
+     */
     public record Observation(String value, long sampledAt) {}
 
     /**

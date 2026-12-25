@@ -42,7 +42,12 @@ public class HarborInstallLocator {
     private final K8sProvisioningService provisioning;
     private final ClusterComponentService components;
 
-    /** 访问方式：地址（可能带端口）+ 是否 HTTPS */
+    /**
+     * 访问方式：地址（可能带端口）+ 是否 HTTPS
+     *
+     * @param host Harbor 主机地址
+     * @param https 是否使用 HTTPS
+     */
     public record Access(String host, boolean https) {
         /** 带 scheme 的基址，例如 {@code https://harbor.ackcp.cloud} */
         public String baseUrl() {
@@ -50,7 +55,14 @@ public class HarborInstallLocator {
         }
     }
 
-    /** 某个集群上装着的 Harbor */
+    /**
+     * 某个集群上装着的 Harbor
+     *
+     * @param clusterId 集群标识
+     * @param clusterName 集群名称
+     * @param access Harbor 访问信息
+     * @param exposeMode 对外暴露方式
+     */
     public record InstalledHarbor(String clusterId, String clusterName, Access access,
                                   String exposeMode) {
     }
@@ -80,7 +92,12 @@ public class HarborInstallLocator {
         return op == null ? null : accessOf(harborBlock(op.getValuesSnapshot()));
     }
 
-    /** 一次探测同时给出不可用原因或降级提醒。手工配置的外部地址不依赖集群内的 Harbor。 */
+    /**
+     * 一次探测同时给出不可用原因或降级提醒。手工配置的外部地址不依赖集群内的 Harbor。
+     *
+     * @param issue 阻断使用的问题
+     * @param warning 非阻断警告
+     */
     public record Gate(String issue, String warning) {
         public static final Gate CLEAR = new Gate(null, null);
         public static final Gate MISSING = new Gate("找不到平台 Harbor 安装记录，请检查管理集群的组件状态", null);

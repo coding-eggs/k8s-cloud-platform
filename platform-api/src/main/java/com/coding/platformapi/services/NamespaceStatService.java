@@ -88,7 +88,12 @@ public class NamespaceStatService {
         return collect(tenantId, clusterId, keys, null);
     }
 
-    /** 批量统计得到的明细和查询错误。 */
+    /**
+     * 批量统计得到的明细和查询错误。
+     *
+     * @param rows 批量处理的记录
+     * @param errors 错误明细
+     */
     record Batch(List<NamespaceSnapshotDTO> rows, Map<String, String> errors) {}
 
     /** 只复用同一视图、分配记录及角色模板下读取的快照。批量命中仍只需一次 MGET。 */
@@ -148,7 +153,12 @@ public class NamespaceStatService {
         return out;
     }
 
-    /** 失败原因及其是否影响整个集群。 */
+    /**
+     * 失败原因及其是否影响整个集群。
+     *
+     * @param reason 问题原因
+     * @param clusterWide 是否影响整个集群
+     */
     private record Issue(String reason, boolean clusterWide) {}
 
     /** 上游原文可能包含集群地址、服务账号或请求参数，只向前端返回固定描述。 */

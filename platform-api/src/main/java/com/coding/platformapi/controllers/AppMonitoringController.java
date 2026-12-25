@@ -17,7 +17,13 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequiredArgsConstructor
 public class AppMonitoringController {
-    /** 按应用、租户和小时范围查询监控数据。 */
+    /**
+     * 按应用、租户和小时范围查询监控数据。
+     *
+     * @param appId 应用标识
+     * @param tenantId 租户标识
+     * @param hours 查询时间跨度（小时）
+     */
     public record Request(String appId, String tenantId, int hours) {}
     private final AuthContext auth;
     private final AppMonitoringService service;

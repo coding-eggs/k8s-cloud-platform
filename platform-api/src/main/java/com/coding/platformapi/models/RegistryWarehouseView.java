@@ -7,6 +7,20 @@ import io.swagger.v3.oas.annotations.media.Schema;
  *
  * <p>⚠️ 「仓库」不是一张表 —— 它是 Harbor 安装记录 ∪ 凭据行 ∪ 内置档的聚合视角
  * （spec §5）。所以本类没有对应的 mapper。
+ *
+ * @param id 仓库标识
+ * @param host 仓库主机地址
+ * @param kind 仓库类别
+ * @param origin 仓库来源
+ * @param displayName 仓库显示名称
+ * @param clusterId 集群标识
+ * @param exposeMode 对外暴露方式
+ * @param connectionCount 关联连接数
+ * @param projectCount 项目数
+ * @param health 健康状态
+ * @param message 健康检查说明
+ * @param componentIssue 组件异常信息
+ * @param componentWarning 组件警告信息
  */
 @Schema(description = "镜像仓库（按 host 聚合的只读视图）")
 public record RegistryWarehouseView(

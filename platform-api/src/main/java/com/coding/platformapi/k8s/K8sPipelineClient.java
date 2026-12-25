@@ -323,7 +323,13 @@ public class K8sPipelineClient {
         return out.result();
     }
 
-    /** 抓到的一段日志：内容 + 有没有被上限截掉 + 实际看到过多少字节。 */
+    /**
+     * 抓到的一段日志：内容 + 有没有被上限截掉 + 实际看到过多少字节。
+     *
+     * @param content 限长后的日志内容
+     * @param truncated 是否发生截断
+     * @param sizeBytes 日志大小（字节）
+     */
     public record CappedLog(String content, boolean truncated, int sizeBytes) {
     }
 

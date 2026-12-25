@@ -59,7 +59,12 @@ final class AppGatewayGrant {
                 "v1".equals(owner.getApiVersion()) && "Namespace".equals(owner.getKind()) && ns.equals(owner.getName()));
     }
 
-    /** 监听写入失败时只能回退本次写入的版本，避免覆盖并发变更。 */
+    /**
+     * 监听写入失败时只能回退本次写入的版本，避免覆盖并发变更。
+     *
+     * @param written 本次写入后返回的资源，供回退时核对版本
+     * @param previousSpec 写入前的资源规格
+     */
     record Change(GenericKubernetesResource written, Object previousSpec) {
         void rollback(KubernetesClient client) {
             if (previousSpec == null) {

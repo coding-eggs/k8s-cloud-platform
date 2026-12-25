@@ -10,6 +10,7 @@ import java.util.List;
  * <p>⚠️ 住在 platform-common 是因为**两端都要看得见**：platform-api 发它（触发前的校验与预览），
  * k8s-server 收它。渲染本身在 k8s-server —— platform-api 不碰 fabric8（spec §7 的改定块）。
  *
+ * @param canvasJson 待渲染的画布 JSON
  * @param connections **只有创建运行那条路径才带**（预览一律不带，见 {@link PipelineConnectionRef}）
  */
 public record PipelineCanvasRequest(

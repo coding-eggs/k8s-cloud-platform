@@ -57,7 +57,13 @@ public class PipelineDTO extends BaseResources {
     @Schema(description = "列表只读，仅有一次活跃运行时返回该运行名")
     private String activeRunName;
 
-    /** 不在列表返回仓库 URL、提交正文、历史画布等详情。 */
+    /**
+     * 不在列表返回仓库 URL、提交正文、历史画布等详情。
+     *
+     * @param nodeId 节点标识
+     * @param revision 构建使用的源码版本
+     * @param kind 版本引用类型
+     */
     public record BuildRef(String nodeId, String revision, String kind) {}
 
     @JsonInclude(JsonInclude.Include.NON_EMPTY)

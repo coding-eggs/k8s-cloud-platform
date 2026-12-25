@@ -238,8 +238,12 @@ public class PipelineController {
      *
      * <p>字段名保持 {@code id}（审计 target 与前端都在用）；{@code maskedNodeIds} 空/缺省 = 不屏蔽。
      *
+     * @param id 流水线标识
+     * @param tenantId 租户标识
+     * @param maskedNodeIds 屏蔽的节点标识列表
      * @param pinnedShas 预览时看到的 commit（画布节点 id → 完整 sha）。给了就**钉住**：
      *                   这次运行按这些 sha 构建，取不到就失败，不会悄悄换成仓库 tip。
+     * @param parameters 本次运行参数
      */
     public record RunRequest(String id, String tenantId, List<String> maskedNodeIds,
                              Map<String, String> pinnedShas, PipelineRunParameters parameters) {
@@ -272,7 +276,13 @@ public class PipelineController {
                 request.pinnedShas(), request.parameters()));
     }
 
-    /** 定位流水线节点及其租户的引用查询请求。 */
+    /**
+     * 定位流水线节点及其租户的引用查询请求。
+     *
+     * @param id 流水线标识
+     * @param nodeId 节点标识
+     * @param tenantId 租户标识
+     */
     public record RefsRequest(String id, String nodeId, String tenantId) { }
 
     /**
@@ -295,8 +305,12 @@ public class PipelineController {
      * <p>裁剪规则与触发**完全一致**（屏蔽闭包在服务端再展开一次，不信任前端）。
      * 解析失败不是错误 —— 每个节点各自带 {@code error}，运行照旧可走。
      *
+     * @param id 流水线标识
+     * @param tenantId 租户标识
+     * @param maskedNodeIds 屏蔽的节点标识列表
      * @param withDiff 用户点了「查看变更」：浅取提交对象并算**文件级变更**（慢，会下载整棵快照）。
      *                 打开对话框时是 false —— 只 ls-remote，不下载对象
+     * @param parameters 本次运行参数
      */
     public record PreviewRequest(String id, String tenantId, List<String> maskedNodeIds,
                                  Boolean withDiff, PipelineRunParameters parameters) {
@@ -325,6 +339,10 @@ public class PipelineController {
      *
      * <p>与 {@code /run/preview} 的区别：那个回答「这次**将要**构建什么」，这个回答
      * 「那次**已经**构建了什么、改了什么」—— 输入全部来自那条运行自己的记录。
+     *
+     * @param runName 流水线运行名称
+     * @param nodeId 节点标识
+     * @param tenantId 租户标识
      */
     public record RunDiffRequest(String runName, String nodeId, String tenantId) {
     }
@@ -355,6 +373,14 @@ public class PipelineController {
      *       不参与执行决策；真正钉住的是触发请求里的 {@code pinnedShas}）。</li>
      * </ul>
      * 补丁可能很大，所以**不跟着清单一起返回** —— 点开哪个取哪个。
+     *
+     * @param runName 流水线运行名称
+     * @param pipelineId 流水线标识
+     * @param nodeId 节点标识
+     * @param path 仓库内文件路径
+     * @param sha 目标提交哈希
+     * @param baseSha 对比基准提交哈希
+     * @param tenantId 租户标识
      */
     public record FilePatchRequest(String runName, String pipelineId, String nodeId, String path,
                                    String sha, String baseSha, String tenantId) {
@@ -380,11 +406,22 @@ public class PipelineController {
                 request.nodeId(), request.sha(), request.baseSha(), request.path()));
     }
 
-    /** 从断点继续的入参。 */
+    /**
+     * 从断点继续的入参。
+     *
+     * @param runName 流水线运行名称
+     * @param nodeId 节点标识
+     * @param tenantId 租户标识
+     */
     public record RetryRequest(String runName, String nodeId, String tenantId) {
     }
 
-    /** 重试计划的入参（只读）。 */
+    /**
+     * 重试计划的入参（只读）。
+     *
+     * @param runName 流水线运行名称
+     * @param tenantId 租户标识
+     */
     public record RetryPlanRequest(String runName, String tenantId) {
     }
 
@@ -418,7 +455,13 @@ public class PipelineController {
         return new ResponseData<>(runService.retryPlan(request.runName(), auth.effectiveTenantId(request.tenantId())));
     }
 
-    /** 工作区端点的入参（与缓存清理同形）。 */
+    /**
+     * 工作区端点的入参（与缓存清理同形）。
+     *
+     * @param clusterId 集群标识
+     * @param namespace 命名空间名称
+     * @param tenantId 租户标识
+     */
     public record RetryWorkspacesRequest(String clusterId, String namespace, String tenantId) {
     }
 
@@ -558,6 +601,8 @@ public class PipelineController {
     /**
      * 日志端点的入参：只看某个节点时给 nodeName。
      *
+     * @param runName 流水线运行名称
+     * @param nodeName 日志所属节点名称
      * @param tenantId  生效租户 —— **平台管理员（代管轨）必须显式给**，否则 k8s-server 会以
      *                  「管理员代操作需显式指定 tenantId」拒掉（租户用户不用给，token 说了算）
      * @param sinceTime 增量游标（上一批返回的 {@code cursor}）；为空 = 从头全量

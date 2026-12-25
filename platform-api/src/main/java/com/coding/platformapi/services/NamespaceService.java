@@ -388,7 +388,12 @@ public class NamespaceService {
         return d;
     }
 
-    /** 分配记录及对应租户的展示名称。 */
+    /**
+     * 分配记录及对应租户的展示名称。
+     *
+     * @param row 命名空间分配记录
+     * @param tenantName 所属租户名称
+     */
     private record AllocationInfo(PlatformTenantNamespace row, String tenantName) {}
 
     /** clusterId → (namespace → 租户名) 分配表叠加 */

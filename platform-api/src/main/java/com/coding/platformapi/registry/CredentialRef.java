@@ -6,6 +6,14 @@ package com.coding.platformapi.registry;
  * <p>⚠️ <b>本记录携带明文凭据</b>（{@code username} / {@code secret}，由
  * {@code CredentialService.resolveSecret} 解出）。它是**进程内**传参用的，
  * <b>不得出现在任何响应体里，也不得被日志打印</b>。
+ *
+ * @param id 仓库凭据标识
+ * @param name 凭据名称
+ * @param type 仓库类型
+ * @param endpoint 服务地址
+ * @param username 认证用户名
+ * @param secret 认证密钥
+ * @param project 仓库项目
  */
 public record CredentialRef(String id, String name, String type, String endpoint,
                             String username, String secret,

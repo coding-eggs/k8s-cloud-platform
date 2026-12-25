@@ -15,11 +15,24 @@ import java.util.Map;
  */
 public final class MiddlewareExposeCatalog {
 
-    /** protocol：走网关时的 listener 协议（HTTP / TCP），由端点决定，用户不选 */
+    /**
+     * protocol：走网关时的 listener 协议（HTTP / TCP），由端点决定，用户不选
+     *
+     * @param key 端点键
+     * @param label 端点显示名称
+     * @param service 目标服务
+     * @param port 服务端口
+     * @param protocol 访问协议
+     */
     public record Endpoint(String key, String label, String service, int port, String protocol) {
     }
 
-    /** unsupportedReason 非空 = 这个实例不支持对外暴露（endpoints 为空） */
+    /**
+     * unsupportedReason 非空 = 这个实例不支持对外暴露（endpoints 为空）
+     *
+     * @param endpoints 可暴露的端点
+     * @param unsupportedReason 不支持暴露的原因
+     */
     public record Result(List<Endpoint> endpoints, String unsupportedReason) {
         static Result unsupported(String reason) {
             return new Result(List.of(), reason);

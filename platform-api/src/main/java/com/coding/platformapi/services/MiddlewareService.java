@@ -352,7 +352,13 @@ public class MiddlewareService {
         rows.forEach(r -> r.setClusterName(names.get(r.getClusterId())));
     }
 
-    /** 总览用：一个实例的「所在 ns + 租户 + 实时状态」（状态口径同 {@link #list}）。 */
+    /**
+     * 总览用：一个实例的「所在 ns + 租户 + 实时状态」（状态口径同 {@link #list}）。
+     *
+     * @param namespace 命名空间名称
+     * @param tenantId 租户标识
+     * @param status 实时查询到的状态
+     */
     public record LiveStatus(String namespace, String tenantId, String status) {
     }
 
@@ -1432,7 +1438,17 @@ public class MiddlewareService {
         return jsonMapper.writeValueAsString(spec);
     }
 
-    /** Milvus 外部对象存储的下发参数（AK/SK 只在内存里过一遍，不落库）。 */
+    /**
+     * Milvus 外部对象存储的下发参数（AK/SK 只在内存里过一遍，不落库）。
+     *
+     * @param type 存储类型
+     * @param endpoint 存储服务地址
+     * @param bucket 存储桶名称
+     * @param bucketId 存储桶标识
+     * @param accessKey 访问密钥标识
+     * @param secretKey Secret 中的数据键
+     * @param useSsl 是否启用 SSL
+     */
     private record StorageGrant(String type, String endpoint, String bucket, String bucketId,
                                 String accessKey, String secretKey, boolean useSsl) {
     }

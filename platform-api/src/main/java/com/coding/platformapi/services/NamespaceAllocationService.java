@@ -64,7 +64,16 @@ public class NamespaceAllocationService {
         return "租户「" + name + "」—— 一个命名空间只能归属一个租户，请先完成原空间回收";
     }
 
-    /** 接管已有命名空间时核对的 UID 和资源情况。 */
+    /**
+     * 接管已有命名空间时核对的 UID 和资源情况。
+     *
+     * @param uid 被接管命名空间的 UID
+     * @param pods Pod 数量
+     * @param workloads 工作负载清单
+     * @param volumes 存储卷清单
+     * @param endpoints 端点清单
+     * @param conflicts 接管冲突项
+     */
     public record Adoption(String uid, int pods, List<String> workloads,
                            List<String> volumes, List<String> endpoints,
                            List<String> conflicts) {}

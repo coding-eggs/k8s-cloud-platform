@@ -5,6 +5,11 @@ package com.coding.k8sserver.chart;
  *
  * <p>BLOCK = 阻断安装；WARN = 只提示（管理员路径下的集群级对象 / hook）。
  * 跨命名空间永远 BLOCK —— 它不是"风险"，是"这份 chart 与目标位置不一致"。
+ *
+ * @param severity 违规严重程度
+ * @param type 违规类型
+ * @param object 触发违规的对象
+ * @param message 违规原因说明
  */
 public record Violation(String severity, String type, String object, String message) {
 

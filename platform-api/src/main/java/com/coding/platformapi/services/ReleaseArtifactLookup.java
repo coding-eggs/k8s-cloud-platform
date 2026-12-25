@@ -22,7 +22,12 @@ import java.util.Set;
 @RequiredArgsConstructor
 class ReleaseArtifactLookup {
 
-    /** 制品对应的流水线运行和节点。 */
+    /**
+     * 制品对应的流水线运行和节点。
+     *
+     * @param run 匹配产物的流水线运行
+     * @param nodeName 产出镜像的节点名
+     */
     record Match(PlatformPipelineRun run, String nodeName) {}
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -78,10 +83,22 @@ class ReleaseArtifactLookup {
         return result;
     }
 
-    /** 源码仓库及提交标识。 */
+    /**
+     * 源码仓库及提交标识。
+     *
+     * @param repository 源码仓库
+     * @param sha 提交哈希
+     */
     private record Commit(String repository, String sha) {}
 
-    /** 相同提交重复构建可复用信息最完整的一份；不同提交或来源无法核实则不推断。 */
+    /**
+     * 相同提交重复构建可复用信息最完整的一份；不同提交或来源无法核实则不推断。
+     *
+     * @param match 匹配的构建记录
+     * @param commits 构建关联的源码提交
+     * @param described 有提交正文或标题的源码项数
+     * @param messages 有提交正文的源码项数
+     */
     private record Candidate(Match match, Set<Commit> commits, int described, int messages) {
         static final Candidate UNKNOWN = new Candidate(null, Set.of(), 0, 0);
 

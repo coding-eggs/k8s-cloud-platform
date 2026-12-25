@@ -26,7 +26,13 @@ import java.util.Map;
  */
 final class ChartImagePins {
 
-    /** values 里的路径 ← 一个上游镜像（会被改写成平台 Harbor 地址） */
+    /**
+     * values 里的路径 ← 一个上游镜像（会被改写成平台 Harbor 地址）
+     *
+     * @param path 镜像在 values 中的路径
+     * @param upstreamImage 上游镜像引用
+     * @param listTag 生成镜像清单时追加的标签
+     */
     private record ImagePin(String path, String upstreamImage, String listTag) {
         /** 上游镜像名里自带内容哈希（tekton），清单不需要 tag */
         ImagePin(String path, String upstreamImage) {
@@ -39,7 +45,11 @@ final class ChartImagePins {
         }
     }
 
-    /** values 里的路径 ← 平台 Harbor 前缀（{@code <host>/<project>}），给「registry 单独一个键」的 chart 用 */
+    /**
+     * values 里的路径 ← 平台 Harbor 前缀（{@code <host>/<project>}），给「registry 单独一个键」的 chart 用
+     *
+     * @param path 镜像仓库在 values 中的路径
+     */
     private record RegistryPin(String path) {
     }
 
@@ -56,6 +66,9 @@ final class ChartImagePins {
      * <p>给「registry 与 name 各占一个键、模板里 {@code registry + "/" + name} 拼」的 chart 用：
      * registry 那个键已经由 {@link RegistryPin} 给了 Harbor 前缀，name 再带一遍就会拼成
      * {@code harbor.ackcp.cloud/harbor.ackcp.cloud/docker.io/...}。
+     *
+     * @param path 镜像路径在 values 中的位置
+     * @param upstreamImage 原始上游镜像
      */
     private record UpstreamPathPin(String path, String upstreamImage) {
     }

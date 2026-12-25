@@ -327,7 +327,14 @@ public class AlertService {
         mapper.deleteById(id);
     }
 
-    /** 自检结果：三个数字定位链路断在哪一层。 */
+    /**
+     * 自检结果：三个数字定位链路断在哪一层。
+     *
+     * @param status 自检状态
+     * @param rowCount 记录数量
+     * @param ids 相关记录标识
+     * @param error 自检错误信息
+     */
     public record SelfTestResult(int status, int rowCount, List<Long> ids, String error) {}
 
     /**

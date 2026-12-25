@@ -202,7 +202,13 @@ public final class GpuDeviceClassCleanup {
         return values.has(name) ? values.path(name) : values.path(DraInventory.NVIDIA + "/" + name);
     }
 
-    /** 清理检查时核对同代切片是否齐全所需的计数。 */
+    /**
+     * 清理检查时核对同代切片是否齐全所需的计数。
+     *
+     * @param generation 资源池代次
+     * @param expected 声明的切片总数
+     * @param count 实际统计的切片数
+     */
     private record Pool(long generation, int expected, int count) {}
 
     /** 核对设备切片的驱动和资源池信息，收集清理判断所需的证据。 */

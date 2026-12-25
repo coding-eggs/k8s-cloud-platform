@@ -79,7 +79,12 @@ public class PromDiscoveryClient {
         return new TargetLabelSets(discovered, relabeled);
     }
 
-    /** 一个 scrapePool 的标签名集合：discovered（服务发现原始）+ relabeled（最终目标标签）。 */
+    /**
+     * 一个 scrapePool 的标签名集合：discovered（服务发现原始）+ relabeled（最终目标标签）。
+     *
+     * @param discovered 服务发现得到的原始标签
+     * @param relabeled 重写后的目标标签
+     */
     public record TargetLabelSets(Set<String> discovered, Set<String> relabeled) {
     }
 
@@ -132,7 +137,12 @@ public class PromDiscoveryClient {
         return (resp.data != null) ? resp.data : List.of();
     }
 
-    /** 一个 target 的标识：job + instance（拼精确 match[] 用）。 */
+    /**
+     * 一个 target 的标识：job + instance（拼精确 match[] 用）。
+     *
+     * @param job 采集任务名
+     * @param instance 采集实例标识
+     */
     public record TargetRef(String job, String instance) {
         /** 组合目标字段作为索引键，缺失字段使用空文本。 */
         public String key() {

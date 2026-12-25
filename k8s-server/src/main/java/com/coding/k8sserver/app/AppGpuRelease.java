@@ -37,7 +37,12 @@ public class AppGpuRelease {
                 .orElseThrow(() -> new IllegalArgumentException("GPU 规格未获批或DRA 设备不可用：" + specId));
     }
 
-    /** 按命名空间与规格限定的 GPU 检查范围。 */
+    /**
+     * 按命名空间与规格限定的 GPU 检查范围。
+     *
+     * @param namespace 命名空间名称
+     * @param specId GPU 规格标识
+     */
     private record Scope(String namespace, String specId) {}
 
     /** Validate declared steady-state demand. Kubernetes accounts for live Pods, including rolling updates. */

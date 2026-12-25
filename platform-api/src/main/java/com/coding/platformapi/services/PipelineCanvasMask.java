@@ -33,15 +33,30 @@ final class PipelineCanvasMask {
     private PipelineCanvasMask() {
     }
 
-    /** 画布上的一个节点（只取规则需要的两个字段）。 */
+    /**
+     * 画布上的一个节点（只取规则需要的两个字段）。
+     *
+     * @param id 画布节点标识
+     * @param finallyTask 是否为最终执行的任务
+     */
     record Node(String id, boolean finallyTask) {
     }
 
-    /** 一条连线。 */
+    /**
+     * 一条连线。
+     *
+     * @param from 起点节点标识
+     * @param to 终点节点标识
+     */
     record Edge(String from, String to) {
     }
 
-    /** 需要处理敏感字段的画布节点和连线。 */
+    /**
+     * 需要处理敏感字段的画布节点和连线。
+     *
+     * @param nodes 画布节点
+     * @param edges 节点连线
+     */
     record Canvas(List<Node> nodes, List<Edge> edges) {
     }
 
@@ -123,7 +138,13 @@ final class PipelineCanvasMask {
         return false;
     }
 
-    /** 重试计划：可点集合、会执行的节点集合、以及每个不可点节点的原因。 */
+    /**
+     * 重试计划：可点集合、会执行的节点集合、以及每个不可点节点的原因。
+     *
+     * @param retryable 可作为重试起点的节点
+     * @param runNodeIds 本次重试会执行的节点
+     * @param blocked 各节点不可重试的原因
+     */
     record Plan(Set<String> retryable, Set<String> runNodeIds, Map<String, String> blocked) {
     }
 

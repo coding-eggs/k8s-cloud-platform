@@ -8,10 +8,26 @@ import com.coding.data.models.system.PlatformAppService;
 import java.util.*;
 import java.util.stream.Collectors;
 
-/** 晋级基于目标线上快照合并镜像，并对目标草稿做逐字段三方合并。 */
+/**
+ * 晋级基于目标线上快照合并镜像，并对目标草稿做逐字段三方合并。
+ *
+ * @param next 晋级后的目标配置
+ * @param services 服务变更清单
+ * @param patches 待应用的补丁
+ * @param problems 阻碍晋级的问题
+ */
 public record AppPromotionPlan(AppSnapshot next, List<ServiceChange> services, List<PlatformAppService> patches,
                                List<String> problems) {
-    /** 按服务键记录晋级前后的镜像变化。 */
+    /**
+     * 按服务键记录晋级前后的镜像变化。
+     *
+     * @param key 服务键
+     * @param fromImage 变更前的镜像
+     * @param toImage 变更后的镜像
+     * @param missingEnv 缺少的环境变量
+     * @param draftPending 草稿是否有待发布变更
+     * @param sourceReferences 源环境引用
+     */
     public record ServiceChange(String key, String fromImage, String toImage, List<String> missingEnv,
                                 boolean draftPending, Map<String,List<String>> sourceReferences) {}
 

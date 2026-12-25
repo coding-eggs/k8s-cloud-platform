@@ -19,7 +19,13 @@ import java.util.TreeSet;
  */
 public final class AppPending {
 
-    /** type：ADDED / CHANGED / DELETED；fields：CHANGED 时变化的顶层字段名 */
+    /**
+     * type：ADDED / CHANGED / DELETED；fields：CHANGED 时变化的顶层字段名
+     *
+     * @param key 变更对象的键
+     * @param type 变更类型
+     * @param fields 涉及的字段
+     */
     public record Change(String key, String type, List<String> fields) {
     }
 

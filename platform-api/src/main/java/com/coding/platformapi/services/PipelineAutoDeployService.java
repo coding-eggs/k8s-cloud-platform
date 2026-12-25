@@ -53,10 +53,23 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @RequiredArgsConstructor
 public class PipelineAutoDeployService {
 
-    /** 流水线节点与应用服务的对应关系。 */
+    /**
+     * 流水线节点与应用服务的对应关系。
+     *
+     * @param nodeId 节点标识
+     * @param serviceKey 自动部署的目标服务键
+     */
     public record Binding(String nodeId, String serviceKey) {}
 
-    /** 一次运行只发起一次应用发布。保留旧客户端、历史记录和升级前尚未归档的单服务请求。 */
+    /**
+     * 一次运行只发起一次应用发布。保留旧客户端、历史记录和升级前尚未归档的单服务请求。
+     *
+     * @param appId 应用标识
+     * @param targets 部署目标列表
+     * @param nodeId 节点标识
+     * @param serviceKey 兼容旧版的单服务键
+     * @param note 部署备注
+     */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Target(String appId, List<Binding> targets, String nodeId, String serviceKey, String note) {
         public Target(String nodeId, String appId, String serviceKey) {

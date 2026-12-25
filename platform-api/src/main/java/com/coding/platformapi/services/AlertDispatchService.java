@@ -196,11 +196,27 @@ public class AlertDispatchService {
         }
     }
 
-    /** 按租户、命名空间和规则名定位通知规则。 */
+    /**
+     * 按租户、命名空间和规则名定位通知规则。
+     *
+     * @param tenantId 租户标识
+     * @param namespace 命名空间名称
+     * @param ruleName 告警规则名称
+     */
     private record RuleScope(String tenantId, String namespace, String ruleName) {}
-    /** 当前租户下的接收人集合。 */
+    /**
+     * 当前租户下的接收人集合。
+     *
+     * @param tenantId 租户标识
+     * @param recipients 通知接收者
+     */
     private record Audience(String tenantId, List<String> recipients) {}
-    /** 把待通知事件与对应投递记录关联起来。 */
+    /**
+     * 把待通知事件与对应投递记录关联起来。
+     *
+     * @param event 待处理的告警事件
+     * @param delivery 通知投递记录
+     */
     private record Pending(PlatformAlertEvent event, AlertDelivery delivery) {}
 
     /** 按本批告警的渠道和接收人执行投递。 */

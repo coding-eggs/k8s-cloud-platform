@@ -5,7 +5,14 @@ import java.util.List;
 /**
  * 一个表单字段。**纯数据** —— 前端据此渲染，渲染器据此校验。
  *
+ * @param key 配置字段键
+ * @param label 表单显示名称
  * @param type TEXT / TEXTAREA / SELECT / IMAGE / BOOLEAN / NUMBER。IMAGE 在前端会挂 S3.1 的候选补全
+ * @param required 是否必填
+ * @param placeholder 输入占位提示
+ * @param help 字段帮助说明
+ * @param defaultValue 字段默认值
+ * @param options 可选项列表
  * @param advanced {@code true} = 收在属性面板的「高级」里。
  *                 常态不用填、但排障/特殊环境必须能填的字段走这里（例如代理）——
  *                 摊在面板上会把真正要看的几个字段挤下去。
@@ -21,7 +28,12 @@ public record NodeField(String key, String label, FieldType type,
     /** 节点配置表单可使用的输入类型。 */
     public enum FieldType { TEXT, TEXTAREA, SELECT, IMAGE, BOOLEAN, NUMBER }
 
-    /** 下拉选项的提交值和展示名称。 */
+    /**
+     * 下拉选项的提交值和展示名称。
+     *
+     * @param value 写入配置的值
+     * @param label 选项显示名称
+     */
     public record Option(String value, String label) { }
 
     /** 八参的便利构造：{@code advanced=false}、{@code unit=null}（绝大多数字段）。 */

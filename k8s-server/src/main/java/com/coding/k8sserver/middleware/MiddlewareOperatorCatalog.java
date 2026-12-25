@@ -25,6 +25,9 @@ public class MiddlewareOperatorCatalog {
     public static final String NAMESPACE = "platform-middleware-system";
 
     /**
+     * @param code Operator 编码
+     * @param chartVersion 安装使用的 Chart 版本
+     * @param requiredCrds 所需的 CRD 列表
      * @param helmValues 安装时必须下发的 values（不能留空：Percona/Strimzi 默认只监听自己命名空间）
      * @param crdsShipInCrdsDir chart 把 CRD 放在 {@code crds/} 目录（Helm 不给它们打 release 注解）。
      *        这类 CRD 装完就是"无人认领"状态：卸载后仍在，重装时按"外部 CRD"拒掉会让平台**再也装不回来**。

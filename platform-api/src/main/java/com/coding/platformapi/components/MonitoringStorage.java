@@ -10,7 +10,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 
-/** 同一行的三个表单字段对应不同 Chart 的实际 values 路径。 */
+/**
+ * 同一行的三个表单字段对应不同 Chart 的实际 values 路径。
+ *
+ * @param release Helm 发布名称
+ * @param name 监控组件名称
+ * @param prefix 组件在 values 中的路径前缀
+ * @param storage 存储配置的相对路径
+ * @param size 默认存储容量
+ */
 public record MonitoringStorage(String release, String name, String prefix, String storage, String size) {
     static final String HOSTNAME = "kubernetes.io/hostname";
     private static final Pattern CAPACITY = Pattern.compile("[1-9][0-9]*(?:\\.[0-9]+)?(?:Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E)");

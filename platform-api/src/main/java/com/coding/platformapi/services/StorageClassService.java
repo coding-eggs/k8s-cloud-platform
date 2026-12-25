@@ -40,7 +40,14 @@ public class StorageClassService {
     private final PlatformTenantMapper tenants;
     private final ClusterComponentService components;
 
-    /** 存储类名称、默认标记及不可用信息。 */
+    /**
+     * 存储类名称、默认标记及不可用信息。
+     *
+     * @param name 存储类名称
+     * @param isDefault 是否为默认存储类
+     * @param unavailableReason 不可用原因
+     * @param warning 存储类检查警告
+     */
     public record Option(String name, boolean isDefault, String unavailableReason, String warning) {
         public Option(String name, boolean isDefault, String unavailableReason) {
             this(name, isDefault, unavailableReason, null);

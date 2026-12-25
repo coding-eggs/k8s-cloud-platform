@@ -1035,7 +1035,13 @@ public class ComponentInstallService {
         }
     }
 
-    /** requested 仅供异步安装下发证书，快照与 Helm 都不得接收它。 */
+    /**
+     * requested 仅供异步安装下发证书，快照与 Helm 都不得接收它。
+     *
+     * @param settings HTTPS 设置
+     * @param requested 安装请求中的 HTTPS 配置
+     * @param changed 配置是否发生变更
+     */
     private record IstioHttps(AppGatewayHttps.Settings settings, IstioHttpsInstallRequest requested, boolean changed) {}
 
     /** 核对网关 HTTPS 配置与证书信息。 */
@@ -1075,14 +1081,31 @@ public class ComponentInstallService {
 
     // ==================== OTel 参数解析 / 快照（批次一） ====================
 
-    /** 平台对象存储给 Tempo 的凭据：只在本次安装内传递，**绝不进 values / 快照** */
+    /**
+     * 平台对象存储给 Tempo 的凭据：只在本次安装内传递，**绝不进 values / 快照**
+     *
+     * @param endpoint 对象存储服务地址
+     * @param bucket 存储桶名称
+     * @param accessKey 访问密钥标识
+     * @param secretKey Secret 中的数据键
+     */
     private record TempoPlatformStorage(String endpoint, String bucket,
                                         String accessKey, String secretKey) {}
 
-    /** resolveOtel 的产物：可落库的配置 + 只在内存里的平台凭据 */
+    /**
+     * resolveOtel 的产物：可落库的配置 + 只在内存里的平台凭据
+     *
+     * @param request 解析后的遥测配置请求
+     * @param tempoPlatform Tempo 平台存储信息
+     */
     private record ResolvedOtel(OtelInstallRequest request, TempoPlatformStorage tempoPlatform) {}
 
-    /** 解析后的 Tempo 存储配置及平台关联信息。 */
+    /**
+     * 解析后的 Tempo 存储配置及平台关联信息。
+     *
+     * @param config 解析后的存储配置
+     * @param platform 平台存储信息
+     */
     private record ResolvedTempoStorage(TempoStorageConfig config, TempoPlatformStorage platform) {}
 
     /**

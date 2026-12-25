@@ -7,7 +7,14 @@ import java.util.function.Consumer;
 
 /** Structural references in the supported desired schema. Setters only write to this draft's JSON tree. */
 final class AppCopyResources {
-    /** 资源引用所在字段及其替换方式。 */
+    /**
+     * 资源引用所在字段及其替换方式。
+     *
+     * @param path 引用字段路径
+     * @param kind 资源类型
+     * @param value 原始引用值
+     * @param replace 写入新引用值的操作
+     */
     record Field(String path, String kind, String value, Consumer<String> replace) {}
 
     private AppCopyResources() {}

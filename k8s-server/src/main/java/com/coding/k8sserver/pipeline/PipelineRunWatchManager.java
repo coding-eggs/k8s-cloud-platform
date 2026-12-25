@@ -42,7 +42,14 @@ import java.util.concurrent.ConcurrentHashMap;
 @Component
 public class PipelineRunWatchManager {
 
-    /** 一条活动中的 watch。{@code startedAt} 用于超时判定（**只看台账，不打集群**）。 */
+    /**
+     * 一条活动中的 watch。{@code startedAt} 用于超时判定（**只看台账，不打集群**）。
+     *
+     * @param clusterId 集群标识
+     * @param namespace 命名空间名称
+     * @param runName 流水线运行名称
+     * @param startedAt 运行开始时间
+     */
     public record ActiveRun(String clusterId, String namespace, String runName, Instant startedAt) { }
 
     private final KubernetesOperationsFactory operationsFactory;

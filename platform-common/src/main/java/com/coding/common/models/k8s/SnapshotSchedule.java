@@ -5,7 +5,12 @@ import java.time.LocalTime;
 import java.time.LocalDate;
 import java.time.ZoneId;
 
-/** One wall-clock occurrence per local date (earlier offset during a DST overlap). */
+/**
+ * One wall-clock occurrence per local date (earlier offset during a DST overlap).
+ *
+ * @param time 快照执行时间
+ * @param zone 执行时区
+ */
 public record SnapshotSchedule(LocalTime time, ZoneId zone) {
     public SnapshotSchedule(String localTime, String zoneId) {
         this(LocalTime.parse(localTime), ZoneId.of(zoneId));

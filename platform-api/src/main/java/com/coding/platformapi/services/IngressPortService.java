@@ -47,7 +47,12 @@ public class IngressPortService {
     /** 一个 ListenerSet 最多 64 条 listener（Gateway API 上限） */
     public static final int MAX_LISTENERS_PER_NAMESPACE = 64;
 
-    /** 端口区间（闭区间） */
+    /**
+     * 端口区间（闭区间）
+     *
+     * @param from 起始端口
+     * @param to 结束端口
+     */
     public record PortRange(int from, int to) {
         /** 判断端口是否落在包含两个端点的范围内。 */
         public boolean contains(int port) {
@@ -134,7 +139,12 @@ public class IngressPortService {
         }
     }
 
-    /** 端口占用记录及其是否为本次新增。 */
+    /**
+     * 端口占用记录及其是否为本次新增。
+     *
+     * @param row 入口端口占用记录
+     * @param created 是否为本次新增
+     */
     private record Claim(PlatformIngressPort row, boolean created) {
     }
 

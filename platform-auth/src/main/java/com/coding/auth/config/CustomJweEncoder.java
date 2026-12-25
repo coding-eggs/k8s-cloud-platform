@@ -120,6 +120,11 @@ public class CustomJweEncoder {
         }
     }
 
-    /** 待加密的数据和对应的 JWE 头部。 */
+    /**
+     * 待加密的数据和对应的 JWE 头部。
+     *
+     * @param data JWE 承载的数据
+     * @param jweHeader JWE 头信息
+     */
     public record JWEData(String data, JWEHeader jweHeader){}
 }

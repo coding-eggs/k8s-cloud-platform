@@ -42,7 +42,12 @@ public class AlertIngestService {
 
     private final JsonMapper jsonMapper = JsonMapper.builder().build();
 
-    /** 按指纹和开始时间区分同一告警的不同发生周期。 */
+    /**
+     * 按指纹和开始时间区分同一告警的不同发生周期。
+     *
+     * @param fingerprint 告警指纹
+     * @param startsAt 本次告警开始时间
+     */
     private record Episode(String fingerprint, Date startsAt) {}
 
     /** 批内部分写入或回查失败。已完成的会话可以马上投递，重试由事件和投递的唯一键去重。 */

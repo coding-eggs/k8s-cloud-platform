@@ -20,7 +20,12 @@ import org.springframework.stereotype.Component;
 /** Bounded, per-client observations for read-only projections. No quota, Pod objects or secrets cached. */
 @Component
 public class GpuReadSnapshots {
-    /** 用集群及对应客户端区分观测范围。 */
+    /**
+     * 用集群及对应客户端区分观测范围。
+     *
+     * @param cluster 集群标识
+     * @param client 访问集群的客户端
+     */
     private record Scope(String cluster, KubernetesClient client) {}
     private final Cache<Scope,Snapshot> inventory = Caffeine.newBuilder()
             .maximumSize(64).expireAfterWrite(Duration.ofSeconds(10)).build();
@@ -50,7 +55,13 @@ public class GpuReadSnapshots {
         return used;
     }
 
-    /** 同一观测时刻的节点列表和配额规则。 */
+    /**
+     * 同一观测时刻的节点列表和配额规则。
+     *
+     * @param at 快照采集时间
+     * @param nodes 节点观测结果
+     * @param rules 根据节点生成的 GPU 配额规则
+     */
     record Snapshot(String at, List<NodeDTO> nodes, GpuQuotaRules rules) {}
     static Snapshot fresh(KubernetesClient client) {
         String at = Instant.now().toString();

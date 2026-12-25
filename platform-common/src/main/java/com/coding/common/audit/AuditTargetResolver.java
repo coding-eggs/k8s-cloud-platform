@@ -43,11 +43,22 @@ public class AuditTargetResolver {
 
     private final SpelExpressionParser parser = new SpelExpressionParser();
 
-    /** 审计上下文三元组；任一取不到即为 null。 */
+    /**
+     * 审计上下文三元组；任一取不到即为 null。
+     *
+     * @param tenantId 租户标识
+     * @param clusterId 集群标识
+     * @param namespace 命名空间名称
+     */
     public record Scope(String tenantId, String clusterId, String namespace) {
     }
 
-    /** 从审计调用参数解析出的操作目标。 */
+    /**
+     * 从审计调用参数解析出的操作目标。
+     *
+     * @param name 审计目标名称
+     * @param scope 目标所属作用域
+     */
     record ResolvedTarget(String name, Scope scope) {
     }
 

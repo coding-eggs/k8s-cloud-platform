@@ -39,12 +39,31 @@ public final class PodExecHandshakeInterceptor {
     private final K8sClusterMapper clusters;
 
     // Only metadata goes into the audit log. Never log the handshake URI or bearer.
-    /** 终端连接的目标、调用身份、过期时间和关联分配信息。 */
+    /**
+     * 终端连接的目标、调用身份、过期时间和关联分配信息。
+     *
+     * @param route 终端路由
+     * @param user 用户名
+     * @param tenant 租户标识
+     * @param cluster 集群标识
+     * @param namespace 命名空间名称
+     * @param pod 目标 Pod 名称
+     * @param container 目标容器名称
+     * @param action 终端操作
+     * @param expires 连接授权过期时间
+     * @param allocationId 命名空间分配记录标识
+     * @param namespaceUid 命名空间 UID
+     */
     record Target(PodTerminalRoute route, String user, String tenant, String cluster,
                   String namespace, String pod, String container, String action, Instant expires,
                   String allocationId, String namespaceUid) {}
 
-    /** 终端握手时核对的用户与租户身份。 */
+    /**
+     * 终端握手时核对的用户与租户身份。
+     *
+     * @param user 用户名
+     * @param tenant 租户标识
+     */
     record Identity(String user, String tenant) {}
 
     /** 核对当前用户能否连接到目标 Pod 终端。 */

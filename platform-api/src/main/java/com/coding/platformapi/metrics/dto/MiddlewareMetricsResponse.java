@@ -7,6 +7,12 @@ import java.util.List;
  *
  * <p>口径：该实例 selector 命中的**全部 Pod** 聚合（含 Operator 追加的侧车容器，不含 netns 影子容器）。
  * CPU=核、内存=字节、网络/磁盘=字节/秒；业务指标的单位由声明给出。
+ *
+ * @param cpu CPU 指标
+ * @param memory 内存指标
+ * @param network 网络指标
+ * @param disk 磁盘指标
+ * @param business 业务指标
  */
 public record MiddlewareMetricsResponse(
         MetricSeriesResponse cpu,

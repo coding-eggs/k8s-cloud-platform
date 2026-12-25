@@ -14,7 +14,12 @@ import java.util.Map;
 @Data
 public class MiddlewareConnectionDTO {
 
-    /** 连接信息中的展示项。 */
+    /**
+     * 连接信息中的展示项。
+     *
+     * @param label 连接信息显示名称
+     * @param value 对应的展示值
+     */
     public record Line(String label, String value) {
     }
 

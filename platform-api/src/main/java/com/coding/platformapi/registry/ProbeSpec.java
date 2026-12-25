@@ -16,6 +16,8 @@ package com.coding.platformapi.registry;
  *
  * <p>设计见 docs/development/image-registry.md §9.2。
  *
+ * @param url 探测地址
+ * @param notFoundMessage 目标不存在时的提示
  * @param authorizationHeader 非空 = 探测时**带这个头**（Docker Hub 的站点 API 只认 Bearer，
  *                            必须在探测前先换 token —— 见 {@link DockerHubDialect#probeSpec}）。
  *                            为空则由 {@code CredentialProbeClient} 按凭据自己发 Basic（Harbor 那条路）

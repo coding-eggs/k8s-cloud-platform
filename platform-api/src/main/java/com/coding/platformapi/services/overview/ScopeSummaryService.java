@@ -147,7 +147,14 @@ public class ScopeSummaryService {
     /** {@code namespaces == ALL} 表示"整个集群不按 ns 过滤"（SQL 侧传 null）。 */
     private static final List<String> ALL = List.of("\0all");
 
-    /** 汇总应用、中间件、持续集成和告警的概览分组。 */
+    /**
+     * 汇总应用、中间件、持续集成和告警的概览分组。
+     *
+     * @param apps 应用统计
+     * @param mw 中间件统计
+     * @param ci 流水线统计
+     * @param alerts 告警统计
+     */
     private record Blocks(CountBreakdown apps, CountBreakdown mw, CountBreakdown ci, AlertBreakdown alerts) {
     }
 

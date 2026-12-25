@@ -99,7 +99,12 @@ public class DockerHubDialect implements RegistryDialect {
         this.http = http;
     }
 
-    /** 仓库令牌及其过期时间。 */
+    /**
+     * 仓库令牌及其过期时间。
+     *
+     * @param value 缓存的访问令牌
+     * @param expiresAt 令牌到期时间
+     */
     private record CachedToken(String value, Instant expiresAt) {
     }
 

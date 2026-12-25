@@ -22,13 +22,39 @@ public final class GpuValidationGroups {
 
     private GpuValidationGroups() {}
 
-    /** 同组设备的验收信息。 */
+    /**
+     * 同组设备的验收信息。
+     *
+     * @param groupKey 验收分组键
+     * @param pool 资源池
+     * @param specId GPU 规格标识
+     * @param product GPU 型号
+     * @param architecture 设备架构
+     * @param resourceKey 资源键
+     * @param officialStatus 官方状态
+     * @param officialSource 官方状态来源
+     * @param nodes 分组内节点
+     * @param representative 代表节点
+     * @param selector 节点选择条件
+     * @param baseline 验收基线
+     * @param scope 验收范围
+     * @param blockedReason 阻断验收的原因
+     */
     public record Group(String groupKey, String pool, String specId, String product, String architecture,
                         String resourceKey, String officialStatus, String officialSource, List<String> nodes,
                         String representative, Map<String, String> selector, Map<String, String> baseline,
                         String scope, String blockedReason) {}
 
-    /** 参与验收分组的候选设备。 */
+    /**
+     * 参与验收分组的候选设备。
+     *
+     * @param node 候选节点
+     * @param selector 节点选择条件
+     * @param baseline 验收基线
+     * @param scope 验收范围
+     * @param blocked 阻断原因
+     * @param free 是否空闲
+     */
     private record Candidate(NodeDTO node, Map<String, String> selector, Map<String, String> baseline,
                              String scope, String blocked, boolean free) {}
 

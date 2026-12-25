@@ -13,7 +13,11 @@ import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** 读取新安装实际使用的内置模板，避免测试单独维护一份授权数据。 */
+/**
+ * 读取新安装实际使用的内置模板，避免测试单独维护一份授权数据。
+ *
+ * @param rules 内置租户角色的授权规则
+ */
 public record TenantRbacRules(List<PolicyRuleDTO> rules) {
     public static TenantRbacRules installed() throws IOException {
         String sql = Files.readString(Path.of("../platform-data/src/main/resources/db/install.sql"));

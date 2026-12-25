@@ -39,7 +39,12 @@ import java.util.stream.Stream;
 @RequiredArgsConstructor
 final class ComponentDiagnostics {
     private final KubernetesClient client;
-    /** 诊断对象所在的命名空间及资源种类。 */
+    /**
+     * 诊断对象所在的命名空间及资源种类。
+     *
+     * @param namespace 命名空间名称
+     * @param kind 组件工作负载类型
+     */
     private record Scope(String namespace, String kind) {}
     private final Map<Scope, Optional<List<? extends HasMetadata>>> workloads = new HashMap<>();
     private final Map<String, List<Pod>> pods = new HashMap<>();
@@ -112,7 +117,14 @@ final class ComponentDiagnostics {
         return new Workload(meta.getName(), t.namespace(), t.kind(), live.ready(), live.desired(), List.copyOf(issues));
     }
 
-    /** 控制器身份及期望与就绪副本的观测信息。 */
+    /**
+     * 控制器身份及期望与就绪副本的观测信息。
+     *
+     * @param uid 控制器 UID
+     * @param ready 已就绪副本数
+     * @param desired 观测到的期望副本数
+     * @param configured 配置的副本数
+     */
     private record Controller(String uid, Integer ready, Integer desired, Integer configured) {}
 
     private Controller controller(Target t) {

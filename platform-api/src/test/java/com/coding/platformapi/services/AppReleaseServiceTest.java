@@ -347,7 +347,15 @@ class AppReleaseServiceTest {
                 .containsExactlyInAnyOrder("imageTag", "buildSource");
     }
 
-    /** 关联测试中的流水线运行、目标服务、仓库记录和镜像。 */
+    /**
+     * 关联测试中的流水线运行、目标服务、仓库记录和镜像。
+     *
+     * @param run 测试用流水线运行
+     * @param targets 目标服务及构建节点
+     * @param repositories 仓库映射
+     * @param rows 服务记录
+     * @param images 镜像产物映射
+     */
     private record Batch(PlatformPipelineRun run, List<BuildArtifact> targets, Map<String, String> repositories,
                          List<PlatformAppService> rows, Map<String, PipelineImageArtifact> images) {}
 

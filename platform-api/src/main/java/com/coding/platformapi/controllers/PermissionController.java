@@ -41,7 +41,12 @@ public class PermissionController {
 
     /** 区分无需刷新、已发送刷新通知和仍待通知的状态。 */
     public enum Refresh { NOT_REQUIRED, NOTIFIED, PENDING }
-    /** 新建权限及网关刷新通知的处理结果。 */
+    /**
+     * 新建权限及网关刷新通知的处理结果。
+     *
+     * @param permission 新建的权限记录
+     * @param refresh 网关刷新通知结果
+     */
     public record Created(@JsonUnwrapped PlatformPermission permission, Refresh refresh) {}
 
     // PermissionRowWriter has committed before the service returns. A broadcast is not an acknowledgement.
