@@ -235,10 +235,20 @@ public interface PlatformTenantNamespaceMapper {
      */
     List<PlatformTenantNamespace> listAllActive();
 
-    /** 含所有生命周期，仅用于分配管理、清理和归属检查。 */
+    /**
+     * 含所有生命周期，仅用于分配管理、清理和归属检查。
+     *
+     * @param tenantId 租户标识
+     * @return 该租户全部分配记录，按集群标识和命名空间名称排序
+     */
     List<PlatformTenantNamespace> listByTenant(@Param("tenantId") String tenantId);
 
-    /** 空间申请列表专用，权限判断等高频路径不关联集群表。 */
+    /**
+     * 空间申请列表专用，权限判断等高频路径不关联集群表。
+     *
+     * @param tenantId 租户标识
+     * @return 该租户全部分配记录，关联不到集群时仍保留记录
+     */
     List<PlatformTenantNamespace> listByTenantWithClusterName(@Param("tenantId") String tenantId);
 
     /**
@@ -256,21 +266,39 @@ public interface PlatformTenantNamespaceMapper {
      */
     List<PlatformTenantNamespace> listAll();
 
-    /** 指定租户及集群内可访问的有效分配。 */
+    /**
+     * 指定租户及集群内可访问的有效分配。
+     *
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @return 按命名空间名称排序的有效分配，要求分配处于 ACTIVE 且未过期，租户和集群均启用且未删除
+     */
     List<PlatformTenantNamespace> listByTenantAndCluster(@Param("tenantId") String tenantId,
                                                          @Param("clusterId") String clusterId);
 
-    /** 某集群上某命名空间的分配记录（告警落库时反查归属；可能 0 条、也可能多条 = 分给了多个租户）。 */
+    /**
+     * 某集群上某命名空间的分配记录（告警落库时反查归属；可能 0 条、也可能多条 = 分给了多个租户）。
+     *
+     * @param clusterId 命名空间所在集群标识
+     * @param namespace 命名空间名称
+     * @return 按租户标识排序的分配记录，不按生命周期或到期时间过滤
+     */
     List<PlatformTenantNamespace> selectByClusterAndNs(@Param("clusterId") String clusterId,
                                                        @Param("namespace") String namespace);
 
     /**
      * 关联表物理删除（平台约定：关联表无软删）
+     *
+     * @param id 命名空间分配记录主键
+     * @return 实际删除的分配记录数
      */
     int deleteByPrimaryKey(@Param("id") String id);
 
     /**
      * 统计引用某模板的分配数（模板删除保护用）
+     *
+     * @param roleTemplateId 角色模板标识
+     * @return 引用该模板的分配记录总数，包含所有生命周期
      */
     int countByRoleTemplate(@Param("roleTemplateId") String roleTemplateId);
 }

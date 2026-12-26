@@ -26,7 +26,14 @@ public interface PlatformApplicationReferenceMapper {
      */
     int deleteByApp(@Param("appId") String appId);
 
-    /** 去掉某个应用对某个对象的引用（依赖移除时用，不动其它引用） */
+    /**
+     * 移除应用对指定平台对象的引用，保留其他引用。
+     *
+     * @param appId 引用方应用 ID
+     * @param refType 被引用的平台对象类型
+     * @param refId 被引用的平台对象 ID
+     * @return 删除的引用记录数
+     */
     int deleteByAppAndRef(@Param("appId") String appId, @Param("refType") String refType,
                           @Param("refId") String refId);
 
@@ -38,7 +45,13 @@ public interface PlatformApplicationReferenceMapper {
      */
     List<PlatformApplicationReference> selectByApp(@Param("appId") String appId);
 
-    /** 反查：这个平台对象被哪些应用引用 */
+    /**
+     * 根据平台对象反查应用引用关系。
+     *
+     * @param refType 被引用的平台对象类型
+     * @param refId 被引用的平台对象 ID
+     * @return 指向该对象的应用引用记录
+     */
     List<PlatformApplicationReference> selectByRef(@Param("refType") String refType,
                                                    @Param("refId") String refId);
 }

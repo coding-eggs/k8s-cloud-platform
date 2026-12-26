@@ -11,13 +11,26 @@ import java.util.List;
  */
 public interface PipelineNode {
 
-    /** 节点的 type 标识，如 {@code "git"} / {@code "shell"} / {@code "image"}。全局唯一。 */
+    /**
+     * 标识内置节点的类型。
+     *
+     * @return 全局唯一的节点类型编码，如 {@code git}、{@code shell} 或 {@code image}
+     */
     String type();
 
-    /** 表单 schema。前端据此渲染属性面板，渲染器据此做必填校验。 */
+    /**
+     * 提供前端属性面板与渲染器共用的表单定义。
+     *
+     * @return 节点的表单字段及必填规则
+     */
     NodeSchema formSchema();
 
-    /** 把节点上填的值合成 Tekton 的 step。**纯函数**：无 IO、可单测。 */
+    /**
+     * 将节点配置渲染为 Tekton 步骤，渲染过程不执行 I/O。
+     *
+     * @param ctx 当前节点的配置、工作区和连接引用等渲染上下文
+     * @return 节点生成的步骤列表和额外需要挂载的工作区
+     */
     RenderedStep render(NodeContext ctx);
 
     // ---- 下面四个是**长相**：画布上的卡片长什么样。都有默认值，所以加一个节点仍然只需要实现上面三个 ----

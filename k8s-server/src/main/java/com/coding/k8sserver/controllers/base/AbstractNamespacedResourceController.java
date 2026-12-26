@@ -65,7 +65,11 @@ public abstract class AbstractNamespacedResourceController<T extends BaseResourc
         this.accessResolver = accessResolver;
     }
 
-    /**本 controller 管理的资源类型（决定 operations 实现与 client 能力校验） */
+    /**
+     * 指定当前控制器管理的命名空间级资源。
+     *
+     * @return 选择资源操作实现和校验客户端能力时使用的资源类型
+     */
     protected abstract ResourceType resourceType();
 
     /**本资源适用的访问边界；默认租户边界（分配表三元组校验）。命名空间自身的约束资源覆写为 PLATFORM。 */

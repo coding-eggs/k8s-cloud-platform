@@ -10,7 +10,12 @@ import java.util.List;
 @Repository
 public interface PlatformUserTenantMapper {
 
-    /** 与集群 CA 初始化串行，锁内核对成员和角色。 */
+    /**
+     * 与集群 CA 初始化串行，锁内核对成员和角色。
+     *
+     * @param tenantId 要加行锁的租户标识
+     * @return 锁定的租户标识，租户记录不存在时返回 {@code null}
+     */
     String lockTenant(@Param("tenantId") String tenantId);
 
     /**
@@ -38,7 +43,12 @@ public interface PlatformUserTenantMapper {
      */
     int deleteByUserAndTenant(@Param("userId") String userId, @Param("tenantId") String tenantId);
 
-    /** 删用户时移出全部租户 */
+    /**
+     * 删用户时移出全部租户
+     *
+     * @param userId 用户标识
+     * @return 删除的租户成员关系数
+     */
     int deleteByUser(@Param("userId") String userId);
 
     /**
@@ -52,6 +62,9 @@ public interface PlatformUserTenantMapper {
 
     /**
      * 查询用户加入的未删除租户 id 列表
+     *
+     * @param userId 用户标识
+     * @return 用户加入且未删除的租户标识列表
      */
     List<String> selectTenantIdsByUser(@Param("userId") String userId);
 
@@ -63,9 +76,19 @@ public interface PlatformUserTenantMapper {
      */
     List<PlatformUserTenant> selectByTenantId(@Param("tenantId") String tenantId);
 
-    /** 历史成员中仍持有有效平台 admin 角色的用户按平台管理员处理。 */
+    /**
+     * 历史成员中仍持有有效平台 admin 角色的用户按平台管理员处理。
+     *
+     * @param tenantId 目标租户标识
+     * @return 存在未持有有效平台 admin 角色的成员时返回 {@code true}
+     */
     boolean hasNonAdminMember(@Param("tenantId") String tenantId);
 
-    /** 去重成员数；tenantId 为 null = 全平台 */
+    /**
+     * 去重成员数；tenantId 为 null = 全平台
+     *
+     * @param tenantId 租户标识，传入 {@code null} 时统计所有租户
+     * @return 成员关系中按用户标识去重的人数
+     */
     long countDistinctUsers(@Param("tenantId") String tenantId);
 }

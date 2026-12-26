@@ -6,10 +6,10 @@ import com.coding.auth.client.ClientCreated;
 import com.coding.auth.client.ClientSecrets;
 import com.coding.auth.client.ClientType;
 import com.coding.auth.client.PlatformClientSettings;
+import com.coding.auth.repository.ClientAdminJdbcRepository;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import org.junit.jupiter.api.Test;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.oauth2.core.AuthorizationGrantType;
 import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
@@ -23,6 +23,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -31,6 +32,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /** 验证公开客户端的密钥和授权方式限制。 */
@@ -40,28 +43,31 @@ class ClientAdminServiceTest {
     static class MemRepo implements RegisteredClientRepository {
         final Map<String, RegisteredClient> byId = new HashMap<>();
 
+        @Override
         public void save(RegisteredClient c) {
             byId.put(c.getId(), c);
         }
 
+        @Override
         public RegisteredClient findById(String id) {
             return byId.get(id);
         }
 
+        @Override
         public RegisteredClient findByClientId(String cid) {
             return byId.values().stream().filter(c -> c.getClientId().equals(cid)).findFirst().orElse(null);
         }
     }
 
     private final MemRepo repo = new MemRepo();
-    private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
+    private final ClientAdminJdbcRepository adminRepository = mock(ClientAdminJdbcRepository.class);
     private final ClientSecretSealer sealer = mock(ClientSecretSealer.class);
     private final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder(4);
     private final ClientAdminService svc;
 
     ClientAdminServiceTest() {
         when(sealer.seal(anyString())).thenAnswer(inv -> "sealed:" + inv.getArgument(0));
-        svc = new ClientAdminService(repo, jdbc, encoder, sealer);
+        svc = new ClientAdminService(repo, adminRepository, encoder, sealer);
     }
 
     private static ClientAdminRequest confidential(Set<String> grants) {
@@ -198,10 +204,36 @@ class ClientAdminServiceTest {
         assertThat(svc.create(asym).secrets().getJweSecret()).isNull();
     }
 
+    /** 管理端能看到停用客户端，读取期间消失的记录不影响其他客户端的顺序。 */
+    @Test
+    void listKeepsDisabledClientsAndSkipsMissingRecordsInRepositoryOrder() {
+        RegisteredClient builtin = seedBuiltin();
+        String externalId = svc.create(publicClient()).client().getId();
+        svc.setEnabled(externalId, false);
+        when(adminRepository.listIds()).thenReturn(List.of(externalId, "missing", builtin.getId()));
+
+        List<ClientAdminView> clients = svc.list();
+
+        assertThat(clients).extracting(ClientAdminView::getId).containsExactly(externalId, builtin.getId());
+        assertThat(clients.getFirst().isEnabled()).isFalse();
+        assertThat(clients.getLast().isBuiltin()).isTrue();
+    }
+
+    @Test
+    void deleteDelegatesOnlyForExistingExternalClients() {
+        assertCode(() -> svc.delete("missing"), EnumResponseType.OAUTH2_CLIENT_NOT_EXIST);
+        verifyNoInteractions(adminRepository);
+
+        String id = svc.create(publicClient()).client().getId();
+        svc.delete(id);
+        verify(adminRepository).deleteById(id);
+    }
+
     @Test
     void builtinDeleteAndDisableRejected() {
         seedBuiltin();
         assertCode(() -> svc.delete("builtin-id"), EnumResponseType.OAUTH_CLIENT_BUILTIN_LOCKED);
+        verifyNoInteractions(adminRepository);
         assertCode(() -> svc.setEnabled("builtin-id", false), EnumResponseType.OAUTH_CLIENT_BUILTIN_LOCKED);
         assertThat(PlatformClientSettings.isEnabled(repo.findById("builtin-id"))).isTrue();
     }

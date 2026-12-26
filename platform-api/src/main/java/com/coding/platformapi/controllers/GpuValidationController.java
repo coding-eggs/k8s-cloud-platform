@@ -3,12 +3,16 @@ package com.coding.platformapi.controllers;
 import com.coding.common.models.k8s.dto.GpuValidationView;
 import com.coding.common.models.k8s.dto.GpuValidationView.Query;
 import com.coding.common.models.system.ResponseData;
-import com.coding.platformapi.k8s.K8sComponentClient;
+import com.coding.platformapi.services.GpuValidationService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import java.util.List;
 import lombok.RequiredArgsConstructor;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
 
 /** GPU 验收的管理面接口。 */
 @Tag(name = "GPU 验收")
@@ -16,7 +20,7 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/cluster/gpu-validations")
 @RequiredArgsConstructor
 public class GpuValidationController {
-    private final K8sComponentClient client;
+    private final GpuValidationService service;
 
     /**
      * 查询 GPU 验收结果。
@@ -27,7 +31,7 @@ public class GpuValidationController {
     @Operation(summary = "查询 GPU 验收结果")
     @PostMapping
     public ResponseData<List<GpuValidationView>> list(@RequestBody Query query) {
-        return new ResponseData<>(client.gpuValidations(query));
+        return new ResponseData<>(service.list(query));
     }
 
     /**
@@ -39,7 +43,7 @@ public class GpuValidationController {
     @Operation(summary = "重新执行 GPU 验收")
     @PostMapping("/retest")
     public ResponseData<GpuValidationView> retest(@RequestBody Query query) {
-        return new ResponseData<>(client.retestGpu(query));
+        return new ResponseData<>(service.retest(query));
     }
 
     /**
@@ -51,6 +55,6 @@ public class GpuValidationController {
     @Operation(summary = "读取 GPU 验收日志")
     @PostMapping("/log")
     public ResponseData<String> log(@RequestBody Query query) {
-        return new ResponseData<>(client.gpuValidationLog(query));
+        return new ResponseData<>(service.log(query));
     }
 }

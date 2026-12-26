@@ -50,7 +50,14 @@ public interface PlatformPipelineMapper {
      */
     PlatformPipeline selectById(@Param("id") String id);
 
-    /** 唯一索引 uk_pipeline 的那三列 —— 建/改时判重也用它 */
+    /**
+     * 按唯一索引 uk_pipeline 的三列查询流水线，用于创建和更新时判重。
+     *
+     * @param clusterId 集群 ID
+     * @param namespace 流水线所在命名空间
+     * @param name 流水线名称
+     * @return 匹配的流水线，未找到时为 {@code null}
+     */
     PlatformPipeline selectByKey(@Param("clusterId") String clusterId,
                                  @Param("namespace") String namespace,
                                  @Param("name") String name);
@@ -69,10 +76,17 @@ public interface PlatformPipelineMapper {
      * 租户级列表：按「集群 + 命名空间」对查（租户边界由分配表决定，本表没有 tenant_id）。
      *
      * <p>⚠️ **不能只按命名空间名查**：不同集群可以有同名命名空间，按名字查会把别的集群的流水线带出来。
+     *
+     * @param pairs 租户可见的集群与命名空间组合，为 {@code null} 或空列表时无结果
+     * @return 按名称排序的可见流水线
      */
     List<PlatformPipeline> listByPairs(@Param("pairs") List<PlatformTenantNamespace> pairs);
 
-    /** 平台侧（无租户帽、未指定位置）看全部 */
+    /**
+     * 平台视图未指定位置时查询所有流水线。
+     *
+     * @return 按名称排序的跨集群、跨命名空间流水线列表
+     */
     List<PlatformPipeline> listAll();
 
     /**
@@ -86,7 +100,12 @@ public interface PlatformPipelineMapper {
      */
     record Activity(String id, long runningCount, long waitingDeployCount, long deployingCount, String activeRunName) {}
 
-    /** 只读活跃运行的聚合。位置对为 null 表示平台全量，空集合无结果。 */
+    /**
+     * 按流水线汇总正在构建、等待部署和正在部署的运行。
+     *
+     * @param pairs 可见的集群与命名空间组合，{@code null} 表示平台全量，空列表表示无可见位置
+     * @return 有活跃运行的流水线统计，只有一条活跃运行时附带其名称
+     */
     List<Activity> listActivity(@Param("pairs") List<PlatformTenantNamespace> pairs);
 
     /**
@@ -99,10 +118,21 @@ public interface PlatformPipelineMapper {
      */
     record LatestBuild(String id, String sourceJson, String canvasJson, String maskedNodesJson) {}
 
-    /** 按已校验可见的流水线 ID 批量查最近一次运行，不限运行状态。没有运行记录的流水线不返回。 */
+    /**
+     * 按流水线批量查询最近创建的运行，不限运行状态。
+     *
+     * @param ids 已校验可见性的流水线 ID 列表，为 {@code null} 或空列表时无结果
+     * @return 每条流水线最近一次运行的构建信息，省略没有运行记录的流水线
+     */
     List<LatestBuild> listLatestBuilds(@Param("ids") List<String> ids);
 
-    /** 概览计数；clusterId 为 null = 全部集群，namespaces 为 null = 不限、空集合 = 无结果 */
+    /**
+     * 按最后一次运行的状态统计流水线数量，供概览使用。
+     *
+     * @param clusterId 集群 ID，为 {@code null} 时不限集群
+     * @param namespaces 命名空间集合，{@code null} 表示不限，空集合表示无结果
+     * @return 按状态分组的流水线数量，无运行记录的流水线计入空状态组
+     */
     List<StatusCount> countLatestRunStatus(@Param("clusterId") String clusterId,
                                            @Param("namespaces") Collection<String> namespaces);
 }

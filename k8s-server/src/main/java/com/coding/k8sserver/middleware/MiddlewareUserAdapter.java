@@ -21,12 +21,25 @@ public interface MiddlewareUserAdapter {
      */
     String code();
 
-    /** 账号列表（内置账号 + 平台建的）；不返回明文口令 */
+    /**
+     * 列出中间件实例的账号。
+     *
+     * @param client 访问目标集群的 Kubernetes 客户端
+     * @param ref 目标中间件实例引用
+     * @return 内置账号和平台创建的账号列表，不含明文口令
+     */
     List<MiddlewareUserView> list(KubernetesClient client, MiddlewareUserRef ref);
 
     /**
      * 建账号，返回**生效的口令**：多数中间件就是传入的那个；
      * Kafka 是 operator 生成的（平台传入的会被忽略），必须回传真实的那个。
+     *
+     * @param client 访问目标集群的 Kubernetes 客户端
+     * @param ref 目标中间件实例引用
+     * @param username 待创建的用户名
+     * @param password 请求设置的初始口令
+     * @param role 请求授予的账号角色，具体取值由中间件决定
+     * @return 创建后实际生效的口令
      */
     String create(KubernetesClient client, MiddlewareUserRef ref, String username, String password, String role);
 
@@ -39,7 +52,15 @@ public interface MiddlewareUserAdapter {
      */
     void drop(KubernetesClient client, MiddlewareUserRef ref, String username);
 
-    /** 改口令，返回**生效的口令**（同 {@link #create} 的约定）。 */
+    /**
+     * 修改账号口令，沿用 {@link #create} 的口令返回约定。
+     *
+     * @param client 访问目标集群的 Kubernetes 客户端
+     * @param ref 目标中间件实例引用
+     * @param username 待修改口令的用户名
+     * @param newPassword 请求设置的新口令
+     * @return 修改后实际生效的口令，可能由中间件的 Operator 生成
+     */
     String changePassword(KubernetesClient client, MiddlewareUserRef ref, String username, String newPassword);
 
     /** 可选角色（只读 / 读写 / 管理员…）；没有角色概念的实例返回空列表 */

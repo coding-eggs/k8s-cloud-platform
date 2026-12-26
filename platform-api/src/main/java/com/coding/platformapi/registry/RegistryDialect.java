@@ -17,7 +17,11 @@ import java.util.Set;
  */
 public interface RegistryDialect {
 
-    /** 对应 {@code platform_credential.type} 的值。 */
+    /**
+     * 声明该方言适用的镜像仓库类型。
+     *
+     * @return 与 {@code platform_credential.type} 对应的类型编码
+     */
     String type();
 
     /**
@@ -28,6 +32,10 @@ public interface RegistryDialect {
      *
      * <p><b>取不到时返回空列表，不抛</b>：补全是每按键一次的高频动作，
      * 弹错会掩盖真正的问题，也会让用户以为「填不了镜像」。
+     *
+     * @param cred 目标镜像仓库的连接及认证信息
+     * @param imagePrefix 用户已输入的完整镜像前缀
+     * @return 可直接回填的镜像候选字符串，无法取得候选时返回空列表
      */
     List<String> suggest(CredentialRef cred, String imagePrefix);
 
@@ -36,6 +44,10 @@ public interface RegistryDialect {
      *
      * <p>与 {@link #suggest} 相反，这里**失败了要抛** —— 用户在页面上主动点了一层，
      * 什么都不说等于页面坏了。
+     *
+     * @param cred 目标镜像仓库的连接及认证信息
+     * @param path 从根层到当前层的路径分段，空列表表示根层
+     * @return 当前层的导航路径和子节点
      */
     BrowseResult browse(CredentialRef cred, List<String> path);
 
@@ -61,6 +73,8 @@ public interface RegistryDialect {
      * 那正是 S3.1 终审删掉 {@code RegistryService.REGISTRY_TYPES} 时反对的东西。
      *
      * <p>至少要有一个值，由 {@code RegistryDialectRegistryTest} 的护栏测试钉住。
+     *
+     * @return 支持的认证方式编码集合，{@code NONE} 表示允许匿名访问
      */
     Set<String> authTypes();
 
@@ -69,6 +83,9 @@ public interface RegistryDialect {
      *
      * <p>⚠️ 出站那一半（超时、{@code Redirect.NEVER}、错误归因）**仍在
      * {@code CredentialProbeClient} 一处**，各档只给 URL 与文案 —— 那几条安全要求散到各档会漏。
+     *
+     * @param cred 待测试的镜像仓库连接及认证信息
+     * @return 连接探测使用的目标地址、未找到时的提示及可选授权头
      */
     ProbeSpec probeSpec(CredentialRef cred);
 

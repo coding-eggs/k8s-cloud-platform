@@ -26,10 +26,19 @@ public interface MiddlewareAdapter {
      */
     String code();
 
-    /** 创建实例需要落下的全部 CR（哨兵是 RedisReplication + RedisSentinel 两个）。 */
+    /**
+     * 根据实例创建请求构造自定义资源规格。
+     *
+     * @param req 中间件实例的创建参数和部署规格
+     * @return 创建实例所需的全部 CR 规格，Redis 哨兵模式包含 RedisReplication 和 RedisSentinel
+     */
     List<CrSpec> buildCreate(MiddlewareCreateRequestDTO req);
 
-    /** 参与实例查找和规格变更的 CRD，包含 Redis 等中间件的不同部署形态。 */
+    /**
+     * 列出参与实例查找和规格变更的自定义资源定义。
+     *
+     * @return 适配器支持的各部署形态对应的 CRD 上下文
+     */
     List<CustomResourceDefinitionContext> contexts();
 
     /** 与实例同名、独立启停的可选组件。随实例展示和清理，不能替代主 CR 或参与普通扩缩容。 */
@@ -37,7 +46,13 @@ public interface MiddlewareAdapter {
         return List.of();
     }
 
-    /** 扩容：对线上 CR 就地改副本/资源；不支持的形态直接拒绝。 */
+    /**
+     * 在现有 CR 上就地调整副本或资源配置，拒绝不支持的部署形态。
+     *
+     * @param live 从集群读取的待调整 CR
+     * @param context 该 CR 对应的资源定义上下文
+     * @param req 本次调整的目标规格
+     */
     void applyScale(GenericKubernetesResource live, CustomResourceDefinitionContext context,
                     MiddlewareScaleRequestDTO req);
 
@@ -46,6 +61,10 @@ public interface MiddlewareAdapter {
      *
      * <p>{@code kind} 是本次判定找到的那个 CR 的 kind（Redis 哨兵形态有两个 CR，
      * 哨兵 Pod 的 app 标签是 {@code <name>-sentinel}，必须按 kind 区分）。
+     *
+     * @param name 中间件实例名称
+     * @param kind 本次检查的 CR 类型
+     * @return 查询该实例对应 Pod 时使用的标签选择器
      */
     String statusSelector(String name, String kind);
 

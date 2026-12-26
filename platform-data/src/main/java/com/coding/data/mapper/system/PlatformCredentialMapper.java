@@ -26,8 +26,10 @@ public interface PlatformCredentialMapper {
     int insert(PlatformCredential c);
 
     /**
-     * 只写用户可改列（name、type、endpoint、auth_type、secret 的两个列、description、enabled），
-     * <b>不碰 last_verified_at / last_verify_error</b>。
+     * 按 ID 更新凭据配置和归属信息，保留上次验证时间与验证错误。
+     *
+     * @param c 包含凭据 ID、配置、租户归属及来源的凭据记录
+     * @return 更新的凭据记录数
      */
     int update(PlatformCredential c);
 
@@ -67,10 +69,21 @@ public interface PlatformCredentialMapper {
      *
      * <p>用途：拼命名空间的默认拉取凭据。
      * {@code GIT} 与停用的行不算 —— 它们不是拉镜像用的。
+     *
+     * @param tenantId 凭据所属租户 ID
+     * @return 已启用的 Harbor 和 Docker Hub 凭据，按创建时间、ID 升序排列
      */
     List<PlatformCredential> listEnabledRegistryByTenant(@Param("tenantId") String tenantId);
 
-    /** 测试结果回写：ok=true 时置 last_verified_at 并清空 error，ok=false 时只写 error */
+    /**
+     * 验证成功时更新验证时间并清空错误信息，失败时仅写入错误信息。
+     *
+     * @param id 凭据 ID
+     * @param ok 本次验证是否成功
+     * @param error 验证失败时写入的错误信息
+     * @param at 验证成功时写入的验证时间
+     * @return 更新验证结果的记录数
+     */
     int updateVerifyResult(@Param("id") String id,
                            @Param("ok") boolean ok,
                            @Param("error") String error,
@@ -94,7 +107,12 @@ public interface PlatformCredentialMapper {
      */
     int deleteManagedProjectCredential(@Param("tenantId") String tenantId, @Param("name") String name);
 
-    /** 兼容旧同步失败后没有项目台账的托管凭据。 */
+    /**
+     * 使未关联项目的托管 Harbor 凭据与未删除租户的启用状态保持一致。
+     *
+     * @param tenantId 需要同步启用状态的租户 ID
+     * @return 按租户状态更新的未关联 Harbor 凭据数，租户存在尚未绑定凭据的项目时不更新
+     */
     int syncUnlinkedHarborCredentialStatus(@Param("tenantId") String tenantId);
 
     /**

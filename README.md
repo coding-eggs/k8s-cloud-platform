@@ -561,7 +561,7 @@ Agent 开发从 [AGENTS.md](AGENTS.md) 开始。按任务查阅 [Java 编码](do
 
 - **类引用**。在文件顶部用 `import` 导入类型，正文使用短类名。同包和 `java.lang` 中可直接使用的类型无需导入。同一文件需要两个同名类型时，导入其中一个，另一个保留全限定名。例如已导入 Spring 的 `@Service` 时，Kubernetes 的服务对象可以写作 `io.fabric8.kubernetes.api.model.Service`。整理引用时保留反射、配置和字符串中有实际用途的完整类名。
 - **代码注释**。用中文说明容易误读的业务条件、状态变化、权限边界和异常处理。以实现、调用关系和测试能确认的行为为准，无法确认的设计动机或历史原因不写。简单转调无需逐行解释。修改逻辑时同步检查已有注释。
-- **MyBatis SQL**。业务 SQL 统一写在 [Mapper XML 目录](platform-data/src/main/resources/mapper)下对应的 XML 文件中，避免在 Java 接口里用 `@Select`、`@Insert`、`@Update`、`@Delete` 编写 SQL。XML 的 `namespace` 使用 Mapper 接口的全限定名，语句 `id` 与方法名一致。迁移时核对参数绑定、动态条件和结果映射，保留必要的 `@Param`。
+- **数据访问**。平台业务 SQL 写在 [Mapper XML 目录](platform-data/src/main/resources/mapper)下对应的 XML 文件中，禁止注解 SQL。XML 的 `namespace` 使用 Mapper 接口的全限定名，语句 `id` 与方法名一致。迁移时核对参数绑定、动态条件和结果映射，保留必要的 `@Param`。框架原生 JDBC 的直接扩展可沿用 `JdbcTemplate`，集中在独立 Repository。启动初始化和连接级锁等场景见 [JDBC 适用范围](docs/standards/database.md#jdbc-适用范围)。
 - **接口文档**。对纳入 OpenAPI 文档的控制器使用 `@Tag` 分组，接口方法用 `@Operation` 说明用途。按需用 `@Parameter` 和 `@Schema` 说明参数、字段、单位和默认行为。接口变更时同步更新文档，权限配置按第 7.2 节核对。
 - **变更验证**。整理类引用、补注释或迁移 SQL 时保持业务行为不变。提交前检查 `git diff --check`，按影响范围运行相关测试。仅改注释时可核对差异是否只涉及注释。修改 Mapper 时运行 [MapperXmlBindingTest](platform-data/src/test/java/com/coding/data/mapper/MapperXmlBindingTest.java) 和相关查询测试。跨模块批量重构后在仓库根目录运行 `mvn test`。
 

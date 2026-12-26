@@ -93,10 +93,19 @@ public interface K8sClusterMapper {
      */
     List<K8sCluster> listAll();
 
-    /** 仅读取管理集群标识，不加载其他集群凭据。 */
+    /**
+     * 仅读取管理集群标识，不加载其他集群凭据。
+     *
+     * @return 已启用且未删除的管理集群标识，未找到时返回 {@code null}
+     */
     String activeManagementId();
 
-    /** 某画像的集群数量（创建/编辑时保证 MANAGEMENT 全局唯一） */
+    /**
+     * 某画像的集群数量（创建/编辑时保证 MANAGEMENT 全局唯一）
+     *
+     * @param clusterRole 集群画像，例如 {@code MANAGEMENT}
+     * @return 匹配该画像且未删除的集群总数，包含已停用集群
+     */
     int countByRole(@Param("clusterRole") String clusterRole);
 
     /**
@@ -110,7 +119,12 @@ public interface K8sClusterMapper {
     boolean hasOverlappingMetricName(@Param("clusterId") String clusterId, @Param("clusterName") String clusterName,
                                      @Param("windowStart") Date windowStart);
 
-    /** 集群生命周期变更的行锁，仅限事务内使用。 */
+    /**
+     * 集群生命周期变更的行锁，仅限事务内使用。
+     *
+     * @param id 要加行锁的集群标识
+     * @return 锁定的集群标识，集群记录不存在时返回 {@code null}
+     */
     String lockLifecycle(@Param("id") String id);
 
 }

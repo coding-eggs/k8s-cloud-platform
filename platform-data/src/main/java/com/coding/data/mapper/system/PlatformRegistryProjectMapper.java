@@ -18,7 +18,12 @@ public interface PlatformRegistryProjectMapper {
      */
     int insert(PlatformRegistryProject record);
 
-    /** 同步结果回写：host / project / credential / robot / status / message / last_synced_at */
+    /**
+     * 按记录 ID 回写镜像项目的仓库地址、项目名、凭据、机器人账号、同步状态、消息及时间。
+     *
+     * @param record 携带项目记录 ID 及本次同步结果的台账记录
+     * @return 受影响的项目行数
+     */
     int updateResult(PlatformRegistryProject record);
 
     /**
@@ -37,7 +42,13 @@ public interface PlatformRegistryProjectMapper {
      */
     List<PlatformRegistryProject> selectByCluster(@Param("clusterId") String clusterId);
 
-    /** tenantId 为 null 时匹配 tenant_id is null */
+    /**
+     * 按集群与租户查询镜像仓库项目。
+     *
+     * @param clusterId 集群 ID
+     * @param tenantId 租户 ID，为 {@code null} 时只匹配租户列为空的项目
+     * @return 匹配的项目记录，未找到时为 {@code null}
+     */
     PlatformRegistryProject selectByClusterAndTenant(@Param("clusterId") String clusterId,
                                                      @Param("tenantId") String tenantId);
 
@@ -67,7 +78,11 @@ public interface PlatformRegistryProjectMapper {
      */
     List<PlatformRegistryProject> selectByTenant(@Param("tenantId") String tenantId);
 
-    /** 凭据 → 项目名（流水线连接下拉展示用；量小，一次全取） */
+    /**
+     * 查询全部镜像仓库项目，供流水线连接下拉框按凭据显示项目名。
+     *
+     * @return 跨集群、跨租户的镜像项目台账记录
+     */
     List<PlatformRegistryProject> selectAll();
 
     /**

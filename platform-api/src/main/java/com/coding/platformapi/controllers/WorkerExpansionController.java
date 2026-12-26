@@ -3,11 +3,17 @@ package com.coding.platformapi.controllers;
 import com.coding.common.audit.Auditable;
 import com.coding.common.models.k8s.dto.WorkerExpansion;
 import com.coding.common.models.system.ResponseData;
-import com.coding.platformapi.k8s.K8sWorkerExpansionClient;
+import com.coding.platformapi.services.WorkerExpansionService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
 import java.util.List;
 
 /** 工作节点扩容的管理面接口。 */
@@ -16,7 +22,7 @@ import java.util.List;
 @RequestMapping("/nodes/expansion")
 @RequiredArgsConstructor
 public class WorkerExpansionController {
-    private final K8sWorkerExpansionClient client;
+    private final WorkerExpansionService service;
 
     /**
      * 创建工作节点扩容任务。
@@ -28,7 +34,7 @@ public class WorkerExpansionController {
     @PostMapping("/create")
     @Auditable(action="node:expansion:create", target="#request.clusterId")
     public ResponseData<List<WorkerExpansion.Status>> create(@RequestBody WorkerExpansion.Request request) {
-        return new ResponseData<>(client.create(request));
+        return new ResponseData<>(service.create(request));
     }
 
     /**
@@ -40,7 +46,7 @@ public class WorkerExpansionController {
     @Operation(summary = "查询集群的工作节点扩容记录")
     @GetMapping("/list")
     public ResponseData<List<WorkerExpansion.Status>> list(@RequestParam String clusterId) {
-        return new ResponseData<>(client.list(clusterId));
+        return new ResponseData<>(service.list(clusterId));
     }
 
     /**
@@ -53,7 +59,7 @@ public class WorkerExpansionController {
     @PostMapping("/recheck")
     @Auditable(action="node:expansion:recheck", target="#request.jobId")
     public ResponseData<List<WorkerExpansion.Status>> recheck(@RequestBody WorkerExpansion.Target request) {
-        return new ResponseData<>(client.recheck(request));
+        return new ResponseData<>(service.recheck(request));
     }
 
     /**
@@ -66,6 +72,6 @@ public class WorkerExpansionController {
     @PostMapping("/cancel")
     @Auditable(action="node:expansion:cancel", target="#request.jobId")
     public ResponseData<List<WorkerExpansion.Status>> cancel(@RequestBody WorkerExpansion.Target request) {
-        return new ResponseData<>(client.cancel(request));
+        return new ResponseData<>(service.cancel(request));
     }
 }

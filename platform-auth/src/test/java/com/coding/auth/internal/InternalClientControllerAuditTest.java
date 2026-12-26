@@ -10,6 +10,8 @@ import com.coding.data.mapper.system.PlatformAuditLogMapper;
 import com.coding.data.models.system.PlatformAuditLog;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,11 +22,13 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.context.WebApplicationContext;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * 客户端管理与 JWK 生成的审计改在 auth 自己写（api 转发层删掉后，写操作只经过这里）。
@@ -74,6 +78,24 @@ class InternalClientControllerAuditTest {
         assertThat(r.getActorUsername()).isEqualTo("alice");
         assertThat(r.getTargetName()).isEqualTo("cli-1");
         assertThat(r.getRequestPath()).isEqualTo("/internal/clients/create");
+    }
+
+    /** 空请求体、截断的 JSON 和类型错误都应在业务及审计前返回固定提示，避免回显输入或解析异常。 */
+    @ParameterizedTest
+    @CsvSource(textBlock = """
+            '', 400
+            '{"clientId":', 400
+            '{"accessTokenTimeToLive":"invalid-duration"}', 200
+            """)
+    void unreadableBodyReturnsSafeMessageBeforeClientCreation(String body, int expectedStatus) throws Exception {
+        mvc.perform(post("/internal/clients/create").header("Authorization", "Bearer " + InternalSliceConfig.token())
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().is(expectedStatus))
+                .andExpect(jsonPath("$.code").value(EnumResponseType.INVALID_FORMAT_FAIL.getCode()))
+                .andExpect(jsonPath("$.msg").value("请求体格式不正确，请检查后重试"))
+                .andExpect(jsonPath("$.data").value(nullValue()));
+
+        Mockito.verifyNoInteractions(clientAdminService, auditMapper);
     }
 
     @Test

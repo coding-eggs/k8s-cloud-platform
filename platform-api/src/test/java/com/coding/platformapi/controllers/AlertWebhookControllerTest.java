@@ -5,6 +5,7 @@ import com.coding.platformapi.configs.AlertWebhookTokenCheck;
 import com.coding.platformapi.models.AlertWebhookRequest;
 import com.coding.platformapi.services.AlertDispatchService;
 import com.coding.platformapi.services.AlertIngestService;
+import com.coding.platformapi.services.AlertWebhookService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -23,6 +24,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -46,17 +48,18 @@ class AlertWebhookControllerTest {
         ingest = mock(AlertIngestService.class);
         dispatch = mock(AlertDispatchService.class);
         AlertWebhookTokenCheck check = new AlertWebhookTokenCheck(TOKEN);
-        mvc = MockMvcBuilders.standaloneSetup(new AlertWebhookController(ingest, check, dispatch)).build();
+        AlertWebhookService service = new AlertWebhookService(check, ingest, dispatch);
+        mvc = MockMvcBuilders.standaloneSetup(new AlertWebhookController(service)).build();
     }
 
-    /** ingest 返回的"落库后的行"：控制器只用它的条数当 accepted。 */
+    /** 以入库后返回的事件模拟可分发的会话。 */
     private static List<PlatformAlertEvent> oneStoredEvent() {
         PlatformAlertEvent e = new PlatformAlertEvent();
         e.setId(1L);
         return List.of(e);
     }
 
-    /** 裸数组（手工 curl / 旧版自检）：控制器有意兼容，但**真实推送永远是信封**。 */
+    /** 裸数组兼容手工调用和旧版自检，真实推送使用信封。 */
     private static final String ONE_ALERT = """
             [{"status":"firing",
               "labels":{"alertname":"HighCPU","namespace":"ns1","severity":"warning"},
@@ -100,6 +103,28 @@ class AlertWebhookControllerTest {
         verify(ingest, never()).ingest(anyString(), any());
     }
 
+    /** 鉴权在集群和请求体校验之前，未授权请求看不到参数错误。 */
+    @Test
+    void authorizationPrecedesClusterAndBodyValidation() throws Exception {
+        mvc.perform(post(URL).contentType(MediaType.APPLICATION_JSON).content("{"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value(10044))
+                .andExpect(jsonPath("$.msg").value("告警接收端点鉴权失败。"));
+        verifyNoInteractions(ingest, dispatch);
+    }
+
+    /** 集群标识超过 64 个字符时先拒绝请求，不能被畸形 JSON 的提示覆盖。 */
+    @Test
+    void oversizedClusterIdPrecedesBodyValidation() throws Exception {
+        mvc.perform(post(URL).queryParam("clusterId", "c".repeat(65))
+                        .header("Authorization", "Bearer " + TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON).content("{"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(1003))
+                .andExpect(jsonPath("$.msg").value("请在 receiver 的 URL 中提供有效的 clusterId 查询参数。"));
+        verifyNoInteractions(ingest, dispatch);
+    }
+
     /** 带 "Bearer " 前缀与不带都要认（Alertmanager 的 http_config.authorization 会加前缀）。 */
     @Test
     void the_bearer_prefix_is_accepted_with_or_without_it() throws Exception {
@@ -129,7 +154,9 @@ class AlertWebhookControllerTest {
         mvc.perform(post(URL).queryParam("clusterId", "c1")
                         .header("Authorization", "Bearer " + TOKEN)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"status\":"))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(1003))
+                .andExpect(jsonPath("$.msg").value("请求体不是 Alertmanager 的 webhook 信封（{version,status,alerts:[...]}）。"));
 
         verify(ingest, never()).ingest(anyString(), any());
     }
@@ -168,6 +195,24 @@ class AlertWebhookControllerTest {
                         .header("Authorization", "Bearer " + TOKEN)
                         .contentType(MediaType.APPLICATION_JSON).content(ONE_ALERT))
                 .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.data.accepted").value(1));
+        verify(dispatch).dispatch("c1", stored);
+    }
+
+    /** 已落库的会话触发分发失败，仍按入库结果给出重试状态和已接收数。 */
+    @Test
+    void dispatchFailurePreservesPartialIngestCountAndRetry() throws Exception {
+        List<PlatformAlertEvent> stored = oneStoredEvent();
+        when(ingest.ingest(eq("c1"), any())).thenThrow(
+                new AlertIngestService.IngestFailure(stored, new RuntimeException("db unavailable")));
+        doThrow(new RuntimeException("dispatch unavailable")).when(dispatch).dispatch("c1", stored);
+
+        mvc.perform(post(URL).queryParam("clusterId", "c1")
+                        .header("Authorization", "Bearer " + TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON).content(ONE_ALERT))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value(5000))
+                .andExpect(jsonPath("$.msg").value("告警落库失败，请重试。"))
                 .andExpect(jsonPath("$.data.accepted").value(1));
         verify(dispatch).dispatch("c1", stored);
     }

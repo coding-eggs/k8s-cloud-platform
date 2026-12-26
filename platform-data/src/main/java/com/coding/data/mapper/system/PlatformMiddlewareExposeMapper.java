@@ -18,10 +18,20 @@ public interface PlatformMiddlewareExposeMapper {
      */
     List<PlatformMiddlewareExpose> selectByInstance(@Param("instanceId") String instanceId);
 
-    /** 同集群（未删除实例）里 NodePort 方式的行：给 NodePort 分配避让 */
+    /**
+     * 查询指定集群中未删除实例已登记的 NodePort，供分配端口时避让。
+     *
+     * @param clusterId 集群 ID
+     * @return 设置了 NodePort 的端点暴露配置列表
+     */
     List<PlatformMiddlewareExpose> selectNodePortsInCluster(@Param("clusterId") String clusterId);
 
-    /** 按 (instance_id, endpoint_key) 插入或覆盖 mode / node_port */
+    /**
+     * 按实例 ID 和端点键保存暴露配置，已有记录只更新暴露方式、NodePort 和更新时间。
+     *
+     * @param record 包含实例 ID、端点键及端口配置的暴露记录
+     * @return 数据库报告的受影响行数
+     */
     int upsert(PlatformMiddlewareExpose record);
 
     /**

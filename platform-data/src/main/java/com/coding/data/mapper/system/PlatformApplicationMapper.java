@@ -36,7 +36,15 @@ public interface PlatformApplicationMapper {
      */
     int updateById(PlatformApplication record);
 
-    /** 应用设置的乐观锁写：version 不匹配返回 0；settingsJson 为 null = 清空 */
+    /**
+     * 按设置版本号进行乐观锁更新。
+     *
+     * @param id 应用 ID
+     * @param settingsJson 应用设置 JSON，传 {@code null} 时清空设置
+     * @param version 期望匹配的当前设置版本号
+     * @param updatedAt 设置更新时间
+     * @return 更新并递增设置版本号的记录数
+     */
     int updateSettings(@Param("id") String id, @Param("settingsJson") String settingsJson,
                        @Param("version") Integer version, @Param("updatedAt") Date updatedAt);
 
@@ -65,7 +73,13 @@ public interface PlatformApplicationMapper {
      */
     PlatformApplication selectByIdForUpdate(@Param("id") String id);
 
-    /** clusterId 为空 = 该租户在所有集群的应用 */
+    /**
+     * 按租户可见范围和集群筛选应用。
+     *
+     * @param tenantId 租户 ID，传 {@code null} 时不按租户及其有效分配过滤
+     * @param clusterId 集群 ID，传 {@code null} 或空串时不限集群
+     * @return 按创建时间倒序排列的未删除应用列表
+     */
     List<PlatformApplication> selectByTenant(@Param("tenantId") String tenantId,
                                              @Param("clusterId") String clusterId);
 
@@ -90,7 +104,13 @@ public interface PlatformApplicationMapper {
      */
     int softDelete(@Param("id") String id, @Param("deletedAt") Date deletedAt);
 
-    /** 概览计数；clusterId 为 null = 全部集群，namespaces 为 null = 不限、空集合 = 无结果 */
+    /**
+     * 为概览统计不同状态的应用数量。
+     *
+     * @param clusterId 集群 ID，传 {@code null} 时不限集群
+     * @param namespaces 命名空间范围，传 {@code null} 时不限，空集合不匹配任何应用
+     * @return 未删除应用按状态分组的计数
+     */
     List<StatusCount> countByStatus(@Param("clusterId") String clusterId,
                                     @Param("namespaces") Collection<String> namespaces);
 }

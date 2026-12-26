@@ -215,7 +215,13 @@ public class HelmRunner {
     /** 针对指定发布版本的实际清单执行就绪等待。 */
     @FunctionalInterface
     public interface ComponentWait {
-        /** 仅接收指定版本的实际清单。成功时输出为页面提示。 */
+        /**
+         * 等待指定发布版本的资源就绪。
+         *
+         * @param manifest 从 Helm 读取的该版本实际资源清单
+         * @param limit 本次就绪等待的时限
+         * @return 等待结果，成功时输出内容用于页面提示
+         */
         HelmResult await(String manifest, Duration limit);
     }
 

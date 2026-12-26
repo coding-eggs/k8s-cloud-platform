@@ -10,7 +10,12 @@ import java.util.List;
 /** 应用网关端口池分配（表 platform_ingress_port）。 */
 @Repository
 public interface PlatformIngressPortMapper {
-    /** 某集群的全部行（含 RELEASED，冷却期判定要用） */
+    /**
+     * 查询集群的端口分配及释放记录，供判断端口是否已过冷却期。
+     *
+     * @param clusterId 目标集群 ID
+     * @return 按端口号升序排列的全部分配记录，含已释放的端口
+     */
     List<PlatformIngressPort> selectByCluster(@Param("clusterId") String clusterId);
 
     /**
@@ -40,16 +45,28 @@ public interface PlatformIngressPortMapper {
      */
     List<PlatformIngressPort> selectActiveByApp(@Param("appId") String appId);
 
-    /** 端口被别人抢先时抛 DuplicateKeyException（uk_ingress_port） */
+    /**
+     * 分配入口端口。发生唯一键冲突时，调用方捕获 {@code DuplicateKeyException}，检查当前服务是否已有分配。
+     *
+     * @param record 待分配的集群端口及归属信息，插入后回填生成的 ID
+     * @return 新增的活动端口分配记录数
+     */
     int insert(PlatformIngressPort record);
 
     /**
-     * 复用一条 RELEASED 行：条件 status=RELEASED 且 released_at &lt; cooldownCutoff；
-     * 返回 0 = 期间被别人复用了（调用方换下一个端口）。
+     * 复用释放时间早于指定截止时间的 RELEASED 记录。原服务申请收回端口时，可由调用方调整截止时间跳过冷却期。
+     *
+     * @param record 包含已释放记录 ID、冷却截止时间及新归属和协议的端口分配信息
+     * @return 重新启用的记录数，记录已被复用或释放时间未早于截止时间时为 0
      */
     int reactivate(PlatformIngressPort record);
 
-    /** 发布时更新协议，仅更新仍由该服务持有的端口。 */
+    /**
+     * 发布时更新协议，仅更新仍由该服务持有的端口。
+     *
+     * @param record 包含端口记录 ID、集群、命名空间、应用、服务键及新协议和更新时间的记录
+     * @return 更新的行数，端口已释放或归属不匹配时为 0
+     */
     int updateProtocol(PlatformIngressPort record);
 
     /**

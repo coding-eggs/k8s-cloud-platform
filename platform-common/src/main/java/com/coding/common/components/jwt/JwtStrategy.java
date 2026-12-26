@@ -30,7 +30,15 @@ public interface JwtStrategy<T> {
     String generateToken(T t, String tokenType, long expirationSeconds, String subject) throws NoSuchAlgorithmException, ParseException, InvalidKeySpecException, JOSEException;
 
     /**
-     * 验证并解析令牌
+     * 验证并解析令牌，将配置指定的业务数据声明转换为目标类型。
+     *
+     * @param token 待验证的令牌字符串
+     * @param clazz 业务数据的目标类型
+     * @return 从令牌中解析并转换得到的业务数据
+     * @throws ParseException 令牌或声明集无法解析
+     * @throws JOSEException 验签或解密等 JOSE 处理失败
+     * @throws NoSuchAlgorithmException 所需的加密算法不可用
+     * @throws InvalidKeySpecException 策略使用的密钥规格无效
      */
     T parseToken(String token, Class<T> clazz) throws  ParseException, JOSEException, NoSuchAlgorithmException, InvalidKeySpecException;
 
@@ -59,17 +67,26 @@ public interface JwtStrategy<T> {
     JWT getJWT(String token) throws ParseException, JOSEException, NoSuchAlgorithmException, InvalidKeySpecException;
 
     /**
-     * 验证令牌是否有效
+     * 验证令牌是否有效。
+     *
+     * @param token 待验证的令牌字符串
+     * @return 当前策略验证通过时返回 {@code true}，验证过程中发生异常时返回 {@code false}
      */
     boolean validateToken(String token);
 
     /**
-     * 获取令牌剩余有效期（秒）
+     * 获取令牌剩余有效期。
+     *
+     * @param token 待读取过期时间的令牌字符串
+     * @return 过期时间与当前时间相差的秒数，无法计算时返回 0
      */
     long getRemainingSeconds(String token);
 
     /**
-     * 获取令牌ID（用于防重放）
+     * 获取用于防重放的令牌标识。
+     *
+     * @param token 待读取标识的令牌字符串
+     * @return 令牌标识，无法读取时返回 {@code null}
      */
     String getTokenId(String token);
 

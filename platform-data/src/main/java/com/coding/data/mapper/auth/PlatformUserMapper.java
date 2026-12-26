@@ -77,15 +77,30 @@ public interface PlatformUserMapper {
     int upgradeInitialPassword(@Param("username") String username, @Param("previous") String previous,
                                @Param("encoded") String encoded);
 
-    /** 管理员改资料：显示名 / 邮箱 / 状态（null 即写 null，用于清空；用户名不可改） */
+    /**
+     * 管理员改资料：显示名 / 邮箱 / 状态（null 即写 null，用于清空；用户名不可改）
+     *
+     * @param id 用户标识
+     * @param displayName 新的显示名，传入 {@code null} 时清空
+     * @param email 新的邮箱地址，传入 {@code null} 时清空
+     * @param status 写入的用户状态，1 表示启用
+     * @return 更新资料的受影响行数，用户不存在或已删除时为 0
+     */
     int updateProfile(@Param("id") String id, @Param("displayName") String displayName,
                       @Param("email") String email, @Param("status") Byte status);
 
-    /** 软删除：置 deleted_at 并禁用；用户名唯一索引仍占着（不可复用） */
+    /**
+     * 软删除：置 deleted_at 并禁用；用户名唯一索引仍占着（不可复用）
+     *
+     * @param id 用户标识
+     * @return 本次标记为已删除并禁用的用户数
+     */
     int softDelete(@Param("id") String id);
 
     /**
      * 全部未删除用户
+     *
+     * @return 所有未删除的用户，包含停用用户
      */
     List<PlatformUser> listAllActive();
 
@@ -100,6 +115,9 @@ public interface PlatformUserMapper {
 
     /**
      * 按 id 批量取（只取未删除的用户；调用方负责保证 ids 非空 —— `in ()` 是语法错误）
+     *
+     * @param ids 待查询的用户标识列表，不能为空
+     * @return 匹配的未删除用户，包含停用用户
      */
     List<PlatformUser> selectByIds(@Param("ids") List<String> ids);
 }

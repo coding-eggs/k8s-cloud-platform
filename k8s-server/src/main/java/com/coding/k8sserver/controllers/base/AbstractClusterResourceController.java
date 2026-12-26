@@ -54,7 +54,11 @@ public abstract class AbstractClusterResourceController<T extends BaseResources>
         this.accessResolver = accessResolver;
     }
 
-    /**本 controller 管理的集群级资源类型 */
+    /**
+     * 指定当前控制器管理的集群级资源。
+     *
+     * @return 操作工厂选择集群级资源实现时使用的资源类型
+     */
     protected abstract ResourceType resourceType();
 
     /**集群级资源默认只给平台侧；租户可见的集群级资源（当前仅 PV）覆写为 {@link AccessBoundary#UPSTREAM}。 */

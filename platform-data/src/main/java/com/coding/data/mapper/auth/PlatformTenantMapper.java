@@ -60,6 +60,9 @@ public interface PlatformTenantMapper {
 
     /**
      * 按租户标识（service_account）查询未删除的租户
+     *
+     * @param serviceAccount 租户的服务账号标识
+     * @return 匹配的未删除租户，未找到时返回 {@code null}
      */
     PlatformTenant selectByServiceAccount(@Param("serviceAccount") String serviceAccount);
 
@@ -81,11 +84,18 @@ public interface PlatformTenantMapper {
 
     /**
      * 校验租户在指定集群下是否有命名空间分配
+     *
+     * @param tenantId 租户标识
+     * @param clusterId 目标集群标识
+     * @return 租户在该集群至少有一条有效的命名空间分配时返回 {@code true}
      */
     boolean hasClusterAccess(@Param("tenantId") String tenantId, @Param("clusterId") String clusterId);
 
     /**
      * 列出租户有命名空间分配的集群id
+     *
+     * @param tenantId 租户标识
+     * @return 该租户有有效命名空间分配的集群标识，按集群去重
      */
     List<String> listClusterIdsByTenant(@Param("tenantId") String tenantId);
 
@@ -100,6 +110,9 @@ public interface PlatformTenantMapper {
 
     /**
      * 用户所属的未删除租户列表（前端租户切换器数据源，/user/my-tenants）
+     *
+     * @param userId 用户标识
+     * @return 用户加入且未删除的租户，按租户创建时间升序排列
      */
     List<PlatformTenant> listTenantsByUser(@Param("userId") String userId);
 
@@ -112,6 +125,11 @@ public interface PlatformTenantMapper {
 
     /**
      * 校验租户在指定集群下是否有权限访问某命名空间
+     *
+     * @param tenantId 租户标识
+     * @param clusterId 命名空间所在集群标识
+     * @param namespace 命名空间名称
+     * @return 租户在该集群和命名空间有有效分配时返回 {@code true}
      */
     boolean hasNamespaceAccess(@Param("tenantId") String tenantId, @Param("clusterId") String clusterId, @Param("namespace") String namespace);
 
@@ -123,6 +141,10 @@ public interface PlatformTenantMapper {
      *
      * <p>唯一键改成 {@code (cluster_id, namespace)} 之后至多一行；在那之前按
      * {@code create_time, id} 取最早的一条，保证结果确定（与迁移脚本「保留最早」同一口径）。
+     *
+     * @param clusterId 命名空间所在集群标识
+     * @param namespace 命名空间名称
+     * @return 最早一条分配记录的租户标识，无分配记录时返回 {@code null}
      */
     String selectTenantIdByClusterAndNs(@Param("clusterId") String clusterId,
                                         @Param("namespace") String namespace);

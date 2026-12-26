@@ -85,7 +85,7 @@ public class ResourceServerConfig {
 					//WS 握手无法带 Authorization 头，允许 token 走 query（access_token）
 					//⚠️ /alert/webhook 例外：它用的是**共享密钥**，不是 JWT —— 那个 "Bearer xxx"
 					//   会被 JWT 解码器拒掉（过滤器链层直接 401，控制器根本收不到）。
-					//   故对这条路径**不解析 Bearer**，交给 AlertWebhookController 自校验。
+					//   故对这条路径**不解析 Bearer**，交给 AlertWebhookService 校验共享密钥。
 					ors.bearerTokenResolver(new QueryParameterBearerTokenResolver() {
 						@Override
 						public String resolve(HttpServletRequest request) {

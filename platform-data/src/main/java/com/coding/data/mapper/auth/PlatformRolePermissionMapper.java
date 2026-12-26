@@ -28,16 +28,25 @@ public interface PlatformRolePermissionMapper {
 
     /**
      * 查询角色关联的权限点 id 列表
+     *
+     * @param roleId 角色标识
+     * @return 角色权限关联表中该角色绑定的权限点标识列表
      */
     List<String> selectPermissionIdsByRoleId(@Param("roleId") String roleId);
 
     /**
      * 查询角色关联的权限点 code 列表
+     *
+     * @param roleId 角色标识
+     * @return 该角色绑定的未删除权限点编码，按编码去重
      */
     List<String> selectPermissionCodesByRoleId(@Param("roleId") String roleId);
 
     /**
      * 查询引用某权限点的角色 id 列表
+     *
+     * @param permissionId 权限点记录主键
+     * @return 与该权限点记录关联的角色标识列表
      */
     List<String> selectRoleIdsByPermissionId(@Param("permissionId") String permissionId);
 }

@@ -1,6 +1,8 @@
 package com.coding.platformapi.services;
 
 import com.coding.common.models.k8s.dto.OtelTelemetryStateDTO;
+import com.coding.common.security.AuthContext;
+import com.coding.data.mapper.auth.PlatformTenantMapper;
 import com.coding.platformapi.k8s.K8sComponentClient;
 import com.coding.platformapi.k8s.K8sMeshClient;
 import com.coding.platformapi.models.WaypointTracingRequest;
@@ -23,7 +25,7 @@ class MeshServiceTracingTest {
     private final K8sComponentClient componentClient = mock(K8sComponentClient.class);
     private final GatewayFeatureGuard guard = mock(GatewayFeatureGuard.class);
     private final MeshService svc = new MeshService(k8s, componentService, capabilityService,
-            installService, componentClient, guard);
+            installService, componentClient, guard, mock(AuthContext.class), mock(PlatformTenantMapper.class));
 
     @Test
     void settingWaypointTracingUsesTheOtelSamplingSnapshot() {
@@ -51,6 +53,7 @@ class MeshServiceTracingTest {
                 .thenReturn(new OtelTelemetryStateDTO(true, 25));
 
         assertThat(svc.waypointTracing(req("waypoint", false))).isTrue();
+        assertThat(svc.waypointTracing("t1", "c1", "team-a", "waypoint")).isTrue();
     }
 
     @Test

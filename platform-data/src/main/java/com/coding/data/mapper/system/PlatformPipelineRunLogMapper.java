@@ -31,13 +31,29 @@ public interface PlatformPipelineRunLogMapper {
      */
     List<PlatformPipelineRunLog> listByRunId(@Param("runId") String runId);
 
-    /** 删一条运行的日志（连带删除靠代码，本仓不加外键） */
+    /**
+     * 删除单次运行的日志。运行与日志的连带删除由调用方负责。
+     *
+     * @param runId 流水线运行记录 ID
+     * @return 删除的节点日志行数
+     */
     int deleteByRunId(@Param("runId") String runId);
 
-    /** 批量删：保留清理时先删日志行、再删运行行 */
+    /**
+     * 保留清理时批量删除日志，调用方随后删除运行记录。
+     *
+     * @param runIds 待清理的流水线运行记录 ID 列表，不能为空
+     * @return 删除的节点日志行数
+     */
     int deleteByRunIds(@Param("runIds") List<String> runIds);
 
-    /** 取某条运行的某个节点的日志行（**取消前抢抓**时用它判断是否已有） */
+    /**
+     * 查询运行中指定节点的日志，供取消前补采时判断是否已有归档。
+     *
+     * @param runId 流水线运行记录 ID
+     * @param nodeName 流水线节点名称
+     * @return 匹配的节点日志，未找到时为 {@code null}
+     */
     PlatformPipelineRunLog selectByRunIdAndNode(@Param("runId") String runId,
                                                 @Param("nodeName") String nodeName);
 }

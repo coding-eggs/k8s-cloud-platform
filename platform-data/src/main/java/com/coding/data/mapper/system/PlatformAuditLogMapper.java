@@ -41,7 +41,13 @@ public interface PlatformAuditLogMapper {
      */
     List<PlatformAuditLog> query(PlatformAuditLogQuery query);
 
-    /** 闭开区间 [from, to)，任一为 null 则该侧不限；返回删除行数 */
+    /**
+     * 按发生时间删除审计日志，两个时间边界都未指定时会删除全部记录。
+     *
+     * @param from 审计事件发生时间下界（含），传 {@code null} 时不限下界
+     * @param to 审计事件发生时间上界（不含），传 {@code null} 时不限上界
+     * @return 删除的审计记录数
+     */
     int deleteByTimeRange(@Param("from") Date from, @Param("to") Date to);
 
 }

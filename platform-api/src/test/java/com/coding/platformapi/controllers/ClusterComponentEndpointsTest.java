@@ -5,6 +5,9 @@ import com.coding.platformapi.models.ComponentFlagDTO;
 import com.coding.platformapi.models.ComponentStatusDTO;
 import com.coding.platformapi.registry.HarborInstallLocator;
 import com.coding.platformapi.services.ClusterComponentService;
+import com.coding.platformapi.services.ClusterOperationService;
+import com.coding.platformapi.services.ClusterService;
+import com.coding.common.security.AuthContext;
 import com.coding.platformapi.services.ComponentInstallService;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -38,7 +41,8 @@ class ClusterComponentEndpointsTest {
     private MockMvc mvc() {
         ClusterController controller = new ClusterController();
         ReflectionTestUtils.setField(controller, "componentService", svc);
-        ReflectionTestUtils.setField(controller, "componentInstallService", installs);
+        ReflectionTestUtils.setField(controller, "operations", new ClusterOperationService(
+                mock(AuthContext.class), mock(ClusterService.class), svc, installs));
         return MockMvcBuilders.standaloneSetup(controller).build();
     }
 

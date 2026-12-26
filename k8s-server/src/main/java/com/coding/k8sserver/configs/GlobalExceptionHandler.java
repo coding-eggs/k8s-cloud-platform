@@ -9,6 +9,7 @@ import jakarta.validation.ConstraintViolationException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.BindException;
 import org.springframework.validation.BindingResult;
@@ -17,7 +18,6 @@ import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.bind.annotation.ResponseStatus;
-import tools.jackson.core.JacksonException;
 import tools.jackson.databind.exc.InvalidFormatException;
 
 import java.util.List;
@@ -113,20 +113,18 @@ public class GlobalExceptionHandler {
 
 
     /**
-    * 处理json 转换失败异常
-    * @author myk
-    */
-    @ResponseBody
-    @ExceptionHandler(value = HttpMessageNotReadableException.class)
-    public ResponseData<String> handleInvalidFormatException(HttpMessageNotReadableException notReadableException){
-        log.error("【json入参转换异常】：",notReadableException);
-        log.error(ERROR_STRING,notReadableException.getClass().getName(), EnumResponseType.INVALID_FORMAT_FAIL.getCode(),notReadableException.getMessage());
-        InvalidFormatException invalidFormatException = (InvalidFormatException) notReadableException.getCause();
-        List<String> referenceList = invalidFormatException.getPath().stream().map(JacksonException.Reference::getPropertyName).collect(Collectors.toList());
-        return new ResponseData<>(EnumResponseType.INVALID_FORMAT_FAIL.getCode(),
-                EnumResponseType.INVALID_FORMAT_FAIL.getMsg() +
-                        "【"+ String.join("," ,referenceList) +":"+  invalidFormatException.getValue() +"】" +
-                        "无法转换为" + invalidFormatException.getTargetType().getName(), null);
+     * 请求体为空或解析失败时统一返回格式错误，避免将输入值和解析细节暴露给调用方。
+     *
+     * @param exception 请求体读取异常，可能没有底层原因
+     * @return 字段格式转换失败沿用 HTTP 200，其他读取失败沿用 HTTP 400，业务码均为 1003
+     */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ResponseData<String>> handleInvalidFormatException(HttpMessageNotReadableException exception) {
+        // 解析异常的消息可能包含请求内容，只记录原因类型。
+        log.warn("请求体读取失败，原因类型={}", exception.getMostSpecificCause().getClass().getSimpleName());
+        HttpStatus status = exception.getCause() instanceof InvalidFormatException
+                ? HttpStatus.OK : HttpStatus.BAD_REQUEST;
+        return ResponseEntity.status(status).body(new ResponseData<>(EnumResponseType.INVALID_FORMAT_FAIL, null));
     }
 
 

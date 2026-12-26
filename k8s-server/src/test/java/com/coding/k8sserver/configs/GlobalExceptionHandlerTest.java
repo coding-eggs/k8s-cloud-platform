@@ -2,23 +2,58 @@ package com.coding.k8sserver.configs;
 
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.system.ResponseData;
+import com.coding.k8sserver.components.ResourceAccessResolver;
+import com.coding.k8sserver.controllers.cluster.GpuQuotaController;
+import com.coding.k8sserver.services.GpuQuotaManagement;
 import io.fabric8.kubernetes.api.model.Status;
 import io.fabric8.kubernetes.api.model.StatusBuilder;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.http.MediaType;
+import org.springframework.test.json.JsonCompareMode;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 集群侧 403 必须变成一句能自解释、能直接转给管理员的话。
+ * 验证请求体解析失败使用固定提示，集群侧 403 保留管理员排查所需的信息。
  *
- * <p>这些异常原先落进 {@code handleOtherError}，返回 code=5000 / msg="服务端异常"，前端只能显示这四个字。
+ * <p>集群侧异常原先落进 {@code handleOtherError}，返回 code=5000 / msg="服务端异常"，前端只能显示这四个字。
  * 2026-10-17 报的「租户身份打开任何 CRD 页都失败」就是这个形态 —— 缺的规则名、apiGroup、SA 全在
  * {@link KubernetesClientException#getMessage()} 里，但一个字都没透出来，用户与运维都无从下手。
  */
 class GlobalExceptionHandlerTest {
 
     private final GlobalExceptionHandler handler = new GlobalExceptionHandler();
+
+    /** 通过实际请求绑定覆盖字段类型错误、JSON 语法错误和缺失请求体（无底层异常）。 */
+    @ParameterizedTest
+    @CsvSource(textBlock = """
+            '', 400
+            '{"revision":', 400
+            '{"revision":"private-input"}', 200
+            """)
+    void unreadableRequestBodyReturnsOnlyTheFixedFormatError(String body, int expectedStatus) throws Exception {
+        ResourceAccessResolver access = mock(ResourceAccessResolver.class);
+        GpuQuotaManagement management = mock(GpuQuotaManagement.class);
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(new GpuQuotaController(access, management))
+                .setControllerAdvice(handler).build();
+
+        mvc.perform(post("/components/gpu-quotas/apply").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().is(expectedStatus))
+                .andExpect(content().json("""
+                        {"code":1003,"msg":"请求体格式不正确，请检查后重试","data":null}
+                        """, JsonCompareMode.STRICT));
+        verifyNoInteractions(access, management);
+    }
 
     /** 真实的 403 原文形态（kubectl/apiserver 就是这么写的），照抄一份当输入。 */
     private static KubernetesClientException forbidden(String group, String resource) {

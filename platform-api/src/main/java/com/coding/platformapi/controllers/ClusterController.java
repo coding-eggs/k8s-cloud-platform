@@ -6,9 +6,6 @@ import com.coding.platformapi.models.overview.ScopeSummaryView;
 import com.coding.platformapi.services.overview.ScopeSummaryService;
 import com.coding.common.models.system.ResponseData;
 import com.coding.data.models.k8s.K8sCluster;
-import com.coding.common.audit.AuditTargetResolver;
-import com.coding.common.exception.CloudPlatformException;
-import com.coding.common.exception.EnumResponseType;
 import com.coding.common.audit.AuditAction;
 import com.coding.common.audit.Auditable;
 import com.coding.platformapi.metrics.MetricsService;
@@ -19,14 +16,12 @@ import com.coding.platformapi.models.ClusterKeyRequest;
 import com.coding.platformapi.models.ClusterToggleRequest;
 import com.coding.platformapi.models.ClusterUpdateRequest;
 import com.coding.data.models.system.PlatformComponentOperation;
-import com.coding.data.models.system.TokenUserInfo;
-import com.coding.platformapi.images.ImageRegistryService;
 import com.coding.platformapi.models.ComponentApplyRequest;
 import com.coding.platformapi.models.ComponentFlagDTO;
 import com.coding.platformapi.models.ComponentOperationQuery;
 import com.coding.platformapi.models.ComponentStatusDTO;
 import com.coding.platformapi.services.ClusterComponentService;
-import com.coding.common.security.AuthContext;
+import com.coding.platformapi.services.ClusterOperationService;
 import com.coding.platformapi.services.ClusterService;
 import com.coding.platformapi.services.ComponentInstallService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -63,7 +58,7 @@ public class ClusterController {
     private ComponentInstallService componentInstallService;
 
     @Autowired
-    private AuthContext auth;
+    private ClusterOperationService operations;
 
     /**
      * 新增集群。
@@ -205,15 +200,7 @@ public class ClusterController {
     @Operation(summary = "集群组件清单（全量：状态 / 版本 / 健康 / 命名空间 / 影响的功能）",
             description = "平台侧展示用。租户侧门控走 /cluster/component-flags —— 那个投影不含版本与命名空间。")
     public ResponseData<List<ComponentStatusDTO>> components(@RequestBody ClusterKeyRequest request) {
-        List<ComponentStatusDTO> rows = componentService.adminStatus(request.getClusterId());
-        ImageRegistryService.PlatformSource source =
-                componentInstallService.platformImageSource(request.getClusterId());
-        rows.forEach(row -> {
-            row.setPlatformImageSource(source.label());
-            row.setPlatformImageIssue(source.gate().issue());
-            row.setPlatformImageWarning(source.gate().warning());
-        });
-        return new ResponseData<>(rows);
+        return new ResponseData<>(operations.components(request.getClusterId()));
     }
 
     /**
@@ -267,8 +254,7 @@ public class ClusterController {
     @PostMapping("/components/longhorn/preflight")
     @Operation(summary = "使用临时 Pod 检查 Longhorn 节点和数据盘")
     public ResponseData<LonghornPlan.Report> longhornPreflight(@RequestBody LonghornPlan.Query request) {
-        requirePlatformAdmin();
-        return new ResponseData<>(componentInstallService.longhornPreflight(request));
+        return new ResponseData<>(operations.longhornPreflight(request));
     }
 
     /**
@@ -282,12 +268,7 @@ public class ClusterController {
     @Operation(summary = "安装、升级或卸载集群组件（异步，返回操作 id）",
             description = "helm 执行；平台只管理自己装的 release。进度用 /cluster/components/operations/get 轮询")
     public ResponseData<Long> applyComponent(@RequestBody ComponentApplyRequest request) {
-        if ("longhorn".equals(request.getComponentCode())) {
-            requirePlatformAdmin();
-        }
-        TokenUserInfo me = auth.current();
-        String operator = me != null ? me.getUsername() : "unknown";
-        return new ResponseData<>(componentInstallService.apply(request, operator));
+        return new ResponseData<>(operations.applyComponent(request));
     }
 
     /**
@@ -301,11 +282,7 @@ public class ClusterController {
             description = "body 给 operationId 按 id 查；否则按 clusterId+componentCode 取最近一次成功的操作")
     public ResponseData<PlatformComponentOperation> componentOperation(
             @RequestBody ComponentOperationQuery request) {
-        if (request.getOperationId() != null) {
-            return new ResponseData<>(componentInstallService.get(request.getOperationId()));
-        }
-        return new ResponseData<>(
-                componentInstallService.latest(request.getClusterId(), request.getComponentCode()));
+        return new ResponseData<>(operations.componentOperation(request));
     }
 
     /**
@@ -333,8 +310,7 @@ public class ClusterController {
             description = "只把操作记录置为 CANCELED，不 kill helm 进程；"
                     + "worker 已随进程消失、或 helm 早已退出但调用没回来时用它解锁")
     public ResponseData<Void> abandonComponentOperation(@PathVariable Long id) {
-        TokenUserInfo me = auth.current();
-        componentInstallService.abandon(id, me != null ? me.getUsername() : "unknown");
+        operations.abandonComponentOperation(id);
         return new ResponseData<>();
     }
 
@@ -423,8 +399,7 @@ public class ClusterController {
     @PostMapping("/admission-policies/preview")
     @Operation(summary = "预检原生准入策略或绑定")
     public ResponseData<NativeAdmissionDTO.Preview> previewPolicy(@RequestBody NativeAdmissionDTO.Request request) {
-        requirePlatformAdmin();
-        return new ResponseData<>(clusterService.previewPolicy(request));
+        return new ResponseData<>(operations.previewPolicy(request));
     }
 
     /**
@@ -437,18 +412,8 @@ public class ClusterController {
     @Operation(summary = "提交原生准入策略或绑定变更")
     @Auditable(action = AuditAction.CLUSTER_POLICY_CHANGE, target = "#request.name")
     public ResponseData<Void> changePolicy(@RequestBody NativeAdmissionDTO.Request request) {
-        requirePlatformAdmin();
-        auditAdmission(request.action() + " " + request.kind() + "/" + request.name(),
-                new AuditTargetResolver.Scope(null, request.clusterId(), null));
-        clusterService.changePolicy(request);
+        operations.changePolicy(request);
         return new ResponseData<>();
-    }
-
-    private void requirePlatformAdmin() {
-        TokenUserInfo user = auth.current();
-        if (user == null || user.getPlatformRoles() == null || !user.getPlatformRoles().contains("admin")) {
-            throw new CloudPlatformException(EnumResponseType.NON_AUTH_ENTRY_POINT);
-        }
     }
 
     /**
@@ -473,17 +438,8 @@ public class ClusterController {
     @Operation(summary = "按资源版本维护单条准入 Webhook")
     @Auditable(action = AuditAction.CLUSTER_WEBHOOK_CHANGE, target = "#request.configuration")
     public ResponseData<Void> changeWebhook(@RequestBody AdmissionWebhookDTO.Request request) {
-        requirePlatformAdmin();
-        AuditTargetResolver.Scope scope = new AuditTargetResolver.Scope(null, request.clusterId(), null);
-        String target = request.type() + "/" + request.configuration() + "/" + request.name();
-        auditAdmission(request.action() + " " + target, scope);
-        String change = clusterService.changeWebhook(request);
-        auditAdmission(change + " " + target, scope);
+        operations.changeWebhook(request);
         return new ResponseData<>();
-    }
-
-    private static void auditAdmission(String value, AuditTargetResolver.Scope scope) {
-        AuditTargetResolver.setResolvedTarget(value.substring(0, Math.min(253, value.length())), scope);
     }
 
     /**

@@ -43,12 +43,24 @@ public interface PlatformApplicationResourceMapper {
     List<PlatformApplicationResource> selectByRevision(@Param("appId") String appId,
                                                        @Param("revision") Integer revision);
 
-    /** 台账中 fromRevision <= revision < toRevision 的行（上界不含）。 */
+    /**
+     * 按左闭右开的版本区间查询应用资源台账。
+     *
+     * @param appId 应用 ID
+     * @param fromRevision 起始版本号（含）
+     * @param toRevision 结束版本号（不含）
+     * @return 指定版本区间内该应用的资源台账记录
+     */
     List<PlatformApplicationResource> selectByRevisionRange(@Param("appId") String appId,
                                                             @Param("fromRevision") Integer fromRevision,
                                                             @Param("toRevision") Integer toRevision);
 
-    /** 本应用历史上写过的所有对象（用于「对象已存在但不是我们的」冲突判定） */
+    /**
+     * 查询应用历史上写过的所有资源，用于判断已存在对象的归属。
+     *
+     * @param appId 应用 ID
+     * @return 该应用所有版本的资源台账记录
+     */
     List<PlatformApplicationResource> selectByApp(@Param("appId") String appId);
 
     /**

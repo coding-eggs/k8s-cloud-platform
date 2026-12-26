@@ -40,6 +40,11 @@ public interface RuleNotifyMapper {
                      @Param("namespace") String namespace,
                      @Param("ruleName") String ruleName);
 
-    /** 删除渠道前的引用检查 */
+    /**
+     * 删除渠道前的引用检查
+     *
+     * @param channelCode 待检查的通知渠道编码
+     * @return 引用该渠道的规则通知绑定数
+     */
     int countByChannel(@Param("channelCode") String channelCode);
 }

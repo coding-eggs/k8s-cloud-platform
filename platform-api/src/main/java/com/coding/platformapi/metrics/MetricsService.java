@@ -14,6 +14,7 @@ import com.coding.platformapi.metrics.dto.MetricPoint;
 import com.coding.platformapi.metrics.dto.MetricSeries;
 import com.coding.platformapi.metrics.dto.MetricSeriesResponse;
 import com.coding.platformapi.metrics.dto.MiddlewareMetricsResponse;
+import com.coding.platformapi.metrics.dto.MeshTopologyRequest;
 import com.coding.platformapi.metrics.dto.MeshTopologyResponse;
 import com.coding.platformapi.metrics.dto.NodeCurrentMetric;
 import com.coding.platformapi.metrics.dto.NodeMetricsRequest;
@@ -424,6 +425,18 @@ public class MetricsService {
      * @param target 目标命名空间及工作负载
      */
     private record Pair(String source, String target) { }
+
+    /**
+     * 读取网格拓扑，未指定查询时间窗时使用默认值。
+     *
+     * @param request 集群、可选命名空间和时间窗（秒）
+     * @return 网格节点、边及指标可用性
+     */
+    public MeshTopologyResponse meshTopology(MeshTopologyRequest request) {
+        Integer window = request.getWindowSeconds();
+        return meshTopology(request.getClusterId(), request.getNamespace(),
+                window == null ? DEFAULT_TOPOLOGY_WINDOW : window);
+    }
 
     /**
      * 服务网格拓扑：节点 = 工作负载（由边两端推出），边 = 谁调谁。

@@ -6,6 +6,8 @@ import com.coding.common.models.k8s.dto.GatewayClassDTO;
 import com.coding.common.models.k8s.dto.MeshStatusDTO;
 import com.coding.common.models.k8s.dto.ParentGatewayRefDTO;
 import com.coding.common.models.k8s.dto.WaypointRefDTO;
+import com.coding.common.security.AuthContext;
+import com.coding.data.mapper.auth.PlatformTenantMapper;
 import com.coding.platformapi.k8s.K8sComponentClient;
 import com.coding.platformapi.k8s.K8sMeshClient;
 import com.coding.platformapi.models.ComponentStatusDTO;
@@ -61,6 +63,8 @@ public class MeshService {
     /** Telemetry CR 的下发/查询走组件安装的 k8s-server 端点 */
     private final K8sComponentClient componentClient;
     private final GatewayFeatureGuard gatewayGuard;
+    private final AuthContext auth;
+    private final PlatformTenantMapper tenants;
 
     // ==================== GatewayClass CRUD（平台管理面） ====================
 
@@ -120,8 +124,17 @@ public class MeshService {
      * GatewayClass 引用候选：只回 {@code name} / {@code controllerName} / {@code description} 三个字段。
      * <p>供 Gateway 编辑器选 {@code gatewayClassName}。剥掉 {@code parametersRef}、{@code conditions}
      * 与 metadata —— 它们对"选哪个 class"无用，却是唯一可能带实现私有配置引用的部分。
+     *
+     * @param clusterId 目标集群标识
+     * @return 可供引用的 GatewayClass 列表
+     * @throws CloudPlatformException 当前身份无权访问集群或集群未探测到 Gateway API
      */
     public List<GatewayClassDTO> gatewayClassRefs(String clusterId) {
+        // 进入租户视图后必须有目标集群的有效分配，检查通过后才能查询集群能力。
+        String tenant = auth.hatTenantId();
+        if (tenant == null ? !auth.isPlatformSide() : !tenants.hasClusterAccess(tenant, clusterId)) {
+            throw new CloudPlatformException(EnumResponseType.NAMESPACE_NOT_ACCESSIBLE);
+        }
         gatewayGuard.requireApi(clusterId);
         return k8s.gatewayClassRefs(clusterId);
     }
@@ -213,6 +226,24 @@ public class MeshService {
     // ==================== waypoint 链路追踪（批次二） ====================
 
     private static final String TELEMETRY_PREFIX = "platform-tracing-";
+
+    /**
+     * 组装指定 waypoint 的查询条件并读取链路追踪状态。
+     *
+     * @param tenantId 租户标识
+     * @param clusterId 集群标识
+     * @param namespace waypoint 所在命名空间
+     * @param gatewayName 网关名称
+     * @return 对应 Telemetry 是否启用
+     */
+    public boolean waypointTracing(String tenantId, String clusterId, String namespace, String gatewayName) {
+        WaypointTracingRequest req = new WaypointTracingRequest();
+        req.setTenantId(tenantId);
+        req.setClusterId(clusterId);
+        req.setNamespace(namespace);
+        req.setGatewayName(gatewayName);
+        return waypointTracing(req);
+    }
 
     /** 该 waypoint 是否已有 Telemetry（编辑页回填用） */
     public boolean waypointTracing(WaypointTracingRequest req) {

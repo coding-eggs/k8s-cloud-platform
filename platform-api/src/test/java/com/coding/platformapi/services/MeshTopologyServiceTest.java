@@ -5,6 +5,7 @@ import com.coding.data.models.k8s.K8sCluster;
 import com.coding.platformapi.k8s.K8sClient;
 import com.coding.platformapi.metrics.MetricsService;
 import com.coding.platformapi.metrics.ThanosQueryClient;
+import com.coding.platformapi.metrics.dto.MeshTopologyRequest;
 import com.coding.platformapi.metrics.dto.MeshTopologyResponse;
 import com.coding.platformapi.metrics.labels.MeshEdgeLabels;
 import com.coding.platformapi.metrics.labels.MeshErrorLabels;
@@ -289,6 +290,18 @@ class MeshTopologyServiceTest {
                         && s.contains("source_workload_namespace=\"default\"")
                         && s.contains("destination_workload_namespace=\"default\"")
                         && s.contains("[600s]")),
+                isNull(), eq(MeshEdgeLabels.class));
+    }
+
+    @Test
+    void omittedWindowUsesFiveMinutes() {
+        cluster();
+        stub(List.of(), List.of(), List.of(), List.of(sentinel("8")));
+        MeshTopologyRequest request = new MeshTopologyRequest();
+        request.setClusterId("c1");
+        svc.meshTopology(request);
+
+        verify(client).query(argThat(s -> s.contains("istio_requests_total") && s.contains("[300s]")),
                 isNull(), eq(MeshEdgeLabels.class));
     }
 

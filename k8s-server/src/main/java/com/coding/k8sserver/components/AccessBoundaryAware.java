@@ -21,7 +21,11 @@ import org.springframework.web.method.HandlerMethod;
  */
 public interface AccessBoundaryAware {
 
-    /**本 handler 适用的访问边界 */
+    /**
+     * 声明当前请求处理器的授权范围。
+     *
+     * @return 端点授权检查使用的访问边界
+     */
     AccessBoundary accessBoundary();
 
     /**

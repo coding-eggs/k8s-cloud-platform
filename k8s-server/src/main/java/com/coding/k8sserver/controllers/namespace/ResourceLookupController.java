@@ -24,6 +24,7 @@ public class ResourceLookupController implements AccessBoundaryAware {
     private final ResourceAccessResolver access;
     private final KubernetesClientFactory clients;
     /** 声明本控制器采用 TENANT 访问边界，供端点授权检查使用。 */
+    @Override
     public AccessBoundary accessBoundary() { return AccessBoundary.TENANT; }
 
     /**

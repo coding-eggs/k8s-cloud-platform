@@ -41,7 +41,14 @@ public interface PlatformAppCopyMapper {
      */
     PlatformAppCopy selectByRequest(@Param("sourceAppId") String sourceAppId, @Param("requestId") String requestId);
 
-    /** 只锁目标命名空间分配。其他命名空间的复制可并行。 */
+    /**
+     * 只锁目标命名空间分配。其他命名空间的复制可并行。
+     *
+     * @param tenantId 目标租户 ID
+     * @param clusterId 目标集群 ID
+     * @param namespace 目标命名空间名称
+     * @return 被锁定的有效分配 ID，未匹配到启用租户和集群下的有效分配时返回 {@code null}
+     */
     String lockTargetAllocation(@Param("tenantId") String tenantId, @Param("clusterId") String clusterId,
                                 @Param("namespace") String namespace);
 

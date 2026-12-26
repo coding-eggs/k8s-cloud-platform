@@ -52,6 +52,10 @@ public interface PlatformRbacTemplateMapper {
 
     /**
      * 软删除（置 deleted_at）
+     *
+     * @param id 角色模板标识
+     * @param deletedAt 同时写入删除时间和更新时间的时刻
+     * @return 软删除的模板记录数，模板不存在或已删除时为 0
      */
     int softDelete(@Param("id") String id, @Param("deletedAt") Date deletedAt);
 }

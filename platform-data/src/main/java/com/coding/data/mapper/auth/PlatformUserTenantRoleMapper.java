@@ -54,7 +54,12 @@ public interface PlatformUserTenantRoleMapper {
      */
     int deleteByUserAndTenant(@Param("userId") String userId, @Param("tenantId") String tenantId);
 
-    /** 删用户时收回其在所有租户内的角色 */
+    /**
+     * 删用户时收回其在所有租户内的角色
+     *
+     * @param userId 用户标识
+     * @return 从所有租户收回的该用户角色授权记录数
+     */
     int deleteByUser(@Param("userId") String userId);
 
     /**
@@ -68,12 +73,20 @@ public interface PlatformUserTenantRoleMapper {
 
     /**
      * 查询用户在某租户内被授予的角色 id 列表
+     *
+     * @param userId 用户标识
+     * @param tenantId 租户标识
+     * @return 该用户在指定租户持有的已启用、未删除的租户域角色标识列表
      */
     List<String> selectRoleIdsByUserAndTenant(@Param("userId") String userId, @Param("tenantId") String tenantId);
 
     /**
      * 该租户下持指定角色 code 的用户 id（投递引擎用它找默认收件人 = tenant-admin）。
      * 过滤已删/停用的角色，口径同 {@link #selectRoleIdsByUserAndTenant}。
+     *
+     * @param tenantId 租户标识
+     * @param roleCode 要匹配的角色编码
+     * @return 该租户内持有对应已启用、未删除角色的用户标识，按用户去重
      */
     List<String> selectUserIdsByTenantAndRoleCode(@Param("tenantId") String tenantId,
                                                   @Param("roleCode") String roleCode);

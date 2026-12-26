@@ -17,8 +17,6 @@ import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.bind.annotation.ResponseStatus;
-import tools.jackson.core.JacksonException;
-import tools.jackson.databind.exc.InvalidFormatException;
 
 import java.util.List;
 import java.util.stream.Collectors;
@@ -62,20 +60,17 @@ public class GlobalExceptionHandler {
     }
 
     /**
-    * 处理json 转换失败异常
-    */
+     * 请求体为空或解析失败时统一返回格式错误，避免将输入值和解析细节暴露给调用方。
+     *
+     * @param exception 请求体读取异常，可能没有底层原因
+     * @return 错误码为 1003 的固定提示，业务数据为空
+     */
     @ResponseBody
-    @ExceptionHandler(value = HttpMessageNotReadableException.class)
-    public ResponseData<String> handleInvalidFormatException(HttpMessageNotReadableException notReadableException){
-        log.error("【json入参转换异常】：",notReadableException);
-        if (notReadableException.getCause() instanceof InvalidFormatException invalidFormatException) {
-            List<String> referenceList = invalidFormatException.getPath().stream().map(JacksonException.Reference::getPropertyName).collect(Collectors.toList());
-            return new ResponseData<>(EnumResponseType.INVALID_FORMAT_FAIL.getCode(),
-                    EnumResponseType.INVALID_FORMAT_FAIL.getMsg() +
-                            "【"+ String.join("," ,referenceList) +":"+  invalidFormatException.getValue() +"】" +
-                            "无法转换为" + invalidFormatException.getTargetType().getName(), null);
-        }
-        return new ResponseData<>(EnumResponseType.INVALID_FORMAT_FAIL.getCode(),null);
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseData<String> handleInvalidFormatException(HttpMessageNotReadableException exception) {
+        // 解析异常的消息可能包含请求内容，只记录原因类型。
+        log.warn("请求体读取失败，原因类型={}", exception.getMostSpecificCause().getClass().getSimpleName());
+        return new ResponseData<>(EnumResponseType.INVALID_FORMAT_FAIL, null);
     }
 
     /***

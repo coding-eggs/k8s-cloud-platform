@@ -17,7 +17,7 @@ public enum EnumResponseType {
     NON_KUBE_CONFIG(4004, "kube config 不存在"),
     CLUSTER_DISABLED(5001, "集群已被禁用"),
 
-    INVALID_FORMAT_FAIL(1003,"json 解析失败: "),
+    INVALID_FORMAT_FAIL(1003, "请求体格式不正确，请检查后重试"),
     BEAN_VALIDATION_EXCEPTION(1004,"参数校验异常"),
     METHOD_ARGUMENT_NOT_VALID_EXCEPTION(1005,"实体类参数校验异常"),
 

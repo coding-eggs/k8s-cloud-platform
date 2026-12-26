@@ -27,10 +27,21 @@ public interface PlatformObjectCredentialMapper {
      */
     PlatformObjectCredential selectById(@Param("id") String id);
 
-    /** 某桶下仍然生效的凭据 */
+    /**
+     * 查询指定存储桶仍然生效的凭据。
+     *
+     * @param bucketId 存储桶记录 ID
+     * @return 按创建时间倒序排列的 ACTIVE 凭据台账记录
+     */
     List<PlatformObjectCredential> selectActiveByBucket(@Param("bucketId") String bucketId);
 
-    /** 某租户在本集群仍然生效的凭据（桶详情之外的聚合视图用） */
+    /**
+     * 汇总租户在指定集群各存储桶下仍然生效的凭据。
+     *
+     * @param clusterId 集群 ID
+     * @param tenantId 凭据所属租户 ID
+     * @return 按创建时间倒序排列的 ACTIVE 凭据台账记录
+     */
     List<PlatformObjectCredential> selectActiveByTenant(@Param("clusterId") String clusterId,
                                                         @Param("tenantId") String tenantId);
 

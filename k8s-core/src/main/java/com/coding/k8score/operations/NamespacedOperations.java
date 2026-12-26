@@ -11,7 +11,12 @@ import java.util.List;
 public interface NamespacedOperations<T> extends ResourceOperations<T> {
 
     /**
-     * 查询列表；labelSelector 为 K8s 原生标签选择器语法，原样透传，空则不加过滤
+     * 查询指定命名空间中的资源列表。
+     *
+     * @param namespace 目标命名空间
+     * @param labelSelector Kubernetes 原生标签选择器，原样透传，留空时不按标签过滤
+     * @param fieldSelector Kubernetes 字段选择器，留空时不按字段过滤
+     * @return 目标命名空间内符合查询条件的资源列表
      */
     List<T> list(String namespace, String labelSelector, String fieldSelector);
 

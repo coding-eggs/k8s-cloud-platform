@@ -4,6 +4,8 @@ import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.GatewayClassDTO;
 import com.coding.common.models.k8s.dto.MeshStatusDTO;
+import com.coding.common.security.AuthContext;
+import com.coding.data.mapper.auth.PlatformTenantMapper;
 import com.coding.data.mapper.k8s.K8sClusterMapper;
 import com.coding.data.models.k8s.K8sCluster;
 import com.coding.platformapi.k8s.K8sClient;
@@ -41,12 +43,15 @@ class MeshServiceTest {
     private final ClusterCapabilityService capabilityService =
             new ClusterCapabilityService(clusterMapper, JsonMapper.builder().build());
     private final K8sMeshClient mesh = mock(K8sMeshClient.class);
+    private final AuthContext auth = mock(AuthContext.class);
     private final MeshService svc = new MeshService(mesh, componentService, capabilityService,
             mock(ComponentInstallService.class), mock(K8sComponentClient.class),
-            new GatewayFeatureGuard(new ComponentFeatureGuard(componentService), capabilityService, mesh, mock(K8sClient.class)));
+            new GatewayFeatureGuard(new ComponentFeatureGuard(componentService), capabilityService, mesh,
+                    mock(K8sClient.class)), auth, mock(PlatformTenantMapper.class));
 
     @Test
     void gatewayClassReadsReportMissingApiBeforeKubernetesLookup() {
+        when(auth.isPlatformSide()).thenReturn(true);
         GatewayClassDTO query = new GatewayClassDTO();
         query.setClusterId("c1");
         for (String snapshot : new String[]{null, "{\"networking.istio.io\":[\"v1\"]}", "{\"gateway.networking.k8s.io\":[]}"}) {
@@ -65,6 +70,7 @@ class MeshServiceTest {
 
     @Test
     void gatewayClassReadsWorkWithoutIstioAndReportActualLookupFailures() {
+        when(auth.isPlatformSide()).thenReturn(true);
         stubCapability("{\"gateway.networking.k8s.io\":[\"v1\"]}");
         GatewayClassDTO query = new GatewayClassDTO();
         query.setClusterId("c1");

@@ -34,9 +34,19 @@ public interface PlatformMiddlewareOperationMapper {
      */
     PlatformMiddlewareOperation selectByPrimaryKey(@Param("id") Long id);
 
-    /** 某个实例的操作记录（新的在前） */
+    /**
+     * 查询中间件实例的操作历史。
+     *
+     * @param instanceId 中间件实例 ID
+     * @return 按操作 ID 倒序排列的操作记录
+     */
     List<PlatformMiddlewareOperation> selectByInstance(@Param("instanceId") String instanceId);
 
-    /** 超过 minutes 分钟仍在 PENDING/RUNNING 的操作（进程重启留下的孤儿） */
+    /**
+     * 筛选启动后超过指定时长仍处于 PENDING 或 RUNNING 状态的操作，供清理遗留任务。
+     *
+     * @param minutes 从操作开始时间计算的超时阈值，单位为分钟
+     * @return 按操作 ID 升序排列的超时记录，最多 100 条
+     */
     List<PlatformMiddlewareOperation> selectStaleRunning(@Param("minutes") int minutes);
 }

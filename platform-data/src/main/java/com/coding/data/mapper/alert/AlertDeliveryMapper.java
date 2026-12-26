@@ -11,7 +11,12 @@ import java.util.List;
 @Repository
 public interface AlertDeliveryMapper {
 
-    /** 幂等领取：唯一键已存在时不插入、返回 0 */
+    /**
+     * 幂等领取：唯一键已存在时不插入、返回 0
+     *
+     * @param d 待领取的投递记录，以告警事件、渠道和告警状态组合去重
+     * @return 新插入的行数，重复领取时为 0
+     */
     int insertIfAbsent(AlertDelivery d);
 
     /**
@@ -48,6 +53,10 @@ public interface AlertDeliveryMapper {
      * 发送途中进程重启 → 该行永远 PENDING，而之后 Alertmanager 每一次重推都会被
      * `insertIfAbsent=0` 挡掉 —— **这条告警的邮件永久丢失**，列表却一直显示「发送中」。
      * 标成 FAILED 至少让「没发出去」看得见。
+     *
+     * @param before 仅处理创建时间早于此时刻的待投递记录
+     * @param error 写入投递记录的失败原因
+     * @return 从 PENDING 标记为 FAILED 的记录数
      */
     int failStalePending(@Param("before") Date before, @Param("error") String error);
 }

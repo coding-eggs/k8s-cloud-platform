@@ -44,6 +44,7 @@ final class SnapshotCreationReceipt {
         ListOptions options=new ListOptionsBuilder(exactName(live.getMetadata().getName()))
                 .withResourceVersion(cursor).withTimeoutSeconds(4L).build();
         try (Watch ignored=named.watch(options,new Watcher<>() {
+            @Override
             public void eventReceived(Action action,T obj) {
                 if (action==Action.ADDED) {
                     first.complete(obj);
@@ -52,7 +53,11 @@ final class SnapshotCreationReceipt {
                     first.completeExceptionally(uncertain(live,"创建事件历史不可读"));
                 }
             }
+
+            @Override
             public boolean reconnecting() { return false; }
+
+            @Override
             public void onClose(WatcherException e) {
                 if (e!=null && e.isHttpGone()) {
                     first.completeExceptionally(uncertain(live,"创建事件历史已过期"));

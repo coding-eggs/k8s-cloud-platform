@@ -43,8 +43,13 @@ public interface PlatformMiddlewareInstanceMapper {
      */
     PlatformMiddlewareInstance selectAccessibleById(@Param("id") String id, @Param("tenantId") String tenantId);
 
-    /** code 为空 = 该集群全部 */
-    /** 应用画布建的实例：按「应用 + 节点」找最近一条（重试时旧失败行已软删） */
+    /**
+     * 按应用和画布节点查询最近创建的未删除实例，排除重试前已软删除的失败记录。
+     *
+     * @param appId 应用 ID
+     * @param appNodeId 应用画布中的节点 ID
+     * @return 最新的实例记录，未找到时为 {@code null}
+     */
     PlatformMiddlewareInstance selectLatestByAppNode(@Param("appId") String appId,
                                                      @Param("appNodeId") String appNodeId);
 
@@ -52,23 +57,44 @@ public interface PlatformMiddlewareInstanceMapper {
      * 查询指定集群的中间件实例。
      *
      * @param clusterId 集群 ID
-     * @param code 编码
+     * @param code 中间件编码，为 {@code null} 或空串时不限类型
      * @return 符合条件的记录列表
      */
     List<PlatformMiddlewareInstance> selectByCluster(@Param("clusterId") String clusterId,
                                                      @Param("code") String code);
 
-    /** 租户级列表：跨集群（列表页不挂顶栏）；code 为空 = 该租户全部 */
+    /**
+     * 跨集群查询租户的未删除实例，只保留原命名空间分配仍然有效的记录。
+     *
+     * @param tenantId 实例所属租户 ID
+     * @param code 中间件编码，为 {@code null} 或空串时不限类型
+     * @return 按创建时间倒序排列的可见实例
+     */
     List<PlatformMiddlewareInstance> selectByTenant(@Param("tenantId") String tenantId,
                                                     @Param("code") String code);
 
-    /** 平台侧（无租户帽）且未指定集群：全部租户的实例 */
+    /**
+     * 平台视图下跨租户、跨集群查询中间件实例。
+     *
+     * @param code 中间件编码，为 {@code null} 或空串时不限类型
+     * @return 按创建时间倒序排列的未删除实例
+     */
     List<PlatformMiddlewareInstance> selectAll(@Param("code") String code);
 
-    /** 清掉应用来源（app_id / app_node_id）：实例转交中间件模块管理。updateById 不能置空列，所以单独一条。 */
+    /**
+     * 清空单个实例的应用和画布节点关联，转交中间件模块管理。{@code updateById} 无法将这两列置空。
+     *
+     * @param id 中间件实例 ID
+     * @return 受影响的实例行数
+     */
     int clearApp(@Param("id") String id);
 
-    /** 删除应用时一条语句转交它名下全部实例（含没有依赖行的旧实例） */
+    /**
+     * 删除应用时批量清空实例的应用和画布节点关联，包括没有依赖记录的旧实例。
+     *
+     * @param appId 待删除的应用 ID
+     * @return 受影响的实例行数
+     */
     int clearByApp(@Param("appId") String appId);
 
     /**

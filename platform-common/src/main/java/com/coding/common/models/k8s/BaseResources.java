@@ -56,7 +56,11 @@ public abstract class BaseResources implements NamespacedResourceDTO {
     @Schema(description = "list 查询条件（仅 list 生效，其余操作忽略）：K8s 原生标签选择器语法，原样透传", name = "标签选择器（仅 list）")
     private String labelSelector;
 
-    /**k8s-server 固定端点路径（如 /pods）；无独立 HTTP 端点返回 null */
+    /**
+     * 提供执行面资源请求的基础路径。
+     *
+     * @return k8s-server 上的固定路径，如 {@code /pods}，无独立 HTTP 端点时返回 {@code null}
+     */
     @Schema(description = "资源在 k8s-server 中的端点路径，无独立端点时为空")
     public abstract String getApiPath();
 

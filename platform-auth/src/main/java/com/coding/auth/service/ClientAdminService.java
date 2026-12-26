@@ -9,10 +9,10 @@ import com.coding.auth.client.OAuth2Scope;
 import com.coding.auth.client.PlatformClientSettings;
 import com.coding.auth.client.PlatformScopes;
 import com.coding.auth.config.RedisSessionConfig;
+import com.coding.auth.repository.ClientAdminJdbcRepository;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClient;
@@ -41,22 +41,30 @@ import static com.coding.auth.service.ClientTokenForms.invalid;
 public class ClientAdminService {
 
     private final RegisteredClientRepository repository;
-    private final JdbcTemplate jdbcTemplate;
+    private final ClientAdminJdbcRepository adminRepository;
     private final PasswordEncoder passwordEncoder;
     private final ExternalClientAssembler assembler;
 
     public ClientAdminService(@Qualifier("jdbcRegisteredClientRepository") RegisteredClientRepository repository,
-                              JdbcTemplate jdbcTemplate, PasswordEncoder passwordEncoder, ClientSecretSealer sealer) {
+                              ClientAdminJdbcRepository adminRepository, PasswordEncoder passwordEncoder,
+                              ClientSecretSealer sealer) {
         this.repository = repository;
-        this.jdbcTemplate = jdbcTemplate;
+        this.adminRepository = adminRepository;
         this.passwordEncoder = passwordEncoder;
         this.assembler = new ExternalClientAssembler(sealer, passwordEncoder);
     }
 
-    /** 列出 OAuth2 客户端。 */
+    /**
+     * 按注册记录顺序从原始仓库加载客户端，跳过查询主键后已不存在的记录。
+     *
+     * @return 包含停用客户端的管理视图列表
+     */
     public List<ClientAdminView> list() {
-        return jdbcTemplate.queryForList("SELECT id FROM oauth2_registered_client ORDER BY client_id_issued_at", String.class)
-                .stream().map(repository::findById).filter(Objects::nonNull).map(ClientViews::toView).toList();
+        return adminRepository.listIds().stream()
+                .map(repository::findById)
+                .filter(Objects::nonNull)
+                .map(ClientViews::toView)
+                .toList();
     }
 
     /** 查询 OAuth2 客户端详情。 */
@@ -99,14 +107,18 @@ public class ClientAdminService {
         return result(client, out);
     }
 
-    /** 删除 OAuth2 客户端。 */
+    /**
+     * 删除外部客户端及其授权同意记录。
+     *
+     * @param id 注册记录主键
+     * @throws CloudPlatformException 客户端不存在或属于内置客户端
+     */
     public void delete(String id) {
         RegisteredClient existing = load(id);
         if (PlatformClientSettings.isBuiltin(existing)) {
             throw new CloudPlatformException(EnumResponseType.OAUTH_CLIENT_BUILTIN_LOCKED);
         }
-        jdbcTemplate.update("DELETE FROM oauth2_authorization_consent WHERE registered_client_id = ?", id);
-        jdbcTemplate.update("DELETE FROM oauth2_registered_client WHERE id = ?", id);
+        adminRepository.deleteById(id);
     }
 
     /** 更新客户端的启用状态。 */

@@ -69,7 +69,12 @@ public interface PlatformAppServiceMapper {
      */
     PlatformAppService selectByKey(@Param("appId") String appId, @Param("serviceKey") String serviceKey);
 
-    /** 同集群（未删除应用）里期望配置写了 nodePort 的服务行：给 NodePort 分配避让还没发布的端口。 */
+    /**
+     * 同集群（未删除应用）里期望配置写了 nodePort 的服务行：给 NodePort 分配避让还没发布的端口。
+     *
+     * @param clusterId 目标集群 ID
+     * @return 未删除应用中期望配置含 {@code "nodePort"} 的服务记录
+     */
     List<PlatformAppService> selectNodePortServicesInCluster(@Param("clusterId") String clusterId);
 
     /**
@@ -80,7 +85,12 @@ public interface PlatformAppServiceMapper {
      */
     int insert(PlatformAppService record);
 
-    /** 按 id + version 乐观更新 desired_json / pending_delete，version 自增；返回 0 表示并发冲突。 */
+    /**
+     * 按 ID 和版本号更新应用服务的期望配置及待删除标记。
+     *
+     * @param record 包含服务 ID、期望版本和更新时间的记录，期望配置和待删除标记仅在非空时更新
+     * @return 更新并递增版本号的行数，记录不存在或版本不匹配时为 0
+     */
     int updateWithVersion(PlatformAppService record);
 
     /**
