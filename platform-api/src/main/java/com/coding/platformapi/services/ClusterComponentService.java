@@ -23,6 +23,7 @@ import com.coding.platformapi.components.ComponentRecipeCatalog;
 import com.coding.platformapi.components.OtelRecipe;
 import com.coding.platformapi.components.OtelObjects;
 import com.coding.platformapi.components.ReleaseSpec;
+import com.coding.platformapi.components.install.IstioInstallHandler;
 import com.coding.platformapi.k8s.K8sComponentClient;
 import com.coding.platformapi.k8s.K8sServerUnauthorizedException;
 import com.coding.platformapi.images.ImageRegistryService;
@@ -332,7 +333,7 @@ public class ClusterComponentService {
      * @param target 探测目标
      */
     record FeatureProbe(String feature, String label, ComponentProbe target) {}
-    static final String HARBOR_ROUTE = "harbor-route";
+    public static final String HARBOR_ROUTE = "harbor-route";
     // 外部部署可以没有 Tigera Operator。它的就绪状态只影响降级提示，不能作为安装判据。
     static final ComponentProbe TIGERA_OPERATOR =
             new ComponentProbe("tigera-operator", "deployment", null, "tigera-operator");
@@ -626,7 +627,8 @@ public class ClusterComponentService {
             s.setSeaweedCurrent(seaweedOf(platform));
         }
         if ("istio".equals(s.getCode())) {
-            s.setIstioHttpsCurrent(ComponentInstallService.istioHttpsOf(platform));
+            // 与安装回填使用相同的域名和 Secret 解析规则，忽略无法识别的旧设置。
+            s.setIstioHttpsCurrent(IstioInstallHandler.istioHttpsOf(platform));
         }
         if (s.isHarborRegistry()) {
             s.setHarborCurrent(harborOf(platform));
@@ -1176,7 +1178,8 @@ public class ClusterComponentService {
                 || (UNHEALTHY.equals(row.getState()) && serving(row.getReady(), row.getDesired())));
     }
 
-    static String reasonOf(ComponentStatusDTO row, String name, String feature) {
+    /** 先核对组件运行状态，再返回目标能力的阻断原因，可用时返回 null。 */
+    public static String reasonOf(ComponentStatusDTO row, String name, String feature) {
         String state = row == null ? UNKNOWN : row.getState();
         if (NOT_INSTALLED.equals(state)) {
             return "当前集群未安装 " + name + "，请先安装该组件";

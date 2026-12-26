@@ -31,6 +31,7 @@ import com.coding.data.models.system.PlatformPipelineRun;
 import com.coding.platformapi.app.AppCanary;
 import com.coding.platformapi.app.AppPending;
 import com.coding.platformapi.app.AppPromotionPlan;
+import com.coding.platformapi.app.AppServiceDesired;
 import com.coding.platformapi.app.AppSnapshot;
 import com.coding.platformapi.k8s.K8sAppClient;
 import com.coding.platformapi.k8s.K8sServerGateway;
@@ -42,8 +43,12 @@ import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
+import org.mockito.InOrder;
 import org.mockito.Mockito;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -55,9 +60,11 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -298,6 +305,63 @@ class AppReleaseServiceTest {
         Mockito.verifyNoInteractions(artifactLookup);
     }
 
+    /** 归档查询只包含实际换过摘要的已选镜像，提交说明按用户勾选顺序展示。 */
+    @Test
+    void includedCommitsFollowSelectionAndIgnoreUnchangedDeletedAndUnselectedImages() {
+        String first = "main@sha256:" + "a".repeat(64);
+        String second = "main@sha256:" + "b".repeat(64);
+        live(1, Map.of("keep", svc(first), "old", svc(second)));
+        Map<String, Object> scaled = svc(first);
+        scaled.put("replicas", 2);
+        when(services.selectByApp("app1")).thenReturn(List.of(
+                row("api", svc(first), false), row("web", svc(second), false),
+                row("keep", scaled, false), row("old", svc(second), true), row("draft", svc(second), false)));
+        Map<String, String> pinned = Map.of(
+                "api", "harbor.local/demo/x:" + first, "web", "harbor.local/demo/x:" + second);
+        // 让归档返回顺序与勾选顺序相反，避免依赖 Map 遍历顺序。
+        Map<String, ReleaseArtifactLookup.Match> matches = new LinkedHashMap<>();
+        matches.put("api", archivedCommit("api", "a".repeat(40)));
+        matches.put("web", archivedCommit("web", "b".repeat(40)));
+        when(artifactLookup.find(app, pinned)).thenReturn(matches);
+        List<String> selected = List.of("web", "keep", "old", "api");
+
+        AppReleasePreviewView preview = service.preview("app1", selected, Map.of(), "t1");
+        assertThat(preview.problems()).isEmpty();
+        assertThat(preview.commitMessages()).extracting(AppReleasePreviewView.CommitMessage::message)
+                .containsExactly("web", "api");
+        service.create("app1", selected, Map.of(), null, "bob", "t1");
+        assertThat(createdRelease().getNote()).isEqualTo("[bbbbbbb] web\n\n[aaaaaaa] api");
+        verify(artifactLookup, times(2)).find(app, pinned);
+    }
+
+    /** 为归档构造一条从源码节点到镜像节点的路径，让发布说明能核对提交来源。 */
+    private static ReleaseArtifactLookup.Match archivedCommit(String name, String sha) {
+        PlatformPipelineRun run = new PlatformPipelineRun();
+        run.setRunName("build-" + name);
+        run.setCanvasJson("""
+                {"nodes":[{"id":"repo"},{"id":"push"}],"edges":[{"from":"repo","to":"push"}]}
+                """);
+        run.setSourceJson(JSON.writeValueAsString(List.of(Map.of("nodeId", "repo", "sha", sha, "message", name))));
+        return new ReleaseArtifactLookup.Match(run, "push");
+    }
+
+    /** 必须补选的服务单独返回，不是阻断提交说明查询的表单错误。 */
+    @Test
+    void previewCanShowPinnedCommitWhileAnotherServiceStillNeedsSelection() {
+        String tag = "main@sha256:" + "a".repeat(64);
+        Map<String, Object> web = svc(tag, "BACKEND", "${api.url}");
+        when(services.selectByApp("app1")).thenReturn(List.of(row("web", web, false), row("api", svc("1"), false)));
+        Map<String, String> pinned = Map.of("web", "harbor.local/demo/x:" + tag);
+        when(artifactLookup.find(app, pinned)).thenReturn(Map.of("web", archivedCommit("web", "a".repeat(40))));
+
+        AppReleasePreviewView preview = service.preview("app1", List.of("web"), Map.of(), "t1");
+        assertThat(preview.requiredKeys()).containsExactly("api");
+        assertThat(preview.problems()).isEmpty();
+        assertThat(preview.commitMessages()).extracting(AppReleasePreviewView.CommitMessage::message)
+                .containsExactly("web");
+        verify(client, never()).render(any());
+    }
+
     @Test
     void automaticDeploymentChecksTheLiveServiceAndOnlyChangesItsImage() {
         PipelineRunService runs = mock(PipelineRunService.class);
@@ -399,6 +463,33 @@ class AppReleaseServiceTest {
         });
         live(3, online);
         return new Batch(run, targets, repositories, rows, images);
+    }
+
+    /** 老服务未显式保存副本数。自动部署要校验替换镜像后的配置，但不能将表单默认值写回草稿或快照。 */
+    @Test
+    void automaticImageChangePreservesOmittedLegacyFields() {
+        Batch batch = fiveServices();
+        PlatformAppService saved = batch.rows().getFirst();
+        Map<String, Object> legacy = AppSnapshot.parseMap(saved.getDesiredJson());
+        legacy.remove("replicas");
+        String original = JSON.writeValueAsString(legacy);
+        saved.setDesiredJson(original);
+        live(3, Map.of("svc-1", legacy));
+        when(services.selectByApp("app1")).thenReturn(List.of(saved));
+
+        // 用同一份旧配置作为线上版本和草稿，避免把本次镜像变化当成已有待发布改动。
+        List<BuildArtifact> targets = List.of(batch.targets().getFirst());
+        AppReleaseService.AutomaticRelease automatic = new AppReleaseService.AutomaticRelease(3, null, id -> {});
+        K8sServerGateway.runAs("Bearer delegated",
+                () -> service.createAutomatic("app1", "alice", "t1", targets, automatic));
+
+        ArgumentCaptor<PlatformAppService> updates = ArgumentCaptor.forClass(PlatformAppService.class);
+        verify(services).updateWithVersion(updates.capture());
+        Map<String, Object> updated = AppSnapshot.parseMap(updates.getValue().getDesiredJson());
+        assertThat(AppPending.changedFields(legacy, updated)).containsExactlyInAnyOrder("imageTag", "buildSource");
+        assertThat(saved.getDesiredJson()).isEqualTo(original);
+        AppSnapshot next = AppSnapshot.parse(createdSnapshot());
+        assertThat(next.services().get("svc-1")).isEqualTo(updated);
     }
 
     @Test
@@ -530,6 +621,8 @@ class AppReleaseServiceTest {
     void editedExternalDependencyMakesReferencingServicesPending() {
         externalDependencyEdited();
         AppReleasePreviewView v = service.preview("app1", List.of(), Map.of(), "t1");
+        // 浏览待发布列表时没有勾选项，依赖变化只计入待发布改动。
+        assertThat(v.requiredKeys()).isEmpty();
         assertThat(v.pendingKeys()).containsExactlyInAnyOrder("api", "job");
         assertThat(v.changes()).anySatisfy(c -> {
             assertThat(c.key()).isEqualTo("api");
@@ -550,6 +643,120 @@ class AppReleaseServiceTest {
         assertThat(v.requiredKeys()).containsExactly("api");
         assertThatThrownBy(() -> service.create("app1", List.of("job"), Map.of(), null, "bob", "t1"))
                 .isInstanceOf(CloudPlatformException.class).hasMessageContaining("api");
+        verify(releases, never()).insert(any());
+    }
+
+    /** 复制应用允许编辑解除绑定要求。读取旧配置前必须先取得当时的要求，避免并发编辑造成错误放行。 */
+    @Test
+    void previewReadsCopyRequirementsBeforeLiveAndDesiredAndKeepsUncheckedTargetImages() {
+        live(2, Map.of("api", svc("1"), "old", svc("1")));
+        when(services.selectByApp("app1")).thenReturn(List.of(
+                row("api", svc("2"), false), row("job", svc("3"), false)));
+
+        // 未勾选也要展示新增和修改的目标镜像，缺少草稿的线上服务按删除展示。
+        AppReleasePreviewView preview = service.preview("app1", null, null, "t1");
+        assertThat(preview.selectedKeys()).isEmpty();
+        assertThat(preview.requiredKeys()).isEmpty();
+        assertThat(preview.problems()).isEmpty();
+        assertThat(preview.pendingKeys()).containsExactly("api", "job", "old");
+        assertThat(preview.changes()).extracting(AppReleasePreviewView.Change::toImage)
+                .containsExactly("harbor.local/demo/x:2", "harbor.local/demo/x:3", null);
+        InOrder reads = Mockito.inOrder(copies, releases, services, depRows);
+        reads.verify(copies).selectByTarget("app1");
+        reads.verify(releases).selectByNo("app1", 2);
+        reads.verify(services).selectByApp("app1");
+        reads.verify(depRows).selectByApp("app1");
+        verify(client, never()).render(any());
+    }
+
+    /** 先补所选服务直接引用的新服务，再补受外部依赖变动影响的服务，重复引用只提示一次。 */
+    @Test
+    void requiredKeysFollowReferenceOrderBeforeExternalDependencyChanges() {
+        externalDependencyEdited();
+        Map<String, Object> job = svc("2", "CACHE", "${redis.url}", "BACKEND", "${backend.url}");
+        Map<String, Object> web = svc("2", "CACHE", "${redis.url}");
+        when(services.selectByApp("app1")).thenReturn(List.of(
+                row("api", svc("1", "DB", "${ext.host}"), false), row("web", web, false),
+                row("job", job, false), row("backend", svc("1"), false), row("redis", svc("1"), false)));
+        List<String> selected = Arrays.asList(null, "job", " ", "web", "job", "@app");
+
+        // 应用设置没有变化，预览同时列出勾选错误和依赖，正式提交先提示补选。
+        AppReleasePreviewView preview = service.preview("app1", selected, Map.of(), "t1");
+        assertThat(preview.selectedKeys()).containsExactly("job", "web", "@app");
+        assertThat(preview.requiredKeys()).containsExactly("redis", "backend", "api");
+        assertThat(preview.problems()).containsExactly("应用设置没有待发布的改动");
+        assertThatThrownBy(() -> service.create("app1", selected, Map.of(), null, "bob", "t1"))
+                .hasMessageContaining("需要一并勾选").hasMessageEndingWith("redis、backend、api");
+        verify(client, never()).render(any());
+        verify(releases, never()).insert(any());
+    }
+
+    /** 全部删除仍需走专门的下线流程。仅浏览待删除项时不应报错。 */
+    @Test
+    void removingTheLastServiceRequiresAnOfflineRelease() {
+        live(2, Map.of("api", svc("1")));
+        when(services.selectByApp("app1")).thenReturn(List.of(row("api", svc("1"), true)));
+        AppReleasePreviewView pending = service.preview("app1", List.of(), Map.of(), "t1");
+        assertThat(pending.problems()).isEmpty();
+        assertThat(pending.pendingKeys()).containsExactly("api");
+
+        AppReleasePreviewView deleting = service.preview("app1", List.of("api"), Map.of(), "t1");
+        assertThat(deleting.problems()).containsExactly("发布后应用至少要保留一个服务");
+        assertThatThrownBy(() -> service.create("app1", List.of("api"), Map.of(), null, "bob", "t1"))
+                .hasMessage("发布后应用至少要保留一个服务");
+        verify(client, never()).render(any());
+        verify(releases, never()).insert(any());
+    }
+
+    /** 线上 web 引用 api。端口变化时即使 web 的草稿已移除引用，也要按线上配置重新渲染它。 */
+    @ParameterizedTest
+    @CsvSource({"8080, online, true", "9090, online, false", "8080, , false", "8080, '   ', false"})
+    void retainedServicesMatchPreviewAndSnapshotWhenReferencedPortChanges(
+            int port, String manifest, boolean keepWeb) {
+        Map<String, Object> onlineWeb = svc("1", "BACKEND", "${api.url}");
+        live(1, Map.of("api", svc("1"), "web", onlineWeb));
+        releases.selectByNo("app1", 1).setManifest(manifest);
+        Map<String, Object> api = svc("2");
+        api.put("port", port);
+        when(services.selectByApp("app1")).thenReturn(List.of(
+                row("api", api, false), row("web", svc("draft"), false)));
+
+        // 重新渲染引用方不会要求用户勾选它，也不能把它尚未发布的草稿带入快照。
+        AppReleasePreviewView preview = service.preview("app1", List.of("api"), Map.of(), "t1");
+        assertThat(preview.problems()).isEmpty();
+        assertThat(preview.requiredKeys()).isEmpty();
+        ArgumentCaptor<AppRenderRequestDTO> render = ArgumentCaptor.forClass(AppRenderRequestDTO.class);
+        verify(client).render(render.capture());
+        AppRenderRequestDTO request = render.getValue();
+        Set<String> publishing = keepWeb ? Set.of("api") : Set.of("api", "web");
+        assertThat(request.getSpec().getNodes()).extracting(AppNodeDTO::getKey)
+                .containsExactlyInAnyOrderElementsOf(publishing);
+        assertThat(request.getRetainedNodes()).isEqualTo(keepWeb ? Set.of("web") : null);
+        assertThat(request.getPreviousManifest()).isEqualTo(keepWeb ? manifest : null);
+
+        // 对照创建时落库的完整快照与预览时的实际渲染范围。
+        service.create("app1", List.of("api"), Map.of(), null, "bob", "t1");
+        AppSnapshot next = AppSnapshot.parse(createdSnapshot());
+        assertThat(next.services().get("web")).isEqualTo(onlineWeb);
+        assertThat(next.publishing().keySet()).isEqualTo(publishing);
+        assertThat(next.retained()).isEqualTo(keepWeb ? Set.of("web") : Set.of());
+    }
+
+    /** 已删除服务的引用方必须重新校验，不能复用旧清单掩盖失效引用。 */
+    @Test
+    void removingReferencedServiceRevalidatesTheUnselectedCaller() {
+        Map<String, Object> web = svc("1", "BACKEND", "${api.url}");
+        live(1, Map.of("api", svc("1"), "web", web));
+        releases.selectByNo("app1", 1).setManifest("online");
+        when(services.selectByApp("app1")).thenReturn(List.of(
+                row("api", svc("1"), true), row("web", web, false)));
+
+        AppReleasePreviewView preview = service.preview("app1", List.of("api"), Map.of(), "t1");
+        assertThat(preview.requiredKeys()).isEmpty();
+        assertThat(preview.problems()).anySatisfy(message -> assertThat(message).contains("web", "不存在", "api"));
+        assertThatThrownBy(() -> service.create("app1", List.of("api"), Map.of(), null, "bob", "t1"))
+                .hasMessageContaining("web").hasMessageContaining("不存在的依赖或服务 api");
+        verify(client, never()).render(any());
         verify(releases, never()).insert(any());
     }
 
@@ -637,6 +844,24 @@ class AppReleaseServiceTest {
         service.create("app1", List.of("jobs"), Map.of(), null, "bob", "t1");
         assertThat(AppSnapshot.parse(createdSnapshot()).services()).containsOnlyKeys("jobs");
         verify(executions).insert(any());
+    }
+
+    /** 复制来的服务还有待绑定项时，先报告绑定问题，不查询镜像归档。 */
+    @Test
+    void missingCopyBindingSuppressesPinnedImageLookup() {
+        Map<String, Object> source = svc("main@sha256:" + "a".repeat(64));
+        source.put("imagePullSecrets", List.of("source-registry"));
+        // 使用复制流程生成真实的占位符和待绑定信息，避免测试自行约定其存储格式。
+        AppCopyBindings.Prepared copy = copyBindings.prepare(new AppSnapshot(Map.of("api", source), List.of()));
+        PlatformAppCopy origin = new PlatformAppCopy();
+        origin.setPendingJson(copy.pendingJson());
+        when(copies.selectByTarget("app1")).thenReturn(origin);
+        when(services.selectByApp("app1")).thenReturn(List.of(row("api", copy.services().get("api"), false)));
+
+        AppReleasePreviewView preview = service.preview("app1", List.of("api"), Map.of(), "t1");
+        assertThat(preview.changes().getFirst().toImage()).contains("@sha256:");
+        assertThat(preview.problems()).anySatisfy(message -> assertThat(message).contains("source-registry"));
+        Mockito.verifyNoInteractions(artifactLookup);
     }
 
     @Test
@@ -1096,12 +1321,79 @@ class AppReleaseServiceTest {
         verify(releases, never()).insert(any());
     }
 
+    /** 空勾选的预览仍展示镜像问题，提交则优先提示用户选择改动。 */
     @Test
     void imageOverrideForUnselectedServiceIsAnError() {
         live(1, Map.of("api", svc("1")));
         when(services.selectByApp("app1")).thenReturn(List.of(row("api", svc("1"), false)));
+        AppReleasePreviewView preview = service.preview("app1", List.of(), Map.of("api", "2"), "t1");
+        assertThat(preview.problems()).containsExactly("镜像 tag 只能用于本次勾选的、非删除的服务：api");
         assertThatThrownBy(() -> service.create("app1", List.of(), Map.of("api", "2"), null, "bob", "t1"))
-                .isInstanceOf(CloudPlatformException.class);
+                .isInstanceOf(CloudPlatformException.class).hasMessage("请至少勾选一项改动");
+        verify(services, never()).updateWithVersion(any());
+        verify(releases, never()).insert(any());
+    }
+
+    /** 勾选已有改动的 api，保证提交能走到镜像目标校验，分别覆盖未勾选、待删除和不存在的服务。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"web", "old", "missing"})
+    void invalidImageTargetBlocksAnOtherwiseSelectedRelease(String target) {
+        live(1, Map.of("api", svc("1"), "web", svc("1"), "old", svc("1")));
+        when(services.selectByApp("app1")).thenReturn(List.of(
+                row("api", svc("2"), false), row("web", svc("1"), false), row("old", svc("1"), true)));
+        List<String> selected = "web".equals(target) ? List.of("api") : List.of("api", target);
+        Map<String, String> images = Map.of(target, "3");
+        String problem = "镜像 tag 只能用于本次勾选的、非删除的服务：" + target;
+
+        // 缺失服务还会触发勾选校验，预览与提交都应保留镜像错误在前的顺序。
+        AppReleasePreviewView preview = service.preview("app1", selected, images, "t1");
+        List<String> expected = "missing".equals(target)
+                ? List.of(problem, "服务 missing 没有待发布的改动") : List.of(problem);
+        assertThat(preview.problems()).containsExactlyElementsOf(expected);
+        assertThatThrownBy(() -> service.create("app1", selected, images, null, "bob", "t1"))
+                .isInstanceOf(CloudPlatformException.class).hasMessage(String.join("；", expected));
+        verify(client, never()).render(any());
+        verify(services, never()).updateWithVersion(any());
+        verify(releases, never()).insert(any());
+        verify(executions, never()).insert(any());
+    }
+
+    /** 标签覆盖后与已保存草稿相同，仍可发布草稿，但不能多写一次版本。 */
+    @Test
+    void matchingTrimmedTagPublishesDraftWithoutWritingAnotherVersion() {
+        live(1, Map.of("api", svc("1")));
+        PlatformAppService draft = row("api", AppServiceDesired.normalize(svc("2")), false);
+        when(services.selectByApp("app1")).thenReturn(List.of(draft));
+        // 即便更新可以成功，也不应发起这次无变化的写入。
+        when(services.updateWithVersion(any())).thenReturn(1);
+        Map<String, String> images = Map.of("api", " 2 ");
+
+        // 预览和正式发布都采用去空白的标签，版本更新只取决于与草稿的差异。
+        AppReleasePreviewView preview = service.preview("app1", List.of("api"), images, "t1");
+        assertThat(preview.changes()).singleElement().satisfies(change ->
+                assertThat(change.toImage()).isEqualTo("harbor.local/demo/x:2"));
+        service.create("app1", List.of("api"), images, null, "bob", "t1");
+        AppSnapshot next = AppSnapshot.parse(createdSnapshot());
+        assertThat(next.services().get("api")).containsEntry("imageTag", "2");
+        verify(services, never()).updateWithVersion(any());
+    }
+
+    /** 同一服务的手工标签与构建产物互斥，冲突时在依赖计算及任何写入前拒绝。 */
+    @Test
+    void explicitArtifactCannotReplaceAManualTagForTheSameService() {
+        Batch batch = fiveServices();
+        BuildArtifact target = batch.targets().getFirst();
+        List<String> selected = List.of(target.serviceKey());
+        Map<String, String> tags = Map.of(target.serviceKey(), "manual");
+
+        assertThatThrownBy(() -> service.preview("app1", selected, tags, "t1", target))
+                .hasMessage("同一服务只能选择构建产物或手工镜像标签");
+        assertThatThrownBy(() -> service.create("app1", selected, tags, null, "bob", "t1", target))
+                .hasMessage("同一服务只能选择构建产物或手工镜像标签");
+        verify(depRows, never()).selectByApp(any());
+        verify(services, never()).updateWithVersion(any());
+        verify(releases, never()).insert(any());
+        Mockito.verifyNoInteractions(artifactLookup);
     }
 
     @Test
@@ -1911,6 +2203,24 @@ class AppReleaseServiceTest {
         assertThat(snap.services().get("api").get("imageTag")).isEqualTo("1");   // 服务未勾选：仍是线上
     }
 
+    /** 选中应用设置时全部服务都要按新设置重新渲染，但未选中的服务仍使用线上配置。 */
+    @Test
+    void selectedSettingsInvalidateRetainedManifestWithoutPublishingServiceDrafts() {
+        live(1, Map.of("api", svc("1")));
+        releases.selectByNo("app1", 1).setManifest("online");
+        app.setSettingsJson("{\"tracing\":true}");
+        when(services.selectByApp("app1")).thenReturn(List.of(row("api", svc("draft"), false)));
+
+        AppReleasePreviewView preview = service.preview("app1", List.of("@app"), Map.of(), "t1");
+        assertThat(preview.pendingKeys()).containsExactly("@app", "api");
+        assertThat(preview.problems()).isEmpty();
+        service.create("app1", List.of("@app"), Map.of(), null, "bob", "t1");
+        AppSnapshot snapshot = AppSnapshot.parse(createdSnapshot());
+        assertThat(snapshot.retained()).isEmpty();
+        assertThat(snapshot.publishing().get("api")).containsEntry("imageTag", "1");
+        assertThat(snapshot.app()).containsEntry("tracing", true);
+    }
+
     @Test
     void pickingUnchangedAppSettingsIsAnError() {
         liveWithApp(1, Map.of("api", svc("1")), Map.of("tracing", true));
@@ -2149,6 +2459,25 @@ class AppReleaseServiceTest {
         when(services.selectByApp("app1")).thenReturn(List.of(row("api", gw("1"), false), row("web", svc("1"), false)));
         assertThatThrownBy(() -> service.create("app1", List.of("@app"), Map.of(), null, "bob", "t1"))
                 .hasMessageContaining("先全量或回退再改网格");
+    }
+
+    /** 保持 L7 模式但切换 waypoint 仍影响灰度。灰度服务阻断原因优先于无改动提示。 */
+    @Test
+    void canaryAndWaypointErrorsFollowSelectedKeysAndAreNeverSubmitted() {
+        liveWithApp(1, canaryLive(), Map.of("mesh", Map.of("mode", "l7", "waypoint", "wp")));
+        app.setSettingsJson("{\"mesh\":{\"mode\":\"l7\",\"waypoint\":\"other\"}}");
+        when(services.selectByApp("app1")).thenReturn(List.of(
+                row("api", gw("1"), false), row("web", svc("1"), false)));
+        List<String> selected = List.of("api", "@app", "web");
+
+        AppReleasePreviewView preview = service.preview("app1", selected, Map.of(), "t1");
+        assertThat(preview.problems()).containsExactly(
+                "服务 api 灰度中，先全量或回退", "有服务在灰度（api），先全量或回退再改网格", "服务 web 没有待发布的改动");
+        assertThatThrownBy(() -> service.create("app1", selected, Map.of(), null, "bob", "t1"))
+                .hasMessage(String.join("；", preview.problems()));
+        verify(client, never()).render(any());
+        verify(releases, never()).insert(any());
+        verify(executions, never()).insert(any());
     }
 
     @Test

@@ -223,4 +223,32 @@ class ElasticsearchInstanceServiceTest {
         assertThat(api.written("PATCH", ES)).contains("elasticsearch-exporter");
         assertThat(api.posted(monitors)).contains(NAME + "-platform-metrics");
     }
+
+    /** R01-F09 的旧行为。主 CR 删除被拒后仍继续删除附属资源，当前调用不会把拒绝抛给 API。 */
+    @Test
+    void mainDeletionRejectionDoesNotStopAccessoryCleanup() {
+        MiddlewareDeleteRequestDTO req = new MiddlewareDeleteRequestDTO();
+        req.setClusterId("c");
+        req.setNamespace("demo");
+        req.setTenantId("tenant");
+        req.setName(NAME);
+        req.setCode("elasticsearch");
+        req.setKeepPvc(true);
+        api.write("DELETE", ES, 403, Map.of("kind", "Status", "code", 403, "reason", "Forbidden"));
+        api.write("DELETE", KIBANA, 200, KIBANA_CR);
+        service.delete(req);
+        assertThat(api.written("DELETE", ES)).isNotNull();
+        assertThat(api.written("DELETE", KIBANA)).isNotNull();
+    }
+
+    /** R01-F10 的旧行为。只提交 IK 不符合现有扩容字段判断，不会触发主 CR 更新。 */
+    @Test
+    void onlyIkSkipsTheMainPatch() {
+        MiddlewareScaleRequestDTO req = editRequest();
+        req.setIk(true);
+        api.write("PATCH", ES, 200, ES_CR);
+        service.scale(req);
+        assertThat(api.written("PATCH", ES)).isNull();
+        assertThat(api.written("PATCH", KIBANA)).isNull();
+    }
 }

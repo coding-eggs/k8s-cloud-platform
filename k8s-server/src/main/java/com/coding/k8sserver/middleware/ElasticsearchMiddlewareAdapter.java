@@ -436,26 +436,24 @@ public class ElasticsearchMiddlewareAdapter implements MiddlewareAdapter {
         if (req.getReplicas() != null) {
             nodeSet.put("count", Math.max(1, req.getReplicas()));
         }
-        Object podTemplateObj = nodeSet.get("podTemplate");
-        if (podTemplateObj instanceof Map<?, ?> podTemplate) {
-            Object specObj = ((Map<String, Object>) podTemplate).get("spec");
-            if (specObj instanceof Map<?, ?> podSpec) {
-                Object containersObj = ((Map<String, Object>) podSpec).get("containers");
-                if (containersObj instanceof List<?> containers && !containers.isEmpty()) {
-                    Map<String, Object> esContainer = (Map<String, Object>) containers.get(0);
-                    // 只带 ik 的请求不能把资源字段抹掉
-                    if (req.getCpuRequest() != null || req.getCpuLimit() != null
-                            || req.getMemoryRequest() != null || req.getMemoryLimit() != null) {
-                        esContainer.put("resources", resourcesOf(req));
-                    }
-                    if (Boolean.TRUE.equals(req.getIk())) {
-                        Object version = spec.get("version");
-                        String v = version == null ? DEFAULT_ES_VERSION : String.valueOf(version);
-                        ensureIk((Map<String, Object>) podSpec, esContainer, v,
-                                Images.resolve(ES_IMAGE_PREFIX + v, req));
-                    }
-                }
-            }
+        // 节点数已按请求更新。模板不完整时保留这个改动，不创建缺失的容器或资源字段。
+        if (!(nodeSet.get("podTemplate") instanceof Map<?, ?> podTemplate)
+                || !(podTemplate.get("spec") instanceof Map<?, ?> podSpec)
+                || !(podSpec.get("containers") instanceof List<?> containers) || containers.isEmpty()) {
+            return;
+        }
+        Map<String, Object> esContainer = (Map<String, Object>) containers.get(0);
+        // 只带 ik 的请求不能把资源字段抹掉
+        if (req.getCpuRequest() != null || req.getCpuLimit() != null
+                || req.getMemoryRequest() != null || req.getMemoryLimit() != null) {
+            esContainer.put("resources", resourcesOf(req));
+        }
+        if (Boolean.TRUE.equals(req.getIk())) {
+            Object version = spec.get("version");
+            String v = version == null ? DEFAULT_ES_VERSION : String.valueOf(version);
+            // 从存量 CR 选择版本，按本次镜像来源准备对应版本的 IK 安装容器。
+            ensureIk((Map<String, Object>) podSpec, esContainer, v,
+                    Images.resolve(ES_IMAGE_PREFIX + v, req));
         }
     }
 
@@ -482,14 +480,15 @@ public class ElasticsearchMiddlewareAdapter implements MiddlewareAdapter {
         if ("green".equals(st.get("health"))) {
             return null;
         }
-        if (st.get("conditions") instanceof List<?> conditions) {
-            for (Object c : conditions) {
-                if (c instanceof Map<?, ?> cm && "False".equals(cm.get("status"))) {
-                    Object msg = cm.get("message");
-                    if (msg != null && !String.valueOf(msg).isBlank()) {
-                        return "Kibana 异常：" + msg;
-                    }
-                }
+        // 同一 Kibana 可能报告多个失败条件，按原始顺序取首条非空消息。
+        List<?> conditions = st.get("conditions") instanceof List<?> list ? list : List.of();
+        for (Object c : conditions) {
+            if (!(c instanceof Map<?, ?> cm) || !"False".equals(cm.get("status"))) {
+                continue;
+            }
+            Object msg = cm.get("message");
+            if (msg != null && !String.valueOf(msg).isBlank()) {
+                return "Kibana 异常：" + msg;
             }
         }
         return "Kibana 健康状况 " + st.get("health");

@@ -1,7 +1,11 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.components.cache.RedisJsonCache;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.k8s.dto.StorageClassProvisionerDTO;
+import com.coding.common.models.middleware.MiddlewareCatalogItemDTO;
+import com.coding.common.models.middleware.MiddlewareConnectionDTO;
 import com.coding.common.models.middleware.MiddlewareCreateRequestDTO;
 import com.coding.common.models.middleware.MiddlewareFormOptionsDTO;
 import com.coding.common.models.middleware.MiddlewareInstanceLiveDTO;
@@ -10,9 +14,7 @@ import com.coding.common.models.middleware.MiddlewareOperatorStatusDTO;
 import com.coding.common.models.middleware.MiddlewarePasswordRequestDTO;
 import com.coding.common.models.middleware.MiddlewareScaleRequestDTO;
 import com.coding.common.models.middleware.MiddlewareStatusResultDTO;
-import com.coding.common.models.k8s.dto.StorageClassProvisionerDTO;
-import com.coding.common.models.middleware.MiddlewareCatalogItemDTO;
-import com.coding.common.models.middleware.MiddlewareConnectionDTO;
+import com.coding.common.models.objectstorage.ObjectCredentialDTO;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper;
 import com.coding.data.mapper.system.PlatformMiddlewareOperationMapper;
@@ -22,7 +24,6 @@ import com.coding.data.models.system.PlatformMiddlewareInstance;
 import com.coding.data.models.system.PlatformMiddlewareOperation;
 import com.coding.platformapi.images.ImageRegistry;
 import com.coding.platformapi.images.ImageRegistryService;
-import com.coding.common.components.cache.RedisJsonCache;
 import com.coding.platformapi.k8s.K8sMiddlewareClient;
 import com.coding.platformapi.metrics.MetricsService;
 import com.coding.platformapi.metrics.dto.MetricSeriesResponse;
@@ -39,7 +40,6 @@ import com.coding.platformapi.models.ObjectStorageBucketRef;
 import com.coding.platformapi.models.ObjectStorageBucketView;
 import com.coding.platformapi.models.ObjectStorageCreateBucket;
 import com.coding.platformapi.registry.HarborInstallLocator;
-import com.coding.common.models.objectstorage.ObjectCredentialDTO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -93,7 +93,8 @@ class MiddlewareServiceTest {
             JsonMapper.builder().build(), storageClasses, allocations, cache, metricsService,
             objectStorage, components, referenceGuard, imageRegistry,
             Mockito.mock(MiddlewareExposeService.class), clusterService, Mockito.mock(MiddlewareOwnership.class),
-            new ComponentFeatureGuard(components));
+            new ComponentFeatureGuard(components),
+            MiddlewareTestProducts.products(instances, objectStorage, components));
 
     @BeforeEach
     void noImageRegistryByDefault() {
@@ -1512,4 +1513,49 @@ class MiddlewareServiceTest {
         assertThat(service.list("c1", null, null, null))
                 .extracting(PlatformMiddlewareInstance::getVersion).containsExactly("8.0.36");
     }
+
+    /** 默认存储类的提示还要供没有显式选择存储类的表单使用，错误优先于警告。 */
+    @Test
+    void defaultStorageClassPublishesBothKeysWithOriginalPriority() {
+        StorageClassProvisionerDTO storage = new StorageClassProvisionerDTO();
+        storage.setName("fast");
+        storage.setIsDefault(true);
+        storage.setWarning("容量不足");
+        when(storageClasses.provisioners("c1")).thenReturn(List.of(storage));
+        MiddlewareFormOptionsDTO available = service.formOptions("c1", null);
+        assertThat(available.getStorageClassIssues()).isEmpty();
+        assertThat(available.getStorageClassWarnings()).containsEntry("fast", "容量不足").containsEntry("", "容量不足");
+
+        storage.setUnavailableReason("未就绪");
+        MiddlewareFormOptionsDTO blocked = service.formOptions("c1", null);
+        assertThat(blocked.getStorageClassIssues()).containsEntry("fast", "未就绪")
+                .containsEntry("", "默认存储类 fast 不可用，未就绪");
+        assertThat(blocked.getStorageClassWarnings()).isEmpty();
+    }
+
+    /** 实时响应重复时采用第一条。保留本地删除状态和没有实时响应的实例。 */
+    @Test
+    void refreshGroupRetainsDeletingAndUnreportedInstances() {
+        PlatformMiddlewareInstance deleting = instance("redis", "STANDALONE");
+        deleting.setStatus("DELETING");
+        PlatformMiddlewareInstance missing = instance("redis", "STANDALONE");
+        missing.setId("mwi_2");
+        missing.setName("other");
+        missing.setStatus("CREATING");
+        when(instances.selectByCluster("c1", null)).thenReturn(List.of(deleting, missing));
+        MiddlewareStatusResultDTO first = new MiddlewareStatusResultDTO();
+        first.setName(deleting.getName());
+        first.setStatus("READY");
+        first.setMessage("第一条");
+        MiddlewareStatusResultDTO duplicate = new MiddlewareStatusResultDTO();
+        duplicate.setName(deleting.getName());
+        duplicate.setMessage("第二条");
+        when(client.status(ArgumentMatchers.eq("redis"), any())).thenReturn(List.of(first, duplicate));
+
+        assertThat(service.list("c1", null, null, null))
+                .extracting(PlatformMiddlewareInstance::getStatus).containsExactly("DELETING", "CREATING");
+        assertThat(deleting.getMessage()).isEqualTo("第一条");
+        assertThat(missing.getMessage()).isNull();
+    }
+
 }

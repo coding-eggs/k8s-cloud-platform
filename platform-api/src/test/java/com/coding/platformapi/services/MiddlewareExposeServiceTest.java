@@ -13,6 +13,8 @@ import com.coding.platformapi.k8s.K8sMiddlewareClient;
 import com.coding.platformapi.models.MiddlewareExposeView;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mockito;
@@ -30,6 +32,7 @@ import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /** 验证中间件对外访问配置与入口资源的关联。 */
@@ -58,7 +61,10 @@ class MiddlewareExposeServiceTest {
         client = mock(K8sMiddlewareClient.class);
         appClient = mock(K8sAppClient.class);
         guard = mock(ComponentFeatureGuard.class);
-        service = new MiddlewareExposeService(instances, rows, ports, listeners, nodePorts, client, appClient, guard, Mockito.mock(MiddlewareOwnership.class));
+        service = new MiddlewareExposeService(instances, rows, ports, listeners, nodePorts, client, appClient,
+                guard, Mockito.mock(MiddlewareOwnership.class),
+                MiddlewareTestProducts.products(instances, mock(ObjectStorageService.class),
+                        mock(ClusterComponentService.class)));
         mysql = new PlatformMiddlewareInstance();
         mysql.setId("mwi_1");
         mysql.setTenantId("t1");
@@ -188,6 +194,20 @@ class MiddlewareExposeServiceTest {
                 .isInstanceOf(CloudPlatformException.class);
     }
 
+    /** 没有对应产品时，列表和更新均沿用不支持提示，不能进入端口分配或路由下发。 */
+    @Test
+    void unregisteredProductDoesNotExposeOrAllocatePorts() {
+        mysql.setCode("unknown");
+        MiddlewareExposeView view = service.list("mwi_1", "t1");
+        assertThat(view.unsupportedReason()).isEqualTo("该中间件暂不支持对外暴露");
+        assertThat(view.unauthenticated()).isFalse();
+        assertThat(view.endpoints()).isEmpty();
+
+        assertThatThrownBy(() -> service.update("mwi_1", "rw", "NODEPORT", "t1"))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining(view.unsupportedReason());
+        verifyNoInteractions(rows, ports, listeners, nodePorts, client, appClient, guard);
+    }
+
     @Test
     void cleanupDeletesObjectsReleasesPortsAndRows() {
         PlatformIngressPort held = new PlatformIngressPort();
@@ -226,4 +246,61 @@ class MiddlewareExposeServiceTest {
         assertThat(view.endpoints().get(1).port()).isEqualTo(31001);
         assertThat(view.endpoints().get(0).target()).isEqualTo("orders-haproxy:3306");
     }
+
+    /** 集群内能连接的地址不一定允许对外暴露，产品、模式和旧配置的区别须保留。 */
+    @ParameterizedTest
+    @CsvSource({
+            "mysql,CLUSTER,orders-haproxy:3306/TCP orders-haproxy:3307/TCP",
+            "postgresql,HA,orders-rw:5432/TCP orders-ro:5432/TCP",
+            "redis,STANDALONE,orders:6379/TCP", "redis,CLUSTER,", "redis,SENTINEL,",
+            "rabbitmq,SINGLE,orders:5672/TCP orders:15672/HTTP",
+            "elasticsearch,CLUSTER,orders-es-http:9200/TCP orders-kb-http:5601/TCP",
+            "milvus,STANDALONE,orders-milvus:19530/TCP", "kafka,CLUSTER,", "nacos,STANDALONE,", "legacy,OLD,"
+    })
+    void exposureFollowsProductAndMode(String code, String mode, String targets) {
+        mysql.setCode(code);
+        mysql.setMode(mode);
+        MiddlewareExposeView view = service.list("mwi_1", "t1");
+        if (targets == null) {
+            assertThat(view.unsupportedReason()).isNotBlank();
+            assertThat(view.endpoints()).isEmpty();
+            return;
+        }
+        assertThat(view.unauthenticated()).isEqualTo("milvus".equals(code));
+        assertThat(view.endpoints()).extracting(ep -> ep.target() + "/" + ep.protocol())
+                .containsExactly(targets.split(" "));
+    }
+
+    /** 显式关闭 TLS 和 Kibana 时只提供 HTTP 入口。 */
+    @Test
+    void disabledKibanaIsNotAdvertised() {
+        mysql.setCode("elasticsearch");
+        mysql.setSpecJson("{\"tls\":false,\"kibana\":false}");
+        assertThat(service.list("mwi_1", "t1").endpoints())
+                .extracting(ep -> ep.key() + "/" + ep.protocol()).containsExactly("http/HTTP");
+    }
+
+    /** 旧快照为 JSON null 时，鉴权提示在更新后的列表阶段才读取，不能提前阻断写入。 */
+    @Test
+    void milvusWarningIsOnlyReadWhenReturningTheUpdatedList() {
+        mysql.setCode("milvus");
+        mysql.setSpecJson("null");
+        assertThatThrownBy(() -> service.update("mwi_1", "grpc", "NONE", "t1"))
+                .isInstanceOf(NullPointerException.class);
+        InOrder order = inOrder(client, rows);
+        order.verify(client).exposeApply(any());
+        order.verify(rows).deleteByKey("mwi_1", "grpc");
+    }
+
+    /** 实例未选择有效方式时，更新错误优先于列表页的鉴权提示。 */
+    @Test
+    void invalidExposureModeIsRejectedBeforeMilvusWarning() {
+        mysql.setCode("milvus");
+        mysql.setSpecJson("null");
+        assertThatThrownBy(() -> service.update("mwi_1", "grpc", "BAD", "t1"))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("不支持的暴露方式");
+        verify(client, never()).exposeApply(any());
+        verify(rows, never()).upsert(any());
+    }
+
 }

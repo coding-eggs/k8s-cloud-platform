@@ -469,4 +469,32 @@ class ElasticsearchMiddlewareAdapterTest {
         return res;
     }
 
+    /** 规格合法但缺少容器模板时，副本数仍先更新，不能补造主容器。 */
+    @Test
+    void scaleRetainsCountUpdateWhenTemplateIsIncomplete() {
+        GenericKubernetesResource live = adapter.buildCreate(req(1)).get(0).resource();
+        Map<String, Object> first = nodeSet(live);
+        MiddlewareScaleRequestDTO scale = new MiddlewareScaleRequestDTO();
+        scale.setReplicas(3);
+        scale.setIk(true);
+        for (Object template : List.of("unexpected", Map.of(), Map.of("spec", Map.of("containers", List.of())))) {
+            first.put("count", 1);
+            first.put("podTemplate", template);
+            adapter.applyScale(live, ElasticsearchMiddlewareAdapter.CRD, scale);
+            assertThat(first).containsEntry("count", 3).containsEntry("podTemplate", template);
+        }
+    }
+
+    /** 非绿色 Kibana 优先使用第一条有消息的失败条件。 */
+    @Test
+    void kibanaKeepsFirstNonBlankFailureInConditionOrder() {
+        GenericKubernetesResource kb = new GenericKubernetesResource();
+        kb.setAdditionalProperty("status", Map.of("health", "red", "conditions", List.of(
+                "unexpected", Map.of("status", "False", "message", " "),
+                Map.of("status", "True", "message", "ok"),
+                Map.of("status", "False", "message", "first"),
+                Map.of("status", "False", "message", "second"))));
+        assertThat(ElasticsearchMiddlewareAdapter.kibanaProblem(kb)).isEqualTo("Kibana 异常：first");
+    }
+
 }

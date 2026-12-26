@@ -1,7 +1,9 @@
-package com.coding.k8sserver.controllers.cluster;
+package com.coding.k8sserver.components.install;
 
 import com.coding.common.models.image.ImageReference;
 import com.coding.common.models.k8s.dto.LonghornPlan;
+import com.coding.common.models.k8s.dto.LonghornPlan.Report;
+import com.coding.common.models.k8s.dto.LonghornPlan.Result;
 import io.fabric8.kubernetes.api.model.Event;
 import io.fabric8.kubernetes.api.model.EventList;
 import io.fabric8.kubernetes.api.model.Node;
@@ -24,7 +26,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
-import static com.coding.common.models.k8s.dto.LonghornPlan.*;
+import static com.coding.common.models.k8s.dto.LonghornPlan.PROBE_IMAGE;
 
 /** 只有管理员主动预检和安装/升级时才建短命 Pod。只读宿主机，不安装软件、不创建目录。 */
 @Slf4j
@@ -55,6 +57,7 @@ final class LonghornPreflight {
             test -x /sbin-host/mount.nfs || echo '未安装 NFS 客户端，仅建议使用 RWO'
             """;
 
+    /** 只接受可调度、已就绪且系统和架构受支持的节点，返回首个阻断原因。 */
     static String blocked(Node n) {
         if (n == null || n.getStatus() == null || n.getStatus().getNodeInfo() == null) {
             return "节点不存在或尚未上报系统信息";
@@ -66,7 +69,8 @@ final class LonghornPreflight {
         if (String.valueOf(info.getKernelVersion()).toLowerCase(Locale.ROOT).matches(".*(microsoft|wsl).*")) {
             return "不使用 WSL 节点承载 Longhorn";
         }
-        if (n.getStatus().getConditions().stream().noneMatch(c -> "Ready".equals(c.getType()) && "True".equals(c.getStatus()))
+        if (n.getStatus().getConditions().stream()
+                .noneMatch(c -> "Ready".equals(c.getType()) && "True".equals(c.getStatus()))
                 || Boolean.TRUE.equals(n.getSpec().getUnschedulable())) {
             return "节点未就绪或已暂停调度";
         }
@@ -76,14 +80,17 @@ final class LonghornPreflight {
         return null;
     }
 
+    /** 探测 Pod 绑定到目标节点，只读挂载所选目录，仅对未由平台管理的节点额外检查数据盘为空。 */
     static Pod pod(String node, String path, String image, boolean existing) {
         return new PodBuilder().withNewMetadata().withGenerateName("platform-longhorn-check-").withNamespace(PROBE_NS)
                 .addToLabels("platform.coding/probe", "longhorn").endMetadata()
                 .withNewSpec().withNodeName(node).withHostPID(true).withRestartPolicy("Never")
                 .withAutomountServiceAccountToken(false).withEnableServiceLinks(false)
                 .withActiveDeadlineSeconds(60L).withTerminationGracePeriodSeconds(1L)
-                .addNewVolume().withName("disk").withNewHostPath().withPath(path).withType("Directory").endHostPath().endVolume()
-                .addNewVolume().withName("tools").withNewHostPath().withPath("/usr/sbin").withType("Directory").endHostPath().endVolume()
+                .addNewVolume().withName("disk")
+                .withNewHostPath().withPath(path).withType("Directory").endHostPath().endVolume()
+                .addNewVolume().withName("tools")
+                .withNewHostPath().withPath("/usr/sbin").withType("Directory").endHostPath().endVolume()
                 .addNewContainer().withName("check").withImage(image).withImagePullPolicy("IfNotPresent")
                 .withCommand("sh", "-ec", SCRIPT, "check", path, existing ? "existing" : "new")
                 .withNewSecurityContext().withPrivileged(false).withReadOnlyRootFilesystem(true)
@@ -94,30 +101,21 @@ final class LonghornPreflight {
                 .endContainer().endSpec().build();
     }
 
-    /** 收集目标节点的安装前检查结果。 */
+    /** 每次预检使用独立线程池，最多并行检查十个节点，按计划中的顺序汇总结果。 */
     static Report inspect(KubernetesClient client, LonghornPlan plan, String host, String project) {
         plan.validate();
+        // 根据本次选择的镜像源生成探测镜像，所有节点使用同一镜像。
         String image = ImageReference.parse(PROBE_IMAGE).mirror(host, project);
-        ArrayList<LonghornPlan.Result> results = new ArrayList<Result>();
+        List<Result> results = new ArrayList<>();
         int parallelism = Math.min(10, plan.nodes().size());
         try (ThreadPoolExecutor pool = new ThreadPoolExecutor(parallelism, parallelism, 0L, TimeUnit.MILLISECONDS,
-                new ArrayBlockingQueue<>(plan.nodes().size()), Thread.ofPlatform().name("longhorn-preflight-", 0).factory(),
+                new ArrayBlockingQueue<>(plan.nodes().size()),
+                Thread.ofPlatform().name("longhorn-preflight-", 0).factory(),
                 new ThreadPoolExecutor.AbortPolicy())) {
-            List<Future<LonghornPlan.Result>> checks = plan.nodes().stream().map(name -> pool.submit(() -> {
-                try {
-                    Node n = client.nodes().withName(name).get();
-                    String reason = blocked(n);
-                    if (reason != null) {
-                        return new Result(name, false, reason);
-                    }
-                    boolean existing = LonghornLifecycle.owned(n);
-                    return check(client, name, plan.diskPath(), pod(name, plan.diskPath(), image, existing));
-                } catch (Exception e) {
-                    log.warn("Longhorn 节点 {} 预检失败", name, e);
-                    return new Result(name, false, "无法完成预检，请检查节点连接和 kube-system 中创建、读取预检 Pod 的权限");
-                }
-            })).toList();
-            for (Future<LonghornPlan.Result> check : checks) {
+            // 先提交所有节点，再按原顺序等待，单个节点的探测失败仍保留其他节点的结果。
+            List<Future<Result>> checks = plan.nodes().stream()
+                    .map(name -> pool.submit(() -> inspectNode(client, name, plan, image))).toList();
+            for (Future<Result> check : checks) {
                 results.add(check.get());
             }
         } catch (InterruptedException e) {
@@ -130,10 +128,42 @@ final class LonghornPreflight {
         return new Report(results);
     }
 
+    /** 单个节点先核对准入条件，再创建临时 Pod。预检失败只影响该节点的报告。 */
+    private static Result inspectNode(KubernetesClient client, String name, LonghornPlan plan, String image) {
+        try {
+            Node node = client.nodes().withName(name).get();
+            // 缺少系统信息、已暂停调度等情形直接返回，不能创建探测 Pod。
+            String reason = blocked(node);
+            if (reason != null) {
+                return new Result(name, false, reason);
+            }
+            // 只有已由平台管理的节点才沿用已有磁盘检查条件。
+            boolean existing = LonghornManagedRelease.owned(node);
+            Pod pod = pod(name, plan.diskPath(), image, existing);
+            NonNamespaceOperation<Pod, PodList, PodResource> pods = client.pods().inNamespace(PROBE_NS);
+            Pod created = pods.resource(pod).create();
+            PodResource resource = pods.withName(created.getMetadata().getName());
+            try {
+                // 按 API 返回的 Pod 身份读取状态，不能复用同名替代 Pod 的结果。
+                return awaitProbe(client, name, plan.diskPath(), pod, created, resource);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return new Result(name, false, "预检已中断，请重试");
+            } finally {
+                // 仅删除本次创建的探测 Pod。删除失败与其他节点访问异常沿用同一失败处理。
+                pods.resource(created).delete();
+            }
+        } catch (Exception e) {
+            log.warn("Longhorn 节点 {} 预检失败", name, e);
+            return new Result(name, false, "无法完成预检，请检查节点连接和 kube-system 中创建、读取预检 Pod 的权限");
+        }
+    }
+
     private static String mountFailure(KubernetesClient client, Pod created, String diskPath) {
         String uid = created.getMetadata().getUid();
         try {
             EventList events = client.v1().events().inNamespace(PROBE_NS).withField("involvedObject.uid", uid).list();
+            // 再按事件中的对象 UID 和挂载路径核对，忽略其他卷的告警。
             return mountFailure(events.getItems(), uid, diskPath);
         } catch (RuntimeException unavailable) {
             // 事件查询权限不足时，仍可根据容器退出状态完成预检。
@@ -162,57 +192,44 @@ final class LonghornPreflight {
         return null;
     }
 
-    /**
-     * 核对 Longhorn 安装计划及各节点的准备条件。
-     *
-     * @param client 访问目标集群的客户端
-     * @param name 目标名称
-     */
-    private static Result check(KubernetesClient client, String name, String diskPath, Pod pod) {
-        NonNamespaceOperation<Pod, PodList, PodResource> pods = client.pods().inNamespace(PROBE_NS);
-        Pod created = pods.resource(pod).create();
-        PodResource resource = pods.withName(created.getMetadata().getName());
-        // 探测 Pod 仅供本轮检查使用，读取观测结果失败也要删除。
-        try {
-            // 挂载失败时容器根本不会启动，Pod 可能一直 Pending。按 UID 查事件，避免等到超时。
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(65);
-            int delay = 1;
-            while (true) {
-                Pod current = resource.get();
-                if (current == null || !created.getMetadata().getUid().equals(current.getMetadata().getUid())) {
-                    return new Result(name, false, "预检 Pod 已被移除，请重新检查");
-                }
-                PodStatus status = current.getStatus();
-                if (status != null && "Succeeded".equals(status.getPhase())) {
-                    return new Result(name, true, resource.getLog().strip());
-                }
-                if (status != null && status.getContainerStatuses().stream().anyMatch(c -> c.getState() != null
-                        && c.getState().getWaiting() != null && List.of("ErrImagePull", "ImagePullBackOff", "InvalidImageName")
-                        .contains(String.valueOf(c.getState().getWaiting().getReason())))) {
-                    return new Result(name, false, "无法拉取预检镜像 " + pod.getSpec().getContainers().getFirst().getImage()
-                            + "，请检查镜像是否已同步及节点的仓库访问权限");
-                }
-                if (status == null || !"Running".equals(status.getPhase())) {
-                    String reason = mountFailure(client, created, diskPath);
-                    if (reason != null) {
-                        return new Result(name, false, reason);
-                    }
-                }
-                if (status != null && "Failed".equals(status.getPhase()) && !"DeadlineExceeded".equals(status.getReason())) {
-                    return new Result(name, false, resource.getLog().strip());
-                }
-                if (System.nanoTime() >= deadline || (status != null && "DeadlineExceeded".equals(status.getReason()))) {
-                    return new Result(name, false, "预检超时，请检查数据盘挂载点和预检镜像拉取情况");
-                }
-                TimeUnit.SECONDS.sleep(delay);
-                delay = Math.min(5, delay * 2);
+    /** 每轮只接受本次创建的 Pod。挂载异常先查事件，其他错误沿用容器状态及原超时顺序。 */
+    private static Result awaitProbe(KubernetesClient client, String name, String diskPath, Pod pod,
+                                     Pod created, PodResource resource) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(65);
+        int delay = 1;
+        while (true) {
+            Pod current = resource.get();
+            if (current == null || !created.getMetadata().getUid().equals(current.getMetadata().getUid())) {
+                return new Result(name, false, "预检 Pod 已被移除，请重新检查");
             }
-        } catch (InterruptedException e) {
-            // 恢复当前线程的中断标记，让外层任务仍能感知取消信号。
-            Thread.currentThread().interrupt();
-            return new Result(name, false, "预检已中断，请重试");
-        } finally {
-            pods.resource(created).delete();
+            PodStatus status = current.getStatus();
+            if (status != null && "Succeeded".equals(status.getPhase())) {
+                return new Result(name, true, resource.getLog().strip());
+            }
+            // 镜像拉取失败时直接提示预检镜像，避免将其误报为挂载异常。
+            if (status != null && status.getContainerStatuses().stream().anyMatch(c -> c.getState() != null
+                    && c.getState().getWaiting() != null
+                    && List.of("ErrImagePull", "ImagePullBackOff", "InvalidImageName")
+                    .contains(String.valueOf(c.getState().getWaiting().getReason())))) {
+                return new Result(name, false, "无法拉取预检镜像 " + pod.getSpec().getContainers().getFirst().getImage()
+                        + "，请检查镜像是否已同步及节点的仓库访问权限");
+            }
+            // 挂载错误可能让容器一直停在 Pending。按本次 Pod UID 过滤旧事件。
+            String reason = status == null || !"Running".equals(status.getPhase())
+                    ? mountFailure(client, created, diskPath) : null;
+            if (reason != null) {
+                return new Result(name, false, reason);
+            }
+            // 脚本失败返回日志，达到 Pod 或本地等待时限则使用统一的超时提示。
+            if (status != null && "Failed".equals(status.getPhase())
+                    && !"DeadlineExceeded".equals(status.getReason())) {
+                return new Result(name, false, resource.getLog().strip());
+            }
+            if (System.nanoTime() >= deadline || (status != null && "DeadlineExceeded".equals(status.getReason()))) {
+                return new Result(name, false, "预检超时，请检查数据盘挂载点和预检镜像拉取情况");
+            }
+            TimeUnit.SECONDS.sleep(delay);
+            delay = Math.min(5, delay * 2);
         }
     }
 }

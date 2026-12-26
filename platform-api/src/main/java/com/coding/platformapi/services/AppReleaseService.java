@@ -148,6 +148,7 @@ public class AppReleaseService {
     public AppReleasePreviewView preview(String appId, List<String> selectedKeys, Map<String, String> images,
                                          String tenantId, BuildArtifact artifact) {
         PlatformApplication app = AppGuard.require(apps, appId, tenantId);
+        // 预览按正式发布的规则计算变更、补选项和错误，镜像覆盖仅用于本次预览。
         Plan plan = plan(app, selectedKeys, images, artifact == null ? List.of() : List.of(artifact), false);
 
         List<String> problems = new ArrayList<>(plan.errors);
@@ -274,6 +275,7 @@ public class AppReleaseService {
         if (automatic != null && plannedLive != automatic.liveReleaseNo()) {
             throw error("构建期间线上版本已变更，请核对后手动发布");
         }
+        // 提交时重新读取台账计算计划。自动部署还要确认构建期间没有出现新的草稿改动。
         Plan plan = plan(app, selectedKeys, images, artifacts, automatic != null);
         if (plan.selected.isEmpty()) {
             throw error("请至少勾选一项改动");
@@ -951,8 +953,10 @@ public class AppReleaseService {
         return app.getLiveReleaseNo();
     }
 
+    /** 自动部署在触发和创建发布时都要确认服务已上线、未灰度且没有待发布改动。 */
     private static void checkCleanTarget(AppSnapshot live, PlatformAppService row, String key, Set<String> changedDeps) {
         Map<String, Object> deployed = live.services().get(key);
+        // 只比较目标服务的线上配置和原始草稿，同时计入该服务所用外部依赖的变化。
         if (row == null || deployed == null || AppCanary.of(deployed) != null
                 || !AppPending.compute(Map.of(key, deployed), List.of(row), changedDeps).isEmpty()) {
             throw error("自动部署要求目标服务 " + key + " 已上线、无待发布改动且未处于灰度中");
@@ -971,6 +975,7 @@ public class AppReleaseService {
                 throw error("请勾选产物对应的目标服务");
             }
         }
+        // 手工发布最多选择一个产物，自动部署已核对所有产物来自同一次运行，因此只读取一次归档。
         PlatformPipelineRun run = runs.get(artifacts.getFirst().runName());
         // 只有成功且带有制品的运行才可能用于发布，还要核对它与应用的归属。
         if (!"SUCCEEDED".equals(run.getStatus()) || run.getArtifactsJson() == null
@@ -980,6 +985,7 @@ public class AppReleaseService {
             throw error("运行归属不匹配或没有可发布产物");
         }
         Map<String, PipelineImageArtifact> byNode = new HashMap<>();
+        // 按构建节点定位镜像，归档中同名节点沿用首条非空记录。
         for (PipelineImageArtifact image : JSON.readValue(run.getArtifactsJson(), PipelineImageArtifact[].class)) {
             if (image != null) {
                 byNode.putIfAbsent(image.nodeName(), image);
@@ -996,21 +1002,27 @@ public class AppReleaseService {
             if (image == null) {
                 throw error(prefix + "产物不存在");
             }
+            // 按归档时的规则验证镜像和摘要，避免将无效引用拼入目标服务配置。
             if (PipelineImageArtifact.from(image.nodeName(), image.image(), image.digest()) == null) {
                 throw error(prefix + "归档镜像引用或摘要无效");
             }
+            // 仓库地址可含端口，最后一个冒号之后才是标签。
             int separator = image.image().lastIndexOf(':');
             PlatformAppService target = stored.get(key);
+            // 以原始草稿中的仓库为准，构建产物不能改变目标仓库或恢复待删除的服务。
             if (target == null || Boolean.TRUE.equals(target.getPendingDelete())
-                    || !image.image().substring(0, separator).equals(AppSnapshot.parseMap(target.getDesiredJson()).get("imageRepo"))) {
+                    || !image.image().substring(0, separator)
+                            .equals(AppSnapshot.parseMap(target.getDesiredJson()).get("imageRepo"))) {
                 throw error(prefix + "目标服务的镜像仓库与构建产物不一致");
             }
+            // 摘要随标签一起下发，同一服务已指定手工标签时保留原有冲突提示。
             if (tags.putIfAbsent(key, image.image().substring(separator + 1) + "@" + image.digest()) != null) {
                 throw error("同一服务只能选择构建产物或手工镜像标签");
             }
             LinkedHashMap<String, Object> buildSource = new LinkedHashMap<>(source);
             buildSource.put("nodeName", artifact.nodeName());
             if (run.getSourceJson() != null) {
+                // 记录本节点关联的提交摘要，发布说明按提交去重。
                 buildSource.put("commits", notes.include(run, artifact.nodeName()));
             }
             sources.put(key, buildSource);
@@ -1018,194 +1030,346 @@ public class AppReleaseService {
         return sources;
     }
 
-    /** 结合服务、依赖及发布配置计算本次发布计划。 */
+    /**
+     * 镜像覆盖只改变本次计算使用的服务行，保留原始行供自动部署复核。
+     *
+     * @param rows 按台账顺序排列的有效配置，含本次镜像和构建来源
+     * @param overridden 相对已保存配置确有变化、待创建发布时按原版本号写回的行
+     */
+    private record EffectiveServices(List<PlatformAppService> rows, List<PlatformAppService> overridden) {
+    }
+
+    /**
+     * 服务差异和应用设置分别计算，应用设置只在生成预览明细时作为独立变更列出。
+     *
+     * @param services 依照原顺序列出的全部服务变更，含未勾选项和待删除项
+     * @param byKey 按服务键查找变更，供勾选校验和下一版快照合并使用
+     * @param rowsByKey 镜像覆盖后的服务配置，供预览读取目标镜像
+     * @param settings 当前保存的应用设置，只有勾选应用设置时才写入快照
+     * @param appFields 与线上应用设置不同的字段
+     */
+    private record ReleaseChanges(List<AppPending.Change> services, Map<String, AppPending.Change> byKey,
+                                  Map<String, PlatformAppService> rowsByKey, Map<String, Object> settings,
+                                  List<String> appFields) {
+    }
+
+    /**
+     * 预览、手动发布与流水线自动部署共用同一计算顺序。这里只生成计划，写入由创建发布的事务完成。
+     *
+     * @param app 已核对租户归属的目标应用
+     * @param selectedKeys 服务键及应用设置键，可为空，按首次勾选顺序去重
+     * @param images 按服务键提供的手工镜像标签，可为空
+     * @param artifacts 本次明确选择的构建产物，未选择时为空列表
+     * @param automatic 是否需要按自动部署的约束复核线上服务和原始草稿
+     * @return 下一版快照、变更明细、应补选的服务、检查结果及待写回的配置
+     */
     private Plan plan(PlatformApplication app, List<String> selectedKeys, Map<String, String> images,
                       List<BuildArtifact> artifacts, boolean automatic) {
-        // Read copy requirements before desired rows: a concurrent edit can retire a requirement only
-        // together with saving its new row. This order never pairs an old desired with a newer waiver.
+        // 编辑草稿可同时解除复制绑定要求。先读要求，避免旧草稿使用并发编辑后的豁免。
         AppCopyBindings.Pending copyPending = copyBindings.pendingForRelease(app.getId());
+        // 线上快照是服务差异、灰度限制和保留清单的共同基线。
         AppSnapshot live = liveSnapshot(app);
+        // 原始草稿保留版本号，自动部署复核和正式写回都以这次读取为准。
         List<PlatformAppService> stored = services.selectByApp(app.getId());
-        Map<String, PlatformAppService> storedByKey = new HashMap<>();
-        stored.forEach(r -> storedByKey.put(r.getServiceKey(), r));
-
+        Map<String, PlatformAppService> storedByKey = indexServices(stored);
+        // 忽略空项和重复勾选，保留用户选择顺序，供补选提示和提交说明使用。
         List<String> selected = selectedKeys == null ? List.of()
-                : selectedKeys.stream().filter(k -> k != null && !k.isBlank()).distinct().toList();
+                : selectedKeys.stream().filter(key -> key != null && !key.isBlank()).distinct().toList();
+
         Map<String, String> tags = new HashMap<>(images == null ? Map.of() : images);
         ReleaseNotes notes = new ReleaseNotes();
-        Map<String, Map<String, Object>> buildSources =
+        // 核对产物归属，将归档的标签和摘要加入本次覆盖，并保留各服务的构建来源。
+        Map<String, Map<String, Object>> sources =
                 applyArtifacts(app, artifacts, selected, storedByKey, tags, automatic, notes);
+        // 先覆盖镜像再比较差异，草稿与线上相同时也能单独发布新标签。
+        EffectiveServices effective = applyImageOverrides(stored, selected, tags, sources, automatic);
         List<String> errors = new ArrayList<>();
+        // 无法应用的标签仍需逐项提示，不能因前一步跳过了对应服务而漏报。
+        validateImageTargets(tags.keySet(), selected, storedByKey, errors);
 
-        // 镜像 tag 覆盖先于「有没有改动」的判断：desired 与线上相同、只想换 tag 发布也成立
+        // 本次使用当前依赖台账，未改草稿的服务也可能受连接信息变化影响。
+        List<PlatformAppDependency> currentDeps = dependencyRows.selectByApp(app.getId());
+        // 只比较线上已有的外部依赖，供自动部署检查和服务差异计算共用。
+        Set<String> changedDeps = AppPending.changedDependencies(live.dependencies(), currentDeps);
+        if (automatic) {
+            for (String key : selected) {
+                // 用覆盖前的草稿检查已有改动，避免将本次构建的镜像误判为未发布的修改。
+                checkCleanTarget(live, storedByKey.get(key), key, changedDeps);
+            }
+        }
+        // 使用覆盖后的配置计算全部服务变更，单独比较应用设置。
+        ReleaseChanges changes = calculateChanges(app, live, effective.rows(), changedDeps);
+        // 按勾选顺序追加灰度冲突和无改动提示，预览仍需返回其余变更明细。
+        validateSelection(selected, live, changes, errors);
+
+        // 未勾选的草稿也要提供预览目标镜像，待删除项没有目标配置。
+        Map<String, Map<String, Object>> desiredByKey = pendingDesired(changes);
+        // 只把勾选的变更合入线上服务，未勾选的草稿留待后续发布。
+        Map<String, Map<String, Object>> next = buildNextServices(live, selected, changes.byKey(), desiredByKey);
+        // 先列出引用的新服务，再补受依赖变化影响的服务，等待用户明确勾选。
+        Set<String> required = findRequiredServices(selected, changes, desiredByKey, changedDeps);
+        if (!selected.isEmpty() && next.isEmpty()) {
+            errors.add("发布后应用至少要保留一个服务");
+        }
+        // 复用线上清单只影响渲染范围，引用方需要重新渲染时仍使用它的线上配置。
+        Set<String> retained = findRetainedServices(app, live, selected, next);
+        // 勾选 @app 才带上新的应用设置，快照始终保留完整的服务集合。
+        AppSnapshot snapshot = new AppSnapshot(next, currentDeps,
+                selected.contains(AppSettings.KEY) ? changes.settings() : live.app(), retained);
+        // 对照最先读取的绑定要求，检查本次发布涉及的资源、依赖和入口。
+        errors.addAll(copyBindings.releaseProblems(copyPending, app, snapshot, selected));
+
+        // 明确指定产物的提交已收集，只为实际更换且锁定摘要的其他镜像查找归档。
+        Map<String, String> pinned = changedPinnedImages(selected, sources.keySet(), next, live);
+        if (!pinned.isEmpty() && errors.isEmpty()) {
+            // 仅需补选服务时仍展示提交说明，已有表单或绑定错误时不查询归档。
+            collectReleaseNotes(app, pinned, notes);
+        }
+        List<AppPending.Change> details = changes.services();
+        if (!changes.appFields().isEmpty()) {
+            // 应用设置始终排在展示列表首位，不参与服务引用或删除判断。
+            details = new ArrayList<>(details);
+            details.add(0, new AppPending.Change(AppSettings.KEY, "CHANGED", changes.appFields()));
+        }
+        return new Plan(snapshot, details, selected, new ArrayList<>(required), errors, effective.overridden(),
+                desiredByKey, live, notes.messages());
+    }
+
+    /** 同一服务键沿用最后读取到的记录，发布和预览仍按原列表顺序计算差异。 */
+    private static Map<String, PlatformAppService> indexServices(List<PlatformAppService> rows) {
+        Map<String, PlatformAppService> byKey = new HashMap<>();
+        rows.forEach(row -> byKey.put(row.getServiceKey(), row));
+        return byKey;
+    }
+
+    /** 保留原服务行供自动部署复核。仅为勾选且未删除的服务生成覆盖后的行和待写回记录。 */
+    private static EffectiveServices applyImageOverrides(List<PlatformAppService> stored, List<String> selected,
+            Map<String, String> tags, Map<String, Map<String, Object>> sources, boolean automatic) {
         List<PlatformAppService> rows = new ArrayList<>();
         List<PlatformAppService> overridden = new ArrayList<>();
         for (PlatformAppService row : stored) {
-            String tag = tags.get(row.getServiceKey());
-            if (tag == null || tag.isBlank() || !selected.contains(row.getServiceKey())
+            String key = row.getServiceKey();
+            String tag = tags.get(key);
+            if (tag == null || tag.isBlank() || !selected.contains(key)
                     || Boolean.TRUE.equals(row.getPendingDelete())) {
                 rows.add(row);
                 continue;
             }
+            // 从已保存的配置复制，不能把本次覆盖写入原始草稿对象。
             Map<String, Object> current = AppSnapshot.parseMap(row.getDesiredJson());
             Map<String, Object> desired = new LinkedHashMap<>(current);
             desired.put("imageTag", tag.trim());
-            // 自动部署也经过校验，但不把新版表单的其他默认值写回旧的线上服务。
-            Map<String, Object> normalized =
-                    AppServiceDesired.normalize(desired, AppCopyBindings.retainedResourceSlots(current), AppServiceDesired.nodePort(current));
+            // 用原有复制占位符和节点端口校验新配置，自动部署也要经过相同的校验。
+            Map<String, Object> normalized = AppServiceDesired.normalize(desired,
+                    AppCopyBindings.retainedResourceSlots(current), AppServiceDesired.nodePort(current));
             if (!automatic) {
+                // 只有手动发布采用规范化结果，自动部署不能给旧配置补写表单默认值。
                 desired = normalized;
             }
-            Map<String, Object> source = buildSources.get(row.getServiceKey());
+            Map<String, Object> source = sources.get(key);
             if (source != null) {
+                // 仅显式选择的构建产物带有本次构建节点和提交来源。
                 desired.put("buildSource", source);
             }
             PlatformAppService effective = new PlatformAppService();
             effective.setId(row.getId());
             effective.setAppId(row.getAppId());
-            effective.setServiceKey(row.getServiceKey());
+            effective.setServiceKey(key);
             effective.setPendingDelete(row.getPendingDelete());
             effective.setVersion(row.getVersion());
             effective.setDesiredJson(JSON.writeValueAsString(desired));
             rows.add(effective);
+
+            // 与草稿比较决定是否回写，与线上快照的比较留给发布差异计算。
             if (!AppPending.changedFields(current, desired).isEmpty()) {
                 PlatformAppService patch = new PlatformAppService();
                 patch.setId(row.getId());
-                patch.setServiceKey(row.getServiceKey());
+                patch.setServiceKey(key);
+                // 正式发布在事务内用原版本号做乐观锁更新，预览不会写入。
                 patch.setVersion(row.getVersion());
                 patch.setDesiredJson(effective.getDesiredJson());
                 patch.setUpdatedAt(new Date());
                 overridden.add(patch);
             }
         }
-        for (String key : tags.keySet()) {
+        return new EffectiveServices(rows, overridden);
+    }
+
+    /** 按提交的镜像键逐项校验，空标签也不能指向未勾选、缺失或待删除的服务。 */
+    private static void validateImageTargets(Set<String> targets, List<String> selected,
+            Map<String, PlatformAppService> storedByKey, List<String> errors) {
+        for (String key : targets) {
             PlatformAppService row = storedByKey.get(key);
             if (!selected.contains(key) || row == null || Boolean.TRUE.equals(row.getPendingDelete())) {
                 errors.add("镜像 tag 只能用于本次勾选的、非删除的服务：" + key);
             }
         }
+    }
 
-        List<PlatformAppDependency> currentDeps = dependencyRows.selectByApp(app.getId());
-        Set<String> changedDeps = AppPending.changedDependencies(live.dependencies(), currentDeps);
-        if (automatic) {
-            for (String key : selected) {
-                checkCleanTarget(live, storedByKey.get(key), key, changedDeps);
-            }
-        }
+    /** 差异覆盖全部待发布项，服务和应用设置分别计算。 */
+    private static ReleaseChanges calculateChanges(PlatformApplication app, AppSnapshot live,
+            List<PlatformAppService> rows, Set<String> changedDeps) {
+        // 连接信息变化也算引用方的改动，线上仍有但台账已缺失的服务按待删除处理。
         List<AppPending.Change> changes = AppPending.compute(live.services(), rows, changedDeps);
         Map<String, AppPending.Change> byKey = new LinkedHashMap<>();
-        changes.forEach(c -> byKey.put(c.key(), c));
-        Map<String, PlatformAppService> rowByKey = new HashMap<>();
-        rows.forEach(r -> rowByKey.put(r.getServiceKey(), r));
-        // 应用设置（链路追踪 / 网格）：期望值 vs 线上快照的 app 字段；勾选「@app」才带上新值，否则沿用线上
+        changes.forEach(change -> byKey.put(change.key(), change));
+        // 目标镜像从覆盖后的配置读取，不能回到原始草稿。
+        Map<String, PlatformAppService> rowsByKey = indexServices(rows);
+        // 链路追踪、网格等应用级变更独立于服务，用户可以只勾选应用设置。
         Map<String, Object> settings = AppSnapshot.parseMap(app.getSettingsJson());
         List<String> appFields = AppPending.changedFields(live.app(), settings);
+        return new ReleaseChanges(changes, byKey, rowsByKey, settings, appFields);
+    }
+
+    /** 每个勾选项保留首个适用的错误。服务灰度限制优先于该服务没有改动的提示。 */
+    private static void validateSelection(List<String> selected, AppSnapshot live, ReleaseChanges changes,
+                                          List<String> errors) {
+        // 灰度以线上快照为准，草稿可能已经被编辑。
         List<String> inCanary = AppCanary.activeKeys(live);
         for (String key : selected) {
+            boolean appSettings = AppSettings.KEY.equals(key);
             if (inCanary.contains(key)) {
                 errors.add("服务 " + key + " 灰度中，先全量或回退");
-            } else if (AppSettings.KEY.equals(key)) {
-                if (appFields.isEmpty()) {
-                    errors.add("应用设置没有待发布的改动");
-                } else if (!inCanary.isEmpty() && !Objects.equals(AppSettings.l7Waypoint(live.app()),
-                        AppSettings.l7Waypoint(settings))) {
-                    // 内部灰度设计 §5.2：灰度期间不能切入 / 切出 L7、不能换 waypoint
-                    errors.add("有服务在灰度（" + String.join("、", inCanary) + "），先全量或回退再改网格");
-                }
-            } else if (!byKey.containsKey(key)) {
+            } else if (appSettings && changes.appFields().isEmpty()) {
+                errors.add("应用设置没有待发布的改动");
+            } else if (appSettings && !inCanary.isEmpty() && !Objects.equals(
+                    AppSettings.l7Waypoint(live.app()), AppSettings.l7Waypoint(changes.settings()))) {
+                // 灰度期间禁止切入或切出 L7、切换 waypoint，单独调整链路追踪仍可发布。
+                errors.add("有服务在灰度（" + String.join("、", inCanary) + "），先全量或回退再改网格");
+            } else if (!appSettings && !changes.byKey().containsKey(key)) {
                 errors.add("服务 " + key + " 没有待发布的改动");
             }
         }
+    }
 
-        Map<String, Map<String, Object>> next = new TreeMap<>(live.services());
-        // 所有待发布（非删除）服务的期望配置：预览要展示未勾选项的目标镜像
+    /** 预览展示全部非删除变更的目标镜像，包括本次未勾选的服务。 */
+    private static Map<String, Map<String, Object>> pendingDesired(ReleaseChanges changes) {
         Map<String, Map<String, Object>> desiredByKey = new HashMap<>();
-        for (AppPending.Change c : changes) {
-            if (!"DELETED".equals(c.type())) {
-                desiredByKey.put(c.key(), AppSnapshot.parseMap(rowByKey.get(c.key()).getDesiredJson()));
+        for (AppPending.Change change : changes.services()) {
+            if (!"DELETED".equals(change.type())) {
+                PlatformAppService row = changes.rowsByKey().get(change.key());
+                desiredByKey.put(change.key(), AppSnapshot.parseMap(row.getDesiredJson()));
             }
         }
+        return desiredByKey;
+    }
+
+    /** 按线上服务键排序合并变更。应用设置和没有变更的勾选项不参与服务合并。 */
+    private static Map<String, Map<String, Object>> buildNextServices(AppSnapshot live, List<String> selected,
+            Map<String, AppPending.Change> byKey, Map<String, Map<String, Object>> desiredByKey) {
+        Map<String, Map<String, Object>> next = new TreeMap<>(live.services());
         for (String key : selected) {
-            AppPending.Change c = byKey.get(key);
-            if (c == null) {
+            AppPending.Change change = byKey.get(key);
+            if (change == null) {
                 continue;
             }
-            if ("DELETED".equals(c.type())) {
+            if ("DELETED".equals(change.type())) {
                 next.remove(key);
             } else {
                 next.put(key, desiredByKey.get(key));
             }
         }
+        return next;
+    }
 
-        Set<String> unreleased = byKey.values().stream()
-                .filter(c -> "ADDED".equals(c.type()) && !selected.contains(c.key()))
+    /** 按首次出现顺序提示补选。直接引用的新服务在前，受外部依赖变化影响的服务在后。 */
+    private static Set<String> findRequiredServices(List<String> selected, ReleaseChanges changes,
+            Map<String, Map<String, Object>> desiredByKey, Set<String> changedDeps) {
+        // 已上线的被引用服务可沿用线上配置，只有未勾选的新增服务需要补选。
+        Set<String> unreleased = changes.byKey().values().stream()
+                .filter(change -> "ADDED".equals(change.type()) && !selected.contains(change.key()))
                 .map(AppPending.Change::key).collect(Collectors.toCollection(LinkedHashSet::new));
         Set<String> required = new LinkedHashSet<>();
         for (String key : selected) {
-            Map<String, Object> d = desiredByKey.get(key);
-            if (d != null) {
-                for (String ref : AppServiceDesired.references(d)) {
-                    if (unreleased.contains(ref)) {
-                        required.add(ref);
-                    }
-                }
-            }
-        }
-        // 依赖连接信息改过：发布按当前台账整份渲染，没勾选的引用方也会被改到，所以必须一并勾选
-        if (!selected.isEmpty() && !changedDeps.isEmpty()) {
-            for (AppPending.Change c : changes) {
-                if ("CHANGED".equals(c.type()) && !selected.contains(c.key())
-                        && c.fields().stream().anyMatch(f -> changedDeps.stream()
-                                .anyMatch(d -> f.equals(AppPending.dependencyField(d))))) {
-                    required.add(c.key());
-                }
-            }
-        }
-        if (!selected.isEmpty() && next.isEmpty()) {
-            errors.add("发布后应用至少要保留一个服务");
-        }
-        // 应用设置影响所有服务。其余发布原样保留未勾选服务，服务端口变化时也更新引用它的服务。
-        Set<String> retained = new LinkedHashSet<>();
-        if (!selected.contains(AppSettings.KEY) && app.getLiveReleaseNo() != null && app.getLiveReleaseNo() > 0) {
-            PlatformAppRelease online = releases.selectByNo(app.getId(), app.getLiveReleaseNo());
-            if (online != null && online.getManifest() != null && !online.getManifest().isBlank()) {
-                retained.addAll(next.keySet());
-                retained.removeAll(selected);
-                retained.removeIf(key -> AppServiceDesired.references(next.get(key)).stream().anyMatch(ref ->
-                        live.services().containsKey(ref) && (!next.containsKey(ref)
-                                || !Objects.equals(AppServiceDesired.port(live.services().get(ref)), AppServiceDesired.port(next.get(ref))))));
-            }
-        }
-        AppSnapshot snapshot = new AppSnapshot(next, currentDeps,
-                selected.contains(AppSettings.KEY) ? settings : live.app(), Set.copyOf(retained));
-        errors.addAll(copyBindings.releaseProblems(copyPending, app, snapshot, selected));
-        // 从应用选择或采用镜像时没有显式的运行引用。只查本次真正更换的、已锁定摘要的镜像。
-        Map<String, String> pinned = new LinkedHashMap<>();
-        for (String key : selected) {
-            if (buildSources.containsKey(key) || !next.containsKey(key)) {
+            Map<String, Object> desired = desiredByKey.get(key);
+            if (desired == null) {
                 continue;
             }
+            // 按勾选和引用的出现顺序去重，仅提示直接引用，不自动扩大本次发布范围。
+            AppServiceDesired.references(desired).stream().filter(unreleased::contains).forEachOrdered(required::add);
+        }
+        if (selected.isEmpty() || changedDeps.isEmpty()) {
+            return required;
+        }
+        // 发布按当前依赖台账渲染，连接信息变动时未勾选的引用方也会受到影响。
+        Set<String> dependencyFields = changedDeps.stream()
+                .map(AppPending::dependencyField).collect(Collectors.toSet());
+        for (AppPending.Change change : changes.services()) {
+            if ("CHANGED".equals(change.type()) && !selected.contains(change.key())
+                    && change.fields().stream().anyMatch(dependencyFields::contains)) {
+                required.add(change.key());
+            }
+        }
+        return required;
+    }
+
+    /** 只有存在可复用的线上清单，且本次未勾选应用设置时，才保留未受影响的服务。 */
+    private Set<String> findRetainedServices(PlatformApplication app, AppSnapshot live, List<String> selected,
+            Map<String, Map<String, Object>> next) {
+        if (selected.contains(AppSettings.KEY) || app.getLiveReleaseNo() == null || app.getLiveReleaseNo() <= 0) {
+            return Set.of();
+        }
+        // 按原发布号核对线上清单，缺少清单时需要重新渲染所有服务。
+        PlatformAppRelease online = releases.selectByNo(app.getId(), app.getLiveReleaseNo());
+        if (online == null || online.getManifest() == null || online.getManifest().isBlank()) {
+            return Set.of();
+        }
+        Set<String> retained = new LinkedHashSet<>(next.keySet());
+        retained.removeAll(selected);
+        // 从下一版快照获取引用方的线上配置，被引用服务删除或换端口时不能复用旧地址。
+        retained.removeIf(key -> referencesChangedEndpoint(next.get(key), live, next));
+        return Set.copyOf(retained);
+    }
+
+    /** 只比较线上已经存在的服务。依赖键和新增服务不参与此处的端口比较。 */
+    private static boolean referencesChangedEndpoint(Map<String, Object> desired, AppSnapshot live,
+            Map<String, Map<String, Object>> next) {
+        // 环境变量和配置文件都可能引用服务地址，任意一处失效都需要重新渲染引用方。
+        for (String ref : AppServiceDesired.references(desired)) {
+            if (!live.services().containsKey(ref)) {
+                continue;
+            }
+            if (!next.containsKey(ref)) {
+                return true;
+            }
+            // 比较服务端口，镜像或副本数变化不会改变引用地址。
+            Integer previousPort = AppServiceDesired.port(live.services().get(ref));
+            if (!Objects.equals(previousPort, AppServiceDesired.port(next.get(ref)))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 只对新增或更换的摘要镜像反查归档，跳过已有显式构建来源和本次删除的服务。 */
+    private static Map<String, String> changedPinnedImages(List<String> selected, Set<String> explicitSources,
+            Map<String, Map<String, Object>> next, AppSnapshot live) {
+        Map<String, String> pinned = new LinkedHashMap<>();
+        for (String key : selected) {
+            if (explicitSources.contains(key) || !next.containsKey(key)) {
+                continue;
+            }
+            // 使用完整镜像引用与线上版本对比，避免仅调整副本时重复收录历史提交。
             String image = AppServiceDesired.image(next.get(key));
             Map<String, Object> before = live.services().get(key);
             if (image.contains("@sha256:") && (before == null || !image.equals(AppServiceDesired.image(before)))) {
                 pinned.put(key, image);
             }
         }
-        if (!pinned.isEmpty() && errors.isEmpty()) {
-            Map<String, ReleaseArtifactLookup.Match> matches = artifactLookup.find(app, pinned);
-            for (String key : pinned.keySet()) {
-                ReleaseArtifactLookup.Match match = matches.get(key);
-                if (match != null) {
-                    notes.include(match.run(), match.nodeName());
-                }
+        return pinned;
+    }
+
+    /** 批量反查本次镜像对应的流水线，按勾选顺序追加可追溯的提交说明。 */
+    private void collectReleaseNotes(PlatformApplication app, Map<String, String> pinned, ReleaseNotes notes) {
+        // 归档按租户、集群、命名空间和完整镜像引用匹配，未匹配的镜像不补写提交信息。
+        Map<String, ReleaseArtifactLookup.Match> matches = artifactLookup.find(app, pinned);
+        for (String key : pinned.keySet()) {
+            ReleaseArtifactLookup.Match match = matches.get(key);
+            if (match != null) {
+                // 只收录对应镜像节点上游的提交，同一提交在本次发布中只显示一次。
+                notes.include(match.run(), match.nodeName());
             }
         }
-        if (!appFields.isEmpty()) {
-            changes = new ArrayList<>(changes);
-            changes.add(0, new AppPending.Change(AppSettings.KEY, "CHANGED", appFields));
-        }
-        return new Plan(snapshot, changes, selected, new ArrayList<>(required), errors, overridden,
-                desiredByKey, live, notes.messages());
     }
 
     private AppReleasePreviewView.Change toChange(AppPending.Change c, Plan plan) {

@@ -2,6 +2,7 @@ package com.coding.platformapi.services;
 
 import com.coding.common.models.k8s.dto.StorageClassDTO;
 import com.coding.platformapi.components.ReleaseSpec;
+import com.coding.platformapi.components.install.CsiNfsInstallHandler;
 import org.junit.jupiter.api.Test;
 
 import java.util.LinkedHashMap;
@@ -50,21 +51,21 @@ class CsiNfsStorageClassCheckTest {
     @Test
     void absentStorageClassMayBeRecreatedWithNewValues() {
         // 先删存储类、再保存：这是改回收策略唯一走得通的路
-        assertThat(ComponentInstallService.csiNfsStorageClassProblem(
+        assertThat(CsiNfsInstallHandler.csiNfsStorageClassProblem(
                 release("192.168.85.180", "/home/data/nfsdata", "Delete"), List.of(other()))).isNull();
     }
 
     @Test
     void matchingLiveStorageClassPassesEvenIfSnapshotIsStale() {
         // 集群已手工按 Delete 重建、快照还记着 Retain：对齐到集群不该被拦
-        assertThat(ComponentInstallService.csiNfsStorageClassProblem(
+        assertThat(CsiNfsInstallHandler.csiNfsStorageClassProblem(
                 release("192.168.85.180", "/home/data/nfsdata", "Delete"),
                 List.of(other(), live("192.168.85.180", "/home/data/nfsdata", "Delete")))).isNull();
     }
 
     @Test
     void changingReclaimPolicyOfExistingStorageClassIsRejectedWithHowTo() {
-        String problem = ComponentInstallService.csiNfsStorageClassProblem(
+        String problem = CsiNfsInstallHandler.csiNfsStorageClassProblem(
                 release("192.168.85.180", "/home/data/nfsdata", "Retain"),
                 List.of(live("192.168.85.180", "/home/data/nfsdata", "Delete")));
         assertThat(problem).contains("回收策略 Delete").contains("请先删除该存储类");
@@ -72,14 +73,14 @@ class CsiNfsStorageClassCheckTest {
 
     @Test
     void changingNfsAddressOfExistingStorageClassIsRejected() {
-        assertThat(ComponentInstallService.csiNfsStorageClassProblem(
+        assertThat(CsiNfsInstallHandler.csiNfsStorageClassProblem(
                 release("192.168.85.181", "/home/data/nfsdata", "Delete"),
                 List.of(live("192.168.85.180", "/home/data/nfsdata", "Delete")))).isNotNull();
     }
 
     @Test
     void missingReclaimPolicyMeansKubernetesDefaultDelete() {
-        assertThat(ComponentInstallService.csiNfsStorageClassProblem(
+        assertThat(CsiNfsInstallHandler.csiNfsStorageClassProblem(
                 release("192.168.85.180", "/home/data/nfsdata", null),
                 List.of(live("192.168.85.180", "/home/data/nfsdata", "Delete")))).isNull();
     }
@@ -89,15 +90,15 @@ class CsiNfsStorageClassCheckTest {
         // 先发 platform-api、k8s-server 还是旧版：parameters 读回 null，不能因此拦掉全部编辑
         StorageClassDTO old = live("x", "y", "Delete");
         old.setParameters(null);
-        assertThat(ComponentInstallService.csiNfsStorageClassProblem(
+        assertThat(CsiNfsInstallHandler.csiNfsStorageClassProblem(
                 release("192.168.85.180", "/home/data/nfsdata", "Delete"), List.of(old))).isNull();
-        assertThat(ComponentInstallService.csiNfsStorageClassProblem(
+        assertThat(CsiNfsInstallHandler.csiNfsStorageClassProblem(
                 release("192.168.85.180", "/home/data/nfsdata", "Retain"), List.of(old))).isNotNull();
     }
 
     @Test
     void blankNfsAddressIsStillRequired() {
-        assertThat(ComponentInstallService.csiNfsStorageClassProblem(
+        assertThat(CsiNfsInstallHandler.csiNfsStorageClassProblem(
                 release("", "/home/data/nfsdata", "Delete"), List.of()))
                 .isEqualTo("请填写 NFS 服务地址和导出目录");
     }

@@ -8,6 +8,8 @@ import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.OwnerReference;
 import io.fabric8.kubernetes.api.model.OwnerReferenceBuilder;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.List;
 import java.util.Map;
@@ -25,7 +27,7 @@ class MiddlewareInstanceServiceTest {
         single.setMode("STANDALONE");
         single.setReplicas(1);
         single.setEtcdReplicas(2);
-        assertThat(MiddlewareInstanceService.quotaPodCount(single)).isEqualTo(3);
+        assertThat(MiddlewareQuota.quotaPodCount(single)).isEqualTo(3);
 
         MiddlewareCreateRequestDTO cluster = new MiddlewareCreateRequestDTO();
         cluster.setCode("milvus");
@@ -33,13 +35,13 @@ class MiddlewareInstanceServiceTest {
         cluster.setReplicas(3);
         cluster.setEtcdReplicas(3);
         // proxy + mixCoord + dataNode + streamingNode + queryNode×3 + etcd×3
-        assertThat(MiddlewareInstanceService.quotaPodCount(cluster)).isEqualTo(10);
+        assertThat(MiddlewareQuota.quotaPodCount(cluster)).isEqualTo(10);
 
         MiddlewareCreateRequestDTO defaultEtcd = new MiddlewareCreateRequestDTO();
         defaultEtcd.setCode("milvus");
         defaultEtcd.setMode("CLUSTER");
         defaultEtcd.setReplicas(1);
-        assertThat(MiddlewareInstanceService.quotaPodCount(defaultEtcd)).isEqualTo(8);
+        assertThat(MiddlewareQuota.quotaPodCount(defaultEtcd)).isEqualTo(8);
     }
 
     @Test
@@ -51,7 +53,7 @@ class MiddlewareInstanceServiceTest {
         meta.setManagedFields(List.of(new ManagedFieldsEntry()));
         live.setMetadata(meta);
 
-        MiddlewareInstanceService.stripApplyMetadata(live);
+        MiddlewareResources.stripApplyMetadata(live);
 
         assertThat(live.getMetadata().getManagedFields()).isNull();
         assertThat(live.getMetadata().getName()).isEqualTo("mw-redis-x");
@@ -59,7 +61,7 @@ class MiddlewareInstanceServiceTest {
 
     @Test
     void stripApplyMetadataToleratesMissingMetadata() {
-        MiddlewareInstanceService.stripApplyMetadata(new GenericKubernetesResource());
+        MiddlewareResources.stripApplyMetadata(new GenericKubernetesResource());
     }
 
     // ---------------- 资源归属（详情页「资源对象」用） ----------------
@@ -68,7 +70,7 @@ class MiddlewareInstanceServiceTest {
     void workloadIsOwnedWhenNameStartsWithInstanceName() {
         // Operator 普遍用 <CR 名>-<角色> 命名（<name>-pxc / <name>-es-default / <name>-1）
         ObjectMeta meta = meta("mw-mysql-abc12345-pxc");
-        assertThat(MiddlewareInstanceService.belongsToInstance(meta, "mw-mysql-abc12345", "mwi_1")).isTrue();
+        assertThat(MiddlewareInstanceDetails.belongsToInstance(meta, "mw-mysql-abc12345", "mwi_1")).isTrue();
     }
 
     @Test
@@ -78,7 +80,7 @@ class MiddlewareInstanceServiceTest {
                 .withKind("Kibana").withName("mw-elasticsearch-abc12345").build();
         ObjectMeta meta = meta("kibana-operator-managed");
         meta.setOwnerReferences(List.of(owner));
-        assertThat(MiddlewareInstanceService.belongsToInstance(meta, "mw-elasticsearch-abc12345", "mwi_1")).isTrue();
+        assertThat(MiddlewareInstanceDetails.belongsToInstance(meta, "mw-elasticsearch-abc12345", "mwi_1")).isTrue();
     }
 
     @Test
@@ -86,24 +88,24 @@ class MiddlewareInstanceServiceTest {
         // chart 安装的中间件（Nacos）工作负载名不一定带实例名，但 Helm 会打 app.kubernetes.io/instance
         ObjectMeta meta = meta("nacos-server");
         meta.setLabels(Map.of("app.kubernetes.io/instance", "mw-nacos-abc12345"));
-        assertThat(MiddlewareInstanceService.belongsToInstance(meta, "mw-nacos-abc12345", "mwi_1")).isTrue();
+        assertThat(MiddlewareInstanceDetails.belongsToInstance(meta, "mw-nacos-abc12345", "mwi_1")).isTrue();
     }
 
     @Test
     void workloadIsOwnedWhenPlatformLabelMatches() {
         ObjectMeta meta = meta("something-else");
         meta.setLabels(Map.of("platform.coding/middleware-instance", "mwi_1"));
-        assertThat(MiddlewareInstanceService.belongsToInstance(meta, "mw-redis-abc12345", "mwi_1")).isTrue();
+        assertThat(MiddlewareInstanceDetails.belongsToInstance(meta, "mw-redis-abc12345", "mwi_1")).isTrue();
     }
 
     @Test
     void unrelatedWorkloadIsNotOwned() {
         // 同一命名空间里别的实例（前缀相同但没跟着 '-'）不能算进来
-        assertThat(MiddlewareInstanceService.belongsToInstance(
+        assertThat(MiddlewareInstanceDetails.belongsToInstance(
                 meta("mw-redis-abc12345x"), "mw-redis-abc12345", "mwi_1")).isFalse();
-        assertThat(MiddlewareInstanceService.belongsToInstance(
+        assertThat(MiddlewareInstanceDetails.belongsToInstance(
                 meta("platform-middleware-redis-operator"), "mw-redis-abc12345", "mwi_1")).isFalse();
-        assertThat(MiddlewareInstanceService.belongsToInstance(null, "mw-redis-abc12345", "mwi_1")).isFalse();
+        assertThat(MiddlewareInstanceDetails.belongsToInstance(null, "mw-redis-abc12345", "mwi_1")).isFalse();
     }
 
     // ---------------- CR conditions ----------------
@@ -116,7 +118,7 @@ class MiddlewareInstanceServiceTest {
                         "message", "all good", "lastTransitionTime", "2026-10-23T10:00:00Z"),
                 Map.of("type", "Initializing", "status", "False")))));
 
-        List<MiddlewareInstanceLiveDTO.ConditionView> out = MiddlewareInstanceService.conditionsOf(cr);
+        List<MiddlewareInstanceLiveDTO.ConditionView> out = MiddlewareInstanceDetails.conditionsOf(cr);
 
         assertThat(out).hasSize(2);
         assertThat(out.get(0).getType()).isEqualTo("Ready");
@@ -127,12 +129,28 @@ class MiddlewareInstanceServiceTest {
 
     @Test
     void conditionsAreEmptyWhenCrHasNoStatus() {
-        assertThat(MiddlewareInstanceService.conditionsOf(new GenericKubernetesResource())).isEmpty();
+        assertThat(MiddlewareInstanceDetails.conditionsOf(new GenericKubernetesResource())).isEmpty();
     }
 
     private static ObjectMeta meta(String name) {
         ObjectMeta meta = new ObjectMeta();
         meta.setName(name);
         return meta;
+    }
+
+    /** R01-F11 的旧估算只使用分片数。其余产品的配额系数也应在更换入口后保持。 */
+    @ParameterizedTest
+    @CsvSource({
+            "redis,CLUSTER,3,3", "redis,SENTINEL,2,5", "redis,STANDALONE,1,1", "mysql,CLUSTER,3,6",
+            "nacos,CLUSTER,3,3", "postgresql,HA,3,3", "rabbitmq,SINGLE,1,1", "elasticsearch,CLUSTER,2,2",
+            "kafka,CLUSTER,3,3", "milvus,CLUSTER,2,9", "milvus,STANDALONE,1,2"
+    })
+    void quotaEstimateByProduct(String code, String mode, int replicas, int estimate) {
+        MiddlewareCreateRequestDTO request = new MiddlewareCreateRequestDTO();
+        request.setCode(code);
+        request.setMode(mode);
+        request.setReplicas(replicas);
+        request.setReplicasPerShard(1);
+        assertThat(MiddlewareQuota.quotaPodCount(request)).isEqualTo(estimate);
     }
 }

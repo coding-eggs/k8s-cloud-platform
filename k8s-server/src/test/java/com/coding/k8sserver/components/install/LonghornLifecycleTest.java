@@ -1,24 +1,47 @@
-package com.coding.k8sserver.controllers.cluster;
+package com.coding.k8sserver.components.install;
 
 import com.coding.common.models.k8s.dto.ComponentInstallRequestDTO;
 import com.coding.common.models.k8s.dto.ImageListItemDTO;
 import com.coding.common.models.k8s.dto.LonghornPlan;
 import com.coding.common.models.k8s.dto.ReleaseInstallSpecDTO;
+import com.coding.k8score.factory.KubernetesClientFactory;
+import com.coding.k8sserver.KubernetesApiFixture;
 import com.coding.k8sserver.components.ChartImageCatalogService;
 import com.coding.k8sserver.components.ChartImageOverlay;
 import com.coding.k8sserver.helm.ChartBundle;
-import io.fabric8.kubernetes.api.model.*;
-import com.coding.k8sserver.KubernetesApiFixture;
 import com.coding.k8sserver.helm.HelmResult;
+import io.fabric8.kubernetes.api.model.Container;
+import io.fabric8.kubernetes.api.model.Event;
+import io.fabric8.kubernetes.api.model.EventBuilder;
+import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
+import io.fabric8.kubernetes.api.model.Node;
+import io.fabric8.kubernetes.api.model.NodeBuilder;
+import io.fabric8.kubernetes.api.model.NodeList;
+import io.fabric8.kubernetes.api.model.PersistentVolumeBuilder;
+import io.fabric8.kubernetes.api.model.PersistentVolumeClaimBuilder;
+import io.fabric8.kubernetes.api.model.Pod;
+import io.fabric8.kubernetes.api.model.PodBuilder;
+import io.fabric8.kubernetes.api.model.PodSpec;
+import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
+import io.fabric8.kubernetes.client.dsl.Resource;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.AdditionalAnswers;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-import static org.assertj.core.api.Assertions.*;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /** 验证存储组件生命周期中的磁盘与副本校验。 */
 class LonghornLifecycleTest {
@@ -49,13 +72,90 @@ class LonghornLifecycleTest {
         assertThat(LonghornPreflight.blocked(n)).contains("WSL");
     }
 
+    /** 并发预检按计划顺序返回结果，单个节点拒绝访问不应中断其他节点，也不能创建探测 Pod。 */
+    @Test
+    void reportsBlockedAndInaccessibleNodesInPlanOrder() throws Exception {
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            api.forbid("/api/v1/nodes/n1");
+            api.absent("/api/v1/nodes/n2");
+
+            // 第二个节点先返回，报告仍应先列出计划中的第一个节点。
+            KubernetesClient client = delayFirstNodeUntilSecondRead(api.client);
+            LonghornPlan.Report report = LonghornPreflight.inspect(client, PLAN, null, null);
+
+            assertThat(report.results()).extracting(LonghornPlan.Result::node).containsExactly("n1", "n2");
+            assertThat(report.results()).noneMatch(LonghornPlan.Result::passed);
+            assertThat(report.results().getFirst().message()).contains("无法完成预检");
+            assertThat(report.results().getLast().message()).contains("节点不存在");
+            assertThat(api.posted("/api/v1/namespaces/kube-system/pods")).isNull();
+        }
+    }
+
+    /** 只控制两个节点的读取顺序，仍通过本地 API 返回真实的 403 和 404。串行执行会触发等待超时。 */
+    private static KubernetesClient delayFirstNodeUntilSecondRead(KubernetesClient api) {
+        KubernetesClient client = mock(KubernetesClient.class, AdditionalAnswers.delegatesTo(api));
+        NonNamespaceOperation<Node, NodeList, Resource<Node>> nodes = mock();
+        Resource<Node> first = mock();
+        Resource<Node> second = mock();
+        when(client.nodes()).thenReturn(nodes);
+        when(nodes.withName("n1")).thenReturn(first);
+        when(nodes.withName("n2")).thenReturn(second);
+        CountDownLatch secondRead = new CountDownLatch(1);
+        when(first.get()).thenAnswer(call -> {
+            // 断言超时直接暴露并发退化，不能被生产代码当成普通节点访问失败。
+            assertThat(secondRead.await(5, TimeUnit.SECONDS)).as("两个节点应并行预检").isTrue();
+            return api.nodes().withName("n1").get();
+        });
+        when(second.get()).thenAnswer(call -> {
+            Node node = api.nodes().withName("n2").get();
+            secondRead.countDown();
+            return node;
+        });
+        return client;
+    }
+
+    /** 同名 Pod 被替换时不能接受新 Pod 的成功状态。镜像、超时和脚本失败均需清理探测 Pod。 */
+    @ParameterizedTest
+    @CsvSource({"replacement,Succeeded,预检 Pod 已被移除", "original,Pending,无法拉取预检镜像",
+            "original,DeadlineExceeded,预检超时", "original,Failed,磁盘脚本失败"})
+    void probeFailuresKeepTheirReasonAndDeleteTheOriginalPod(String uid, String state, String reason) throws Exception {
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            api.get("/api/v1/nodes/n1", readyNode());
+            String pods = "/api/v1/namespaces/kube-system/pods";
+            String path = pods + "/probe";
+            Map<String, String> identity = Map.of("namespace", "kube-system", "name", "probe", "uid", "original");
+            Map<String, Object> created = Map.of("apiVersion", "v1", "kind", "Pod", "metadata", identity);
+            api.post(pods, created);
+            Map<String, Object> status = switch (state) {
+                case "Pending" -> Map.of("phase", state, "containerStatuses", List.of(Map.of(
+                        "state", Map.of("waiting", Map.of("reason", "ImagePullBackOff")))));
+                case "DeadlineExceeded" -> Map.of("phase", "Failed", "reason", state);
+                default -> Map.of("phase", state);
+            };
+            api.get(path, Map.of("apiVersion", "v1", "kind", "Pod", "status", status,
+                    "metadata", Map.of("namespace", "kube-system", "name", "probe", "uid", uid)));
+            api.get(path + "/log", "磁盘脚本失败");
+            api.write("DELETE", path, 200, created);
+
+            LonghornPlan plan = new LonghornPlan(List.of("n1"), PLAN.diskPath(), 1, 10);
+            LonghornPlan.Result result = LonghornPreflight.inspect(api.client, plan, null, null).results().getFirst();
+
+            assertThat(result.passed()).isFalse();
+            assertThat(result.message()).contains(reason);
+            assertThat(api.written("DELETE", path)).isNotNull();
+        }
+    }
+
+    private static Node readyNode() {
+        return new NodeBuilder().withNewMetadata().withName("n1").endMetadata().withNewSpec().endSpec()
+                .withNewStatus().withNewNodeInfo().withOperatingSystem("linux").withArchitecture("amd64").endNodeInfo()
+                .addNewCondition().withType("Ready").withStatus("True").endCondition().endStatus().build();
+    }
+
     @Test
     void missingDirectoryUsesCurrentPodEventAndAlwaysDeletesProbe() throws Exception {
         try (KubernetesApiFixture api = new KubernetesApiFixture()) {
-            Node node = new NodeBuilder().withNewMetadata().withName("n1").endMetadata().withNewSpec().endSpec().withNewStatus().withNewNodeInfo()
-                    .withOperatingSystem("linux").withArchitecture("amd64").endNodeInfo()
-                    .addNewCondition().withType("Ready").withStatus("True").endCondition().endStatus().build();
-            api.get("/api/v1/nodes/n1", node);
+            api.get("/api/v1/nodes/n1", readyNode());
             String base = "/api/v1/namespaces/kube-system/";
             Pod pod = new PodBuilder(LonghornPreflight.pod("n1", PLAN.diskPath(), LonghornPlan.PROBE_IMAGE, false))
                     .editMetadata().withUid("current").withName("check").endMetadata()
@@ -80,10 +180,10 @@ class LonghornLifecycleTest {
     void onlyExpectedDiskReadyIsSuccess() {
         GenericKubernetesResource n = new GenericKubernetesResource();
         n.setAdditionalProperty("spec", Map.of("disks",Map.of("d",Map.of("path", PLAN.diskPath(), "allowScheduling",true))));
-        assertThat(LonghornLifecycle.ready(n,PLAN.diskPath())).isFalse();
+        assertThat(LonghornManagedRelease.ready(n,PLAN.diskPath())).isFalse();
         n.setAdditionalProperty("status", Map.of("diskStatus",Map.of("d",Map.of("conditions", List.of(Map.of("type","Ready","status","True"))))));
-        assertThat(LonghornLifecycle.ready(n,PLAN.diskPath())).isTrue();
-        assertThat(LonghornLifecycle.ready(n,"/mnt/other")).isFalse();
+        assertThat(LonghornManagedRelease.ready(n,PLAN.diskPath())).isTrue();
+        assertThat(LonghornManagedRelease.ready(n,"/mnt/other")).isFalse();
     }
 
     @Test
@@ -103,9 +203,12 @@ class LonghornLifecycleTest {
         req.setComponentCode("longhorn");
         assertThat(LonghornLifecycle.matches(req)).isTrue();
         try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            KubernetesClientFactory factory = mock(KubernetesClientFactory.class);
+            when(factory.getAdminClient("c1")).thenReturn(api.client);
+            LonghornLifecycle entry = new LonghornLifecycle(factory);
             String secrets = "/api/v1/namespaces/longhorn-system/secrets";
             api.get(secrets, Map.of("items", List.of(Map.of("metadata",Map.of("name","foreign")))));
-            assertThatThrownBy(() -> new LonghornLifecycle(api.client, req)).hasMessageContaining("不能接管");
+            assertThatThrownBy(() -> entry.openRelease(req)).hasMessageContaining("不能接管");
             api.get(secrets, Map.of("items",List.of(Map.of("metadata",Map.of("labels",Map.of(
                     "platform.coding/cluster","c1","platform.coding/component","longhorn","platform.coding/managed","true"))))));
             Map<String, List<Object>> empty = Map.of("items", List.of());
@@ -113,7 +216,10 @@ class LonghornLifecycleTest {
             api.get("/api/v1/persistentvolumeclaims", Map.of("items",List.of(
                     new PersistentVolumeClaimBuilder().withNewMetadata().withNamespace("app").withName("cache").endMetadata()
                             .withNewSpec().withStorageClassName("longhorn").endSpec().build())));
-            LonghornLifecycle lifecycle = new LonghornLifecycle(api.client, req);
+            // 同一单例处理重复请求时重新核对集群归属，每次成功检查都产生独立的发布对象。
+            ComponentLifecycle.ManagedRelease lifecycle = entry.openRelease(req);
+            assertThat(lifecycle).isInstanceOf(LonghornManagedRelease.class);
+            assertThat(entry.openRelease(req)).isNotSameAs(lifecycle);
             AtomicBoolean ran = new AtomicBoolean();
             assertThatThrownBy(() -> lifecycle.uninstall(() -> {ran.set(true); return null;})).hasMessageContaining("app/cache");
             assertThat(ran.get()).isFalse();

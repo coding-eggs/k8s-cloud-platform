@@ -1,19 +1,14 @@
-package com.coding.k8sserver.controllers.cluster;
+package com.coding.k8sserver.components.health;
 
 import com.coding.common.models.k8s.dto.ComponentHealth;
 import com.coding.common.models.k8s.dto.ComponentHealth.Target;
-import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8sserver.KubernetesApiFixture;
-import com.coding.k8sserver.components.AccessBoundary;
-import com.coding.k8sserver.components.ResourceAccessResolver;
 import org.junit.jupiter.api.Test;
 
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
-import static org.assertj.core.api.Assertions.*;
-import static org.mockito.Mockito.*;
+import static org.assertj.core.api.Assertions.assertThat;
 
 /** 验证组件节点离线时的状态和诊断信息。 */
 class ComponentDiagnosticsTest {
@@ -63,6 +58,19 @@ class ComponentDiagnosticsTest {
                     new ComponentDiagnostics(api.client).inspect(new Target("calico","calico-system","daemonset","calico-node",2,4));
             assertThat(result.issues()).extracting(ComponentHealth.Issue::category).containsExactlyInAnyOrder("OFFLINE","WORKLOAD");
             assertThat(result.issues().toString()).contains("gpu-node1", "Pod b", "CrashLoopBackOff");
+        }
+    }
+
+    /** 节点查询权限缺失时仍保留从容器状态确认的故障，不能误判为节点离线。 */
+    @Test
+    void forbiddenNodeListFallsBackToContainerFailure() throws Exception {
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            calico(api, 3);
+            api.forbid(NODES);
+            api.get(PODS, Map.of("items", List.of(pod("broken", "ds", "master", "CrashLoopBackOff"))));
+            ComponentHealth result = new ComponentDiagnostics(api.client).inspect(CALICO);
+            assertThat(result.issues()).extracting(ComponentHealth.Issue::category).containsExactly("WORKLOAD");
+            assertThat(result.issues().getFirst().message()).contains("broken", "CrashLoopBackOff");
         }
     }
 
@@ -174,47 +182,5 @@ class ComponentDiagnosticsTest {
             assertThat(store.desired()).isEqualTo(2);
             assertThat(store.issues().getFirst().message()).contains("store-1", "拉取镜像失败");
         }
-    }
-
-    @Test
-    void adminLiveQueriesKeepOrderLimitPrefixAndRestrictGpuNamespace() throws Exception {
-        KubernetesClientFactory factory = mock(KubernetesClientFactory.class);
-        ResourceAccessResolver access = mock(ResourceAccessResolver.class);
-        ComponentHealthController controller = new ComponentHealthController(factory,access,List.of("calico-system"));
-        Target gpu = new Target("gpu-operator","gpu-operator","daemonset","platform-wsl-*",null,null);
-        Target other = new Target("calico","calico-system","deployment","calico-kube-controllers",null,null);
-        for (Target invalid : List.of(new Target("calico","gpu-operator","daemonset","platform-*",null,null),
-                new Target("gpu-operator","gpu-operator","statefulset","platform-*",null,null),
-                new Target("calico","calico-system","deployment","calico",1,null),
-                new Target("calico","calico-system","deployment","calico-*",1,2),
-                new Target("calico","calico-system","deployment","aa*",null,null),
-                new Target("calico","calico-system","deployment","cal*ico*",null,null))) {
-            assertThatThrownBy(() -> controller.diagnose(new ComponentHealth.Query("c1",List.of(gpu, invalid))))
-                    .hasMessageContaining("允许探测");
-        }
-        assertThatThrownBy(() -> controller.diagnose(new ComponentHealth.Query("c1",Collections.nCopies(65,gpu))))
-                .hasMessageContaining("允许探测");
-        verifyNoInteractions(factory);
-        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
-            when(factory.getAdminClient("c1")).thenReturn(api.client);
-            api.get("/apis/apps/v1/namespaces/gpu-operator/daemonsets",Map.of("items",List.of()));
-            api.get(APPS+"deployments",Map.of("items",List.of()));
-            List<ComponentHealth> result =
-                    controller.diagnose(new ComponentHealth.Query("c1",List.of(other,gpu,other))).getData();
-            assertThat(result).extracting(ComponentHealth::code).containsExactly("calico","gpu-operator","calico");
-            assertThat(result).allSatisfy(r -> assertThat(r.workloads()).isEmpty());
-        }
-    }
-
-    @Test
-    void endpointRequiresPlatformScopeAndRestrictsNamespaces() {
-        KubernetesClientFactory factory = mock(KubernetesClientFactory.class);
-        ResourceAccessResolver access = mock(ResourceAccessResolver.class);
-        ComponentHealthController controller = new ComponentHealthController(factory,access,List.of("kube-system"));
-        assertThat(controller.accessBoundary()).isEqualTo(AccessBoundary.PLATFORM);
-        assertThatThrownBy(() -> controller.diagnose(new ComponentHealth.Query("c1",List.of(CALICO))))
-                .hasMessageContaining("允许探测");
-        verify(access).assertClusterAccess("c1");
-        verifyNoInteractions(factory);
     }
 }

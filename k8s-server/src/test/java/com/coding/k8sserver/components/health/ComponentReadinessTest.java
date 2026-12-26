@@ -1,15 +1,19 @@
-package com.coding.k8sserver.controllers.cluster;
+package com.coding.k8sserver.components.health;
 
 import com.coding.k8sserver.KubernetesApiFixture;
 import com.coding.k8sserver.helm.HelmResult;
 import com.coding.k8sserver.helm.HelmRunner;
 import com.coding.k8sserver.kube.ManifestApplier;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
+import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.AdditionalAnswers;
+import org.mockito.Mockito;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -98,6 +102,62 @@ class ComponentReadinessTest {
         assertThat(result.output()).contains("gpu", "离线");
         api.forbid("/api/v1/namespaces/monitor/pods");
         assertThat(wait.await(manifest, Duration.ZERO).ok()).isFalse();
+    }
+
+    /** 即使本轮等待时间已经用完，403 仍应直接报告权限问题，不能按暂未就绪处理。 */
+    @Test
+    void forbiddenResourceStopsBeforeTimeoutOrLaterResources() {
+        ComponentReadiness wait = ComponentReadiness.prepare(api.client, "monitor", DS);
+        api.forbid(DS_PATH);
+        HelmResult denied = wait.await(DS + PROM, Duration.ZERO);
+        assertThat(denied.ok()).isFalse();
+        assertThat(denied.output()).isEqualTo("无权读取 DaemonSet/exporter");
+    }
+
+    /** 非 403 的读取异常进入重试路径，超时提示保留第一个问题资源、命名空间和错误码。 */
+    @Test
+    void transientReadFailureKeepsResourceAndCodeInTimeout() {
+        KubernetesClient client = Mockito.mock(KubernetesClient.class, AdditionalAnswers.delegatesTo(api.client));
+        Mockito.doThrow(new KubernetesClientException("conflict", 409, null)).when(client).apps();
+        ComponentReadiness wait = ComponentReadiness.prepare(client, "monitor", DS);
+
+        HelmResult result = wait.await(DS, Duration.ZERO);
+
+        assertThat(result.ok()).isFalse();
+        assertThat(result.output()).isEqualTo("等待组件就绪超时。DaemonSet monitor/exporter 暂时无法读取状态，错误码 409");
+    }
+
+    /** 读取异常需要重试时中断本线程，检查等待立即结束且中断标记得到恢复。 */
+    @Test
+    void interruptedRetryRestoresInterruptFlag() {
+        KubernetesClient client = Mockito.mock(KubernetesClient.class, AdditionalAnswers.delegatesTo(api.client));
+        Mockito.doAnswer(call -> {
+            Thread.currentThread().interrupt();
+            throw new KubernetesClientException("conflict", 409, null);
+        }).when(client).apps();
+        ComponentReadiness wait = ComponentReadiness.prepare(client, "monitor", DS);
+        try {
+            HelmResult result = wait.await(DS, Duration.ofSeconds(5));
+            assertThat(result.ok()).isFalse();
+            assertThat(result.output()).isEqualTo("组件就绪检查已中断");
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+        } finally {
+            // 不把中断状态带给同一测试线程后续执行的用例。
+            Thread.interrupted();
+        }
+    }
+
+    /** 清单中的 Hook 不参与验收。普通资源按清单顺序检查，缺失命名空间时沿用发布的命名空间。 */
+    @Test
+    void waitsForFirstPendingResourceAndExcludesHelmHooks() {
+        ComponentReadiness wait = ComponentReadiness.prepare(api.client, "monitor", DS);
+        String hook = DS.replace("annotations: null", "annotations: {helm.sh/hook: post-install}");
+        assertThat(wait.await(hook, Duration.ZERO).output()).contains("未找到可核验的工作负载");
+        api.absent(DS_PATH);
+        api.forbid(PROM_PATH);
+        HelmResult pending = wait.await(DS + PROM, Duration.ZERO);
+        assertThat(pending.ok()).isFalse();
+        assertThat(pending.output()).contains("等待组件就绪超时", "DaemonSet monitor/exporter", "等待控制器上报状态");
     }
 
     private Object prometheus(String available) {

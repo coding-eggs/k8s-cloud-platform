@@ -213,15 +213,17 @@ public class KafkaUserAdapter implements MiddlewareUserAdapter {
     private static String awaitSecret(KubernetesClient client, MiddlewareUserRef ref, String username) {
         for (int i = 0; i < SECRET_WAIT_SECONDS; i++) {
             Secret secret = client.secrets().inNamespace(ref.namespace()).withName(username).get();
-            if (secret != null && secret.getData() != null && secret.getData().get("password") != null) {
-                if (secret.getMetadata() == null || secret.getMetadata().getLabels() == null
-                        || !ref.instanceName().equals(secret.getMetadata().getLabels().get(CLUSTER_LABEL))) {
-                    throw new CloudPlatformException(EnumResponseType.ERROR, "同名 Secret 不属于当前 Kafka 实例");
-                }
-                return new String(Base64.getDecoder()
-                        .decode(secret.getData().get("password")), StandardCharsets.UTF_8);
+            if (secret == null || secret.getData() == null || secret.getData().get("password") == null) {
+                sleep();
+                continue;
             }
-            sleep();
+            // 同名对象可能由另一实例生成，先核对归属再解码。
+            if (secret.getMetadata() == null || secret.getMetadata().getLabels() == null
+                    || !ref.instanceName().equals(secret.getMetadata().getLabels().get(CLUSTER_LABEL))) {
+                throw new CloudPlatformException(EnumResponseType.ERROR, "同名 Secret 不属于当前 Kafka 实例");
+            }
+            return new String(Base64.getDecoder()
+                    .decode(secret.getData().get("password")), StandardCharsets.UTF_8);
         }
         throw new CloudPlatformException(EnumResponseType.ERROR,
                 "账号 " + username + " 已创建，但 operator 还没生成凭据 Secret（稍后到 Secret " + username

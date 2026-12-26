@@ -170,17 +170,22 @@ public class RabbitmqUserAdapter implements MiddlewareUserAdapter {
     static List<String> parseUsers(String json) {
         List<String> out = new ArrayList<>();
         try {
-            for (JsonNode node : JSON.readTree(json)) {
-                String name = node.path("name").asText("");
-                if (!name.isEmpty() && !isInternal(name)) {
-                    out.add(name);
-                }
-            }
+            // 解析和账号过滤共用原异常边界，损坏的响应仍返回相同的业务错误。
+            addVisibleUsers(JSON.readTree(json), out);
         } catch (Exception e) {
             throw new CloudPlatformException(EnumResponseType.ERROR,
                     "解析 RabbitMQ 用户列表失败：" + e.getMessage());
         }
         return out;
+    }
+
+    private static void addVisibleUsers(JsonNode users, List<String> out) {
+        for (JsonNode node : users) {
+            String name = node.path("name").asText("");
+            if (!name.isEmpty() && !isInternal(name)) {
+                out.add(name);
+            }
+        }
     }
 
     static String tagsOf(String userJson) {

@@ -40,12 +40,21 @@ class MiddlewareAccountCrdTest {
             }
             JsonNode crd = YAMLMapper.builder().build().readTree(doc);
             assertThat(crd.at("/metadata/name").asString()).isEqualTo(name);
-            for (JsonNode version : crd.at("/spec/versions")) {
-                if (version.path("served").asBoolean() && context.getVersion().equals(version.path("name").asString())) {
-                    return version;
-                }
+            // 一个文件可能含有多个 CRD，仅返回名称和版本均匹配、可对外服务的版本。
+            JsonNode match = matchingVersion(crd, context);
+            if (match != null) {
+                return match;
             }
         }
         throw new AssertionError(name + " API version not served: " + context.getVersion());
+    }
+
+    private static JsonNode matchingVersion(JsonNode crd, CustomResourceDefinitionContext context) {
+        for (JsonNode version : crd.at("/spec/versions")) {
+            if (version.path("served").asBoolean() && context.getVersion().equals(version.path("name").asString())) {
+                return version;
+            }
+        }
+        return null;
     }
 }

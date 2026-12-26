@@ -35,10 +35,10 @@
 
 ## 优先复核的业务影响
 
-1. **校验错误可能缺少字段提示。** [AUTH 异常处理](../../platform-auth/src/main/java/com/coding/auth/config/GlobalExceptionHandler.java#L137) 和 [k8s-server 异常处理](../../k8s-server/src/main/java/com/coding/k8sserver/configs/GlobalExceptionHandler.java#L168) 均已调用日志框架，又在普通 BindException 分支打印堆栈，未赋值给 bindingResult。该分支跳过后续字段错误拼接。建议分别构造表单绑定错误和 JSON 参数校验错误，核对 400 响应中的字段名、错误信息及日志次数。此处与 PRINT 是相同的两个位置。
+1. **校验错误可能缺少字段提示。** [AUTH 异常处理（原第 137 行）](../../platform-auth/src/main/java/com/coding/auth/config/GlobalExceptionHandler.java#L113) 和 [k8s-server 异常处理（原第 168 行）](../../k8s-server/src/main/java/com/coding/k8sserver/configs/GlobalExceptionHandler.java#L157) 均已调用日志框架，又在普通 BindException 分支打印堆栈，未赋值给 bindingResult。该分支跳过后续字段错误拼接。建议分别构造表单绑定错误和 JSON 参数校验错误，核对 400 响应中的字段名、错误信息及日志次数。此处与 PRINT 是相同的两个位置。
 2. **联调回调会输出请求参数。** [CallbackController](../../platform-auth/src/main/java/com/coding/auth/controller/CallbackController.java#L20) 将 code 写到标准输出并拼入返回文本。按既有联调用途保留，单独列示。未证明发生真实授权码泄漏或浏览器重定向。联调只使用虚构值，生产部署需核实该入口的可达性。
 3. **查询字段随表结构变化。** [PlatformUserMapper](../../platform-data/src/main/resources/mapper/auth/PlatformUserMapper.xml#L42) 的列表查询取全部列。先核对调用方需要哪些字段，避免列表加载不必要的认证数据。不能由查询本身推定接口已返回敏感字段。NamespaceRequestMapper 和 SnapshotAutomationMapper 分别占 6 和 5 处。修改时验证结果映射、联表别名和 FOR UPDATE 的锁定行为。
-4. **固定线程池的排队策略。** [LonghornPreflight](../../k8s-server/src/main/java/com/coding/k8sserver/controllers/cluster/LonghornPreflight.java#L86) 每次预检最多 10 个工作线程，按节点提交任务，并通过 try-with-resources 关闭。需结合节点上限和并发预检数评估排队压力。测试中的 11 处同类调用单独评估，不能由使用工厂方法推断已经出现资源耗尽。
+4. **固定线程池的排队策略。** [LonghornPreflight（原第 86 行）](../../k8s-server/src/main/java/com/coding/k8sserver/components/install/LonghornPreflight.java#L111) 每次预检最多 10 个工作线程，按节点提交任务，并通过 try-with-resources 关闭。需结合节点上限和并发预检数评估排队压力。测试中的 11 处同类调用单独评估，不能由使用工厂方法推断已经出现资源耗尽。
 5. **数据库兼容性。** [节点注册表](../../platform-data/src/main/resources/db/install.sql#L860) 有一条指向扩容任务的外键。若调整，应先验证父记录删除和并发注册时的完整性。51 张表均有主键，其中 7 张没有名为 id 的列，另外 44 张中 29 张用 varchar、15 张用有符号 bigint。时间字段按精确列名比对，created_at 等不计为 create_time。应先确认现有键值、框架表和迁移兼容性，避免批量改名或改类型。
 
 ## 模块分布
@@ -59,7 +59,7 @@
 
 ## 推荐项、候选和例外
 
-- **LONG** 按方法声明起点至闭括号计算，保留空行，剔除纯注释行，含方法注解。以超过 80 行初筛，注解和文本块会影响边界。主源码中最长的几项为 [ComponentInstallService.apply](../../platform-api/src/main/java/com/coding/platformapi/services/ComponentInstallService.java#L177) 234 行、[同类 run](../../platform-api/src/main/java/com/coding/platformapi/services/ComponentInstallService.java#L2240) 199 行、[ComponentInstallController.apply](../../k8s-server/src/main/java/com/coding/k8sserver/controllers/cluster/ComponentInstallController.java#L159) 189 行和 [AppReleaseService.plan](../../platform-api/src/main/java/com/coding/platformapi/services/AppReleaseService.java#L917) 166 行。拆分前先覆盖失败重试、状态变更和资源清理。
+- **LONG** 按方法声明起点至闭括号计算，保留空行，剔除纯注释行，含方法注解。以超过 80 行初筛，注解和文本块会影响边界。主源码中最长的几项为 [ComponentInstallService.apply（原第 177 行）](../../platform-api/src/main/java/com/coding/platformapi/services/ComponentInstallService.java#L118) 234 行、[同类 run（原第 2240 行）](../../platform-api/src/main/java/com/coding/platformapi/services/ComponentInstallService.java#L537) 199 行、[ComponentInstallController.apply（原第 159 行）](../../k8s-server/src/main/java/com/coding/k8sserver/controllers/cluster/ComponentInstallController.java#L119) 189 行和 [AppReleaseService.plan（原第 917 行）](../../platform-api/src/main/java/com/coding/platformapi/services/AppReleaseService.java#L1066) 166 行。拆分前先覆盖失败重试、状态变更和资源清理。
 - **WIDTH** 主源码 1,014 行、测试 706 行超过 120 个字符。按物理行计，包含 URL、注释、导入、文本块和测试数据，先筛选可读性问题。**STAR** 主源码 141 条、测试 188 条通配导入，包含静态导入，仅作观察，不计入手册违规。
 - **CATCH / THROWABLE** 主源码有 48 个没有可执行语句的 catch，其中 43 个匹配范围内包含注释，另有 2 处捕获 Throwable。测试有 4 个空 catch。需结合上下文区分异常转换、清理和静默丢失。例如 NamespaceGpuRequests.cards 在捕获运算异常后统一抛出参数错误，AuditAspect.around 会重新抛出原异常。
 - **TX** 39 个方法级事务注解未显式指定 rollbackFor。手册要求考虑回滚方案，不能仅凭未写属性认定事务失效。复核时跟踪受检异常、代理调用、事务外的远程副作用与补偿。未统计类级声明或编程式事务。

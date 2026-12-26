@@ -2,7 +2,7 @@
 
 基线为 `c05dd292`，沿用[首次审查](backend-review.md)的检查口径，并按[项目规范](../../AGENTS.md)和[审查清单](../standards/review.md)补查分层、异常、契约标签及接口文档。首次报告和 CSV 保留原始数据。
 
-**当前进度**　01–06、08–10 已整改，07 按启动初始化例外保留，11–14 沿用数据库结构暂缓决定，R01–R10 待复核。编号固定，讨论后在文末追加结论和复测结果。优先级表示建议讨论顺序，与手册条款等级分开。不同项可能命中同一位置，不汇总为违规总数。
+**当前进度**　01–06、08–10 已整改，07 按启动初始化例外保留，11–14 继续暂缓表结构调整。[R01 专项清单](backend-review-r01.md)已完成 R01-01 至 R01-06 和 R01-27，其中 [R01-05 与 R01-27 合并为中间件重构专项](backend-review-middleware.md)。下一项为 [R01-07 命名空间回收状态流转](backend-review-r01.md#r01-07-命名空间回收状态流转)。R02–R10 待复核。编号固定，结论和复测结果记入对应讨论清单。优先级表示建议讨论顺序，与手册条款等级分开。不同项可能命中同一位置，不汇总为违规总数。
 
 ## 01–02 请求异常与响应安全
 
@@ -83,7 +83,7 @@
 
 | 编号 | 检查项 | 生产 | 测试 | 复核重点 |
 |---|---|---:|---:|---|
-| R01 | 方法超过 80 行 | 29 | 2 | 生产涉及 25 个文件。含声明与注解，排除纯注释行。[ComponentInstallService](../../platform-api/src/main/java/com/coding/platformapi/services/ComponentInstallService.java#L185) 的 apply、run 分别为 265、199 行，[ComponentInstallController.apply](../../k8s-server/src/main/java/com/coding/k8sserver/controllers/cluster/ComponentInstallController.java#L183) 为 198 行。检查状态流转和失败补偿 |
+| R01 | [方法超过 80 行](backend-review-r01.md) | 29 | 2 | 生产涉及 25 个文件。含声明与注解，排除纯注释行。在 `840a2e61` 复扫数量一致。31 个方法中已处理 7 个，剩余 24 个。11 项独立风险在专项清单中单列 |
 | R02 | 超过 120 字符的物理行 | 969 | 756 | 包含文本块与注释，换行前核对字符串内容 |
 | R03 | 通配符导入 | 141 | 188 | 检查静态导入与同名冲突 |
 | R04 | 空 catch | 48 | 4 | 生产 43 处有块内注释。其余见下文，核对是否允许忽略异常 |
@@ -97,6 +97,17 @@
 R04 未写块内说明的 5 处见 [PodExecWebSocketHandler 第 433、454 行](../../k8s-server/src/main/java/com/coding/k8sserver/components/PodExecWebSocketHandler.java#L433)、[PodExecRelayHandler 第 284 行](../../platform-api/src/main/java/com/coding/platformapi/components/PodExecRelayHandler.java#L284)、[NamespaceGpuRequests 第 58 行](../../platform-api/src/main/java/com/coding/platformapi/services/NamespaceGpuRequests.java#L58)、[AuditTrail 第 34 行](../../platform-common/src/main/java/com/coding/common/audit/AuditTrail.java#L34)。
 
 另有 100 处 WARN、3 处 ERROR 日志命中 `getMessage()` 使用模式，与 10 可能重叠。需排除预期降级和已有上层日志。AUTH 测试回调按此前决定保留。同名类型使用全限定名的情况按项目例外处理。
+
+## 复审后待办
+
+- [ ] **组件卸载功能**。本轮后端 Review 完成后另开会话处理。当前保留 [Longhorn 的卸载流程](longhorn.md#卸载)，其他组件的卸载入口保持关闭。
+  - 新会话先逐组件核对卸载条件，列出可开放、有条件开放和暂不开放的组件。评估由 [ComponentRecipe](../../platform-api/src/main/java/com/coding/platformapi/components/ComponentRecipe.java) 声明支持的操作，具体名单和实现方案待讨论。
+  - 设计时核对平台管理员权限、安装归属、反向组件依赖和业务资源占用。无法确认安全条件时拒绝卸载。区分组件移除与业务数据删除，明确二次确认、审计、失败恢复及卸载后重装的行为。
+  - 验证权限不足、外部安装、依赖未清、探测失败、卸载失败和成功重装等场景，回归现有 Longhorn 保护逻辑。
+
+- [ ] **全量复审其余代码，补齐复杂调用与嵌套调用的注释**。参照 [ComponentInstallService](../../platform-api/src/main/java/com/coding/platformapi/services/ComponentInstallService.java) 的调用处注释，逐模块复审项目其余自维护源码，覆盖七个后端模块、前端、脚本及测试。短方法、两层以内的调用和 R01 清单以外的代码均纳入复审。
+  - 按[复杂调用与嵌套调用](../standards/java.md#复杂调用与嵌套调用)逐处核对。使用对应语言的注释语法，在每个业务步骤的调用语句正上方说明用途、关键条件和内外层依赖。已有说明与实现不符时校正，无法确认的内容单列待核实。
+  - 按模块记录已复审范围、补注释的位置和待核实项。对照修改前后的源码，确认仅注释发生变化，按[测试与验证](../standards/testing.md)核对结果。
 
 ## 覆盖范围和回归结果
 

@@ -62,4 +62,15 @@ class RabbitmqUserAdapterTest {
                         () -> RabbitmqUserAdapter.userBody("pw-123456", "admin"))
                 .hasMessageContaining("不支持的角色");
     }
+
+    /** 无名和内部账号不展示，错误响应仍转换成原来的业务异常。 */
+    @Test
+    void listRetainsDuplicatesAndReportsMalformedResponses() {
+        assertThat(RabbitmqUserAdapter.parseUsers("""
+                [{}, {"name": "alice"}, {"name": "rabbitmq_management"}, {"name": "alice"}]
+                """)).containsExactly("alice", "alice");
+        Assertions.assertThatThrownBy(() -> RabbitmqUserAdapter.parseUsers("{"))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("解析 RabbitMQ 用户列表失败");
+    }
+
 }

@@ -10,8 +10,12 @@ import com.coding.data.models.system.PlatformIngressPort;
 import com.coding.data.models.system.PlatformMiddlewareExpose;
 import com.coding.data.models.system.PlatformMiddlewareInstance;
 import com.coding.platformapi.app.AppServiceFeatures;
+import com.coding.platformapi.app.AppSnapshot;
 import com.coding.platformapi.k8s.K8sAppClient;
 import com.coding.platformapi.k8s.K8sMiddlewareClient;
+import com.coding.platformapi.middleware.MiddlewareExposure.Endpoint;
+import com.coding.platformapi.middleware.MiddlewareExposure;
+import com.coding.platformapi.middleware.MiddlewareProductHandler;
 import com.coding.platformapi.models.MiddlewareExposeView;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -40,6 +44,7 @@ public class MiddlewareExposeService {
 
     private final PlatformMiddlewareInstanceMapper instances;
     private final MiddlewareOwnership ownership;
+    private final Map<String, MiddlewareProductHandler> productHandlers;
     private final PlatformMiddlewareExposeMapper rows;
     private final IngressPortService ports;
     private final IngressListenerSync listeners;
@@ -51,7 +56,9 @@ public class MiddlewareExposeService {
     public MiddlewareExposeService(PlatformMiddlewareInstanceMapper instances, PlatformMiddlewareExposeMapper rows,
                                    IngressPortService ports, IngressListenerSync listeners,
                                    NodePortAllocator nodePorts, K8sMiddlewareClient client,
-                                   K8sAppClient appClient, ComponentFeatureGuard guard, MiddlewareOwnership ownership) {
+                                   K8sAppClient appClient, ComponentFeatureGuard guard, MiddlewareOwnership ownership,
+                                   Map<String, MiddlewareProductHandler> productHandlers) {
+        this.productHandlers = Map.copyOf(productHandlers);
         this.ownership = ownership;
         this.instances = instances;
         this.rows = rows;
@@ -70,8 +77,13 @@ public class MiddlewareExposeService {
      */
     public MiddlewareExposeView list(String instanceId, String tenantId) {
         PlatformMiddlewareInstance instance = require(instanceId, tenantId);
-        MiddlewareExposeCatalog.Result catalog = MiddlewareExposeCatalog.of(instance);
-        boolean unauthenticated = MiddlewareExposeCatalog.unauthenticated(instance);
+        // 列表中的端点和鉴权提醒都按同一实例编码选择产品。
+        String code = instance.getCode();
+        MiddlewareProductHandler product = code == null ? null : productHandlers.get(code);
+        // 使用实例保存的规格确定允许对外开放的端点。
+        MiddlewareExposure catalog = exposure(instance, product);
+        // 鉴权提醒只用于列表展示。变更完成后重新读取列表时才检查它。
+        boolean unauthenticated = product != null && product.unauthenticated(instance);
         if (catalog.unsupportedReason() != null) {
             return new MiddlewareExposeView(catalog.unsupportedReason(), null, unauthenticated, List.of());
         }
@@ -80,7 +92,7 @@ public class MiddlewareExposeService {
                 byKey.values().stream().anyMatch(r -> PlatformMiddlewareExpose.GATEWAY.equals(r.getMode()))
                         ? listenerStatus(instance) : Map.of();
         List<MiddlewareExposeView.Endpoint> out = new ArrayList<>();
-        for (MiddlewareExposeCatalog.Endpoint ep : catalog.endpoints()) {
+        for (Endpoint ep : catalog.endpoints()) {
             PlatformMiddlewareExpose r = byKey.get(ep.key());
             String target = ep.service() + ":" + ep.port();
             if (r == null) {
@@ -110,11 +122,15 @@ public class MiddlewareExposeService {
      */
     public MiddlewareExposeView update(String instanceId, String endpointKey, String mode, String tenantId) {
         PlatformMiddlewareInstance instance = require(instanceId, tenantId);
-        MiddlewareExposeCatalog.Result catalog = MiddlewareExposeCatalog.of(instance);
+        // 更新前只校验端点，不提前读取列表的鉴权提醒。
+        String code = instance.getCode();
+        MiddlewareProductHandler product = code == null ? null : productHandlers.get(code);
+        // 先按产品规则拒绝不支持的暴露，再检查端点和分配端口。
+        MiddlewareExposure catalog = exposure(instance, product);
         if (catalog.unsupportedReason() != null) {
             throw error(catalog.unsupportedReason());
         }
-        MiddlewareExposeCatalog.Endpoint ep = catalog.endpoints().stream()
+        Endpoint ep = catalog.endpoints().stream()
                 .filter(e -> e.key().equals(endpointKey)).findFirst()
                 .orElseThrow(() -> error("该实例没有可暴露的端点 " + endpointKey));
         String target = mode == null ? NONE : mode.trim().toUpperCase();
@@ -139,6 +155,13 @@ public class MiddlewareExposeService {
             default -> throw error("不支持的暴露方式：" + mode + "（可选 不暴露 / 网关 / NodePort）");
         }
         return list(instanceId, tenantId);
+    }
+
+    /** 查询与更新共用端点规则。即使找不到处理器，也先按原顺序解析台账快照。 */
+    private static MiddlewareExposure exposure(PlatformMiddlewareInstance instance, MiddlewareProductHandler product) {
+        Map<String, Object> spec = AppSnapshot.parseMap(instance.getSpecJson());
+        return product == null ? MiddlewareExposure.unsupported("该中间件暂不支持对外暴露")
+                : product.exposure(instance, spec);
     }
 
     /** 删实例时清理：集群对象、端口、台账行。每步失败只记日志，不挡删除 */
@@ -167,7 +190,7 @@ public class MiddlewareExposeService {
         rows.deleteByInstance(instance.getId());
     }
 
-    private void toGateway(PlatformMiddlewareInstance instance, MiddlewareExposeCatalog.Endpoint ep) {
+    private void toGateway(PlatformMiddlewareInstance instance, Endpoint ep) {
         guard.require(instance.getClusterId(), AppServiceFeatures.ROUTES, "开启网关暴露");
         IngressPortService.PortRange pool = ports.currentPool(instance.getClusterId());
         if (pool == null) {
@@ -196,7 +219,7 @@ public class MiddlewareExposeService {
         save(instance, ep, PlatformMiddlewareExpose.GATEWAY, null);
     }
 
-    private void toNodePort(PlatformMiddlewareInstance instance, MiddlewareExposeCatalog.Endpoint ep,
+    private void toNodePort(PlatformMiddlewareInstance instance, Endpoint ep,
                             PlatformMiddlewareExpose current) {
         Integer port = current != null && PlatformMiddlewareExpose.NODEPORT.equals(current.getMode())
                 ? current.getNodePort() : null;
@@ -216,7 +239,7 @@ public class MiddlewareExposeService {
                 () -> ports.release(instance.getId(), key));
     }
 
-    private void save(PlatformMiddlewareInstance instance, MiddlewareExposeCatalog.Endpoint ep, String mode,
+    private void save(PlatformMiddlewareInstance instance, Endpoint ep, String mode,
                       Integer nodePort) {
         Date now = new Date();
         PlatformMiddlewareExpose row = new PlatformMiddlewareExpose();
@@ -230,7 +253,7 @@ public class MiddlewareExposeService {
     }
 
     private static MiddlewareExposeRequestDTO request(PlatformMiddlewareInstance instance,
-                                                      MiddlewareExposeCatalog.Endpoint ep, String mode) {
+                                                      Endpoint ep, String mode) {
         MiddlewareExposeRequestDTO r = new MiddlewareExposeRequestDTO();
         r.setClusterId(instance.getClusterId());
         r.setNamespace(instance.getNamespace());
@@ -244,7 +267,7 @@ public class MiddlewareExposeService {
     }
 
     /** 与 k8s-server MiddlewareExposeObjects.objectName 同规则：NodePort 分配时排除自己的 Service */
-    static String objectName(PlatformMiddlewareInstance instance, MiddlewareExposeCatalog.Endpoint ep) {
+    static String objectName(PlatformMiddlewareInstance instance, Endpoint ep) {
         return instance.getName() + "-expose-" + ep.key();
     }
 

@@ -1,4 +1,4 @@
-package com.coding.k8sserver.controllers.cluster;
+package com.coding.k8sserver.components.health;
 
 import com.coding.common.models.k8s.dto.GpuOperatorPolicy;
 import io.fabric8.kubernetes.api.model.ContainerState;
@@ -37,7 +37,7 @@ import java.util.stream.Stream;
 /** 一次管理员请求一个实例。工作负载按命名空间和类型批量读取，仅异常时按控制器 UID 追查 Pod。 */
 @Slf4j
 @RequiredArgsConstructor
-final class ComponentDiagnostics {
+public final class ComponentDiagnostics {
     private final KubernetesClient client;
     /**
      * 诊断对象所在的命名空间及资源种类。
@@ -51,28 +51,40 @@ final class ComponentDiagnostics {
     private final Map<String, List<ReplicaSet>> sets = new HashMap<>();
     private Map<String, String> nodeIssues;
 
-    ComponentHealth inspect(Target t) {
+    /**
+     * 对未提供副本数的目标读取实时状态，已有快照时按快照诊断异常。
+     *
+     * @param t 通过探测范围校验的工作负载目标
+     * @return 目标诊断结果，无法读取状态时报告未知原因
+     */
+    public ComponentHealth inspect(Target t) {
         try {
             if (t.ready() == null && t.desired() == null) {
+                // 未提供快照时允许按名称前缀展开多个目标。
                 return live(t);
             }
-            return new ComponentHealth(t.code(), diagnose(t));
+            // 调用方带有副本快照，先核对控制器当前状态，再按归属定位异常 Pod。
+            return new ComponentHealth(t.code(), diagnose(t, controller(t)));
         } catch (RuntimeException e) {
             log.warn("无法诊断组件 {}/{}", t.namespace(), t.name(), e);
             return new ComponentHealth(t.code(), List.of(new Issue("UNKNOWN", "无法读取副本状态，请重新探测。")));
         }
     }
 
+    /** 同一请求内按命名空间和类型复用列表，匹配的资源按名称排序。 */
     private ComponentHealth live(Target t) {
         Scope scope = new Scope(t.namespace(), t.kind());
+        // 查询失败也记录在本次请求的缓存中，避免对每个目标重复发起失败的读取。
         Optional<List<? extends HasMetadata>> items = workloads.computeIfAbsent(scope, this::loadWorkloads);
         if (items.isEmpty()) {
             return new ComponentHealth(t.code(), List.of(new Issue("UNKNOWN", "无法读取工作负载列表，请重新探测。")));
         }
         boolean prefix = t.name().endsWith("*");
         String name = prefix ? t.name().substring(0, t.name().length() - 1) : t.name();
+        // 展开通配目标后按实际资源名生成逐项诊断，保留确定的返回顺序。
         List<Workload> matches = items.get().stream()
-                .filter(w -> prefix ? w.getMetadata().getName().startsWith(name) : name.equals(w.getMetadata().getName()))
+                .filter(w -> prefix ? w.getMetadata().getName().startsWith(name)
+                        : name.equals(w.getMetadata().getName()))
                 .sorted(Comparator.comparing(w -> w.getMetadata().getName()))
                 .map(w -> details(t, w)).toList();
         return new ComponentHealth(t.code(), List.of(), matches);
@@ -93,8 +105,10 @@ final class ComponentDiagnostics {
         }
     }
 
+    /** 副本不足时追查原因，期望副本为零时仅追查非 DaemonSet 目标。滚动更新信息单独保留。 */
     private Workload details(Target t, HasMetadata obj) {
         ObjectMeta meta = obj.getMetadata();
+        // 安装等待和实时诊断沿用同一套期望副本数与更新进度规则。
         ComponentReplicas live = ComponentReplicas.read(obj);
         ArrayList<Issue> issues = new ArrayList<Issue>();
         if (live.ready() == null || live.desired() == null) {
@@ -103,7 +117,9 @@ final class ComponentDiagnostics {
             Target current =
                     new Target(t.code(), t.namespace(), t.kind(), meta.getName(), live.ready(), live.desired());
             try {
-                issues.addAll(diagnose(current, new Controller(meta.getUid(), live.ready(), live.desired(), live.desired())));
+                // 直接使用这次列表中的控制器 UID 和副本数，避免再次查到不同版本。
+                Controller workload = new Controller(meta.getUid(), live.ready(), live.desired(), live.desired());
+                issues.addAll(diagnose(current, workload));
             } catch (RuntimeException e) {
                 log.warn("无法诊断组件 {}/{}", t.namespace(), meta.getName(), e);
                 issues.add(new Issue("UNKNOWN", "无法读取副本详情，请重新探测。"));
@@ -149,15 +165,11 @@ final class ComponentDiagnostics {
         };
     }
 
-    /** 汇总组件工作负载、事件和运行状态中的诊断信息。 */
-    private List<Issue> diagnose(Target t) {
-        return diagnose(t, controller(t));
-    }
-
-    /** 汇总组件工作负载、事件和运行状态中的诊断信息。 */
+    /** 按控制器 UID 筛选异常 Pod，并把同一原因影响的副本合并为一条提示。 */
     private List<Issue> diagnose(Target t, Controller workload) {
         // 组件列表有短期缓存，不能把最新的 Pod 故障强行解释成上一次的数量差异。
-        if (workload == null || workload.uid() == null || !t.ready().equals(Objects.requireNonNullElse(workload.ready(), 0))
+        if (workload == null || workload.uid() == null
+                || !t.ready().equals(Objects.requireNonNullElse(workload.ready(), 0))
                 || !t.desired().equals(Objects.requireNonNullElse(workload.desired(), 0))) {
             return List.of(new Issue("STALE", "工作负载状态已变化，请重新探测。"));
         }
@@ -171,9 +183,11 @@ final class ComponentDiagnostics {
         Set<String> owners = Set.of(workload.uid());
         ArrayList<Issue> issues = new ArrayList<Issue>();
         if ("deployment".equals(t.kind())) {
+            // Deployment 间接管理 Pod，先找到仍归该控制器所有的 ReplicaSet。
             List<ReplicaSet> replicas = sets.computeIfAbsent(t.namespace(), ns ->
                     client.apps().replicaSets().inNamespace(ns).list().getItems()).stream()
-                    .filter(rs -> ownedBy(rs, Set.of(workload.uid())) && rs.getMetadata().getDeletionTimestamp() == null)
+                    .filter(rs -> ownedBy(rs, Set.of(workload.uid()))
+                            && rs.getMetadata().getDeletionTimestamp() == null)
                     .toList();
             owners = replicas.stream().map(rs -> rs.getMetadata().getUid()).collect(Collectors.toSet());
             if (replicas.stream().anyMatch(ComponentDiagnostics::failedCreation)) {
@@ -182,6 +196,7 @@ final class ComponentDiagnostics {
         }
         LinkedHashMap<Issue, List<String>> failures = new LinkedHashMap<Issue, List<String>>();
         int affected = 0;
+        // 一次读取命名空间内的 Pod，按当前控制器或其 ReplicaSet 的 UID 过滤。
         for (Pod p : pods.computeIfAbsent(t.namespace(), ns -> client.pods().inNamespace(ns).list().getItems())) {
             // 统计诊断信息时排除其他工作负载的 Pod 和已开始删除的实例。
             if (!ownedBy(p, owners) || p.getMetadata().getDeletionTimestamp() != null || p.getStatus() == null
@@ -190,7 +205,9 @@ final class ComponentDiagnostics {
                 continue;
             }
             affected++;
+            // DaemonSet 的 Pod 尚未绑定时仍可能通过亲和条件锁定唯一目标节点。
             String node = "daemonset".equals(t.kind()) ? DaemonSetReadiness.targetNode(p) : p.getSpec().getNodeName();
+            // 优先采用节点故障，其次按调度、容器状态和就绪条件归类。
             failures.computeIfAbsent(reason(p, node), ignored -> new ArrayList<>()).add(p.getMetadata().getName());
         }
         failures.forEach((reason, names) -> {
@@ -223,17 +240,20 @@ final class ComponentDiagnostics {
 
     private static boolean failedCreation(ReplicaSet rs) {
         return rs.getStatus() != null && rs.getStatus().getConditions().stream().anyMatch(c ->
-                "ReplicaFailure".equals(c.getType()) && "True".equals(c.getStatus()) && "FailedCreate".equals(c.getReason()));
+                "ReplicaFailure".equals(c.getType()) && "True".equals(c.getStatus())
+                        && "FailedCreate".equals(c.getReason()));
     }
 
     private static boolean condition(Pod p, String type, String status) {
-        return p.getStatus().getConditions().stream().anyMatch(c -> type.equals(c.getType()) && status.equals(c.getStatus()));
+        return p.getStatus().getConditions().stream()
+                .anyMatch(c -> type.equals(c.getType()) && status.equals(c.getStatus()));
     }
 
     /** 提取组件异常的具体原因。 */
     private Issue reason(Pod p, String node) {
         if (node != null && !node.isBlank()) {
             if (nodeIssues == null) {
+                // 仅在有目标节点的异常 Pod 首次出现时读取节点列表。
                 nodeIssues = loadNodeIssues();
             }
             String state = nodeIssues.get(node);
@@ -248,7 +268,9 @@ final class ComponentDiagnostics {
             return new Issue("SCHEDULING", "暂时无法调度，请检查节点条件和剩余资源。");
         }
         PodStatus status = p.getStatus();
-        Optional<String> failure = Stream.concat(status.getInitContainerStatuses().stream(), status.getContainerStatuses().stream())
+        // 先检查初始化容器，同一 Pod 只展示第一个可识别的容器故障。
+        Optional<String> failure = Stream.concat(status.getInitContainerStatuses().stream(),
+                        status.getContainerStatuses().stream())
                 .map(ComponentDiagnostics::containerFailure).filter(Objects::nonNull).findFirst();
         if (failure.isPresent()) {
             return new Issue("WORKLOAD", failure.get());
@@ -279,7 +301,8 @@ final class ComponentDiagnostics {
         }
         String reason = state.getWaiting().getReason();
         String text = switch (reason) {
-            case "CrashLoopBackOff" -> container.getLastState() != null && container.getLastState().getTerminated() != null
+            case "CrashLoopBackOff" -> container.getLastState() != null
+                    && container.getLastState().getTerminated() != null
                     && "OOMKilled".equals(container.getLastState().getTerminated().getReason())
                     ? "上次因内存不足被终止，正在反复重启" : "反复崩溃并重启";
             case "ImagePullBackOff", "ErrImagePull" -> "拉取镜像失败";
@@ -291,21 +314,28 @@ final class ComponentDiagnostics {
         return text == null ? null : "的容器 " + container.getName() + " " + text + "（" + reason + "）";
     }
 
+    /** 本次请求只读取一次节点状态，读取异常时保留已识别的节点问题。 */
     private Map<String, String> loadNodeIssues() {
-        HashMap<String, String> result = new HashMap<String, String>();
+        Map<String, String> result = new HashMap<>();
         try {
-            for (Node node : client.nodes().list().getItems()) {
-                String reason = nodeReason(node);
-                if (reason != null) {
-                    result.put(node.getMetadata().getName(), reason);
-                }
-            }
+            // 没有对应节点问题的 Pod 继续根据调度与容器状态诊断。
+            collectNodeIssues(client.nodes().list().getItems(), result);
         } catch (RuntimeException e) {
             log.warn("无法读取节点状态，仅根据 Pod 状态诊断", e);
         }
         return result;
     }
 
+    private static void collectNodeIssues(List<Node> nodes, Map<String, String> result) {
+        for (Node node : nodes) {
+            String reason = nodeReason(node);
+            if (reason != null) {
+                result.put(node.getMetadata().getName(), reason);
+            }
+        }
+    }
+
+    /** 失联污点和心跳丢失可判定离线，单纯未就绪保留独立的节点故障类别。 */
     static String nodeReason(Node node) {
         if (node.getSpec() != null && node.getSpec().getTaints().stream()
                 .anyMatch(t -> "node.kubernetes.io/unreachable".equals(t.getKey()))) {

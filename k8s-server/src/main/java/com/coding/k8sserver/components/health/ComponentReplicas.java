@@ -1,4 +1,4 @@
-package com.coding.k8sserver.controllers.cluster;
+package com.coding.k8sserver.components.health;
 
 import io.fabric8.kubernetes.api.model.HasMetadata;
 import io.fabric8.kubernetes.api.model.apps.DaemonSet;
@@ -29,6 +29,7 @@ record ComponentReplicas(Integer ready, Integer desired, String pending) {
                 if (s == null) {
                     yield new ComponentReplicas(null, desired, null);
                 }
+                // 先确认控制器已处理当前版本，再判断是否仍有旧副本未退出。
                 String pending = updating(d, s.getObservedGeneration(), s.getUpdatedReplicas(), desired);
                 if (pending == null && s.getReplicas() != null && s.getReplicas() > desired) {
                     pending = "旧副本尚未退出。";
@@ -45,6 +46,7 @@ record ComponentReplicas(Integer ready, Integer desired, String pending) {
                 int partition = strategy == null || strategy.getRollingUpdate() == null ? 0
                         : Objects.requireNonNullElse(strategy.getRollingUpdate().getPartition(), 0);
                 int target = strategy != null && "OnDelete".equals(strategy.getType()) ? 0 : desired - partition;
+                // 分区内的旧副本和手动删除策略无需自动更新，但仍需计入可用性判断。
                 yield counts(s.getReadyReplicas(), desired, s.getAvailableReplicas(),
                         updating(sts, s.getObservedGeneration(), s.getUpdatedReplicas(), target));
             }
@@ -56,6 +58,7 @@ record ComponentReplicas(Integer ready, Integer desired, String pending) {
                 DaemonSetUpdateStrategy strategy = ds.getSpec() == null ? null : ds.getSpec().getUpdateStrategy();
                 int desired = s.getDesiredNumberScheduled();
                 int target = strategy != null && "OnDelete".equals(strategy.getType()) ? 0 : desired;
+                // 节点服务按应调度节点数核对可用性，手动删除策略不等待自动替换。
                 yield counts(s.getNumberReady(), desired, s.getNumberAvailable(),
                         updating(ds, s.getObservedGeneration(), s.getUpdatedNumberScheduled(), target));
             }

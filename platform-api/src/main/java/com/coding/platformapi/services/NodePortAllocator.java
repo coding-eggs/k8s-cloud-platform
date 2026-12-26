@@ -143,8 +143,8 @@ public class NodePortAllocator {
     }
 
     /** 网关端口由管理员配置，沿用集群的端口范围。一次核对整段端口池和手填端口。 */
-    void checkGatewayPorts(String clusterId, String namespace, String service,
-                           IngressPortService.PortRange pool, Set<Integer> fixed) {
+    public void checkGatewayPorts(String clusterId, String namespace, String service,
+                                  IngressPortService.PortRange pool, Set<Integer> fixed) {
         if (pool == null && fixed.isEmpty()) {
             return;
         }

@@ -48,6 +48,17 @@ public record ReleaseSpec(String releaseName, String namespace, String chartCode
                 preserveUnknownPlaceholders, false, null, null);
     }
 
+    /**
+     * 只替换当前步骤生成的 Chart 参数。保留主发布标记、应用版本、未知占位符策略和执行方式。
+     *
+     * @param values 合并或渲染后的参数，由调用方传入本次安装使用的映射
+     * @return 引用新参数、其余字段与原发布相同的安装规格
+     */
+    public ReleaseSpec withContractValues(Map<String, Object> values) {
+        return new ReleaseSpec(releaseName, namespace, chartCode, chartVersion,
+                values, editableValues, preserveUnknownPlaceholders, primary, appVersion, applyMode);
+    }
+
     /** 标记为组件本体（版本列表与升级目标只认它） */
     public ReleaseSpec asPrimary() {
         return new ReleaseSpec(releaseName, namespace, chartCode, chartVersion,

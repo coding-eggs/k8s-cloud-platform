@@ -172,21 +172,9 @@ public class MiddlewareOperatorInstaller {
         boolean releaseExists = manifest.ok();
         List<Workload> workloads = releaseExists ? workloadsOf(manifest.output()) : List.of();
         // 安装验收继续要求副本齐备。业务入口允许部分副本就绪，但不能略过任何必要工作负载。
-        boolean available = crds && !workloads.isEmpty();
         List<String> partial = new ArrayList<>();
-        if (available) {
-            for (Workload w : workloads) {
-                WorkloadStatus status = workloadStatus(client, w.kind(), w.name());
-                if (!status.available()) {
-                    available = false;
-                    break;
-                }
-                if (!status.complete()) {
-                    String state = status.ready() < status.desired() ? "部分就绪" : "副本调整中";
-                    partial.add(state + "（" + status.ready() + "/" + status.desired() + "）");
-                }
-            }
-        }
+        // CRD 不全或清单没有工作负载时不探测副本。首个不可用的工作负载即阻止创建。
+        boolean available = crds && !workloads.isEmpty() && workloadsAvailable(client, workloads, partial);
         boolean ready = available && partial.isEmpty();
 
         MiddlewareOperatorStatusDTO out = new MiddlewareOperatorStatusDTO();
@@ -216,6 +204,21 @@ public class MiddlewareOperatorInstaller {
                 : workloads.isEmpty() ? "release 清单里没有 Deployment/StatefulSet"
                 : "Operator 工作负载未就绪");
         return out;
+    }
+
+    /** 按清单顺序检查必要的工作负载，并保留副本尚在调整中的提示。 */
+    private boolean workloadsAvailable(KubernetesClient client, List<Workload> workloads, List<String> partial) {
+        for (Workload w : workloads) {
+            WorkloadStatus status = workloadStatus(client, w.kind(), w.name());
+            if (!status.available()) {
+                return false;
+            }
+            if (!status.complete()) {
+                String state = status.ready() < status.desired() ? "部分就绪" : "副本调整中";
+                partial.add(state + "（" + status.ready() + "/" + status.desired() + "）");
+            }
+        }
+        return true;
     }
 
     /**
@@ -339,7 +342,6 @@ public class MiddlewareOperatorInstaller {
     }
 
     /** 从 helm get manifest 里取出 Deployment / StatefulSet 的名字（chart 无关）。 */
-    @SuppressWarnings("unchecked")
     List<Workload> workloadsOf(String manifest) {
         List<Workload> out = new ArrayList<>();
         if (manifest == null || manifest.isBlank()) {
@@ -349,21 +351,26 @@ public class MiddlewareOperatorInstaller {
             if (doc.isBlank()) {
                 continue;
             }
-            try {
-                Map<String, Object> m = YAML.readValue(doc, Map.class);
-                Object kind = m.get("kind");
-                if (!"Deployment".equals(kind) && !"StatefulSet".equals(kind)) {
-                    continue;
-                }
-                Object meta = m.get("metadata");
-                if (meta instanceof Map<?, ?> mm && mm.get("name") != null) {
-                    out.add(new Workload((String) kind, (String) mm.get("name")));
-                }
-            } catch (RuntimeException ignored) {
-                // 单个文档解析失败（如注释放错位置）不阻塞其它文档
-            }
+            // 各段 YAML 独立解析，某段损坏不影响其他工作负载和顺序。
+            addWorkload(doc, out);
         }
         return out;
+    }
+
+    private static void addWorkload(String doc, List<Workload> out) {
+        try {
+            Map<?, ?> m = YAML.readValue(doc, Map.class);
+            Object kind = m.get("kind");
+            if (!"Deployment".equals(kind) && !"StatefulSet".equals(kind)) {
+                return;
+            }
+            Object meta = m.get("metadata");
+            if (meta instanceof Map<?, ?> mm && mm.get("name") != null) {
+                out.add(new Workload((String) kind, (String) mm.get("name")));
+            }
+        } catch (RuntimeException ignored) {
+            // 单个文档解析失败（如注释放错位置）不阻塞其它文档
+        }
     }
 
     private static String tail(String output) {

@@ -2,10 +2,10 @@ package com.coding.k8sserver.middleware;
 
 import com.coding.common.models.middleware.MiddlewareOperatorResources;
 import com.coding.common.models.middleware.MiddlewareOperatorStatusDTO;
+import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8sserver.helm.ChartBundle;
 import com.coding.k8sserver.helm.HelmResult;
 import com.coding.k8sserver.helm.HelmRunner;
-import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8sserver.middleware.MiddlewareOperatorInstaller.WorkloadStatus;
 import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.apiextensions.v1.CustomResourceDefinition;
@@ -359,4 +359,24 @@ class MiddlewareOperatorInstallerTest {
         assertThat(installer.operatorValues(Path.of("/nonexistent"), entry, null, null)).isEqualTo(base);
         assertThat(installer.operatorValues(Path.of("/nonexistent"), entry, "", "")).isEqualTo(base);
     }
+
+    /** 单个损坏的 YAML 文档不影响前后两个工作负载的识别。 */
+    @Test
+    void malformedManifestItemDoesNotHideOtherWorkloads() {
+        String manifest = """
+                kind: Deployment
+                metadata: { name: one }
+                ---
+                broken: [
+                ---
+                kind: Service
+                metadata: { name: ignored }
+                ---
+                kind: StatefulSet
+                metadata: { name: two }
+                """;
+        assertThat(installer.workloadsOf(manifest)).extracting(MiddlewareOperatorInstaller.Workload::name)
+                .containsExactly("one", "two");
+    }
+
 }

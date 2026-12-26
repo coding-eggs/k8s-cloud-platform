@@ -530,8 +530,8 @@ public class ObjectStorageService {
         }
     }
 
-    /** 桶名 = t-<租户短码>-<名字>：跨租户不会撞名，也不能被别的租户抢先占用 */
-    static String bucketName(String tenantId, String name) {
+    /** 统一生成带租户短码的物理桶名，用于创建存储桶或查找现有桶。 */
+    public static String bucketName(String tenantId, String name) {
         return "t-" + String.format("%08x", tenantId.hashCode()) + "-" + name;
     }
 

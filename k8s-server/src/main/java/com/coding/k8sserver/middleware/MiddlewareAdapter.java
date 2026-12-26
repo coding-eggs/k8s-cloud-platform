@@ -240,11 +240,20 @@ public interface MiddlewareAdapter {
             if (pod.getSpec() == null || pod.getSpec().getContainers() == null) {
                 continue;
             }
-            for (Container c : pod.getSpec().getContainers()) {
-                String image = c.getImage();
-                if (image != null && !image.isBlank()) {
-                    return image;
-                }
+            // 容器按清单顺序读取，当前 Pod 没有有效镜像时再尝试下一个。
+            String image = firstContainerImage(pod.getSpec().getContainers());
+            if (image != null) {
+                return image;
+            }
+        }
+        return null;
+    }
+
+    private static String firstContainerImage(List<Container> containers) {
+        for (Container c : containers) {
+            String image = c.getImage();
+            if (image != null && !image.isBlank()) {
+                return image;
             }
         }
         return null;

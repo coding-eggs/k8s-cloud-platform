@@ -1,4 +1,4 @@
-package com.coding.k8sserver.controllers.cluster;
+package com.coding.k8sserver.components.health;
 
 import io.fabric8.kubernetes.api.model.Node;
 import io.fabric8.kubernetes.api.model.NodeBuilder;
@@ -13,8 +13,8 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.Map;
 
-import static com.coding.k8sserver.controllers.cluster.DaemonSetReadiness.check;
-import static com.coding.k8sserver.controllers.cluster.DaemonSetReadiness.offlineNodes;
+import static com.coding.k8sserver.components.health.DaemonSetReadiness.check;
+import static com.coding.k8sserver.components.health.DaemonSetReadiness.offlineNodes;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /** 验证 DaemonSet 就绪状态与补充查询的触发条件。 */

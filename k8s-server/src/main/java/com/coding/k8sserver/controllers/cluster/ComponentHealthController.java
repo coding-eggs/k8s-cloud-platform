@@ -10,6 +10,7 @@ import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8sserver.components.AccessBoundary;
 import com.coding.k8sserver.components.AccessBoundaryAware;
 import com.coding.k8sserver.components.ResourceAccessResolver;
+import com.coding.k8sserver.components.health.ComponentDiagnostics;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.beans.factory.annotation.Value;
@@ -76,9 +77,11 @@ public class ComponentHealthController implements AccessBoundaryAware {
     @Operation(summary = "批量读取组件工作负载就绪情况，诊断未就绪原因")
     public ResponseData<List<ComponentHealth>> diagnose(@RequestBody ComponentHealth.Query query) {
         access.assertClusterAccess(query.clusterId());
-        if (query.targets() == null || query.targets().size() > 64 || !query.targets().stream().allMatch(this::allowed)) {
+        if (query.targets() == null || query.targets().size() > 64
+                || !query.targets().stream().allMatch(this::allowed)) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "组件诊断目标无效或超出允许探测的范围");
         }
+        // 同一请求复用命名空间内的工作负载快照，跨请求不共享诊断缓存。
         ComponentDiagnostics diagnostics = new ComponentDiagnostics(clients.getAdminClient(query.clusterId()));
         return new ResponseData<>(query.targets().stream().map(diagnostics::inspect).toList());
     }

@@ -79,19 +79,25 @@ public class ElasticsearchUserAdapter implements MiddlewareUserAdapter {
         String json = call(client, ref, "GET", "/_security/user", null);
         try {
             Iterator<String> names = JSON.readTree(json).fieldNames();
-            while (names.hasNext()) {
-                String name = names.next();
-                if (!name.startsWith(PLATFORM_PREFIX)) {
-                    continue;   // elastic 已在最前；其它系统账号不展示
-                }
-                String display = displayName(name);
-                out.add(view(display, roles.getOrDefault(display, ""), false, ref));
-            }
+            // 先保留内置管理员，再按 ES 返回顺序补充平台账号及其已记录的角色。
+            addPlatformUsers(names, roles, ref, out);
         } catch (Exception e) {
             throw new CloudPlatformException(EnumResponseType.ERROR,
                     "解析 Elasticsearch 用户列表失败：" + e.getMessage());
         }
         return out;
+    }
+
+    private static void addPlatformUsers(Iterator<String> names, Map<String, String> roles,
+                                         MiddlewareUserRef ref, List<MiddlewareUserView> out) {
+        while (names.hasNext()) {
+            String name = names.next();
+            if (!name.startsWith(PLATFORM_PREFIX)) {
+                continue;   // elastic 已在最前；其它系统账号不展示
+            }
+            String display = displayName(name);
+            out.add(view(display, roles.getOrDefault(display, ""), false, ref));
+        }
     }
 
     /**

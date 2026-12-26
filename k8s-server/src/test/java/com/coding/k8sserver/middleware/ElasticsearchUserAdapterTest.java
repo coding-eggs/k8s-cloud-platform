@@ -1,19 +1,26 @@
 package com.coding.k8sserver.middleware;
 
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.models.middleware.MiddlewareUserView;
+import com.coding.k8sserver.KubernetesApiFixture;
 import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.api.model.SecretBuilder;
+import io.fabric8.kubernetes.client.KubernetesClient;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 
+import java.io.IOException;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mockStatic;
 
 /**
- * Elasticsearch 的纯函数部分：内置角色映射 / 用户体 / 平台账号前缀。
+ * 验证 Elasticsearch 角色映射、账号前缀、列表过滤和凭据读取。
  *
  * <p>ES 的用户名空间是全局的，平台建的账号统一加 {@code platform_} 前缀，列表再剥掉显示。
  */
@@ -121,4 +128,28 @@ class ElasticsearchUserAdapterTest {
     private static Secret secret(Map<String, String> data) {
         return new SecretBuilder().withNewMetadata().withName("s").endMetadata().withData(data).build();
     }
+
+    /** 真实账号列表包含内置和系统账号，只对平台前缀的用户回填 Secret 角色。 */
+    @Test
+    void listHidesSystemAccountsPreservesOrderAndRejectsBadJson() throws IOException {
+        MiddlewareUserRef ref = new MiddlewareUserRef("es", "demo", "mwi_1");
+        Secret users = new SecretBuilder().addToData("role.alice", "cmVhZA==").build();
+        ElasticsearchUserAdapter adapter = new ElasticsearchUserAdapter();
+        try (KubernetesApiFixture api = new KubernetesApiFixture();
+             MockedStatic<ElasticsearchRest> rest = mockStatic(ElasticsearchRest.class)) {
+            KubernetesClient client = api.client;
+            api.get("/api/v1/namespaces/demo/secrets/es-users", users);
+            rest.when(() -> ElasticsearchRest.call(client, "demo", "es", null, "GET",
+                            "/_security/user", null, Duration.ofSeconds(10)))
+                    .thenReturn("""
+                            {"system":{}, "platform_bob":{}, "elastic":{}, "platform_alice":{}}
+                            """, "{");
+            List<MiddlewareUserView> result = adapter.list(client, ref);
+            assertThat(result).extracting(MiddlewareUserView::getUsername).containsExactly("elastic", "bob", "alice");
+            assertThat(result).extracting(MiddlewareUserView::getRole).containsExactly("管理员", "", "read");
+            assertThatThrownBy(() -> adapter.list(client, ref)).isInstanceOf(CloudPlatformException.class)
+                    .hasMessageContaining("解析 Elasticsearch 用户列表失败");
+        }
+    }
+
 }

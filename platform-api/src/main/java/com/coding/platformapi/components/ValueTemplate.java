@@ -23,6 +23,9 @@ import java.util.regex.Pattern;
  */
 public final class ValueTemplate {
 
+    /** 所有组件都可引用的远程写入地址，未填写时仍要按已知空变量处理。 */
+    public static final String THANOS_RECEIVE_URL = "thanos.receive.url";
+
     private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{([a-zA-Z0-9._-]+)}");
 
     private ValueTemplate() {

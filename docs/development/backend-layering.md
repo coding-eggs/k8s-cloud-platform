@@ -155,6 +155,8 @@ Service 负责 query 组装与转发，controller 负责响应流。
 
 ## 4. k8s-server 侧：controller 声明自己的访问边界
 
+组件安装、预检、就绪等待和健康诊断的包划分与注册约定见[组件安装与健康检查](../standards/api.md#组件安装与健康检查)。
+
 两个基类各自给出默认边界，无基类的 controller 直接实现 `AccessBoundaryAware`；消费方是
 `BoundaryAuthorizationManager`（§3 的 ②）。
 

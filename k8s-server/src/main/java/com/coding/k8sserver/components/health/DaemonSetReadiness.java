@@ -1,4 +1,4 @@
-package com.coding.k8sserver.controllers.cluster;
+package com.coding.k8sserver.components.health;
 
 import io.fabric8.kubernetes.api.model.Node;
 import io.fabric8.kubernetes.api.model.NodeSelector;
@@ -16,6 +16,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Supplier;
 
@@ -37,6 +38,7 @@ final class DaemonSetReadiness {
         return new Result(reason, List.of());
     }
 
+    /** 同名节点重新创建后 UID 会变化，不能继承安装开始前的离线豁免。 */
     static Map<String, String> offlineNodes(List<Node> nodes) {
         HashMap<String, String> result = new HashMap<String, String>();
         for (Node node : nodes) {
@@ -55,7 +57,32 @@ final class DaemonSetReadiness {
         return Map.copyOf(result);
     }
 
-    /** 对照 DaemonSet 期望调度数与实际就绪情况判断进度。 */
+    /** 仅将未进入删除流程且 Ready 条件成立的节点计为在线。 */
+    private static Set<String> onlineNodeNames(List<Node> nodes) {
+        Set<String> online = new HashSet<>();
+        for (Node node : nodes) {
+            if (node.getMetadata() != null && node.getMetadata().getDeletionTimestamp() == null
+                    && node.getStatus() != null && node.getStatus().getConditions().stream()
+                    .anyMatch(c -> "Ready".equals(c.getType()) && "True".equals(c.getStatus()))) {
+                online.add(node.getMetadata().getName());
+            }
+        }
+        return online;
+    }
+
+    /** 副本数矛盾时继续等待，全部可用时直接通过。仅在需要进一步核对离线节点时返回 null。 */
+    private static Result checkReplicas(DaemonSetStatus status, int desired, int available, int updated) {
+        if (updated < available || updated > desired) {
+            return waitFor("等待在线节点更新到当前版本");
+        }
+        if (!Objects.equals(status.getNumberReady(), available)
+                || (status.getNumberUnavailable() != null && status.getNumberUnavailable() != desired - available)) {
+            return waitFor("等待副本可用，当前 " + available + "/" + desired);
+        }
+        return available == desired ? new Result(null, List.of()) : null;
+    }
+
+    /** 先核对控制器状态，仅在可能豁免原有离线副本时补查节点、修订版本和 Pod。 */
     static Result check(DaemonSet ds, Map<String, String> before, Supplier<List<Node>> nodes,
                         Supplier<List<Pod>> pods, Supplier<List<ControllerRevision>> revisions) {
         if (ds == null || ds.getMetadata() == null || ds.getMetadata().getDeletionTimestamp() != null
@@ -78,35 +105,26 @@ final class DaemonSetReadiness {
         }
         int available = Objects.requireNonNullElse(status.getNumberAvailable(), 0);
         int updated = Objects.requireNonNullElse(status.getUpdatedNumberScheduled(), 0);
-        if (updated < available || updated > desired) {
-            return waitFor("等待在线节点更新到当前版本");
-        }
-        if (!Objects.equals(status.getNumberReady(), available)
-                || (status.getNumberUnavailable() != null && status.getNumberUnavailable() != desired - available)) {
-            return waitFor("等待副本可用，当前 " + available + "/" + desired);
-        }
-        if (available == desired) {
-            return new Result(null, List.of());
+        // 即使可用数已达到目标，更新数和就绪数也必须匹配。
+        Result counts = checkReplicas(status, desired, available, updated);
+        if (counts != null) {
+            return counts;
         }
         String uid = ds.getMetadata().getUid();
         if (uid == null || uid.isBlank() || before.size() < desired - available) {
             return waitFor("无法将所有不可用副本归因于原有离线节点");
         }
 
+        // 两次分类使用同一份实时节点列表，避免在判断期间重复请求集群。
         List<Node> current = nodes.get();
+        // 保留当前仍离线节点的 UID，后续与操作前的 UID 逐一比对。
         Map<String, String> offline = offlineNodes(current);
-        HashSet<String> online = new HashSet<String>();
-        for (Node node : current) {
-            // 仅把未进入删除流程且 Ready 条件成立的节点纳入此项判断。
-            if (node.getMetadata() != null && node.getMetadata().getDeletionTimestamp() == null
-                    && node.getStatus() != null && node.getStatus().getConditions().stream()
-                    .anyMatch(c -> "Ready".equals(c.getType()) && "True".equals(c.getStatus()))) {
-                online.add(node.getMetadata().getName());
-            }
-        }
+        // 未被豁免的 Pod 必须落到明确就绪的节点上。
+        Set<String> online = onlineNodeNames(current);
         // 仅部分更新时才需要额外读取版本。全离线时仍须逐一核对每个副本的归属。
         String hash = null;
         if (available > 0 && updated < desired) {
+            // 从本控制器的修订记录识别当前模板，版本不明确时继续等待。
             hash = currentHash(uid, revisions.get());
             if (hash == null || hash.isBlank()) {
                 return waitFor("无法确认 DaemonSet 当前版本");
@@ -120,13 +138,15 @@ final class DaemonSetReadiness {
             if (!ownedBy(meta, uid)) {
                 continue;
             }
+            // 尚未绑定的 Pod 只能依赖唯一的节点名亲和条件确认目标。
             String node = targetNode(pod);
             PodStatus state = pod.getStatus();
             if (node == null || node.isBlank() || !seen.add(node)
                     || state == null || "Failed".equals(state.getPhase()) || "Succeeded".equals(state.getPhase())) {
                 return waitFor("等待 Pod " + meta.getName() + " 完成调度或替换");
             }
-            boolean currentPod = hash == null || meta.getLabels() != null && hash.equals(meta.getLabels().get(REVISION_HASH));
+            boolean currentPod = hash == null
+                    || meta.getLabels() != null && hash.equals(meta.getLabels().get(REVISION_HASH));
             if (currentPod) {
                 currentPods++;
             }
@@ -201,7 +221,8 @@ final class DaemonSetReadiness {
             return null;
         }
         NodeSelectorRequirement field = fields.getFirst();
-        return "metadata.name".equals(field.getKey()) && "In".equals(field.getOperator()) && field.getValues().size() == 1
+        return "metadata.name".equals(field.getKey()) && "In".equals(field.getOperator())
+                && field.getValues().size() == 1
                 ? field.getValues().getFirst() : null;
     }
 }

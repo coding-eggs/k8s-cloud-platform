@@ -243,14 +243,15 @@ public class MilvusMiddlewareAdapter implements MiddlewareAdapter {
         boolean any = false;
         for (String key : keys) {
             Object component = m.get(key);
-            if (component instanceof Map<?, ?> c && c.get("replicas") instanceof Number n) {
-                int replicas = n.intValue();
-                if (replicas < 0) {
-                    continue;   // -1 = 交给 operator/HPA 管，不能从求和里减掉
-                }
-                any = true;
-                sum += replicas;
+            if (!(component instanceof Map<?, ?> c) || !(c.get("replicas") instanceof Number n)) {
+                continue;
             }
+            int replicas = n.intValue();
+            if (replicas < 0) {
+                continue;   // -1 = 交给 operator/HPA 管，不能从求和里减掉
+            }
+            any = true;
+            sum += replicas;
         }
         return any && sum > 0 ? sum : null;
     }
@@ -269,25 +270,33 @@ public class MilvusMiddlewareAdapter implements MiddlewareAdapter {
             return null;
         }
         // 先看条件：StorageReady/EtcdReady 的 message 才是根因（桶配错、etcd 起不来）
-        if (st.get("conditions") instanceof List<?> conditions) {
-            for (String type : List.of("StorageReady", "EtcdReady", "MsgStreamReady", "MilvusReady")) {
-                for (Object c : conditions) {
-                    if (!(c instanceof Map<?, ?> cm) || !type.equals(cm.get("type"))) {
-                        continue;
-                    }
-                    if (!"False".equals(cm.get("status"))) {
-                        continue;
-                    }
-                    Object msg = cm.get("message");
-                    if (msg != null && !String.valueOf(msg).isBlank()) {
-                        return type + "：" + String.valueOf(msg).trim();
-                    }
-                }
+        List<?> conditions = st.get("conditions") instanceof List<?> list ? list : List.of();
+        for (String type : List.of("StorageReady", "EtcdReady", "MsgStreamReady", "MilvusReady")) {
+            // 先按依赖类型排序，再按同一类型的原始顺序查找非空错误。
+            String problem = conditionProblem(conditions, type);
+            if (problem != null) {
+                return problem;
             }
         }
         Object health = st.get("status");
         if ("Unhealthy".equals(health) || "Stopped".equals(health)) {
             return "Milvus 状态 " + health;
+        }
+        return null;
+    }
+
+    private static String conditionProblem(List<?> conditions, String type) {
+        for (Object c : conditions) {
+            if (!(c instanceof Map<?, ?> cm) || !type.equals(cm.get("type"))) {
+                continue;
+            }
+            if (!"False".equals(cm.get("status"))) {
+                continue;
+            }
+            Object msg = cm.get("message");
+            if (msg != null && !String.valueOf(msg).isBlank()) {
+                return type + "：" + String.valueOf(msg).trim();
+            }
         }
         return null;
     }

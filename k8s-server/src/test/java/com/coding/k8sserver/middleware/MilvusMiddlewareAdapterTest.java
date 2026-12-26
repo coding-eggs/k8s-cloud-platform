@@ -370,4 +370,16 @@ class MilvusMiddlewareAdapterTest {
 
         assertThat(adapter.crProblem(live)).isNull();
     }
+
+    /** 版本可能改变条件排列，仍先返回 StorageReady 的有效失败原因。 */
+    @Test
+    void storageFailurePrecedesOtherConditionsRegardlessOfOrder() {
+        GenericKubernetesResource live = new GenericKubernetesResource();
+        live.setAdditionalProperty("status", Map.of("status", "Stopped", "conditions", List.of(
+                Map.of("type", "EtcdReady", "status", "False", "message", "etcd"),
+                Map.of("type", "StorageReady", "status", "False", "message", " "),
+                Map.of("type", "StorageReady", "status", "False", "message", " storage "))));
+        assertThat(adapter.crProblem(live)).isEqualTo("StorageReady：storage");
+    }
+
 }

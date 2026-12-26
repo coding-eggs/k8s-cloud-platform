@@ -144,21 +144,20 @@ public class MysqlMiddlewareAdapter implements MiddlewareAdapter {
         @SuppressWarnings("unchecked")
         Map<String, Object> mysql = (Map<String, Object>) mysqlObj;
         boolean single = "SINGLE".equals(req.getMode());
-        if (req.getReplicas() != null) {
-            if (single) {
-                if (req.getReplicas() != 1) {
-                    throw new CloudPlatformException(EnumResponseType.ERROR,
-                            "单节点形态不支持调整节点数；要扩容请删除后按「高可用集群」重建");
-                }
-            } else {
-                int target = Math.max(3, req.getReplicas());
-                mysql.put("size", target);
-                // HAProxy 入口跟数据节点同步扩，否则入口只有一个副本、没有冗余
-                Object proxyObj = spec.get("proxy");
-                if (proxyObj instanceof Map<?, ?> proxy
-                        && ((Map<String, Object>) proxy).get("haproxy") instanceof Map<?, ?> haproxy) {
-                    ((Map<String, Object>) haproxy).put("size", target);
-                }
+        Integer replicas = req.getReplicas();
+        if (replicas != null && single && replicas != 1) {
+            throw new CloudPlatformException(EnumResponseType.ERROR,
+                    "单节点形态不支持调整节点数；要扩容请删除后按「高可用集群」重建");
+        }
+        // 单节点允许重提原数量，只有集群模式同时调整 MySQL 和 HAProxy。
+        if (replicas != null && !single) {
+            int target = Math.max(3, replicas);
+            mysql.put("size", target);
+            // HAProxy 入口跟数据节点同步扩，否则入口只有一个副本、没有冗余
+            Object proxyObj = spec.get("proxy");
+            if (proxyObj instanceof Map<?, ?> proxy
+                    && ((Map<String, Object>) proxy).get("haproxy") instanceof Map<?, ?> haproxy) {
+                ((Map<String, Object>) haproxy).put("size", target);
             }
         }
         Map<String, Object> resources = new LinkedHashMap<>();

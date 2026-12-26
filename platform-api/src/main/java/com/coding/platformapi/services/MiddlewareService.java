@@ -1,35 +1,28 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.components.cache.RedisJsonCache;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
-import com.coding.common.models.app.AppDependencySecretRequestDTO;
 import com.coding.common.models.k8s.dto.StorageClassProvisionerDTO;
 import com.coding.common.models.middleware.EsIndexDetailDTO;
 import com.coding.common.models.middleware.EsIndexSummaryDTO;
 import com.coding.common.models.middleware.MiddlewareCatalogItemDTO;
 import com.coding.common.models.middleware.MiddlewareConnectionDTO;
-import com.coding.common.models.middleware.MiddlewareDetailRequestDTO;
-import com.coding.common.models.middleware.MiddlewareIndexRequestDTO;
-import com.coding.common.models.middleware.MiddlewareInstanceLiveDTO;
-import com.coding.common.models.middleware.MiddlewareFormOptionsDTO;
 import com.coding.common.models.middleware.MiddlewareCreateRequestDTO;
 import com.coding.common.models.middleware.MiddlewareDeleteRequestDTO;
+import com.coding.common.models.middleware.MiddlewareDetailRequestDTO;
+import com.coding.common.models.middleware.MiddlewareFormOptionsDTO;
+import com.coding.common.models.middleware.MiddlewareIndexRequestDTO;
+import com.coding.common.models.middleware.MiddlewareInstanceLiveDTO;
 import com.coding.common.models.middleware.MiddlewareModeDTO;
 import com.coding.common.models.middleware.MiddlewareOperatorInstallRequestDTO;
 import com.coding.common.models.middleware.MiddlewareOperatorStatusDTO;
-import com.coding.common.models.middleware.MiddlewarePasswordRequestDTO;
 import com.coding.common.models.middleware.MiddlewareOperatorStatusRequestDTO;
+import com.coding.common.models.middleware.MiddlewarePasswordRequestDTO;
 import com.coding.common.models.middleware.MiddlewareScaleRequestDTO;
 import com.coding.common.models.middleware.MiddlewareStatusRequestDTO;
 import com.coding.common.models.middleware.MiddlewareStatusResultDTO;
-import com.coding.common.models.objectstorage.ObjectCredentialDTO;
-import com.coding.platformapi.models.ObjectStorageBucketRef;
-import com.coding.platformapi.models.ObjectStorageBucketView;
-import com.coding.platformapi.models.ObjectStorageCreateBucket;
-import com.coding.platformapi.registry.HarborInstallLocator;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.context.event.ApplicationReadyEvent;
-import org.springframework.context.event.EventListener;
+import com.coding.common.models.page.PageResult;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.mapper.system.PlatformMiddlewareInstanceMapper;
 import com.coding.data.mapper.system.PlatformMiddlewareOperationMapper;
@@ -41,18 +34,27 @@ import com.coding.data.models.system.PlatformMiddlewareOperator;
 import com.coding.platformapi.images.ImageRegistry;
 import com.coding.platformapi.images.ImageRegistryService;
 import com.coding.platformapi.images.ImageSource;
-import com.coding.common.components.cache.RedisJsonCache;
 import com.coding.platformapi.k8s.K8sMiddlewareClient;
 import com.coding.platformapi.metrics.MetricsService;
 import com.coding.platformapi.metrics.dto.MiddlewareMetricsResponse;
+import com.coding.platformapi.middleware.MiddlewareBuckets;
 import com.coding.platformapi.middleware.MiddlewareCatalog;
+import com.coding.platformapi.middleware.MiddlewareConnections;
+import com.coding.platformapi.middleware.MiddlewareProductHandler.Prepared;
+import com.coding.platformapi.middleware.MiddlewareProductHandler;
 import com.coding.platformapi.models.ComponentFlagDTO;
 import com.coding.platformapi.models.MiddlewareCreateRequest;
-import com.coding.platformapi.models.MiddlewareInstanceDetail;
 import com.coding.platformapi.models.MiddlewareDeleteRequest;
+import com.coding.platformapi.models.MiddlewareInstanceDetail;
 import com.coding.platformapi.models.MiddlewareMetricsRequest;
 import com.coding.platformapi.models.MiddlewarePasswordChangeRequest;
 import com.coding.platformapi.models.MiddlewareScaleRequest;
+import com.coding.platformapi.registry.HarborInstallLocator;
+import com.github.pagehelper.PageHelper;
+import com.github.pagehelper.PageInfo;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -60,12 +62,8 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.security.SecureRandom;
-import com.coding.common.models.page.PageResult;
-import com.github.pagehelper.PageHelper;
-import com.github.pagehelper.PageInfo;
-
-import java.util.ArrayList;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Date;
 import java.util.HashMap;
@@ -94,6 +92,7 @@ public class MiddlewareService {
 
     private final PlatformMiddlewareInstanceMapper instances;
     private final MiddlewareOwnership ownership;
+    private final Map<String, MiddlewareProductHandler> productHandlers;
     private final PlatformMiddlewareOperationMapper operations;
     private final PlatformMiddlewareOperatorMapper operators;
     private final K8sMiddlewareClient client;
@@ -133,7 +132,9 @@ public class MiddlewareService {
                              ApplicationReferenceGuard referenceGuard,
                              ImageRegistryService imageRegistry,
                              MiddlewareExposeService expose,
-                             ClusterService clusters, MiddlewareOwnership ownership, ComponentFeatureGuard featureGuard) {
+                             ClusterService clusters, MiddlewareOwnership ownership, ComponentFeatureGuard featureGuard,
+                             Map<String, MiddlewareProductHandler> productHandlers) {
+        this.productHandlers = Map.copyOf(productHandlers);
         this.featureGuard = featureGuard;
         this.ownership = ownership;
         this.expose = expose;
@@ -237,22 +238,8 @@ public class MiddlewareService {
                     .filter(Objects::nonNull)
                     .sorted().toList());
             for (StorageClassProvisionerDTO sc : provisioners) {
-                if (sc.getName() == null) {
-                    continue;
-                }
-                if (isBlank(sc.getUnavailableReason())) {
-                    if (!isBlank(sc.getWarning())) {
-                        warnings.put(sc.getName(), sc.getWarning());
-                        if (Boolean.TRUE.equals(sc.getIsDefault())) {
-                            warnings.put("", sc.getWarning());
-                        }
-                    }
-                    continue;
-                }
-                issues.put(sc.getName(), sc.getUnavailableReason());
-                if (Boolean.TRUE.equals(sc.getIsDefault())) {
-                    issues.put("", "默认存储类 " + sc.getName() + " 不可用，" + sc.getUnavailableReason());
-                }
+                // 对同一条记录优先展示不可用原因，默认类还要提供未指定名称时的提示。
+                collectStorageHint(sc, issues, warnings);
             }
         } catch (RuntimeException e) {
             out.setStorageClasses(List.of());
@@ -274,6 +261,28 @@ public class MiddlewareService {
         out.setPlatformImageIssue(imageGate.issue());
         out.setPlatformImageWarning(imageGate.warning());
         return out;
+    }
+
+    /** 不可用原因优先于一般警告，保留按名称和默认选择两种查找方式。 */
+    private static void collectStorageHint(StorageClassProvisionerDTO sc, Map<String, String> issues,
+                                           Map<String, String> warnings) {
+        if (sc.getName() == null) {
+            return;
+        }
+        if (!isBlank(sc.getUnavailableReason())) {
+            issues.put(sc.getName(), sc.getUnavailableReason());
+            if (Boolean.TRUE.equals(sc.getIsDefault())) {
+                issues.put("", "默认存储类 " + sc.getName() + " 不可用，" + sc.getUnavailableReason());
+            }
+            return;
+        }
+        if (isBlank(sc.getWarning())) {
+            return;
+        }
+        warnings.put(sc.getName(), sc.getWarning());
+        if (Boolean.TRUE.equals(sc.getIsDefault())) {
+            warnings.put("", sc.getWarning());
+        }
     }
 
     /**
@@ -415,22 +424,27 @@ public class MiddlewareService {
             Map<String, MiddlewareStatusResultDTO> byName = result.stream().collect(Collectors.toMap(
                     MiddlewareStatusResultDTO::getName, r -> r,
                     (a, b) -> a));
+            // 重复响应按首条合并，未返回的实例沿用台账。
             for (PlatformMiddlewareInstance row : group) {
-                MiddlewareStatusResultDTO s = byName.get(row.getName());
-                if (s != null) {
-                    row.setStatus(mapK8sStatus(row.getStatus(), s.getStatus()));
-                    row.setMessage(s.getMessage());
-                    // 版本由 Operator/chart 固定、台账里没记的那几款（Redis/MySQL/PG/RabbitMQ/Nacos）
-                    // 用线上推出来的补上；台账已有版本的不覆盖 —— ES/Kafka/Milvus 记的是用户选的版本
-                    if (isBlank(row.getVersion()) && !isBlank(s.getVersion())) {
-                        row.setVersion(s.getVersion());
-                    }
-                }
+                applyLiveStatus(row, byName.get(row.getName()));
             }
             return true;
         } catch (RuntimeException ignored) {
             // 读状态失败不影响列表
             return false;
+        }
+    }
+
+    /** 删除中的本地状态和用户选定的版本优先，实时消息仍按本次查询更新。 */
+    private static void applyLiveStatus(PlatformMiddlewareInstance row, MiddlewareStatusResultDTO live) {
+        if (live == null) {
+            return;
+        }
+        row.setStatus(mapK8sStatus(row.getStatus(), live.getStatus()));
+        row.setMessage(live.getMessage());
+        // Redis、MySQL、PostgreSQL、RabbitMQ 和 Nacos 等实例可能没有保存版本。
+        if (isBlank(row.getVersion()) && !isBlank(live.getVersion())) {
+            row.setVersion(live.getVersion());
         }
     }
 
@@ -463,12 +477,84 @@ public class MiddlewareService {
     }
 
     /**
-     * 创建实例（异步操作记录；返回操作 id）。
+     * 校验产品及租户范围，保存实例和操作后下发。集群请求返回后记录操作结果，实例就绪状态另行探测。
      *
-     * @param tenantId 租户标识
+     * @param req 创建表单，未选择版本时回填目录中的首个可选版本
+     * @param operator 创建人
+     * @param tenantId 当前租户，平台视图为空时按命名空间确定归属
+     * @return 创建操作的标识
+     * @throws CloudPlatformException 无权使用命名空间、规格不可用或集群拒绝创建
      */
     public Long create(MiddlewareCreateRequest req, String operator, String tenantId) {
-        if (tenantId != null && allocations.selectByTenantClusterNs(tenantId, req.getClusterId(), req.getNamespace()) == null) {
+        // 先核对租户范围、模式和版本，沿用直接创建与应用依赖创建共用的校验顺序。
+        CreationTarget target = validateTarget(req, tenantId);
+        // 编码已通过目录校验，缺少对应的处理器属于装配错误，不能继续创建配套资源。
+        MiddlewareProductHandler product = productHandlers.get(req.getCode());
+        if (product == null) {
+            throw new IllegalStateException("未注册中间件产品处理器：" + req.getCode());
+        }
+        // 产品先确认部署位置，例如使用固定 Service 名称的 Chart 不能在同一命名空间重复安装。
+        product.validatePlacement(req);
+        // 配套资源创建前先确认 Operator、镜像源、监控与存储可用。
+        validateResources(req, target.item(), product);
+        // 产品的规格校验必须在建桶等外部写入之前完成。
+        product.validateCreate(req);
+
+        String name = "mw-" + req.getCode() + "-" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        // 仅本次创建持有凭据。准备阶段的异常仍在原补偿范围之外，见 R01-F08。
+        Prepared prepared = product.prepareCreate(req, operator, target.tenantId(), name);
+        // 台账初始状态是 CREATING，应用入口还会保留来源应用和依赖键。
+        PlatformMiddlewareInstance instance = newInstance(req, operator, name, target);
+        PlatformMiddlewareOperation op = null;
+        boolean inserted = false;
+        boolean k8sCalled = false;
+        try {
+            // 先生成不含凭据的配置快照。只有插入成功后，失败路径才会更新该实例。
+            instance.setSpecJson(toSpecJson(req, prepared));
+            instances.insert(instance);
+            inserted = true;
+            // 记录操作成功后才允许下发，避免没有操作记录的集群写入。
+            op = newOperation(instance, "CREATE", operator);
+            // 公共字段和产品凭据分别组装，生成的密码只进入下发请求。
+            MiddlewareCreateRequestDTO dto = createRequest(req, instance);
+            // 追加此次授权的产品字段，存储密钥只随创建请求下发。
+            prepared.configureCreate(dto);
+            dto.setPassword(randomPassword());
+            dto.setTenantId(target.tenantId());
+            // 选用平台镜像源时按当前集群的镜像仓库改写。
+            applyImageRegistry(dto, instance.getClusterId(), req.getImageSource());
+            // 请求一旦发出，传输异常无法证明资源未创建。成功记账失败仍沿用原补偿路径，见 R01-F05。
+            k8sCalled = true;
+            client.create(req.getCode(), dto);
+            finish(op, "SUCCESS", null);
+        } catch (RuntimeException e) {
+            if (inserted) {
+                // 保持先处理已写入的实例、再处理配套资源和操作记录的顺序。
+                markCreateFailed(instance, e);
+            }
+            // 由本次准备结果决定是否可以回收资源，集群侧结果未知时保留平台桶。
+            prepared.onFailure(k8sCalled);
+            if (op != null) {
+                finish(op, "FAILED", e.getMessage());
+            }
+            throw e;
+        }
+        return op.getId();
+    }
+
+    /**
+     * 创建校验后使用的产品定义与实例归属。
+     *
+     * @param item 已核对模式和版本的产品目录项
+     * @param tenantId 按当前视图及命名空间确定的归属租户
+     */
+    private record CreationTarget(MiddlewareCatalog.Item item, String tenantId) {
+    }
+
+    /** 租户先检查有效分配，平台视图沿用命名空间归属查询，最后校验产品版本。 */
+    private CreationTarget validateTarget(MiddlewareCreateRequest req, String tenantId) {
+        if (tenantId != null
+                && allocations.selectByTenantClusterNs(tenantId, req.getClusterId(), req.getNamespace()) == null) {
             throw new CloudPlatformException(EnumResponseType.NAMESPACE_NOT_ACCESSIBLE, "该命名空间未分配、已到期或正在回收");
         }
         MiddlewareCatalog.Item item = catalog.require(req.getCode());
@@ -480,10 +566,11 @@ public class MiddlewareService {
         if (isBlank(req.getClusterId()) || isBlank(req.getNamespace())) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "请选择集群与命名空间");
         }
-        // 版本只能从平台声明的清单里选（表单是下拉，接口也要挡，否则绕过前端就能写任意 tag）
+        // 平台视图按实际的命名空间分配关系确定实例归属。
         if (tenantId == null) {
             tenantId = ownership.owner(req.getClusterId(), req.getNamespace());
         }
+        // 未指定版本时选择目录首项，显式版本仍须在产品清单内。
         if (!item.versions().isEmpty()) {
             String version = isBlank(req.getVersion()) ? item.versions().get(0) : req.getVersion().trim();
             if (!catalog.supportsVersion(item, version)) {
@@ -492,14 +579,14 @@ public class MiddlewareService {
             }
             req.setVersion(version);
         }
-        // Nacos 的 chart 把 Service/ConfigMap 名字写死成 nacos-cs：同一命名空间只能有一个实例
-        if (isChartBacked(req.getCode()) && !instances.selectByCluster(req.getClusterId(), req.getCode())
-                .stream().filter(i -> req.getNamespace().equals(i.getNamespace())).toList().isEmpty()) {
-            throw new CloudPlatformException(EnumResponseType.ERROR,
-                    "同一命名空间只能有一个 Nacos 实例（chart 的 Service 名固定为 nacos-cs）");
-        }
-        // 仅要求 Operator 可以处理新实例，安装完成仍按全部副本就绪判定。Nacos 走 chart。
-        if (!isChartBacked(req.getCode())) {
+        return new CreationTarget(item, tenantId);
+    }
+
+    /** 仅需 Operator 可以处理新实例。直接使用 Helm 的产品跳过 Operator 检查。 */
+    private void validateResources(MiddlewareCreateRequest req, MiddlewareCatalog.Item item,
+                                   MiddlewareProductHandler product) {
+        if (!catalog.chartBacked(req.getCode())) {
+            // 允许部分副本就绪但已能受理新实例的 Operator。
             requireOperatorReady(req.getClusterId(), req.getCode(), item.name());
         }
         // 必须在创建平台桶、实例台账和操作记录前完成可选功能校验。
@@ -509,20 +596,16 @@ public class MiddlewareService {
         if (Boolean.TRUE.equals(req.getMetricsEnabled())) {
             featureGuard.require(req.getClusterId(), ComponentFeatureGuard.SERVICE_MONITOR, "开启中间件业务指标采集");
         }
-        // Redis、Nacos 允许无持久卷；其他产品缺省申请本地卷，Milvus 还要为 etcd 建卷。
-        if (!isBlank(req.getStorageSize()) || !List.of("redis", "nacos").contains(req.getCode())) {
+        // 按产品判断未指定容量时是否还要创建持久卷。
+        if (product.requiresStorage(req)) {
             storageClasses.requireAvailable(req.getClusterId(), req.getStorageClass(), "创建中间件存储卷");
         }
-        // 输入校验要在建桶之前：越界值先被拒，别先建出一个空桶再被 k8s-server 打回
-        if ("milvus".equals(req.getCode()) && req.getEtcdReplicas() != null
-                && (req.getEtcdReplicas() < 1 || req.getEtcdReplicas() > 3)) {
-            throw new CloudPlatformException(EnumResponseType.ERROR, "etcd 节点数只能是 1~3");
-        }
+    }
 
-        String name = "mw-" + req.getCode() + "-" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
-        // Milvus：对象存储只能是外部。PLATFORM 要先把桶和凭据准备好，k8s-server 才拿得到 AK/SK
-        StorageGrant grant = "milvus".equals(req.getCode())
-                ? prepareObjectStorage(req, operator, tenantId, name) : null;
+    /** 仅构造本次创建的实例，插入时机和失败处理留在创建入口。 */
+    private static PlatformMiddlewareInstance newInstance(MiddlewareCreateRequest req, String operator,
+                                                         String name, CreationTarget target) {
+        MiddlewareCatalog.Item item = target.item();
         PlatformMiddlewareInstance instance = new PlatformMiddlewareInstance();
         instance.setId("mwi_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16));
         instance.setClusterId(req.getClusterId());
@@ -530,309 +613,76 @@ public class MiddlewareService {
         instance.setCode(req.getCode());
         instance.setMode(req.getMode());
         instance.setName(name);
-        instance.setDisplayName(isBlank(req.getDisplayName()) ? item.name() + "-" + name.substring(name.length() - 4)
-                : req.getDisplayName());
+        // 未填显示名时保留产品名和随机名称最后四位。
+        instance.setDisplayName(isBlank(req.getDisplayName())
+                ? item.name() + "-" + name.substring(name.length() - 4) : req.getDisplayName());
         instance.setVersion(req.getVersion() == null ? "" : req.getVersion());
         instance.setStatus("CREATING");
-        instance.setTenantId(tenantId);
+        instance.setTenantId(target.tenantId());
         instance.setAppId(req.getAppId());
         instance.setAppNodeId(req.getAppNodeId());
         instance.setCreatedBy(operator);
         instance.setCreatedAt(new Date());
         instance.setUpdatedAt(new Date());
+        return instance;
+    }
 
-        PlatformMiddlewareOperation op = null;
-        boolean inserted = false;
-        boolean k8sCalled = false;
-        try {
-            instance.setSpecJson(toSpecJson(req, grant));
-            instances.insert(instance);
-            inserted = true;
-            op = newOperation(instance, "CREATE", operator);
-            MiddlewareCreateRequestDTO dto = new MiddlewareCreateRequestDTO();
-            dto.setInstanceId(instance.getId());
-            dto.setClusterId(instance.getClusterId());
-            dto.setCode(instance.getCode());
-            dto.setMode(instance.getMode());
-            dto.setNamespace(instance.getNamespace());
-            dto.setName(instance.getName());
-            dto.setDisplayName(instance.getDisplayName());
-            dto.setVersion(instance.getVersion());
-            dto.setReplicas(req.getReplicas());
-            dto.setReplicasPerShard(req.getReplicasPerShard());
-            dto.setCpuRequest(req.getCpuRequest());
-            dto.setCpuLimit(req.getCpuLimit());
-            dto.setMemoryRequest(req.getMemoryRequest());
-            dto.setMemoryLimit(req.getMemoryLimit());
-            dto.setStorageSize(req.getStorageSize());
-            dto.setStorageClass(req.getStorageClass());
-            dto.setKibana(Boolean.TRUE.equals(req.getKibana()));
-            dto.setTls(!Boolean.FALSE.equals(req.getTls()));   // 缺省开
-            dto.setIk(Boolean.TRUE.equals(req.getIk()));
-            dto.setMetricsEnabled(Boolean.TRUE.equals(req.getMetricsEnabled()));
-            dto.setEtcdReplicas(req.getEtcdReplicas());
-            dto.setLocalStorageSize(req.getLocalStorageSize());
-            dto.setAuthEnabled(Boolean.TRUE.equals(req.getAuthEnabled()));
-            if (grant != null) {
-                dto.setObjectStorageType(grant.type());
-                dto.setObjectStorageEndpoint(grant.endpoint());
-                dto.setObjectStorageBucket(grant.bucket());
-                dto.setObjectStorageAccessKey(grant.accessKey());
-                dto.setObjectStorageSecretKey(grant.secretKey());
-                dto.setObjectStorageUseSsl(grant.useSsl());
-            }
-            dto.setPassword(randomPassword());
-            dto.setTenantId(tenantId);
-            applyImageRegistry(dto, instance.getClusterId(), req.getImageSource());
-            k8sCalled = true;
-            client.create(req.getCode(), dto);
-            finish(op, "SUCCESS", null);
-        } catch (RuntimeException e) {
-            if (inserted) {
-                instance.setStatus("FAILED");
-                instance.setMessage(e.getMessage());
-                instance.setUpdatedAt(new Date());
-                // 创建失败 = 实例从未存在：软删台账，否则失败后重试会在列表里留下一条幽灵记录
-                //（真集群实测：配额不足 -> 调小规格重试 -> 列表出现两条 MySQL）
-                instance.setDeletedAt(new Date());
-                instances.updateById(instance);
-            }
-            if (grant != null && grant.bucketId() != null) {
-                if (k8sCalled) {
-                    // 不能在这里删桶：网关把传输层异常也包成 CloudPlatformException，CR 可能已经建成、
-                    // Pod 正在跑 —— 删桶就是删掉实例唯一的数据。留桶给运维核对（失败的操作记录里有实例与错误）。
-                    log.warn("Milvus 实例创建失败，保留对象存储桶 {}（集群侧可能已经建成），请人工核对",
-                            grant.bucket());
-                } else {
-                    // 还没调 k8s = 确定没建成，可以安全回收（deleteBucket 会连带吊销刚发的凭据）
-                    deleteBucketQuietly(grant.bucketId(), operator);
-                }
-            }
-            if (op != null) {
-                finish(op, "FAILED", e.getMessage());
-            }
-            throw e;
-        }
-        return op.getId();
+    /** 实例身份使用台账值。规格和开关按原接口的空值规则传给执行面。 */
+    private static MiddlewareCreateRequestDTO createRequest(MiddlewareCreateRequest req,
+                                                            PlatformMiddlewareInstance instance) {
+        MiddlewareCreateRequestDTO dto = new MiddlewareCreateRequestDTO();
+        dto.setInstanceId(instance.getId());
+        dto.setClusterId(instance.getClusterId());
+        dto.setCode(instance.getCode());
+        dto.setMode(instance.getMode());
+        dto.setNamespace(instance.getNamespace());
+        dto.setName(instance.getName());
+        dto.setDisplayName(instance.getDisplayName());
+        dto.setVersion(instance.getVersion());
+        dto.setReplicas(req.getReplicas());
+        dto.setReplicasPerShard(req.getReplicasPerShard());
+        dto.setCpuRequest(req.getCpuRequest());
+        dto.setCpuLimit(req.getCpuLimit());
+        dto.setMemoryRequest(req.getMemoryRequest());
+        dto.setMemoryLimit(req.getMemoryLimit());
+        dto.setStorageSize(req.getStorageSize());
+        dto.setStorageClass(req.getStorageClass());
+        dto.setKibana(Boolean.TRUE.equals(req.getKibana()));
+        dto.setTls(!Boolean.FALSE.equals(req.getTls()));   // 缺省开
+        dto.setIk(Boolean.TRUE.equals(req.getIk()));
+        dto.setMetricsEnabled(Boolean.TRUE.equals(req.getMetricsEnabled()));
+        dto.setEtcdReplicas(req.getEtcdReplicas());
+        dto.setLocalStorageSize(req.getLocalStorageSize());
+        dto.setAuthEnabled(Boolean.TRUE.equals(req.getAuthEnabled()));
+        return dto;
+    }
+
+    /** 创建异常时将已插入的台账标记失败并软删除。 */
+    private void markCreateFailed(PlatformMiddlewareInstance instance, RuntimeException failure) {
+        instance.setStatus("FAILED");
+        instance.setMessage(failure.getMessage());
+        instance.setUpdatedAt(new Date());
+        instance.setDeletedAt(new Date());
+        instances.updateById(instance);
     }
 
     /**
-     * 实例的连接方式（创建成功后弹给用户，实例列表里也能随时打开）。
+     * 查询连接页信息和应用依赖默认连接。
      *
-     * <p>只给**集群内**地址与凭据位置：集群外暴露（Ingress/NodePort）是租户自己的网络决定，
-     * 平台不替他建；口令不回传，只告诉去哪个 Secret 的哪个键取。
+     * @param instanceId 实例标识
+     * @param tenantId 当前租户，平台视图可为空
+     * @return 连接地址、凭据引用和应用需要的结构化连接信息
+     * @throws CloudPlatformException 实例不存在或无权访问
      */
     public MiddlewareConnectionDTO connection(String instanceId, String tenantId) {
+        // 先校验台账归属，应用依赖和连接页再从同一产品定义获取地址。
         PlatformMiddlewareInstance instance = requireInstance(instanceId, tenantId);
-        String name = instance.getName();
-        String ns = instance.getNamespace();
-        List<MiddlewareConnectionDTO.Line> endpoints = new ArrayList<>();
-        List<MiddlewareConnectionDTO.Line> credentials = new ArrayList<>();
-        String note = "以上是集群内地址（<服务>.<命名空间>.svc.cluster.local）；集群外访问需自行建 Ingress/NodePort。";
-
-        switch (instance.getCode()) {
-            case "redis" -> {
-                switch (instance.getMode() == null ? "" : instance.getMode()) {
-                    case "SENTINEL" -> {
-                        endpoints.add(line("主库（读写）", svc(ns, name + "-master", 6379)));
-                        endpoints.add(line("从库（只读）", svc(ns, name + "-replica", 6379)));
-                        endpoints.add(line("哨兵", svc(ns, name + "-sentinel", 26379)));
-                    }
-                    case "CLUSTER" -> {
-                        endpoints.add(line("读写（任一主分片）", svc(ns, name + "-leader", 6379)));
-                        endpoints.add(line("只读（从节点）", svc(ns, name + "-follower", 6379)));
-                    }
-                    default -> endpoints.add(line("节点", svc(ns, name, 6379)));
-                }
-                credentials.add(line("密码", "Secret " + name + "-credentials，键 password"));
-            }
-            case "mysql" -> {
-                endpoints.add(line("读写（HAProxy）", svc(ns, name + "-haproxy", 3306)));
-                endpoints.add(line("只读（HAProxy）", svc(ns, name + "-haproxy", 3307)));
-                credentials.add(line("账号", "Secret " + name + "-secrets（Operator 生成，root 等用户）"));
-            }
-            case "kafka" -> {
-                endpoints.add(line("Bootstrap（PLAINTEXT）", svc(ns, name + "-kafka-bootstrap", 9092)));
-                note = "监听器是集群内 PLAINTEXT，无认证；客户端 bootstrap.servers 填上面的地址。";
-            }
-            case "elasticsearch" -> {
-                String scheme = tlsEnabled(instance) ? "https" : "http";
-                endpoints.add(line(scheme.toUpperCase() + " 接口", scheme + "://" + svc(ns, name + "-es-http", 9200)));
-                // Kibana 可在编辑里关掉：只有台账明确记了 false 才不列；老实例没有这个键 → 保持原样
-                if (!Boolean.FALSE.equals(specFlag(instance, "kibana"))) {
-                    endpoints.add(line("Kibana", scheme + "://" + svc(ns, name + "-kb-http", 5601)));
-                }
-                credentials.add(line("用户名", "elastic"));
-                credentials.add(line("密码", "Secret " + name + "-es-elastic-user，键 elastic"));
-            }
-            case "postgresql" -> {
-                endpoints.add(line("读写（主）", svc(ns, name + "-rw", 5432)));
-                endpoints.add(line("只读（备）", svc(ns, name + "-ro", 5432)));
-                credentials.add(line("用户名/密码", "Secret " + name + "-app，键 username / password"));
-            }
-            case "rabbitmq" -> {
-                endpoints.add(line("AMQP", svc(ns, name, 5672)));
-                endpoints.add(line("管理台", svc(ns, name, 15672)));
-                credentials.add(line("用户名/密码", "Secret " + name + "-default-user，键 username / password"));
-            }
-            case "nacos" -> {
-                endpoints.add(line("HTTP 控制台 / 接口", svc(ns, "nacos-cs", 8848)));
-                endpoints.add(line("gRPC（2.x 客户端）", svc(ns, "nacos-cs", 9848)));
-                note = "Nacos chart 默认未开启鉴权；对外暴露前请自行配置。";
-            }
-            case "milvus" -> {
-                endpoints.add(line("gRPC", svc(ns, name + "-milvus", 19530)));
-                endpoints.add(line("指标 / 健康检查", svc(ns, name + "-milvus", 9091)));
-                Map<String, Object> spec = parseSpec(instance.getSpecJson());
-                String bucket = text(spec.get("objectStorageBucket"));
-                String storage = "CUSTOM".equals(text(spec.get("objectStorageType")))
-                        ? "自带 S3 " + text(spec.get("objectStorageEndpoint")) + " / 桶 " + bucket
-                        : (bucket == null ? "平台对象存储" : "平台桶 " + bucket);
-                credentials.add(line("对象存储", storage
-                        + "；凭据在 Secret " + name + "-milvus-storage（accesskey / secretkey）"));
-                boolean auth = Boolean.TRUE.equals(spec.get("authEnabled"));
-                if (auth) {
-                    credentials.add(line("用户名 / 密码",
-                            "root；Secret " + name + "-milvus-auth（键 username / password）"));
-                }
-                note = auth
-                        ? "已开启鉴权：客户端连接需带 root 口令（见上面的 Secret）。"
-                        : "Milvus 默认未开启鉴权；对外暴露前请用命名空间或网格策略控制访问。";
-            }
-            default -> note = "该中间件暂未提供连接方式说明。";
+        // 找不到对应产品时只返回页面提示，不向应用依赖提供其他产品的连接。
+        MiddlewareProductHandler product = productHandlers.get(Objects.requireNonNull(instance.getCode()));
+        if (product == null) {
+            return MiddlewareConnections.view(instance, List.of(), List.of(), "该中间件暂未提供连接方式说明。", null);
         }
-
-        MiddlewareConnectionDTO out = new MiddlewareConnectionDTO();
-        out.setInstanceName(name);
-        out.setNamespace(ns);
-        out.setEndpoints(endpoints);
-        out.setCredentials(credentials);
-        out.setNote(note);
-        out.setInfo(connInfoOf(instance));
-        return out;
-    }
-
-    /**
-     * 机器可用的连接信息。**只在用这里**：应用编排的注入会直接消费它，
-     * 在别处再拼一遍 Service 名/端口/Secret 键，两处一漂移就注入到不存在的地址。
-     */
-    private MiddlewareConnectionDTO.ConnInfo connInfoOf(PlatformMiddlewareInstance instance) {
-        String ns = instance.getNamespace();
-        String name = instance.getName();
-        String credential = AppDependencySecretRequestDTO.credentialName(
-                instance.getCode(), name, "milvus".equals(instance.getCode())
-                        && Boolean.TRUE.equals(parseSpec(instance.getSpecJson()).get("authEnabled")));
-        return switch (instance.getCode()) {
-            case "redis" -> switch (instance.getMode() == null ? "" : instance.getMode()) {
-                case "SENTINEL" -> MiddlewareConnectionDTO.ConnInfo
-                        .of("redis", host(ns, name + "-master"), 6379)
-                        .secret(credential, null, "password").build();
-                case "CLUSTER" -> MiddlewareConnectionDTO.ConnInfo
-                        .of("redis", host(ns, name + "-leader"), 6379)
-                        .secret(credential, null, "password").build();
-                default -> MiddlewareConnectionDTO.ConnInfo.of("redis", host(ns, name), 6379)
-                        .secret(credential, null, "password").build();
-            };
-            case "mysql" -> MiddlewareConnectionDTO.ConnInfo.of("mysql", host(ns, name + "-haproxy"), 3306)
-                    .secret(credential, null, "root").extra(Map.of("username", "root")).build();
-            // Kafka 是集群内 PLAINTEXT，无认证
-            case "kafka" -> MiddlewareConnectionDTO.ConnInfo
-                    .of("kafka", host(ns, name + "-kafka-bootstrap"), 9092).build();
-            case "elasticsearch" -> MiddlewareConnectionDTO.ConnInfo
-                    .of("elasticsearch", host(ns, name + "-es-http"), 9200)
-                    .secret(credential, null, "elastic")
-                    .extra(Map.of("scheme", tlsEnabled(instance) ? "https" : "http", "username", "elastic")).build();
-            case "postgresql" -> MiddlewareConnectionDTO.ConnInfo
-                    .of("postgresql", host(ns, name + "-rw"), 5432)
-                    .secret(credential, "username", "password").build();
-            case "rabbitmq" -> MiddlewareConnectionDTO.ConnInfo.of("rabbitmq", host(ns, name), 5672)
-                    .secret(credential, "username", "password").build();
-            case "nacos" -> MiddlewareConnectionDTO.ConnInfo.of("nacos", host(ns, "nacos-cs"), 8848).build();
-            case "milvus" -> {
-                // 开了鉴权就是 root 口令；没开时唯一凭据是对象存储的 AK/SK
-                boolean auth = Boolean.TRUE.equals(parseSpec(instance.getSpecJson()).get("authEnabled"));
-                yield MiddlewareConnectionDTO.ConnInfo.of("milvus", host(ns, name + "-milvus"), 19530)
-                        .secret(credential,
-                                auth ? "username" : "accesskey",
-                                auth ? "password" : "secretkey")
-                        .build();
-            }
-            default -> null;
-        };
-    }
-
-    private static String host(String namespace, String service) {
-        return service + "." + namespace + ".svc.cluster.local";
-    }
-
-    /** 实例规格里的 TLS 开关（缺省视为开启；老实例没有这个键） */
-    private boolean tlsEnabled(PlatformMiddlewareInstance instance) {
-        String raw = instance.getSpecJson();
-        if (raw == null || raw.isBlank()) {
-            return true;
-        }
-        try {
-            Map<?, ?> spec = jsonMapper.readValue(raw, Map.class);
-            return !Boolean.FALSE.equals(spec.get("tls"));
-        } catch (RuntimeException e) {
-            return true;
-        }
-    }
-
-    /** 装 IK 成功后回写规格（单向：只置 true，不回退） */
-    private void markIkInstalled(PlatformMiddlewareInstance instance) {
-        try {
-            Map<String, Object> spec = isBlank(instance.getSpecJson())
-                    ? new LinkedHashMap<>()
-                    : new LinkedHashMap<>(jsonMapper.readValue(instance.getSpecJson(), Map.class));
-            spec.put("ik", true);
-            instance.setSpecJson(jsonMapper.writeValueAsString(spec));
-            instance.setUpdatedAt(new Date());
-            instances.updateById(instance);
-        } catch (RuntimeException e) {
-            // 回写失败不影响已经装上的插件；规格没标记而已
-        }
-    }
-
-    /**
-     * 记下 Kibana 的存在与否（**双向**，与 IK 的单向回写不同）。
-     *
-     * <p>台账这份规格只用于回显与「连接方式要不要列 Kibana」；集群现状以 live.relatedCrs 为准。
-     */
-    private void markKibana(PlatformMiddlewareInstance instance, boolean installed) {
-        try {
-            Map<String, Object> spec = isBlank(instance.getSpecJson())
-                    ? new LinkedHashMap<>()
-                    : new LinkedHashMap<>(jsonMapper.readValue(instance.getSpecJson(), Map.class));
-            spec.put("kibana", installed);
-            instance.setSpecJson(jsonMapper.writeValueAsString(spec));
-            instance.setUpdatedAt(new Date());
-            instances.updateById(instance);
-        } catch (RuntimeException e) {
-            // 回写失败不影响集群里已经改好的 Kibana，只是台账标记旧了
-        }
-    }
-
-    /** 规格里的布尔开关；缺键 / 读不出 → null（老实例没有这个键，调用方按「不知道」处理）。 */
-    private Boolean specFlag(PlatformMiddlewareInstance instance, String key) {
-        String raw = instance.getSpecJson();
-        if (raw == null || raw.isBlank()) {
-            return null;
-        }
-        try {
-            Object v = jsonMapper.readValue(raw, Map.class).get(key);
-            return v instanceof Boolean b ? b : null;
-        } catch (RuntimeException e) {
-            return null;
-        }
-    }
-
-    private static MiddlewareConnectionDTO.Line line(String label, String value) {
-        return new MiddlewareConnectionDTO.Line(label, value);
-    }
-
-    private static String svc(String namespace, String service, int port) {
-        return service + "." + namespace + ".svc.cluster.local:" + port;
+        return product.connection(instance);
     }
 
     /**
@@ -1065,62 +915,37 @@ public class MiddlewareService {
         Map<String, Object> spec = parseSpec(instance.getSpecJson());
         boolean enableMetrics = Boolean.TRUE.equals(req.getMetricsEnabled())
                 && !Boolean.TRUE.equals(spec.get("metricsEnabled"));
+        // 规格调整保留公共流程，只有补开指标时才会用到产品专属校验和配置。
+        String code = instance.getCode();
+        MiddlewareProductHandler product = code == null ? null : productHandlers.get(code);
         if (enableMetrics) {
+            // 只有从未采集变成开启采集时才检查监控能力和产品限制。
             featureGuard.require(instance.getClusterId(), ComponentFeatureGuard.SERVICE_MONITOR, "开启中间件业务指标采集");
-            if (isChartBacked(instance.getCode()) && !isBlank(req.getStorageSize())) {
-                throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED, "开启业务指标时不能更改存储容量");
+            if (product != null) {
+                product.validateMetricsChange(req);
             }
         }
         PlatformMiddlewareOperation op = newOperation(instance, "SCALE", operator);
         try {
-            MiddlewareScaleRequestDTO dto = new MiddlewareScaleRequestDTO();
-            applyImageRegistry(dto, instance.getClusterId(), text(spec.get("imageSource")));
-            dto.setClusterId(instance.getClusterId());
-            dto.setCode(instance.getCode());
-            dto.setNamespace(instance.getNamespace());
-            dto.setName(instance.getName());
-            dto.setReplicas(req.getReplicas());
-            dto.setMode(instance.getMode());
-            dto.setCpuRequest(req.getCpuRequest());
-            dto.setCpuLimit(req.getCpuLimit());
-            dto.setMemoryRequest(req.getMemoryRequest());
-            dto.setMemoryLimit(req.getMemoryLimit());
-            dto.setStorageSize(req.getStorageSize());
-            dto.setIk(Boolean.TRUE.equals(req.getIk()));
-            dto.setKibana(req.getKibana());
-            dto.setInstanceId(instance.getId());
-            dto.setMetricsEnabled(enableMetrics);
-            dto.setTenantId(tenantId);
-            if (enableMetrics && isChartBacked(instance.getCode())) {
-                // chart 实例（Nacos）重新 upgrade 需要完整规格：从台账补齐（请求里可能没带）。
-                // ⚠️ 只对 chart 实例做：给 Operator 实例补上 storageSize 会被 k8s-server 当成"扩容存储"直接拒掉
-                if (dto.getReplicas() == null && spec.get("replicas") instanceof Number n) {
-                    dto.setReplicas(n.intValue());
-                }
-                if (isBlank(dto.getCpuRequest())) {
-                    dto.setCpuRequest(text(spec.get("cpuRequest")));
-                }
-                if (isBlank(dto.getCpuLimit())) {
-                    dto.setCpuLimit(text(spec.get("cpuLimit")));
-                }
-                if (isBlank(dto.getMemoryRequest())) {
-                    dto.setMemoryRequest(text(spec.get("memoryRequest")));
-                }
-                if (isBlank(dto.getMemoryLimit())) {
-                    dto.setMemoryLimit(text(spec.get("memoryLimit")));
-                }
-                dto.setStorageSize(text(spec.get("storageSize")));
-                dto.setStorageClass(text(spec.get("storageClass")));
+            // 保留原请求里的可空字段。勾选变更时再补全当前产品需要的历史配置。
+            MiddlewareScaleRequestDTO dto = scaleRequest(req, instance, spec, tenantId, enableMetrics);
+            if (enableMetrics && product != null) {
+                // Helm 升级需要存量规格，Operator 产品不能因此带上旧的 PVC 容量。
+                product.configureScale(dto, spec);
             }
+            // 集群调用正常返回后再按原顺序回写 IK、指标和 Kibana，见 R01-F10。
             client.scale(instance.getCode(), dto);
             if (Boolean.TRUE.equals(req.getIk())) {
-                markIkInstalled(instance);
+                // IK 只标记开启，沿用集群调用返回后的单向写入。
+                markSpecFlag(instance, "ik", true);
             }
             if (enableMetrics) {
-                markMetricsEnabled(instance);
+                // 仅在首次开启时记录，供指标查询和详情页读取。
+                markSpecFlag(instance, "metricsEnabled", true);
             }
             if (req.getKibana() != null) {
-                markKibana(instance, req.getKibana());
+                // Kibana 支持安装和移除，连接页按开关展示，实际状态仍看附属 CR。
+                markSpecFlag(instance, "kibana", req.getKibana());
             }
             finish(op, "SUCCESS", null);
         } catch (RuntimeException e) {
@@ -1130,19 +955,43 @@ public class MiddlewareService {
         return op.getId();
     }
 
-    /** 台账里记下「业务指标已开启」——详情页据此展示业务指标、metrics 接口据此去查。 */
+    /** 规格调整复用创建时选择的镜像来源，Kibana 未传时保持现状。 */
+    private MiddlewareScaleRequestDTO scaleRequest(MiddlewareScaleRequest req, PlatformMiddlewareInstance instance,
+                                                  Map<String, Object> spec, String tenantId, boolean enableMetrics) {
+        MiddlewareScaleRequestDTO dto = new MiddlewareScaleRequestDTO();
+        applyImageRegistry(dto, instance.getClusterId(), text(spec.get("imageSource")));
+        dto.setClusterId(instance.getClusterId());
+        dto.setCode(instance.getCode());
+        dto.setNamespace(instance.getNamespace());
+        dto.setName(instance.getName());
+        dto.setReplicas(req.getReplicas());
+        dto.setMode(instance.getMode());
+        dto.setCpuRequest(req.getCpuRequest());
+        dto.setCpuLimit(req.getCpuLimit());
+        dto.setMemoryRequest(req.getMemoryRequest());
+        dto.setMemoryLimit(req.getMemoryLimit());
+        dto.setStorageSize(req.getStorageSize());
+        dto.setIk(Boolean.TRUE.equals(req.getIk()));
+        dto.setKibana(req.getKibana());
+        dto.setInstanceId(instance.getId());
+        dto.setMetricsEnabled(enableMetrics);
+        dto.setTenantId(tenantId);
+        return dto;
+    }
+
+    /** 每个标记仍单独读写台账，单项回写失败时继续处理后面的标记。 */
     @SuppressWarnings("unchecked")
-    private void markMetricsEnabled(PlatformMiddlewareInstance instance) {
+    private void markSpecFlag(PlatformMiddlewareInstance instance, String key, boolean value) {
         try {
             Map<String, Object> spec = isBlank(instance.getSpecJson())
                     ? new LinkedHashMap<>()
                     : new LinkedHashMap<>(jsonMapper.readValue(instance.getSpecJson(), Map.class));
-            spec.put("metricsEnabled", true);
+            spec.put(key, value);
             instance.setSpecJson(jsonMapper.writeValueAsString(spec));
             instance.setUpdatedAt(new Date());
             instances.updateById(instance);
         } catch (RuntimeException e) {
-            // 回写失败不影响已经开起来的采集；下次编辑会再尝试
+            // 回写失败不改变已经返回的集群操作结果，台账可能仍为旧值。
         }
     }
 
@@ -1201,14 +1050,16 @@ public class MiddlewareService {
             dto.setKeepPvc(req.isKeepPvc());
             dto.setInstanceId(instance.getId());
             dto.setTenantId(tenantId);
+            // 先请求集群删除，失败时不动暴露记录、桶或实例台账。
             client.delete(instance.getCode(), dto);
+            // 集群正常返回后再回收路由和端口，保留原有异常处理顺序。
             expose.cleanup(instance);
 
             // 实例已经删掉，再清外部对象存储（仅平台桶；用户自带的桶不碰）；失败只记日志
             Map<String, Object> spec = parseSpec(instance.getSpecJson());
             if (!req.isKeepPvc() && spec.get("objectStorageBucketId") instanceof String bucketId
                     && !bucketId.isBlank()) {
-                deleteBucketQuietly(bucketId, operator);
+                MiddlewareBuckets.deleteQuietly(objectStorage, bucketId, operator);
             }
 
             instance.setStatus("DELETING");
@@ -1398,13 +1249,8 @@ public class MiddlewareService {
         dto.setImageRegistryProject(registry.project());
     }
 
-    /** 将实例规格整理为可保存的 JSON。 */
-    private String toSpecJson(MiddlewareCreateRequest req) {
-        return toSpecJson(req, null);
-    }
-
-    /** 将实例规格整理为可保存的 JSON。 */
-    private String toSpecJson(MiddlewareCreateRequest req, StorageGrant grant) {
+    /** 共同的开关即使当前产品不使用也要保存，保留旧快照的默认值和字段顺序。 */
+    private String toSpecJson(MiddlewareCreateRequest req, Prepared prepared) {
         Map<String, Object> spec = new LinkedHashMap<>();
         spec.put("mode", req.getMode());
         spec.put("replicas", req.getReplicas());
@@ -1424,142 +1270,17 @@ public class MiddlewareService {
         spec.put("ik", Boolean.TRUE.equals(req.getIk()));
         // Kibana（只有 ES 用得到）：编辑里可开可关，所以是双向记录
         spec.put("kibana", Boolean.TRUE.equals(req.getKibana()));
-        if (grant != null) {
-            spec.put("etcdReplicas", req.getEtcdReplicas());
-            spec.put("localStorageSize", req.getLocalStorageSize());
-            spec.put("objectStorageType", grant.type());
-            spec.put("objectStorageBucket", grant.bucket());
-            spec.put("objectStorageBucketId", grant.bucketId());
-            spec.put("objectStorageEndpoint", grant.endpoint());
-            // AK/SK 不落库
-        }
+        // 产品可追加存储位置等配置，凭据只通过下发请求传递。
+        prepared.writeSpec(req, spec);
         // 开没开鉴权决定详情页怎么描述连接方式、用户页签是否出现 —— 与对象存储无关，任何 code 都要记
         spec.put("authEnabled", Boolean.TRUE.equals(req.getAuthEnabled()));
         return jsonMapper.writeValueAsString(spec);
-    }
-
-    /**
-     * Milvus 外部对象存储的下发参数（AK/SK 只在内存里过一遍，不落库）。
-     *
-     * @param type 存储类型
-     * @param endpoint 存储服务地址
-     * @param bucket 存储桶名称
-     * @param bucketId 存储桶标识
-     * @param accessKey 访问密钥标识
-     * @param secretKey Secret 中的数据键
-     * @param useSsl 是否启用 SSL
-     */
-    private record StorageGrant(String type, String endpoint, String bucket, String bucketId,
-                                String accessKey, String secretKey, boolean useSsl) {
-    }
-
-    /** Milvus 的对象存储：PLATFORM 建桶 + 发凭据，CUSTOM 直接用请求里的参数。 */
-    private StorageGrant prepareObjectStorage(MiddlewareCreateRequest req, String operator,
-                                              String tenantId, String name) {
-        String type = req.getObjectStorageType();
-        if (isBlank(type)) {
-            throw new CloudPlatformException(EnumResponseType.ERROR, "请选择对象存储来源");
-        }
-        if ("CUSTOM".equals(type)) {
-            if (isBlank(req.getObjectStorageEndpoint()) || isBlank(req.getObjectStorageBucket())
-                    || isBlank(req.getObjectStorageAccessKey()) || isBlank(req.getObjectStorageSecretKey())) {
-                throw new CloudPlatformException(EnumResponseType.ERROR,
-                        "自带 S3 需要填 endpoint / 桶名 / AccessKey / SecretKey");
-            }
-            return new StorageGrant(type, hostPort(req.getObjectStorageEndpoint()),
-                    req.getObjectStorageBucket(), null,
-                    req.getObjectStorageAccessKey(), req.getObjectStorageSecretKey(),
-                    Boolean.TRUE.equals(req.getObjectStorageUseSsl()));
-        }
-        if (!"PLATFORM".equals(type)) {
-            throw new CloudPlatformException(EnumResponseType.ERROR, "不支持的对象存储来源：" + type);
-        }
-        // 平台桶必须挂在租户名下：租户作用域统一取顶栏（资源上下文 store）的租户，前端每个请求都带 tenantId；
-        // 平台视图下顶栏会 ensureDefaults 到第一个可用租户，确实没有租户时 UI 直接禁用「平台对象存储」。
-        if (isBlank(tenantId)) {
-            throw new CloudPlatformException(EnumResponseType.ERROR,
-                    "平台对象存储的桶必须归属某个租户，请先在顶栏选择租户（或改用「自带 S3」）");
-        }
-        String reason = components.seaweedUnavailableReason(req.getClusterId());
-        if (reason != null) {
-            throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED,
-                    "无法使用平台对象存储：" + reason);
-        }
-        ObjectStorageCreateBucket body = new ObjectStorageCreateBucket();
-        body.setClusterId(req.getClusterId());
-        body.setTenantId(tenantId);
-        body.setName("milvus-" + name);
-        body.setDisplayName("Milvus " + name);
-        long quota = quantityBytes(req.getStorageSize());
-        // 0 = 没填/识别不了；createBucket 对 <=0 会直接拒，所以转成 null（= 桶不限容量）
-        body.setQuotaBytes(quota <= 0 ? null : quota);
-        ObjectStorageBucketView bucket = objectStorage.createBucket(body, operator);
-        ObjectStorageBucketRef ref = new ObjectStorageBucketRef();
-        ref.setBucketId(bucket.getId());
-        ObjectCredentialDTO credential = objectStorage.issueCredential(ref, operator);
-        String raw = objectStorage.s3Endpoint(req.getClusterId());
-        // CR 里的 endpoint 只能是 host:port（operator 自己按 useSSL 补默认端口）；scheme 只用来定 TLS
-        return new StorageGrant(type, hostPort(raw), bucket.getBucket(), bucket.getId(),
-                credential.getAccessKey(), credential.getSecretKey(), raw.startsWith("https://"));
-    }
-
-    /** "http://host:8333/x" / "host:8333" → "host:8333"（与 k8s-server 适配器的规整规则一致）。 */
-    static String hostPort(String endpoint) {
-        String s = endpoint == null ? "" : endpoint.trim();
-        int scheme = s.indexOf("://");
-        if (scheme >= 0) {
-            s = s.substring(scheme + 3);
-        }
-        int slash = s.indexOf('/');
-        if (slash >= 0) {
-            s = s.substring(0, slash);
-        }
-        return s;
-    }
-
-    /** "20Gi" / "512Mi" → 字节（桶配额要 long）；识别不了返回 0（= 不限）。 */
-    static long quantityBytes(String quantity) {
-        if (isBlank(quantity)) {
-            return 0;
-        }
-        String s = quantity.trim();
-        long mul = 1;
-        if (s.endsWith("Gi")) {
-            mul = 1024L * 1024 * 1024;
-            s = s.substring(0, s.length() - 2);
-        } else if (s.endsWith("Mi")) {
-            mul = 1024L * 1024;
-            s = s.substring(0, s.length() - 2);
-        } else if (s.endsWith("Ki")) {
-            mul = 1024L;
-            s = s.substring(0, s.length() - 2);
-        }
-        try {
-            return (long) (Double.parseDouble(s.trim()) * mul);
-        } catch (NumberFormatException e) {
-            // 数值格式不合法时按零处理，调用方无法据此区分输入为零和解析失败。
-            return 0;
-        }
-    }
-
-    private void deleteBucketQuietly(String bucketId, String operator) {
-        try {
-            ObjectStorageBucketRef ref = new ObjectStorageBucketRef();
-            ref.setBucketId(bucketId);
-            objectStorage.deleteBucket(ref, operator);
-        } catch (RuntimeException e) {
-            log.warn("删除 Milvus 对象存储桶 {} 失败（需在对象存储页手工清理）：{}", bucketId, e.getMessage());
-        }
     }
 
     private static String randomPassword() {
         byte[] bytes = new byte[18];
         RANDOM.nextBytes(bytes);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-    }
-
-    private boolean isChartBacked(String code) {
-        return catalog.chartBacked(code);
     }
 
     private static boolean isBlank(String s) {

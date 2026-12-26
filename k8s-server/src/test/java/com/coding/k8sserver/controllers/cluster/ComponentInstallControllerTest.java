@@ -5,9 +5,11 @@ import com.coding.common.models.k8s.dto.CalicoHostEndpointStatusDTO;
 import com.coding.common.components.jwt.ComponentAuthorization;
 import com.coding.common.models.k8s.dto.ExternalGatewayRequestDTO;
 import com.coding.common.models.k8s.dto.GatewayListenerDTO;
+import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO;
 import com.coding.common.models.k8s.dto.HarborSecretsRequestDTO;
 import com.coding.k8sserver.KubernetesApiFixture;
 import com.coding.k8sserver.components.ExternalGatewayObjects;
+import com.coding.k8sserver.components.IstioMonitors;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.api.model.SecretBuilder;
@@ -27,10 +29,23 @@ import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
 import org.assertj.core.api.Assertions;
 import com.coding.common.models.k8s.dto.ComponentInstallRequestDTO;
 import com.coding.common.models.k8s.dto.ComponentInstallResultDTO;
+import com.coding.common.models.k8s.dto.ComponentInstallResultDTO.ReleaseStatusDTO;
+import com.coding.common.models.k8s.dto.LonghornPlan;
 import com.coding.common.models.k8s.dto.ReleaseInstallSpecDTO;
 import com.coding.k8sserver.components.AccessBoundary;
 import com.coding.k8sserver.components.ChartImageCatalogService;
 import com.coding.k8sserver.components.ResourceAccessResolver;
+import com.coding.k8sserver.components.install.CalicoLifecycle;
+import com.coding.k8sserver.components.install.ComponentLifecycle;
+import com.coding.k8sserver.components.install.ComponentReleaseInstaller;
+import com.coding.k8sserver.components.install.GpuOperatorLifecycle;
+import com.coding.k8sserver.components.install.HarborLifecycle;
+import com.coding.k8sserver.components.install.IstioLifecycle;
+import com.coding.k8sserver.components.install.LonghornLifecycle;
+import com.coding.k8sserver.components.install.OtelLifecycle;
+import com.coding.k8sserver.components.install.PrometheusLifecycle;
+import com.coding.k8sserver.components.install.SeaweedLifecycle;
+import com.coding.k8sserver.components.install.TektonLifecycle;
 import com.coding.k8sserver.helm.ChartBundle;
 import com.coding.k8sserver.helm.HelmResult;
 import com.coding.k8sserver.helm.HelmRunner;
@@ -38,13 +53,19 @@ import com.coding.k8sserver.kube.ManifestApplier;
 import io.fabric8.kubernetes.api.model.APIResourceBuilder;
 import io.fabric8.kubernetes.api.model.APIResourceListBuilder;
 import com.coding.k8score.factory.KubernetesClientFactory;
+import com.coding.k8score.operations.core.GpuOperatorPreflight;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
+import org.mockito.InOrder;
+import org.mockito.MockedConstruction;
+import org.mockito.MockedStatic;
 import org.mockito.Mockito;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.charset.StandardCharsets;
@@ -55,7 +76,9 @@ import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -258,8 +281,9 @@ class ComponentInstallControllerTest {
             spec.setCalicoHostEndpointResourceVersion(live.resourceVersion());
             ComponentInstallResultDTO result = controller.apply(request).getData();
             assertThat(result.isSuccess()).as(result.getMessage()).isTrue();
-            Map patch = JsonMapper.builder().build()
-                    .readValue(api.written("PATCH", CALICO_CONFIG), Map.class);
+            String written = api.written("PATCH", CALICO_CONFIG);
+            assertThat(written).as("Helm 成功后按本次选择更新 HostEndpoint").isNotNull();
+            Map patch = JsonMapper.builder().build().readValue(written, Map.class);
             assertThat(patch).isEqualTo(Map.of("metadata", Map.of("resourceVersion", "37"),
                     "spec", Map.of("controllers", Map.of("node", Map.of("hostEndpoint", Map.of("autoCreate", desired))))));
         }
@@ -333,8 +357,9 @@ class ComponentInstallControllerTest {
             api.write("PATCH", CALICO_CONFIG, 200, calicoConfig("Enabled"));
             ComponentInstallResultDTO result = controller(helm, api.client).apply(calicoRequest("INSTALL")).getData();
             assertThat(result.isSuccess()).as(result.getMessage()).isTrue();
-            Map patch = JsonMapper.builder().build()
-                    .readValue(api.written("PATCH", CALICO_CONFIG), Map.class);
+            String written = api.written("PATCH", CALICO_CONFIG);
+            assertThat(written).as("首次安装成功后写入 HostEndpoint 默认设置").isNotNull();
+            Map patch = JsonMapper.builder().build().readValue(written, Map.class);
             assertThat(patch).isEqualTo(Map.of("metadata", Map.of("resourceVersion", "37"),
                     "spec", Map.of("controllers", Map.of("node", Map.of("hostEndpoint", Map.of(
                             "autoCreate", "Enabled", "createDefaultHostEndpoint", "Enabled"))))));
@@ -579,8 +604,27 @@ class ComponentInstallControllerTest {
         when(bundle.chartDir(anyString(), anyString())).thenReturn(Path.of("/tmp/chart"));
         when(bundle.chartDir("tigera-operator", "v3.33.0"))
                 .thenReturn(Path.of("src/main/resources/charts/components/tigera-operator/v3.33.0/chart"));
-        return new ComponentInstallController(helm, manifests, bundle, factory,
-                mock(ResourceAccessResolver.class), mock(ChartImageCatalogService.class), auth);
+        CalicoLifecycle calico = new CalicoLifecycle(factory);
+        LonghornLifecycle longhorn = new LonghornLifecycle(factory);
+        PrometheusLifecycle prometheus = new PrometheusLifecycle(factory);
+        SeaweedLifecycle seaweed = new SeaweedLifecycle(factory);
+        HarborLifecycle harbor = new HarborLifecycle(factory);
+        IstioLifecycle istio = new IstioLifecycle(factory);
+        OtelLifecycle otel = new OtelLifecycle(factory);
+        // 端点和发布流程复用相同实例，校验真实组件分发行为。
+        Map<String, ComponentLifecycle> lifecycles = Map.ofEntries(
+                Map.entry("calico", calico), Map.entry("longhorn", longhorn),
+                Map.entry("prometheus-operator", prometheus), Map.entry("seaweedfs", seaweed),
+                Map.entry("harbor", harbor), Map.entry("istio", istio), Map.entry("otel-operator", otel),
+                Map.entry("gpu-operator", new GpuOperatorLifecycle(factory)),
+                Map.entry("tekton", new TektonLifecycle()),
+                Map.entry("metrics-server", ComponentLifecycle.STANDARD),
+                Map.entry("cert-manager", ComponentLifecycle.STANDARD),
+                Map.entry("csi-driver-nfs", ComponentLifecycle.STANDARD));
+        ComponentReleaseInstaller installer = new ComponentReleaseInstaller(helm, manifests, bundle, factory,
+                auth, lifecycles);
+        return new ComponentInstallController(installer, mock(ResourceAccessResolver.class),
+                mock(ChartImageCatalogService.class), calico, longhorn, prometheus, seaweed, harbor, istio, otel);
     }
 
     /** 验证 Istio 和 Harbor 的入口更新不会相互覆盖监听器。 */
@@ -724,6 +768,591 @@ class ComponentInstallControllerTest {
                 assertThat(applied).containsExactly("platform-otel-operator", "platform-tempo", "platform-otel-operator");
             }
         }
+    }
+
+    /** 管理集群同一批里的 Thanos 不能重复执行 KPS 的 Istio 联动。告警只记在对应 release 上。 */
+    @Test
+    void onlyMainPrometheusChartReconcilesIstioBeforeThanos() {
+        HelmRunner helm = successfulHelm();
+        ComponentAuthorization auth = mock(ComponentAuthorization.class);
+        KubernetesClient kube = mock(KubernetesClient.class);
+        List<Path> usedFiles = new ArrayList<>();
+        when(helm.dryRunServer(anyString(), any(), any(), anyString(), anyString()))
+                .thenReturn(new HelmResult(false, 1, "dry-run warning"), new HelmResult(true, 0, ""));
+        when(helm.apply(anyString(), any(), any(), anyString(), anyString(), anyMap())).thenAnswer(call -> {
+            Path file = call.getArgument(2);
+            assertThat(file).isRegularFile();
+            usedFiles.add(file);
+            return new HelmResult(true, 0, "deployed");
+        });
+        List<String> events = new ArrayList<>();
+        Mockito.doAnswer(call -> {
+            events.add("check");
+            return null;
+        }).when(auth).checkCurrent(false);
+        try (MockedStatic<IstioMonitors> monitors = Mockito.mockStatic(IstioMonitors.class)) {
+            monitors.when(() -> IstioMonitors.reconcile(kube, false)).thenAnswer(call -> {
+                events.add("monitor");
+                assertThat(usedFiles).hasSize(1);
+                return "monitors updated";
+            });
+            ComponentInstallResultDTO result = controller(helm, mock(ManifestApplier.class), kube, auth)
+                    .apply(monitoringRequest()).getData();
+
+            assertThat(result.isSuccess()).isTrue();
+            assertThat(result.getMessage()).isNull();
+            assertThat(result.getReleases()).extracting(ReleaseStatusDTO::getReleaseName)
+                    .containsExactly("platform-kps", "platform-thanos");
+            assertThat(result.getReleases()).extracting(ReleaseStatusDTO::getStatus)
+                    .containsExactly("SUCCESS", "SUCCESS");
+            assertThat(result.getReleases()).extracting(ReleaseStatusDTO::getMessage)
+                    .containsExactly("服务端预检警告（不阻断）：dry-run warning；monitors updated", null);
+            monitors.verify(() -> IstioMonitors.reconcile(kube, false));
+            monitors.verifyNoMoreInteractions();
+        }
+        assertThat(events).containsExactly("check", "monitor", "check");
+        assertThat(usedFiles).hasSize(2).doesNotHaveDuplicates();
+        usedFiles.forEach(file -> assertThat(file).doesNotExist());
+        Mockito.verify(helm).renderComponent(anyString(), any(), any(), ArgumentMatchers.eq("platform-kps"),
+                ArgumentMatchers.eq("monitor"), ArgumentMatchers.eq(true));
+    }
+
+    /** Helm 已成功但联动失败时，当前项仍要失败，不能开始下一项或把下一项误记为撤权。 */
+    @Test
+    void prometheusMonitorFailureStopsBeforeThanosAndCleansValues() throws Exception {
+        HelmRunner helm = successfulHelm();
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            api.get("/apis/apps/v1/namespaces/istio-system/deployments/external-gateway", Map.of(
+                    "apiVersion", "apps/v1", "kind", "Deployment",
+                    "metadata", Map.of("name", "external-gateway",
+                            "annotations", Map.of("meta.helm.sh/release-name", "external-gateway"))));
+            // 网关归平台所有，但安装后缺少监控 CRD，触发真实的联动异常路径。
+            ComponentInstallResultDTO result = controller(helm, api.client).apply(monitoringRequest()).getData();
+
+            assertThat(result.isSuccess()).isFalse();
+            assertThat(result.getReleases()).hasSize(1);
+            ReleaseStatusDTO failed = result.getReleases().getFirst();
+            assertThat(failed.getStatus()).isEqualTo("FAILED");
+            assertThat(failed.getReleaseName()).isEqualTo("platform-kps");
+            assertThat(result.getMessage()).isEqualTo(failed.getMessage())
+                    .contains("Istio 监控规则配置失败", "PodMonitor", "ServiceMonitor");
+            ArgumentCaptor<Path> file = ArgumentCaptor.forClass(Path.class);
+            Mockito.verify(helm).apply(anyString(), any(), file.capture(), anyString(), anyString(), anyMap());
+            assertThat(file.getValue()).doesNotExist();
+        }
+    }
+
+    /** Helm 失败、组件编码缺省或其他组件使用同一 Chart 时，都不能触发 Prometheus 联动。 */
+    @ParameterizedTest
+    @CsvSource({"prometheus-operator,false", "another-component,true", ",true"})
+    void failedOrUnrelatedHelmReleasesDoNotRunPrometheusHooks(String component, boolean success) {
+        HelmRunner helm = successfulHelm();
+        ComponentInstallRequestDTO request = monitoringRequest();
+        request.setComponentCode(component);
+        when(helm.apply(anyString(), any(), any(), anyString(), anyString(), anyMap()))
+                .thenReturn(new HelmResult(success, success ? 0 : 1, "helm result"));
+        try (MockedStatic<IstioMonitors> monitors = Mockito.mockStatic(IstioMonitors.class)) {
+            ComponentInstallResultDTO result = controller(helm).apply(request).getData();
+
+            assertThat(result.isSuccess()).isEqualTo(success);
+            assertThat(result.getReleases()).hasSize(success ? 2 : 1);
+            assertThat(result.getReleases().getFirst().getStatus()).isEqualTo(success ? "SUCCESS" : "FAILED");
+            monitors.verifyNoInteractions();
+        }
+    }
+
+    /** CRD 写入后未就绪时不可继续下一条 Helm 安装。 */
+    @Test
+    void crdTimeoutStopsTheBatchAndKeepsTheWaitFailure() {
+        HelmRunner helm = mock(HelmRunner.class);
+        ManifestApplier manifests = mock(ManifestApplier.class);
+        when(helm.renderFull(anyString(), any(), any(), anyString(), anyString(), any()))
+                .thenReturn(new HelmResult(true, 0, CRD_MANIFEST));
+        when(manifests.applyServerSide(anyString(), anyString(), any())).thenReturn(new HelmResult(true, 0, "ok"));
+        when(manifests.waitCrdsEstablished(anyString(), any())).thenReturn(new HelmResult(false, 1, "deadline"));
+        ComponentInstallRequestDTO request = request("SERVER_SIDE_APPLY", "platform-calico-crds");
+        request.setReleases(List.of(request.getReleases().getFirst(), request().getReleases().getFirst()));
+
+        ComponentInstallResultDTO result = controller(helm, manifests, kubeClient("1", "37")).apply(request).getData();
+
+        assertThat(result.isSuccess()).isFalse();
+        assertThat(result.getReleases()).extracting(ReleaseStatusDTO::getStatus).containsExactly("FAILED");
+        assertThat(result.getMessage()).contains("Established", "deadline");
+        Mockito.verify(helm, Mockito.never()).dryRunServer(anyString(), any(), any(), anyString(), anyString());
+        ArgumentCaptor<Path> file = ArgumentCaptor.forClass(Path.class);
+        Mockito.verify(helm).renderFull(anyString(), any(), file.capture(), anyString(), anyString(), any());
+        assertThat(file.getValue()).doesNotExist();
+    }
+
+    /** 成功版本已存在时省略引导项，但引导项和完整发布仍要分别复核权限。 */
+    @Test
+    void skippingBootstrapProducesNoStatusButStillChecksPermission() {
+        HelmRunner helm = successfulHelm();
+        when(helm.hasSuccessfulRevision(anyString(), anyString(), anyString())).thenReturn(true);
+        ComponentInstallRequestDTO request = request(null, "platform-tekton-operator");
+        request.setComponentCode("tekton");
+        ReleaseInstallSpecDTO bootstrap = request.getReleases().getFirst();
+        bootstrap.setChartCode("tekton-operator");
+        ReleaseInstallSpecDTO complete = request(null, "platform-tekton-operator").getReleases().getFirst();
+        complete.setChartCode("tekton-operator");
+        complete.setValues(Map.of("extraObjects", List.of()));
+        request.setReleases(List.of(bootstrap, complete));
+        ComponentAuthorization auth = mock(ComponentAuthorization.class);
+
+        ComponentInstallResultDTO result = controller(helm, mock(ManifestApplier.class), kubeClient("1", "37"), auth)
+                .apply(request).getData();
+
+        assertThat(result.isSuccess()).isTrue();
+        assertThat(result.getReleases()).extracting(ReleaseStatusDTO::getStatus).containsExactly("SUCCESS");
+        InOrder order = Mockito.inOrder(auth, helm);
+        order.verify(auth).checkCurrent(false);
+        order.verify(helm).hasSuccessfulRevision(anyString(), anyString(), anyString());
+        order.verify(auth).checkCurrent(false);
+        order.verify(helm).apply(anyString(), any(), any(), anyString(), anyString(), anyMap());
+    }
+
+    /** 用实际的组件编码、Chart 和命名空间模拟管理集群的两个 release。 */
+    private static ComponentInstallRequestDTO monitoringRequest() {
+        ComponentInstallRequestDTO request = request(null, "platform-kps");
+        request.setAction("UPGRADE");
+        request.setComponentCode("prometheus-operator");
+        ReleaseInstallSpecDTO kps = request.getReleases().getFirst();
+        kps.setChartCode("prometheus-operator");
+        kps.setNamespace("monitor");
+        ReleaseInstallSpecDTO thanos = request(null, "platform-thanos").getReleases().getFirst();
+        thanos.setChartCode("thanos");
+        thanos.setNamespace("monitor");
+        request.setReleases(List.of(kps, thanos));
+        return request;
+    }
+
+    /** 从 Spring 装配的真实入口验证平台边界、集群检查、逐项授权和监控联动均未旁路。 */
+    @Test
+    void springWiresTheInstallerAndRunsPrometheusOnlyAfterClusterAccess() {
+        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
+            HelmRunner helm = successfulHelm();
+            ComponentAuthorization auth = mock(ComponentAuthorization.class);
+            ResourceAccessResolver access = mock(ResourceAccessResolver.class);
+            KubernetesClientFactory factory = mock(KubernetesClientFactory.class);
+            KubernetesClient kube = mock(KubernetesClient.class);
+            when(factory.adminKubeconfig("c1")).thenReturn("test");
+            when(factory.getAdminClient("c1")).thenReturn(kube);
+            ChartBundle charts = mock(ChartBundle.class);
+            when(charts.chartDir(anyString(), anyString())).thenReturn(Path.of("chart"));
+            // 外部依赖已由测试构造，只让 Spring 负责安装入口、编排器和组件处理器的装配。
+            context.getBeanFactory().registerSingleton("helm", helm);
+            context.getBeanFactory().registerSingleton("manifests", mock(ManifestApplier.class));
+            context.getBeanFactory().registerSingleton("charts", charts);
+            context.getBeanFactory().registerSingleton("clientFactory", factory);
+            context.getBeanFactory().registerSingleton("access", access);
+            context.getBeanFactory().registerSingleton("authorization", auth);
+            context.getBeanFactory().registerSingleton("images", mock(ChartImageCatalogService.class));
+            // 只显式注册端点，安装器和全部生命周期都必须能从统一安装包发现。
+            context.register(ComponentInstallController.class);
+            context.scan(ComponentLifecycle.class.getPackageName());
+            context.refresh();
+            // Spring 按组件编码装配，固定清单防止拼写错误被普通 Chart 的兼容分支掩盖。
+            assertThat(context.getBeansOfType(ComponentLifecycle.class)).containsOnlyKeys(lifecycleCodes());
+            ComponentInstallController endpoint = context.getBean(ComponentInstallController.class);
+            assertThat(endpoint.accessBoundary()).isEqualTo(AccessBoundary.PLATFORM);
+            ComponentInstallRequestDTO request = monitoringRequest();
+            request.setReleases(List.of(request.getReleases().getFirst()));
+
+            // 校验集群失败时，不能先读管理凭据或运行 Helm。
+            Mockito.doThrow(new IllegalStateException("denied")).doNothing().when(access).assertClusterAccess("c1");
+            Assertions.assertThatThrownBy(() -> endpoint.apply(request)).hasMessage("denied");
+            Mockito.verifyNoInteractions(factory, auth, helm);
+            try (MockedStatic<IstioMonitors> monitors = Mockito.mockStatic(IstioMonitors.class)) {
+                monitors.when(() -> IstioMonitors.reconcile(kube, false)).thenReturn("rules checked");
+                ComponentInstallResultDTO result = endpoint.apply(request).getData();
+                assertThat(result.isSuccess()).isTrue();
+                assertThat(result.getReleases().getFirst().getMessage()).isEqualTo("rules checked");
+            }
+            InOrder order = Mockito.inOrder(access, factory, auth, helm);
+            order.verify(access, Mockito.times(2)).assertClusterAccess("c1");
+            order.verify(factory).adminKubeconfig("c1");
+            order.verify(auth).checkCurrent(false);
+            order.verify(helm).apply(ArgumentMatchers.eq("test"), any(), any(), ArgumentMatchers.eq("platform-kps"),
+                    ArgumentMatchers.eq("monitor"), anyMap());
+        }
+    }
+
+    /** 组件编码不匹配时，必须先拦截受保护的 Chart、发布名及卸载动作。 */
+    @ParameterizedTest
+    @CsvSource({
+            "metrics-server,longhorn,other,INSTALL,Longhorn",
+            "metrics-server,other,platform-longhorn,INSTALL,Longhorn",
+            "metrics-server,other,other,UNINSTALL,Longhorn",
+            "metrics-server,gpu-operator,other,INSTALL,GPU Operator",
+            "metrics-server,other,platform-gpu-operator,INSTALL,GPU Operator",
+            "gpu-operator,metrics-server,other,INSTALL,GPU Operator",
+            "longhorn,other,other,INSTALL,Longhorn"
+    })
+    void reservedReleasesAreProtectedEvenUnderAnotherCode(String component, String chart, String name,
+                                                         String action, String reason) {
+        HelmRunner helm = mock(HelmRunner.class);
+        ComponentAuthorization auth = mock(ComponentAuthorization.class);
+        KubernetesClient kube = mock(KubernetesClient.class);
+        ComponentInstallController endpoint = controller(helm, mock(ManifestApplier.class), kube, auth);
+        ComponentInstallRequestDTO req = request(null, name);
+        req.setComponentCode(component);
+        req.setAction(action);
+        req.getReleases().getFirst().setChartCode(chart);
+
+        Assertions.assertThatThrownBy(() -> endpoint.apply(req)).hasMessageContaining(reason);
+        Mockito.verifyNoInteractions(helm, auth, kube);
+    }
+
+    /** 首尾发布只有完全符合两阶段契约才允许省略首遍，避免误跳普通 Chart。 */
+    @ParameterizedTest
+    @CsvSource({
+            "tekton,tekton-operator,other,true",
+            "otel-operator,otel-operator,other,true",
+            "tekton,otel-operator,monitor,true",
+            "otel-operator,tekton-operator,monitor,true",
+            "tekton,tekton-operator,monitor,false",
+            "other,otel-operator,monitor,true"
+    })
+    void similarReleasesMustNotBeMistakenForBootstrap(String code, String chart, String secondNamespace,
+                                                     boolean hasObjects) {
+        HelmRunner helm = successfulHelm();
+        ComponentInstallRequestDTO req = request(null, "operator");
+        req.setComponentCode(code);
+        ReleaseInstallSpecDTO first = req.getReleases().getFirst();
+        first.setNamespace("monitor");
+        first.setChartCode(chart);
+        ReleaseInstallSpecDTO second = request(null, "operator").getReleases().getFirst();
+        second.setNamespace(secondNamespace);
+        second.setChartCode(chart);
+        second.setValues(hasObjects ? Map.of("extraObjects", List.of()) : Map.of());
+        req.setReleases(List.of(first, second));
+
+        ComponentInstallResultDTO result = controller(helm).apply(req).getData();
+
+        assertThat(result.isSuccess()).isTrue();
+        assertThat(result.getReleases()).extracting(ReleaseStatusDTO::getStatus).containsExactly("SUCCESS", "SUCCESS");
+        Mockito.verify(helm, Mockito.never()).hasSuccessfulRevision(anyString(), anyString(), anyString());
+        Mockito.verify(helm, Mockito.times(2)).apply(anyString(), any(), any(), anyString(), anyString(), anyMap());
+    }
+
+    /** 查询引导历史失败只影响当前项，不能误认为首次安装并继续应用自定义资源。 */
+    @ParameterizedTest
+    @CsvSource({"tekton,tekton-operator", "otel-operator,otel-operator"})
+    void failedHistoryLookupNeverFallsThroughToInstall(String code, String chart) {
+        HelmRunner helm = mock(HelmRunner.class);
+        when(helm.hasSuccessfulRevision(anyString(), anyString(), anyString()))
+                .thenThrow(new IllegalStateException("history unavailable"));
+        ComponentInstallRequestDTO req = request(null, "operator");
+        req.setComponentCode(code);
+        ReleaseInstallSpecDTO first = req.getReleases().getFirst();
+        first.setChartCode(chart);
+        ReleaseInstallSpecDTO last = request(null, "operator").getReleases().getFirst();
+        last.setChartCode(chart);
+        last.setValues(Map.of("extraObjects", List.of()));
+        req.setReleases(List.of(first, last));
+
+        ComponentInstallResultDTO result = controller(helm).apply(req).getData();
+
+        assertThat(result.isSuccess()).isFalse();
+        assertThat(result.getMessage()).isEqualTo("history unavailable");
+        assertThat(result.getReleases()).extracting(ReleaseStatusDTO::getStatus).containsExactly("FAILED");
+        Mockito.verify(helm).hasSuccessfulRevision(anyString(), anyString(), anyString());
+        Mockito.verifyNoMoreInteractions(helm);
+    }
+
+    /** 单独预检使用请求中的节点、磁盘和镜像来源，不进入安装或节点标记流程。 */
+    @Test
+    void longhornPreflightUsesSelectedMirrorAndCleansProbeWithoutInstalling() throws Exception {
+        HelmRunner helm = mock(HelmRunner.class);
+        LonghornPlan plan = new LonghornPlan(List.of("n1"), "/mnt/check-disk", 1, 10);
+        LonghornPlan.Probe probe = new LonghornPlan.Probe("c1", plan, "mirror.example", "infra");
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            api.get("/api/v1/nodes/n1", storageNode(false));
+            successfulDiskProbe(api);
+
+            LonghornPlan.Report result = controller(helm, api.client).longhornPreflight(probe).getData();
+
+            assertThat(result.results()).singleElement().satisfies(row -> {
+                assertThat(row.node()).isEqualTo("n1");
+                assertThat(row.passed()).isTrue();
+            });
+            // 核对发送给集群的 Pod，避免只验证模拟接口返回的成功状态。
+            String pods = "/api/v1/namespaces/kube-system/pods";
+            assertThat(api.posted(pods)).contains("mirror.example/infra/docker.io/library/busybox:1.37.0",
+                    "/mnt/check-disk", "n1");
+            assertThat(api.written("DELETE", pods + "/disk-check")).isNotNull();
+            assertThat(api.written("PATCH", "/api/v1/nodes/n1")).isNull();
+            Mockito.verifyNoInteractions(helm);
+        }
+    }
+
+    /** Longhorn 的 dry-run 必须阻断安装，即使普通组件遇到同样的结果只记录警告。 */
+    @Test
+    void longhornServerDryRunFailurePreventsHelmAndCleansValues() throws Exception {
+        HelmRunner helm = successfulHelm();
+        ComponentAuthorization auth = mock(ComponentAuthorization.class);
+        when(helm.dryRunServer(anyString(), any(), any(), anyString(), anyString()))
+                .thenReturn(new HelmResult(false, 1, "blocked"));
+        ComponentInstallRequestDTO request = longhornRequest("INSTALL", Map.of("platformLonghorn",
+                new LonghornPlan(List.of("n1"), "/mnt/longhorn", 1, 10)));
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            // 模拟一台可用节点和成功的预检 Pod，使测试真正走到服务端预检。
+            api.get("/api/v1/namespaces/longhorn-system/secrets", Map.of("items", List.of()));
+            api.get("/api/v1/nodes", Map.of("items", List.of()));
+            api.get("/api/v1/nodes/n1", storageNode(false));
+            successfulDiskProbe(api);
+
+            ComponentInstallResultDTO result = controller(helm, mock(ManifestApplier.class), api.client, auth)
+                    .apply(request).getData();
+
+            Mockito.verify(auth).checkCurrent(true);
+            assertThat(result.isSuccess()).isFalse();
+            assertThat(result.getMessage()).contains("Longhorn 服务端预检失败", "blocked");
+            ArgumentCaptor<Path> file = ArgumentCaptor.forClass(Path.class);
+            Mockito.verify(helm).dryRunServer(anyString(), any(), file.capture(), anyString(), anyString());
+            assertThat(file.getValue()).doesNotExist();
+            Mockito.verify(helm, Mockito.never()).apply(anyString(), any(), any(), anyString(), anyString(), anyMap());
+        }
+    }
+
+    /** 卸载只使用固定 release，不渲染或安装 Chart，成功输出只写单项明细。 */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void longhornUninstallStopsWithoutRenderingAndPreservesTheHelmResult(boolean success) throws Exception {
+        HelmRunner helm = mock(HelmRunner.class);
+        when(helm.uninstall(anyString(), ArgumentMatchers.eq(LonghornPlan.RELEASE),
+                ArgumentMatchers.eq(LonghornPlan.NS)))
+                .thenReturn(new HelmResult(success, success ? 0 : 1, "uninstall output"));
+        ComponentInstallRequestDTO request = longhornRequest(
+                "UNINSTALL", Map.of("confirmRelease", LonghornPlan.RELEASE));
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            // 模拟当前集群由平台安装的 Longhorn，后续检查均返回没有占用的结果。
+            Map<String, String> labels = Map.of("platform.coding/cluster", "c1",
+                    "platform.coding/component", "longhorn", "platform.coding/managed", "true");
+            Map<String, Object> secret = Map.of("metadata", Map.of("labels", labels));
+            api.get("/api/v1/namespaces/longhorn-system/secrets", Map.of("items", List.of(secret)));
+            Map<String, Object> empty = Map.of("items", List.of());
+            for (String path : List.of("/apis/storage.k8s.io/v1/storageclasses", "/api/v1/persistentvolumeclaims",
+                    "/api/v1/persistentvolumes", "/apis/storage.k8s.io/v1/volumeattachments", "/api/v1/nodes")) {
+                api.get(path, empty);
+            }
+            String base = "/apis/longhorn.io/v1beta2/";
+            for (String plural : List.of("volumes", "replicas", "volumeattachments", "snapshots", "backups",
+                    "backupvolumes", "backingimages", "backupbackingimages", "systembackups",
+                    "systemrestores", "orphans")) {
+                api.get(base + plural, empty);
+            }
+            api.get(base + "namespaces/longhorn-system/settings/deleting-confirmation-flag",
+                    Map.of("kind", "Setting", "apiVersion", "longhorn.io/v1beta2", "value", "true",
+                            "metadata", Map.of("name", "deleting-confirmation-flag", "namespace", "longhorn-system")));
+
+            ComponentInstallResultDTO result = controller(helm, api.client).apply(request).getData();
+
+            assertThat(result.isSuccess()).isEqualTo(success);
+            assertThat(result.getMessage()).isEqualTo(success ? null : "uninstall output");
+            assertThat(result.getReleases()).extracting(ReleaseStatusDTO::getStatus)
+                    .containsExactly(success ? "SUCCESS" : "FAILED");
+            assertThat(result.getReleases().getFirst().getMessage()).isEqualTo("uninstall output");
+            Mockito.verify(helm).uninstall(anyString(), ArgumentMatchers.eq(LonghornPlan.RELEASE),
+                    ArgumentMatchers.eq(LonghornPlan.NS));
+            Mockito.verifyNoMoreInteractions(helm);
+        }
+    }
+
+    /** GPU 发布标识合法后仍要重新探测集群，阻断时不能开始 Helm 或逐条执行。 */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void gpuRechecksLiveDraBeforeDispatch(boolean available) {
+        HelmRunner helm = successfulHelm();
+        ComponentAuthorization auth = mock(ComponentAuthorization.class);
+        ComponentInstallController endpoint = controller(helm, mock(ManifestApplier.class),
+                kubeClient("1", "36"), auth);
+        ComponentInstallRequestDTO req = request(null, "platform-gpu-operator");
+        req.setComponentCode("gpu-operator");
+        ReleaseInstallSpecDTO spec = req.getReleases().getFirst();
+        spec.setChartCode("gpu-operator");
+        spec.setNamespace("gpu-operator");
+        spec.setValues(Map.of("nfd", Map.of("enabled", true),
+                "driver", Map.of("enabled", false, "nvidiaDriverCRD", Map.of("enabled", true)),
+                "gpuCluster", Map.of("deployCR", true), "clusterPolicy", Map.of("deployCR", false)));
+        GpuOperatorPreflightDTO live = new GpuOperatorPreflightDTO();
+        live.setOperatorOwnership("ABSENT");
+        live.setDraAvailable(available);
+        live.setReleaseOwnership("ABSENT");
+        live.setNfdOwnership("ABSENT");
+        live.setPluginState("ABSENT");
+        live.setDiscoveredGpuNodes(0);
+        live.setReportedGpuNodes(0);
+        live.setPrerequisitesAccess("ALLOWED");
+        live.setNamespacePolicy("ABSENT");
+
+        // 只替换实时探测，保留发布身份、策略校验和逐条授权。
+        try (MockedConstruction<GpuOperatorPreflight> checks = Mockito.mockConstruction(GpuOperatorPreflight.class,
+                (probe, context) -> when(probe.inspect("c1")).thenReturn(live))) {
+            if (!available) {
+                Assertions.assertThatThrownBy(() -> endpoint.apply(req)).hasMessageContaining("DRA");
+                Mockito.verifyNoInteractions(helm, auth);
+            } else {
+                assertThat(endpoint.apply(req).getData().isSuccess()).isTrue();
+                Mockito.verify(auth).checkCurrent(false);
+                Mockito.verify(helm).apply(anyString(), any(), any(), ArgumentMatchers.eq("platform-gpu-operator"),
+                        ArgumentMatchers.eq("gpu-operator"), anyMap());
+            }
+            assertThat(checks.constructed()).hasSize(1);
+            Mockito.verify(checks.constructed().getFirst()).inspect("c1");
+        }
+    }
+
+    /** Helm 失败只撤回本次新加且未留下发布记录的节点标记，不清理已有配置。 */
+    @ParameterizedTest
+    @CsvSource({"false,false,2", "false,true,1", "true,false,0"})
+    void longhornRollsBackOnlyFreshUncommittedNodeLabels(boolean alreadyOwned, boolean releaseCreated, int writes)
+            throws Exception {
+        HelmRunner helm = successfulHelm();
+        LonghornPlan plan = new LonghornPlan(List.of("n1"), "/mnt/longhorn", 1, 10);
+        ComponentInstallRequestDTO req = longhornRequest("INSTALL", Map.of("platformLonghorn", plan));
+        String secrets = "/api/v1/namespaces/longhorn-system/secrets";
+        String nodePath = "/api/v1/nodes/n1";
+        AtomicInteger edits = new AtomicInteger();
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            // 本地 API 返回预检成功，实际走节点校验和探测 Pod 的创建、日志读取及清理。
+            successfulDiskProbe(api);
+            api.get(secrets, Map.of("items", List.of()));
+            api.get("/api/v1/nodes", Map.of("items", List.of(storageNode(alreadyOwned))));
+            api.get(nodePath, storageNode(alreadyOwned));
+            api.write("PATCH", nodePath, 200, storageNode(true));
+            api.afterWrite("PATCH", nodePath, () -> {
+                // 第一次写入后再次读取应能看到平台标记，第二次写入表示清理。
+                api.get(nodePath, storageNode(edits.incrementAndGet() == 1));
+            });
+            when(helm.apply(anyString(), any(), any(), anyString(), anyString(), anyMap())).thenAnswer(call -> {
+                if (releaseCreated) {
+                    api.get(secrets, Map.of("items", List.of(Map.of("metadata", Map.of("name", "revision-1")))));
+                }
+                return new HelmResult(false, 1, "helm stopped");
+            });
+
+            ComponentInstallResultDTO result = controller(helm, api.client).apply(req).getData();
+
+            assertThat(result.isSuccess()).isFalse();
+            assertThat(result.getMessage()).isEqualTo("helm stopped");
+            String pods = "/api/v1/namespaces/kube-system/pods";
+            assertThat(api.posted(pods)).contains("platform-longhorn-check-", "/mnt/longhorn", "n1");
+            assertThat(api.written("DELETE", pods + "/disk-check")).isNotNull();
+            assertThat(edits).hasValue(writes);
+        }
+    }
+
+    /** 只模拟集群对检查 Pod 的响应，保留实际的节点校验和 Pod 管理流程。 */
+    private static void successfulDiskProbe(KubernetesApiFixture api) {
+        String pods = "/api/v1/namespaces/kube-system/pods";
+        String probe = pods + "/disk-check";
+        Map<String, Object> pod = Map.of("apiVersion", "v1", "kind", "Pod",
+                "metadata", Map.of("namespace", "kube-system", "name", "disk-check", "uid", "probe-uid"),
+                "status", Map.of("phase", "Succeeded"));
+        api.post(pods, pod);
+        api.get(probe, pod);
+        api.get(probe + "/log", "ok");
+        api.write("DELETE", probe, 200, pod);
+    }
+
+    /** 两个标签和磁盘路径注解同时存在才是平台标记的节点。 */
+    private static Map<String, Object> storageNode(boolean owned) {
+        Map<String, String> labels = owned
+                ? Map.of(LonghornPlan.LABEL, "true", "node.longhorn.io/create-default-disk", "true") : Map.of();
+        Map<String, String> annotations = owned ? Map.of(LonghornPlan.LABEL, "/mnt/longhorn") : Map.of();
+        return Map.of("apiVersion", "v1", "kind", "Node", "metadata",
+                Map.of("name", "n1", "labels", labels, "annotations", annotations, "resourceVersion", "1"),
+                "spec", Map.of("taints", List.of()), "status", Map.of(
+                        "nodeInfo", Map.of("operatingSystem", "linux", "architecture", "amd64"),
+                        "conditions", List.of(Map.of("type", "Ready", "status", "True"))));
+    }
+
+    /** 执行面不依赖 API 模块，使用约定的配方编码独立验证注册集合。 */
+    private static Set<String> lifecycleCodes() {
+        return Set.of("calico", "cert-manager", "csi-driver-nfs", "gpu-operator", "harbor", "istio", "longhorn",
+                "metrics-server", "otel-operator", "prometheus-operator", "seaweedfs", "tekton");
+    }
+
+    /** 按名称从真实容器取值，防止专用生命周期装错组件或依赖普通安装的兼容分支。 */
+    @ParameterizedTest(name = "{0} 应使用对应的执行面生命周期")
+    @MethodSource("lifecycleCodes")
+    void springSelectsTheExpectedLifecycleForEveryComponent(String code) {
+        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
+            context.getBeanFactory().registerSingleton("helm", mock(HelmRunner.class));
+            context.getBeanFactory().registerSingleton("manifests", mock(ManifestApplier.class));
+            context.getBeanFactory().registerSingleton("charts", mock(ChartBundle.class));
+            context.getBeanFactory().registerSingleton("clientFactory", mock(KubernetesClientFactory.class));
+            context.getBeanFactory().registerSingleton("authorization", mock(ComponentAuthorization.class));
+            // 不手动注册任何组件。必须通过安装包扫描找到包括 Longhorn 在内的全部实现。
+            context.scan(ComponentLifecycle.class.getPackageName());
+            context.refresh();
+            ComponentLifecycle lifecycle = context.getBeansOfType(ComponentLifecycle.class).get(code);
+            switch (code) {
+                case "calico" -> assertThat(lifecycle).isInstanceOf(CalicoLifecycle.class);
+                case "gpu-operator" -> assertThat(lifecycle).isInstanceOf(GpuOperatorLifecycle.class);
+                case "harbor" -> assertThat(lifecycle).isInstanceOf(HarborLifecycle.class);
+                case "istio" -> assertThat(lifecycle).isInstanceOf(IstioLifecycle.class);
+                case "longhorn" -> assertThat(lifecycle).isInstanceOf(LonghornLifecycle.class);
+                case "otel-operator" -> assertThat(lifecycle).isInstanceOf(OtelLifecycle.class);
+                case "prometheus-operator" -> assertThat(lifecycle).isInstanceOf(PrometheusLifecycle.class);
+                case "seaweedfs" -> assertThat(lifecycle).isInstanceOf(SeaweedLifecycle.class);
+                case "tekton" -> assertThat(lifecycle).isInstanceOf(TektonLifecycle.class);
+                case "cert-manager", "metrics-server", "csi-driver-nfs" ->
+                        assertThat(lifecycle).isSameAs(ComponentLifecycle.STANDARD);
+                default -> throw new AssertionError("未核对新组件的生命周期：" + code);
+            }
+        }
+    }
+
+    /** 卷快照内容归属 Longhorn 时必须在打开卸载确认开关前停止。 */
+    @Test
+    void longhornSnapshotContentsPreventUninstall() throws Exception {
+        HelmRunner helm = mock(HelmRunner.class);
+        ComponentInstallRequestDTO req = longhornRequest("UNINSTALL", Map.of("confirmRelease", LonghornPlan.RELEASE));
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            Map<String, String> labels = Map.of("platform.coding/cluster", "c1",
+                    "platform.coding/component", "longhorn", "platform.coding/managed", "true");
+            api.get("/api/v1/namespaces/longhorn-system/secrets",
+                    Map.of("items", List.of(Map.of("metadata", Map.of("labels", labels)))));
+            for (String path : List.of("/apis/storage.k8s.io/v1/storageclasses", "/api/v1/persistentvolumeclaims",
+                    "/api/v1/persistentvolumes", "/apis/storage.k8s.io/v1/volumeattachments")) {
+                api.get(path, Map.of("items", List.of()));
+            }
+            api.get("/apis/apiextensions.k8s.io/v1/customresourcedefinitions/"
+                    + "volumesnapshotcontents.snapshot.storage.k8s.io", new CustomResourceDefinition());
+            Map<String, Object> snapshot = Map.of("metadata", Map.of("name", "retained-snapshot"),
+                    "spec", Map.of("driver", "driver.longhorn.io"));
+            api.get("/apis/snapshot.storage.k8s.io/v1/volumesnapshotcontents", Map.of("items", List.of(snapshot)));
+
+            ComponentInstallResultDTO result = controller(helm, api.client).apply(req).getData();
+
+            assertThat(result.isSuccess()).isFalse();
+            assertThat(result.getMessage()).contains("Longhorn 卷快照内容", "retained-snapshot");
+            Mockito.verifyNoInteractions(helm);
+        }
+    }
+
+    private static ComponentInstallRequestDTO longhornRequest(String action, Map<String, Object> values) {
+        ComponentInstallRequestDTO request = request(null, LonghornPlan.RELEASE);
+        request.setAction(action);
+        request.setComponentCode("longhorn");
+        ReleaseInstallSpecDTO spec = request.getReleases().getFirst();
+        spec.setNamespace(LonghornPlan.NS);
+        spec.setChartCode("longhorn");
+        spec.setChartVersion(LonghornPlan.VERSION);
+        spec.setValues(values);
+        return request;
+    }
+
+    private static HelmRunner successfulHelm() {
+        HelmRunner helm = mock(HelmRunner.class);
+        HelmResult ok = new HelmResult(true, 0, "");
+        when(helm.renderComponent(anyString(), any(), any(), anyString(), anyString(), ArgumentMatchers.anyBoolean()))
+                .thenReturn(ok);
+        when(helm.dryRunServer(anyString(), any(), any(), anyString(), anyString())).thenReturn(ok);
+        when(helm.apply(anyString(), any(), any(), anyString(), anyString(), anyMap())).thenReturn(ok);
+        return helm;
     }
 
     private static ComponentInstallRequestDTO request() {

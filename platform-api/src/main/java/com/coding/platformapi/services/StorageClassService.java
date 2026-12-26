@@ -181,7 +181,7 @@ public class StorageClassService {
     }
 
     /** 组件一次可以开多块盘。未指定存储类的盘需实际可用的默认类，已有盘不参与。 */
-    void requireProvisioning(String clusterId, Set<String> names, String action) {
+    public void requireProvisioning(String clusterId, Set<String> names, String action) {
         if (names.isEmpty()) {
             return;
         }
