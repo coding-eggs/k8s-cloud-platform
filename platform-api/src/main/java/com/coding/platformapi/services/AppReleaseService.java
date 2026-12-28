@@ -1314,31 +1314,7 @@ public class AppReleaseService {
         if (online == null || online.getManifest() == null || online.getManifest().isBlank()) {
             return Set.of();
         }
-        Set<String> retained = new LinkedHashSet<>(next.keySet());
-        retained.removeAll(selected);
-        // 从下一版快照获取引用方的线上配置，被引用服务删除或换端口时不能复用旧地址。
-        retained.removeIf(key -> referencesChangedEndpoint(next.get(key), live, next));
-        return Set.copyOf(retained);
-    }
-
-    /** 只比较线上已经存在的服务。依赖键和新增服务不参与此处的端口比较。 */
-    private static boolean referencesChangedEndpoint(Map<String, Object> desired, AppSnapshot live,
-            Map<String, Map<String, Object>> next) {
-        // 环境变量和配置文件都可能引用服务地址，任意一处失效都需要重新渲染引用方。
-        for (String ref : AppServiceDesired.references(desired)) {
-            if (!live.services().containsKey(ref)) {
-                continue;
-            }
-            if (!next.containsKey(ref)) {
-                return true;
-            }
-            // 比较服务端口，镜像或副本数变化不会改变引用地址。
-            Integer previousPort = AppServiceDesired.port(live.services().get(ref));
-            if (!Objects.equals(previousPort, AppServiceDesired.port(next.get(ref)))) {
-                return true;
-            }
-        }
-        return false;
+        return live.retainedFor(selected, next);
     }
 
     /** 只对新增或更换的摘要镜像反查归档，跳过已有显式构建来源和本次删除的服务。 */

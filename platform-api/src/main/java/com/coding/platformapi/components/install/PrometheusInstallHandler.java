@@ -68,6 +68,7 @@ public final class PrometheusInstallHandler implements ComponentInstallHandler {
             thanos = resolveThanosInstall(request.getThanosInstall(), previous.get("thanosInstall"));
             // 源凭据必须位于配方里 Thanos 所在的命名空间。
             validateThanos(thanos, recipe.releases());
+            InstallSupport.requireSafeAddress("Thanos 存储", thanos.getEndpoint());
         }
         return new MonitoringInstall(request.getClusterId(), recipe, webhook, receiveUrl, thanos);
     }

@@ -43,6 +43,7 @@ class ClusterConnectionRevisionMapperTest {
             assertThat(mapper.selectConnectionState("c").getConnectionRevision()).isOne();
 
             assertThat(mapper.saveProbedVersions("c", 1, "{}")).isOne();
+            assertThat(mapper.selectProbedVersions("c").getProbedVersionsJson()).isEqualTo("{}");
             assertThat(mapper.lockProbedVersions("c").getProbedVersionsJson()).isEqualTo("{}");
             assertThat(mapper.selectConnectionState("c").getConnectionRevision()).isOne();
             patch.setKubeconfig("rotated");
@@ -56,12 +57,14 @@ class ClusterConnectionRevisionMapperTest {
             K8sCluster disabled = mapper.selectConnectionState("c");
             assertThat(disabled.getConnectionRevision()).isEqualTo(3);
             assertThat(disabled.getEnabled()).isZero();
+            assertThat(mapper.selectProbedVersions("c")).isNull();
             assertThat(mapper.lockProbedVersions("c")).isNull();
             assertThat(mapper.saveProbedVersions("c", 3, "{}")).isZero();
             patch.setEnabled(null);
             patch.setDeletedAt(new Date(System.currentTimeMillis()));
             mapper.updateByPrimaryKeySelective(patch);
             assertThat(mapper.selectConnectionState("c")).isNull();
+            assertThat(mapper.selectProbedVersions("c")).isNull();
         }
     }
 }

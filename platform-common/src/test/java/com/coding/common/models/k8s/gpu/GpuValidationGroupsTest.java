@@ -1,8 +1,16 @@
 package com.coding.common.models.k8s.gpu;
 
-import com.coding.common.models.k8s.dto.*;
+import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO;
+import com.coding.common.models.k8s.dto.GpuValidationJobDTO;
+import com.coding.common.models.k8s.dto.NodeDTO;
+import com.coding.common.models.k8s.dto.NodeGpuDTO;
+import com.coding.common.models.k8s.dto.NodeTaintDTO;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
-import java.util.*;
+import tools.jackson.databind.json.JsonMapper;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 /** 验证设备分组及空闲代表设备的选择。 */
@@ -70,6 +78,7 @@ class GpuValidationGroupsTest {
         assertThat(group.scope()).isEqualTo("POOL");
         assertThat(group.nodes()).containsExactly("a", "b");
         assertThat(group.representative()).isEqualTo("b");
+        assertThat(group.busyNodes()).containsExactly("a");
         assertThat(group.selector()).containsEntry(ADMIN + "pool", "pool-a");
         assertThat(group.officialStatus()).isEqualTo("SUPPORTED");
         String key = group.groupKey();
@@ -77,6 +86,30 @@ class GpuValidationGroupsTest {
         a.getGpu().getResources().get(KEY).setRemaining(1L);
         assertThat(GpuValidationGroups.build("c1", List.of(a,b), p).getFirst().groupKey()).isEqualTo(key);
         assertThat(GpuValidationGroups.build("c1", nodes, p).getFirst().representative()).isEqualTo("a");
+        assertThat(GpuValidationGroups.build("c1", nodes, p).getFirst().busyNodes()).isEmpty();
+    }
+
+    /** 本轮忙碌节点不进入历史配置和任务快照，缺少新盘点时不能沿用旧余量。 */
+    @Test
+    void busyNodesAreTransientAndExcludeIneligibleNodes() {
+        NodeDTO busy = node("busy");
+        NodeDTO unavailable = node("offline");
+        NodeDTO unknown = node("unknown");
+        busy.getGpu().getResources().get(KEY).setRemaining(0L);
+        unavailable.getGpu().getResources().get(KEY).setRemaining(0L);
+        unavailable.setStatus("False");
+        unknown.getGpu().getResources().get(KEY).setRemaining(null);
+        List<NodeDTO> nodes = List.of(busy, unavailable, unknown);
+        GpuValidationGroups.Group group = GpuValidationGroups.build("c", nodes, probe(nodes)).getFirst();
+        assertThat(group.busyNodes()).containsExactly("busy");
+        JsonMapper json = JsonMapper.builder().build();
+        String snapshot = json.writeValueAsString(group);
+        assertThat(snapshot).doesNotContain("busyNodes");
+        assertThat(json.readValue(snapshot, GpuValidationGroups.Group.class).busyNodes()).isEmpty();
+        GpuValidationJobDTO request = new GpuValidationJobDTO();
+        request.setTargetBusy(true);
+        request.setExpectedPodUid("pod-uid");
+        assertThat(json.writeValueAsString(request)).doesNotContain("targetBusy", "expectedPodUid");
     }
 
     @Test void scopesMissingConfigurationsAndSeparatesActualComponentChanges() {

@@ -34,22 +34,24 @@ public class WorkloadValidator {
             throw err("不支持的工作负载类型: " + dto.getKind());
         }
         PodSpecDTO spec = podSpecOf(dto);
-        if (spec.getVolumes() != null) {
-            for (VolumeDTO volume : spec.getVolumes()) {
-                if (volume == null) {
-                    throw err("卷定义不能为空");
-                }
-                BusinessResourcePolicy.checkVolume(volume.getName(), volume.getType());
-                if (volume.getHostPath() != null) {
-                    BusinessResourcePolicy.checkVolume(volume.getName(), "hostPath");
-                }
-                if (volume.getNfs() != null) {
-                    BusinessResourcePolicy.checkVolume(volume.getName(), "nfs");
-                }
-                if (volume.getCsi() != null) {
-                    BusinessResourcePolicy.checkVolume(volume.getName(), "csi");
-                }
+        List<VolumeDTO> volumes = spec.getVolumes() == null ? List.of() : spec.getVolumes();
+        for (VolumeDTO volume : volumes) {
+            if (volume == null) {
+                throw err("卷定义不能为空");
             }
+            // 先检查声明类型和实际受限子对象，不能通过修改 type 绕过原有权限限制。
+            BusinessResourcePolicy.checkVolume(volume.getName(), volume.getType());
+            if (volume.getHostPath() != null) {
+                BusinessResourcePolicy.checkVolume(volume.getName(), "hostPath");
+            }
+            if (volume.getNfs() != null) {
+                BusinessResourcePolicy.checkVolume(volume.getName(), "nfs");
+            }
+            if (volume.getCsi() != null) {
+                BusinessResourcePolicy.checkVolume(volume.getName(), "csi");
+            }
+            // 创建与完整更新都在下发前检查投影来源、同卷路径和文件权限。
+            ProjectedVolumeValidator.validate(volume);
         }
 
         validateA(spec, kind, dto);   // A 互斥/条件（含忽略类字段就地置 null）

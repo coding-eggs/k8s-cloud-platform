@@ -6,6 +6,7 @@ import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.mapper.auth.PlatformUserTenantMapper;
 import com.coding.data.mapper.system.PlatformApplicationMapper;
 import com.coding.data.mapper.system.PlatformPipelineMapper;
+import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.data.models.system.StatusCount;
 import com.coding.platformapi.configs.NamespaceProtectionProperties;
 import com.coding.platformapi.models.overview.PlatformOverviewView.Namespaces;
@@ -25,6 +26,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /** 验证用户权限对范围摘要中可见信息的影响。 */
@@ -106,6 +108,21 @@ class ScopeSummaryServiceTest {
         when(clusters.snapshot("c1")).thenReturn(snapshot);
 
         assertThat(service.cluster("c1").namespaces()).isEqualTo(new Namespaces(0, 2, 1));
+    }
+
+    @Test
+    void emptyNamespacesFromTheClusterIndexAreClassifiedWithoutPerNamespaceQueries() {
+        ClusterSnapshotDTO snapshot = new ClusterSnapshotDTO();
+        snapshot.setNamespaceNames(List.of("empty", "free", "system"));
+        protection.setProtectedNamespaces(List.of("system"));
+        when(clusters.snapshot("c1")).thenReturn(snapshot);
+        PlatformTenantNamespace allocated = new PlatformTenantNamespace();
+        allocated.setClusterId("c1");
+        allocated.setNamespace("empty");
+        when(allocations.listAll()).thenReturn(List.of(allocated));
+
+        assertThat(service.cluster("c1").namespaces()).isEqualTo(new Namespaces(1, 1, 1));
+        verifyNoInteractions(stats);
     }
 
     @Test

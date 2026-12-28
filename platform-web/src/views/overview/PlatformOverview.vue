@@ -17,7 +17,9 @@ import StatusCards from '@/components/overview/StatusCards.vue'
 import CapacityBullet from '@/components/overview/CapacityBullet.vue'
 import FieldHelp from '@/components/workload/FieldHelp.vue'
 import InventoryStrip, { type InventoryItem } from '@/components/overview/InventoryStrip.vue'
-import { podSegments, segmentsOf, type Segment, workloadSegments as workloadSegmentsOf } from '@/components/overview/labels'
+import {
+  platformOverviewNotice, podSegments, segmentsOf, type Segment, workloadSegments as workloadSegmentsOf,
+} from '@/components/overview/labels'
 import type { K8sCluster, NamespaceAllocation, PlatformTenant } from '@/types'
 import type { PlatformOverview } from '@/types/overview'
 import { clusterConnectionStatus } from '@/utils/format'
@@ -35,6 +37,7 @@ const clusterListFailed = ref(false)
 const tenants = ref<PlatformTenant[]>([])
 const allocations = ref<NamespaceAllocation[]>([])
 const ov = ref<PlatformOverview | null>(null)
+const resourceNotice = computed(() => platformOverviewNotice(ov.value))
 const canOverview = computed(() => perm.has(apiCodes.overviewView))
 const canListClusters = computed(() => perm.has(apiCodes.clusterManage))
 
@@ -223,6 +226,7 @@ onMounted(load)
       </section>
 
       <section v-if="ov" class="resource-panel">
+        <el-alert v-if="resourceNotice" class="cluster-error" type="warning" :closable="false" :title="resourceNotice" />
         <header class="section-head resource-head"><h2>资源状态</h2><p>可用集群</p></header>
         <StatusCards>
           <CountCard title="工作负载" kind="workload" :total="ov.workloads?.total ?? null" :segments="workloadSegments" :ns-rows="ov.byNamespace" />

@@ -543,7 +543,7 @@ K8s `Quantity` 在 DTO 层统一为 **`BigDecimal` 基础单位**：CPU = 核数
 - 本地开发与集群**共用同一个库**时，两个发布 worker 会抢执行：执行记录带 `owner_id` + 租约，别手工改这两列。
 - `CREDENTIAL_AES_KEY` / `KUBECONFIG_AES_KEY` 必须与库中已有密文一致：换值 = 所有凭据/kubeconfig 解不开。
 - 缓存读取失败可以回查数据源。默认配置下，缓存、Harbor 同步锁和 auth 会话共用一个 Redis database，运行期间执行 `FLUSHDB` 会同时清除会话和正在持有的锁。
-- 告警链路的集群侧配置见 [cluster-prerequisites.md](docs/development/cluster-prerequisites.md) §1.8。
+- 告警投递和超时检查按事件 ID 共用 [Redisson 分布式锁](docs/development/distributed-lock.md#告警触发恢复与中断检查)。所有 API 副本须连接同一 Redis 逻辑库。未取得锁时不发送，结果未知的投递不自动补发。集群侧配置见 [cluster-prerequisites.md](docs/development/cluster-prerequisites.md) §1.8。
 
 ### 7.10 Java 开发与代码审查
 

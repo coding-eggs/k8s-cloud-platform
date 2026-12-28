@@ -60,20 +60,28 @@ public final class IngressPortPool {
         return range;
     }
 
-    /** 池不能和端口表里任何一行的 port / nodePort 重叠（同一个 Service 上端口必须唯一） */
+    /** 应用端口既占用 Service 端口和 NodePort，也会通过 ListenerSet 占用实际监听端口。 */
     public static void assertNoOverlap(PortRange pool, List<Map<String, Object>> portRows) {
         if (pool == null || portRows == null) {
             return;
         }
         for (Map<String, Object> row : portRows) {
-            for (String key : List.of("port", "nodePort")) {
-                Integer p = intOf(row.get(key));
-                if (p != null && pool.contains(p)) {
-                    throw new CloudPlatformException(EnumResponseType.NODE_PORT_CONFLICT,
-                            "应用端口池 " + pool.from() + "-" + pool.to() + " 与端口表「"
-                            + row.get("name") + "」的 " + key + " " + p + " 重叠");
-                }
+            checkPoolPort(pool, row, "port");
+            checkPoolPort(pool, row, "nodePort");
+            // 命名目标是否可用由监听规则判断，避免用端口池的数字解析器误报配置错误。
+            if (row.get("listener") instanceof String listener && !listener.isBlank()
+                    && row.get("targetPort") instanceof Number) {
+                checkPoolPort(pool, row, "targetPort");
             }
+        }
+    }
+
+    private static void checkPoolPort(PortRange pool, Map<String, Object> row, String key) {
+        Integer port = intOf(row.get(key));
+        if (port != null && pool.contains(port)) {
+            throw new CloudPlatformException(EnumResponseType.NODE_PORT_CONFLICT,
+                    "应用端口池 " + pool.from() + "-" + pool.to() + " 与端口表「"
+                            + row.get("name") + "」的 " + key + " " + port + " 重叠");
         }
     }
 

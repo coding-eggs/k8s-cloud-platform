@@ -37,7 +37,7 @@
       <if test="logTail != null">log_tail = #{logTail,jdbcType=VARCHAR},</if>
       <if test="finishedAt != null">finished_at = #{finishedAt,jdbcType=TIMESTAMP},</if>
     </set>
-    where id = #{id,jdbcType=BIGINT}
+    where id = #{id,jdbcType=BIGINT} and `status` in ('PENDING', 'RUNNING')
   </update>
 
   <select id="selectByPrimaryKey" resultMap="BaseResultMap">

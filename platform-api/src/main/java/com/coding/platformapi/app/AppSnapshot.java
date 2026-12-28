@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.TreeMap;
 
 /**
@@ -41,6 +42,32 @@ public record AppSnapshot(Map<String, Map<String, Object>> services, List<Platfo
         LinkedHashMap<String, Map<String, Object>> publishing = new LinkedHashMap<>(services);
         publishing.keySet().removeAll(retained);
         return publishing;
+    }
+
+    /** 选择性发布和跨环境晋级都只保留未选且所引用服务地址不变的线上服务。 */
+    public Set<String> retainedFor(List<String> selected, Map<String, Map<String, Object>> next) {
+        Set<String> keep = new LinkedHashSet<>(next.keySet());
+        keep.removeAll(selected);
+        // 用下一版线上配置检查引用，不能让未发布的草稿改变是否复用清单的判断。
+        keep.removeIf(key -> referencesChangedEndpoint(next.get(key), next));
+        return Set.copyOf(keep);
+    }
+
+    /** 环境变量和配置文件都可能引用服务地址。依赖键和新增服务不参与端口比较。 */
+    private boolean referencesChangedEndpoint(Map<String, Object> desired, Map<String, Map<String, Object>> next) {
+        for (String ref : AppServiceDesired.references(desired)) {
+            if (!services.containsKey(ref)) {
+                continue;
+            }
+            if (!next.containsKey(ref)) {
+                return true;
+            }
+            Integer previousPort = AppServiceDesired.port(services.get(ref));
+            if (!Objects.equals(previousPort, AppServiceDesired.port(next.get(ref)))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 筛选需要保留的快照节点。 */

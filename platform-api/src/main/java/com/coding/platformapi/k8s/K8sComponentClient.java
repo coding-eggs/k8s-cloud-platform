@@ -93,7 +93,7 @@ public class K8sComponentClient {
 
     /**
      * 对外入口 Gateway CR：组件负责创建并写死 Service 绑定（{@code spec.addresses}）。
-     * Gateway API CRD 缺失时 k8s-server 返回 false（跳过），不当作失败。
+     * Gateway API CRD 缺失时返回 false，由组件按 HTTPS 配置决定警告或失败。
      */
     public boolean ensureExternalGateway(String clusterId, String namespace, String name,
                                          String serviceName, List<GatewayListenerDTO> listeners) {
@@ -101,9 +101,8 @@ public class K8sComponentClient {
     }
 
     /**
-     * @param merge true = 只把 listeners 并进已有 Gateway（按名字覆盖同名项，其余保留）。
-     *              Harbor / S3 这类组件各自只带自己的 443 listener 时必须用 true，
-     *              否则会把 Istio 的端口表整份覆盖掉。
+     * @param merge 平台网关为 true 时仅合入 Harbor HTTPS 监听，为 false 时由 Istio 重放端口表。
+     *              清理必须显式调用 {@link #clearExternalGatewayListeners}。
      */
     public boolean ensureExternalGateway(String clusterId, String namespace, String name,
                                          String serviceName, List<GatewayListenerDTO> listeners,
@@ -139,6 +138,22 @@ public class K8sComponentClient {
         gateway.exchange(HttpMethod.POST, ISTIO_HTTPS_PATH, null, body, gateway.responseType(Void.class));
     }
 
+    /** 仅清理当前组件在固定平台网关上的监听，不能把普通下发的缺参或空表解释为清理。 */
+    public boolean clearExternalGatewayListeners(String clusterId, String componentCode) {
+        if (!"istio".equals(componentCode) && !"harbor".equals(componentCode)) {
+            throw new IllegalArgumentException("仅 Istio 和 Harbor 可清理平台网关监听");
+        }
+        ExternalGatewayRequestDTO body = new ExternalGatewayRequestDTO();
+        body.setClusterId(clusterId);
+        body.setNamespace("istio-system");
+        body.setName("external-gateway");
+        body.setServiceName("external-gateway");
+        body.setMerge("harbor".equals(componentCode));
+        body.setListeners(List.of());
+        body.setClearManagedListeners(true);
+        return sendExternalGateway(body);
+    }
+
     private boolean sendExternalGateway(String clusterId, String namespace, String name, String serviceName,
                                         List<GatewayListenerDTO> listeners, boolean merge,
                                         Map<String, String> allowedListenerLabels, AppGatewayHttps.Settings settings) {
@@ -151,6 +166,10 @@ public class K8sComponentClient {
         body.setServiceName(serviceName);
         body.setListeners(listeners);
         body.setMerge(merge);
+        return sendExternalGateway(body);
+    }
+
+    private boolean sendExternalGateway(ExternalGatewayRequestDTO body) {
         Boolean ok = gateway.exchange(HttpMethod.POST, "/components/external-gateway", null, body,
                 gateway.responseType(Boolean.class));
         return Boolean.TRUE.equals(ok);

@@ -3,6 +3,7 @@ package com.coding.common.models.k8s.dto;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
+import java.util.List;
 import java.util.Map;
 
 /** 一个 release 的安装规格（由 platform-api 的 recipe 解析后下发）。 */
@@ -41,6 +42,10 @@ public class ReleaseInstallSpecDTO {
     private String imageRegistryHost;
     @Schema(description = "镜像仓库项目")
     private String imageRegistryProject;
+
+    /** 仅供发布前与现有 Gateway 合并校验，不写入 Helm values。旧调用方未提供时跳过。 */
+    @Schema(description = "Istio 或 Harbor 本次计划启用的网关监听，供执行面在发布前核对冲突")
+    private List<GatewayListenerDTO> gatewayListeners;
 
     /** 仅用于 tigera-operator 的安装后配置，不属于 Helm values。升级未明确修改时为空。 */
     @Schema(description = "仅用于 tigera-operator 的安装后配置，不属于 Helm values")

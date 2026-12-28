@@ -47,6 +47,7 @@ public final class SeaweedInstallHandler implements ComponentInstallHandler {
         SeaweedInstallRequest seaweed = resolveSeaweed(form.request().getSeaweed(), saved);
         // 存储类必须指定，卷容量要带单位，副本数按子组件分别限制。
         requireSeaweed(seaweed);
+        InstallSupport.requireSafeAddress("SeaweedFS S3", seaweed.getS3Endpoint());
         // 失败尝试可用于表单回填，但不能据此认为卷已经创建。
         SeaweedInstallRequest old = history.lastSuccess() == null ? null : resolveSeaweed(null, saved);
         if (old == null || !seaweed.getStorageClass().equals(old.getStorageClass())

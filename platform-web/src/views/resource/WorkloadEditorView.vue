@@ -43,7 +43,7 @@ import FieldHelp from '@/components/workload/FieldHelp.vue'
 import ContainerGpuEditor from '@/components/workload/ContainerGpuEditor.vue'
 import { useGpuOptions, useGpuPreview, workloadGpuKey } from '@/composables/useGpuPicker'
 import { gpuPayloadFor, gpuQuantityError, GPU_SPEC_LABEL, podGpuKeys, workloadGpuDemand } from '@/utils/workloadGpu'
-import { workloadForSubmit } from '@/utils/workloadSubmit'
+import { projectedModeProblem, workloadForEdit, workloadForSubmit } from '@/utils/workloadSubmit'
 import { useClusterCapability } from '@/composables/useClusterCapability'
 import { containsInCidr, expandCidrToIps, isIp } from '@/utils/ipUtil'
 import { CALICO_POOL_LABEL, DEFAULT_IPV4_POOL, DEFAULT_IPV6_POOL } from '@/utils/calico'
@@ -639,33 +639,10 @@ watch(
 // ---------- 编辑回填（deep-merge 到骨架，缺省字段落回默认） ----------
 const detailState = ref<'idle' | 'loading' | 'loaded' | 'error'>('idle')
 
-/**
- * platform-api 的 JsonMapper 全局约定：null 对象/数组序列化为 {} / []。编辑器按真值判断互斥子结构
- * （卷类型、投影来源种类、probe handler 等），空壳会被误判为「已选」——如 configMap 投影来源因
- * serviceAccountToken:{} 恒真而渲染成空的 serviceAccountToken。回填前把空对象/数组归一化为 null；
- * "" / 0 / false 是合法值（如 emptyDir.medium=""），不动。
- */
-function normalizeEmpty(v: unknown): unknown {
-  if (Array.isArray(v)) {
-    const arr = v.map(normalizeEmpty)
-    return arr.length > 0 ? arr : null
-  }
-  if (v !== null && typeof v === 'object') {
-    const obj: Record<string, unknown> = {}
-    let empty = true
-    for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
-      const nx = normalizeEmpty(x)
-      obj[k] = nx
-      if (nx !== null) empty = false
-    }
-    return empty ? null : obj
-  }
-  return v
-}
-
 function applyDetail(d: WorkloadDetail): void {
   originalGpuKey.value = d.readyReplicas ? podGpuKeys(d.podTemplate)[0] : undefined
-  Object.assign(form, normalizeEmpty(d) as WorkloadDetail)
+  // 回填前清理未选择的子结构，信任根的空选择器保留原有匹配范围。
+  Object.assign(form, workloadForEdit(d))
   // 规格标签由容器的整卡资源派生，清除或删除最后一个用卡容器时也要同步移除。
   if (form.podTemplate?.labels) delete form.podTemplate.labels[GPU_SPEC_LABEL]
   if (editing.value) {
@@ -745,8 +722,10 @@ async function submit(): Promise<void> {
   }
   for (const volume of spec?.volumes ?? []) {
     const restriction = restrictedVolumeMessage(volume.type, perm.canManageRestrictedResources)
-    if (restriction) {
-      ElMessage.warning(`卷 ${volume.name}：${restriction}`)
+    // 先检查卷的使用限制，再检查投影文件权限，拒绝越界值而不自动截断。
+    const problem = restriction || projectedModeProblem(volume.projected)
+    if (problem) {
+      ElMessage.warning(`卷 ${volume.name}：${problem}`)
       return
     }
   }

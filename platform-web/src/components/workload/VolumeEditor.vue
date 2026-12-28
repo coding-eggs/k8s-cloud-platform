@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { restrictedVolumeMessage } from '@/utils/businessResources'
+import { projectedModeProblem } from '@/utils/workloadSubmit'
 import { reactive, watch } from 'vue'
 import type { VolumeDef } from '@/types/workload'
 import DownwardAPIFilesEditor from './DownwardAPIFilesEditor.vue'
@@ -35,7 +36,7 @@ const T_DOWNWARDAPI = '把 Pod 自身的元数据（标签、注解、IP、资�
 const T_CSI = '通过 CSI（Container Storage Interface）驱动挂载第三方存储；具体挂载逻辑由集群中安装的 CSI 驱动实现。driver 指定驱动名，volumeAttributes 传驱动自定义参数，需要节点凭据时请使用已配置的 PVC。'
 const T_NFS = '挂载 NFS 网络共享目录，跨节点共享读写，适合无状态共享文件场景；性能受网络影响，readOnly 可设为只读。'
 /** items 映射按钮说明（configMap / secret 共用） */
-const T_ITEMS = '把源对象中的指定 key 映射为容器内的单个文件：key=源里的键，path=容器内文件名，mode=文件权限（八进制，如 600）。不添加则默认整个对象的所有 key 各生成一个文件。'
+const T_ITEMS = '把源对象中的指定 key 映射为容器内的单个文件：key=源里的键，path=容器内文件名，mode=十进制文件权限（如 384 对应八进制 0600）。不添加则默认整个对象的所有 key 各生成一个文件。'
 
 /** 各类型子字段说明（FieldHelp） */
 const T_MEDIUM = '介质：空（节点磁盘）= 落在节点本地磁盘；Memory = 用内存 tmpfs 承载，读写更快但受内存限制，Pod 删除即清空。'
@@ -45,7 +46,7 @@ const T_SECRET_NAME = '要挂载的 Secret 名称，敏感数据（密码 / toke
 const T_PVC_CLAIM = '要挂载的已有 PVC 名称；数据独立于 Pod 生命周期。需先在集群中创建好该 PVC。'
 const T_HOSTPATH_PATH = '宿主机上要挂载进容器的文件/目录路径（如 /var/log）。依赖具体节点、可移植性差，慎用。'
 const T_HOSTPATH_TYPE = '校验主机路径的类型（Directory、File、Socket 等）；留空不校验。'
-const T_DEFAULTMODE = '投影文件的默认权限（八进制数字，如 420 = rw-r--r--）。'
+const T_DEFAULTMODE = '默认文件权限填写十进制整数 0 到 511。420 对应八进制 0644（rw-r--r--）。'
 const T_CSI_DRIVER = 'CSI 驱动名（如 ebs.csi.aws.com），由集群中安装的 CSI 驱动实现具体挂载逻辑。'
 const T_CSI_FSTYPE = '卷的文件系统类型（如 ext4）；留空由驱动决定。'
 const T_READONLY = '是否以只读方式挂载该卷。'
@@ -306,10 +307,13 @@ function removeItem(v: VolumeDef, t: ItemSourceType, j: number): void {
         <div class="vol-fields">
           <div class="vol-field">
             <span class="vol-label">默认权限 <FieldHelp :tip="T_DEFAULTMODE" /></span>
-            <el-input-number v-model="v.projected.defaultMode" :min="0" controls-position="right" placeholder="如 420，可选" style="width: 180px" />
+            <el-input-number v-model="v.projected.defaultMode" controls-position="right" placeholder="十进制 0–511，可选" style="width: 190px" />
           </div>
         </div>
         <ProjectedSourcesEditor v-model="v.projected.sources" />
+        <el-text v-if="projectedModeProblem(v.projected)" type="danger" role="alert">
+          {{ projectedModeProblem(v.projected) }}
+        </el-text>
       </template>
 
       <!-- downwardAPI -->

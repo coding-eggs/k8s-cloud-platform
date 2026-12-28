@@ -9,8 +9,7 @@ import java.math.BigDecimal;
  * 集群资源总量（{@link ClusterAggregateDTO#getTotal()}，「Σ 出来的那一行」）。
  * <p>口径：cpu=核、memory=字节，均为基础单位 {@link BigDecimal}（前端负责格式化）。
  * <p>allocated 三态中的 <b>allocated</b> 就是这里的 {@code cpuRequest/memRequest}（K8s 实际调度口径 = requests）。
- * 另记 limits（超卖观测用）。{@code namespaceCount} = 本次聚合里出现过的命名空间数
- * （有平台可见对象的命名空间；不含"空空如也"的 ns，与 per-ns 明细表行数一致）。
+ * 另记 limits（超卖观测用）。{@code namespaceCount} 与本批明细行数一致，集群聚合包含没有资源的命名空间。
  */
 @Schema(description = "集群内各类资源的总量统计")
 @Data
@@ -48,8 +47,8 @@ public class ClusterTotalDTO {
     private int daemonsetCount;
     @Schema(description = "Service 数量")
     private int serviceCount;
-    /** 出现过的命名空间数（pods/workloads/services/PVC/quota 任一有对象） */
-    @Schema(description = "出现过的命名空间数（pods/workloads/services/PVC/quota 任一有对象）")
+    /** 本批统计的命名空间数，空命名空间也占一行。 */
+    @Schema(description = "本批统计的命名空间数，包含没有资源的命名空间")
     private int namespaceCount;
     @Schema(description = "持久卷声明数量")
     private int pvcCount;

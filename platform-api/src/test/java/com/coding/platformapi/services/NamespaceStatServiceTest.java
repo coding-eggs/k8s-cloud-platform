@@ -18,6 +18,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -190,6 +191,47 @@ class NamespaceStatServiceTest {
         svc.rows(null, "c1", List.of("a", "b"));
 
         verify(client, never()).platformRow(anyString(), anyString());
+    }
+
+    /** 即使返回名称集合看似齐全，响应也必须与每次请求的缓存键一一对应。 */
+    @Test
+    void swappedPlatformSamplesCannotBeWrittenToAnotherNamespaceKey() {
+        when(valueOps.multiGet(any())).thenReturn(Arrays.asList(null, null));
+        when(client.platformRow("c1", "a")).thenReturn(snap("b", 1L));
+        when(client.platformRow("c1", "b")).thenReturn(snap("a", 1L));
+        assertThatThrownBy(() -> svc.rows(null, "c1", List.of("a", "b")))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("命名空间");
+        verify(client, never()).platformRow("c1", "b");
+    }
+
+    @Test
+    void nullPlatformSampleCannotBeTreatedAsAnEmptyNamespace() {
+        when(client.platformRow("c1", "a")).thenReturn(null);
+        assertThatThrownBy(() -> svc.rows(null, "c1", List.of("a")))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("命名空间");
+    }
+
+    @Test
+    void wrongNamespaceInCachedRowAlsoFailsThePlatformBatch() {
+        when(valueOps.multiGet(any())).thenReturn(List.of(json(snap("another", 1L))));
+        assertThatThrownBy(() -> svc.rows(null, "c1", List.of("a")))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("命名空间");
+    }
+
+    /** 租户页有显式缺数明细，保留可用行及按空间返回的错误。 */
+    @Test
+    void allocatedTenantBatchStillReportsTheInvalidRowIndividually() {
+        PlatformTenantNamespace a = new PlatformTenantNamespace();
+        a.setNamespace("a");
+        a.setId("first");
+        PlatformTenantNamespace b = new PlatformTenantNamespace();
+        b.setNamespace("b");
+        b.setId("second");
+        when(client.row("t", "c1", "a")).thenReturn(snap("wrong", 1L));
+        when(client.row("t", "c1", "b")).thenReturn(snap("b", 1L));
+        NamespaceStatService.Batch batch = svc.rowsForAllocations("t", "c1", List.of(a, b));
+        assertThat(batch.errors()).containsOnlyKeys("a");
+        assertThat(batch.rows()).extracting(r -> r.getStat().getNamespace()).containsExactly("b");
     }
 
     /** 全未命中：每个 ns 都走采样器，输出按 ns 名排序（键批在 service 内排序，与传入顺序无关）。 */

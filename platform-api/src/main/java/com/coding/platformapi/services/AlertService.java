@@ -14,6 +14,7 @@ import com.coding.data.models.k8s.PlatformAlertEventQuery;
 import com.coding.data.models.system.TokenUserInfo;
 import com.coding.platformapi.models.AlertQueryRequest;
 import com.coding.platformapi.notify.AlertNotifyContextService;
+import com.coding.platformapi.notify.DeliveryMessages;
 import com.coding.platformapi.notify.NotifyContext;
 import com.coding.platformapi.models.AlertWebhookRequest;
 import com.coding.common.security.AuthContext;
@@ -221,7 +222,8 @@ public class AlertService {
             AlertDelivery d = latest.get(row.getId());
             if (d != null) {
                 row.setDeliveryStatus(d.getStatus());
-                row.setDeliveryError(d.getLastError());
+                // 历史记录可能保存过完整的 SMTP 响应，列表和详情只展示固定的业务提示。
+                row.setDeliveryError(DeliveryMessages.forDisplay(d.getStatus(), d.getLastError()));
             }
         }
     }

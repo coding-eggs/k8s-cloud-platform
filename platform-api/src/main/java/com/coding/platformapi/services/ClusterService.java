@@ -12,6 +12,7 @@ import com.coding.common.models.k8s.dto.ClusterOverviewDTO;
 import com.coding.common.models.k8s.dto.ClusterSnapshotDTO;
 import com.coding.common.models.k8s.dto.ClusterTotalDTO;
 import com.coding.common.models.k8s.dto.NamespaceSnapshotDTO;
+import com.coding.common.models.k8s.dto.NamespaceStatDTO;
 import com.coding.common.models.k8s.dto.NamespaceStatEntry;
 import com.coding.common.models.k8s.dto.NodeHealthDTO;
 import com.coding.common.models.k8s.dto.NodeSummaryDTO;
@@ -39,7 +40,6 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.sql.Date;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -331,7 +331,7 @@ public class ClusterService {
             return cache.get(CLUSTER_KEY_PREFIX + clusterId, AGGREGATE_TTL, SNAPSHOT_TYPE,
                     () -> loadSnapshot(clusterId));
         } catch (Exception e) {
-            log.warn("集群 {} 资源快照不可用（概览聚合段降级为「—」）：{}", clusterId, e.getMessage());
+            log.warn("集群 {} 资源快照不可用，概览聚合数据暂不可用", clusterId, e);
             return null;
         }
     }
@@ -346,8 +346,15 @@ public class ClusterService {
         if (agg == null) {
             return null;   // 失败/降级不缓存（RedisJsonCache 既有语义），下次重试
         }
+        // 写入缓存前交叉核对总数、命名空间名单和切片。仅凭切片重建名单会把漏行掩盖为正常结果。
+        if (agg.getTotal() == null || agg.getNamespaces() == null
+                || agg.getNamespaces().size() != agg.getTotal().getNamespaceCount()) {
+            throw new IllegalStateException("集群聚合的命名空间数量不一致");
+        }
+        List<String> names = agg.getNamespaces().stream().map(NamespaceStatDTO::getNamespace).sorted().toList();
+        List<NamespaceSnapshotDTO> slices = agg.getNamespaceSnapshots();
+        NamespaceStatMerge.requireComplete(names, slices);
         long sampledAt = System.currentTimeMillis();
-        List<NamespaceSnapshotDTO> slices = new ArrayList<>(orEmpty(agg.getNamespaceSnapshots()));
         // 集群键与这次写入的 N 个 ns 键共享同一采样时刻（一次采样）
         slices.forEach(s -> s.setSampledAt(sampledAt));
         statService.putClusterSlices(clusterId, slices);
@@ -358,7 +365,7 @@ public class ClusterService {
         snap.setNodeHealth(agg.getNodeHealth());
         snap.setNodeCapacity(agg.getNodeCapacity());
         snap.setStorage(agg.getStorage());
-        snap.setNamespaceNames(slices.stream().map(s -> s.getStat().getNamespace()).sorted().toList());
+        snap.setNamespaceNames(names);
         snap.setSampledAt(sampledAt);
         return snap;
     }
@@ -387,8 +394,8 @@ public class ClusterService {
             out.setContainerRuntime(snap.getContainerRuntime());
             out.setSampledAt(snap.getSampledAt());
             try {
-                //先滤掉 null 切片（rows 的网关异常路径可能 append 进 null；合并函数会直接解引用）
-                List<NamespaceSnapshotDTO> slices = nonNull(statService.rows(null, clusterId, snap.getNamespaceNames()));
+                // 与资源明细共用完整性校验。空空间应有零值行，缺数时整段降级。
+                List<NamespaceSnapshotDTO> slices = clusterRows(clusterId, snap);
                 ClusterTotalDTO total = NamespaceStatMerge.total(slices);
                 // PV 是 cluster-scoped：任何单个 ns 切片里都没有它，从集群键的 storage 补
                 total.setPvCount(snap.getStorage() == null ? 0 : snap.getStorage().getPvCount());
@@ -405,7 +412,7 @@ public class ClusterService {
             } catch (Exception e) {
                 //ns 切片不可用（采样失败 / 网关异常）→ 聚合派生段整体降级为 null（前端「—」），
                 // 与 snap == null 同语义；绝不因此让 /cluster/overview 500（基本信息与能力摘要不受影响）。
-                log.warn("集群 {} 的 ns 切片不可用（聚合派生段降级为「—」）：{}", clusterId, e.getMessage());
+                log.warn("集群 {} 的命名空间统计不完整，概览聚合数据暂不可用", clusterId, e);
             }
         }
         return out;
@@ -486,23 +493,24 @@ public class ClusterService {
             return null;
         }
         try {
-            return nonNull(statService.rows(null, clusterId, snap.getNamespaceNames())).stream()
+            // 完整名单校验通过后，再按各空间自身的配额信息生成明细。
+            return clusterRows(clusterId, snap).stream()
                     .map(s -> new NamespaceStatEntry(clusterId, s, QuotaClassifier.state(s.getStat())))
                     .toList();
         } catch (Exception e) {
             //ns 切片不可用 → 明细整体降级为 null（前端「—」），绝不让 /cluster/resource-breakdown 500。
-            log.warn("集群 {} 的 ns 切片不可用（资源明细降级为「—」）：{}", clusterId, e.getMessage());
+            log.warn("集群 {} 的命名空间统计不完整，资源明细暂不可用", clusterId, e);
             return null;
         }
     }
 
-    /** 滤掉 null 切片（{@link NamespaceStatService#rows} 的网关异常路径可能 append 进 null；
-     *  {@link NamespaceStatMerge} 的各方法与这里的映射会直接解引用切片）。与 {@code TenantOverviewService} 同一立场。 */
-    private static List<NamespaceSnapshotDTO> nonNull(List<NamespaceSnapshotDTO> slices) {
-        if (slices == null || slices.isEmpty()) {
-            return List.of();
-        }
-        return slices.stream().filter(Objects::nonNull).toList();
+    /** 保留对额外空占位的兼容。过滤后必须仍能为每个空间提供唯一对应的统计行。 */
+    private List<NamespaceSnapshotDTO> clusterRows(String clusterId, ClusterSnapshotDTO snapshot) {
+        List<String> names = snapshot.getNamespaceNames();
+        List<NamespaceSnapshotDTO> rows = statService.rows(null, clusterId, names);
+        List<NamespaceSnapshotDTO> present = rows == null ? null : rows.stream().filter(Objects::nonNull).toList();
+        NamespaceStatMerge.requireComplete(names, present);
+        return present;
     }
 
     private static NodeSummaryDTO nodeSummary(List<NodeHealthDTO> nodes) {
@@ -647,7 +655,9 @@ public class ClusterService {
     private Map<String, Observation> observations(K8sCluster cluster) {
         if (StringUtils.hasText(cluster.getProbedVersionsJson())) {
             try {
-                return jsonMapper.readValue(cluster.getProbedVersionsJson(), new TypeReference<Map<String, Observation>>() {});
+                Map<String, Observation> values = jsonMapper.readValue(cluster.getProbedVersionsJson(),
+                        new TypeReference<Map<String, Observation>>() {});
+                return values == null ? Map.of() : values;
             } catch (RuntimeException invalid) {
                 log.warn("集群 {} 的版本快照无法解析，回退到登记值", cluster.getClusterId());
             }
@@ -655,10 +665,23 @@ public class ClusterService {
         return Map.of();
     }
 
-    /** 在请求集群之前捕获连接版本，禁止旧连接的结果写入新集群。 */
-    long probeRevision(String clusterId) {
-        K8sCluster state = clusterMapper.selectConnectionState(clusterId);
-        return state != null && Integer.valueOf(1).equals(state.getEnabled()) ? state.getConnectionRevision() : -1;
+    /**
+     * 跨实例读取组件状态时所需的集群快照。
+     *
+     * @param revision 当前连接版本，重新配置连接后旧缓存不可复用
+     * @param latestSample 已保存各字段中最新的采样时间，尚无结果时为零
+     */
+    record ProbeState(long revision, long latestSample) {}
+
+    /** 不持有行锁发起远端请求。集群已禁用或删除时，不再读取或发布共享缓存。 */
+    ProbeState probeState(String clusterId) {
+        K8sCluster state = clusterMapper.selectProbedVersions(clusterId);
+        if (state == null) {
+            return null;
+        }
+        long latest = observations(state).values().stream().filter(Objects::nonNull)
+                .mapToLong(Observation::sampledAt).max().orElse(0);
+        return new ProbeState(state.getConnectionRevision(), latest);
     }
 
     /** 保存本次集群探测得到的版本信息。 */

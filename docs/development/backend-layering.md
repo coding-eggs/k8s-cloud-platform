@@ -226,7 +226,7 @@ Service 负责 query 组装与转发，controller 负责响应流。
 **消费者的形态** —— **要汇总，就不要把全量对象搬过 api↔k8s-server 那一跳**。
 
 原因很具体：这一跳是 `K8sServerGateway` 的 `bodyTo(String.class)`（**整包缓冲成 String**）+ k8s-server 侧
-**逐对象跑 converter**。把 7 族全量对象搬过去（大集群几十万对象）峰值是几百 MB 级，而适配器内联聚合
+**逐对象跑 converter**。把全量对象搬过去（大集群几十万对象）峰值是几百 MB 级，而适配器内联聚合
 直接读 fabric8 对象、回一个几 KB 的汇总 DTO。
 **归属仍要守住**：留在适配器侧的只有"读 + 算"，**任何产品判据（谁看、看什么、阈值、降级、缓存）都在 api**。
 
@@ -237,13 +237,14 @@ Service 负责 query 组装与转发，controller 负责响应流。
   **不因为"api 是唯一鉴权点"就把它下沉** —— 下沉反而要多一跳。
 - `/nodes/podstats`（按节点聚合 Pod 数与 requests）：形式上属 §5.4（聚合计算），
   但它要跨全部命名空间 list pods —— 按上面的规模例外留在 k8s-server，api 侧的 `NodeService` 只做 join。
-- `/cluster/resource-aggregate`（集群概览：7 族全量对象 → 总量 + per-ns + 异常 Pod + 节点健康 + 存储，
-  见 `ClusterAggregationOperations`）：同上，是本条例外的**最大实例**（7 族、固定 9 次 `list`）。
+- `/cluster/resource-aggregate` 由 `ClusterAggregationOperations` 执行 10 次集群范围的列表查询，
+  返回总量、命名空间明细、异常 Pod、节点健康和存储统计。其中一次读取 Namespace 名单，
+  为没有资源的空间补零。查询次数与命名空间数量无关，平台和集群概览共用这份快照。
   改判条件写在那个类的 javadoc 里：目标集群规模回落到几千 Pod 量级时，搬回 api 更划算
   （需为 workloads / services / resourcequotas / PVC 各补一个 `listAll` 覆写 + 各自权限行）。
-  **per-ns 的真值来源是响应里的 `namespaceSnapshots`**（每 ns 计数全量、名单各自封顶）—— api 侧的 `ClusterService`
-  据此写 `ns:<clusterId>:<namespace>` 键；响应里的 `namespaces` / `total` / 两个名单是**有意的 wire 冗余**
-  （B4 的断言冻结了它们的形状），api 侧不据此装填，避免"两份 per-ns 数据源"漂移。
+  `ClusterService` 在写缓存前核对 `total.namespaceCount`、`namespaces` 名单与 `namespaceSnapshots`，
+  每个名称必须恰好对应一份切片。各空间的缓存只写入对应切片，保留全量计数和各自封顶的异常名单。
+  分配关系、系统空间分类和失败降级规则由 platform-api 处理。
 
 ### 5.2 跨命名空间列举（`/list-all`）为什么这么切
 

@@ -528,6 +528,7 @@ public class WorkloadConverter {
             d.setHostPath(x);
         } else if (v.getProjected() != null) {
             d.setType("projected");
+            // 编辑、网格切换等操作会写回整份模板，读取时保留来源顺序和证书选择条件。
             d.setProjected(fromProjected(v.getProjected()));
         } else if (v.getDownwardAPI() != null) {
             d.setType("downwardAPI");
@@ -546,6 +547,7 @@ public class WorkloadConverter {
         ProjectedVolumeDTO d = new ProjectedVolumeDTO();
         d.setDefaultMode(s.getDefaultMode());
         if (s.getSources() != null) {
+            // 每个来源独立回填，不能将同类型的多条配置合并。
             d.setSources(s.getSources().stream().map(this::fromProjectedSource).toList());
         }
         return d;
@@ -566,6 +568,7 @@ public class WorkloadConverter {
             x.setName(p.getConfigMap().getName());
             x.setOptional(p.getConfigMap().getOptional());
             if (p.getConfigMap().getItems() != null) {
+                // 按声明顺序回填键、相对路径和单个文件的权限，未指定时仍由集群投影全部键。
                 x.setItems(p.getConfigMap().getItems().stream().map(this::fromKeyToPath).toList());
             }
             d.setConfigMap(x);
@@ -575,6 +578,7 @@ public class WorkloadConverter {
             x.setName(p.getSecret().getName());
             x.setOptional(p.getSecret().getOptional());
             if (p.getSecret().getItems() != null) {
+                // 回填的是键与文件的对应关系，不读取 Secret 中的实际内容。
                 x.setItems(p.getSecret().getItems().stream().map(this::fromKeyToPath).toList());
             }
             d.setSecret(x);
@@ -582,6 +586,7 @@ public class WorkloadConverter {
         if (p.getDownwardAPI() != null) {
             DownwardAPIProjectionDTO x = new DownwardAPIProjectionDTO();
             if (p.getDownwardAPI().getItems() != null) {
+                // 还原 Pod 字段或容器资源引用，资源除数按平台表单使用的基础单位回填。
                 x.setItems(p.getDownwardAPI().getItems().stream().map(this::fromDownwardAPIFile).toList());
             }
             d.setDownwardAPI(x);
@@ -590,6 +595,7 @@ public class WorkloadConverter {
             ClusterTrustBundleProjectionDTO x = new ClusterTrustBundleProjectionDTO();
             x.setName(p.getClusterTrustBundle().getName());
             x.setSignerName(p.getClusterTrustBundle().getSignerName());
+            // signerName 下显式空选择器匹配全部，未设置则不匹配，回填时保留两种状态。
             x.setLabelSelector(fromLabelSelector(p.getClusterTrustBundle().getLabelSelector()));
             x.setOptional(p.getClusterTrustBundle().getOptional());
             x.setPath(p.getClusterTrustBundle().getPath());
@@ -1355,6 +1361,7 @@ public class WorkloadConverter {
             }
             b.withHostPath(h.build());
         } else if (v.getProjected() != null) {
+            // 将所有来源写到同一个卷中，保留卷默认权限和各文件单独设置的权限。
             b.withProjected(toProjected(v.getProjected()));
         } else if (v.getDownwardAPI() != null) {
             b.withDownwardAPI(toDownwardAPI(v.getDownwardAPI()));
@@ -1372,125 +1379,137 @@ public class WorkloadConverter {
             b.withDefaultMode(d.getDefaultMode());
         }
         if (notEmpty(d.getSources())) {
+            // 逐项按原顺序写回，多个 ConfigMap 或 Secret 来源不能合并。
             b.withSources(d.getSources().stream().map(this::toProjectedSource).toList());
         }
         return b.build();
     }
 
-    /** 转换投射卷中的单个数据来源。 */
-    private VolumeProjection toProjectedSource(ProjectedSourceDTO d) {
-        VolumeProjectionBuilder b = new VolumeProjectionBuilder();
-        if (d.getServiceAccountToken() != null) {
-            ServiceAccountTokenProjectionBuilder s = new ServiceAccountTokenProjectionBuilder();
-            if (hasText(d.getServiceAccountToken().getAudience())) {
-                s.withAudience(d.getServiceAccountToken().getAudience());
+    /** 映射一个投影来源。保留既有模板的可选字段，来源互斥由写入入口校验。 */
+    private VolumeProjection toProjectedSource(ProjectedSourceDTO source) {
+        VolumeProjectionBuilder projection = new VolumeProjectionBuilder();
+        ServiceAccountTokenProjectionDTO token = source.getServiceAccountToken();
+        if (token != null) {
+            // 旧模板仍需完整回读和转换，普通业务的令牌准入由执行面单独检查。
+            ServiceAccountTokenProjectionBuilder builder = new ServiceAccountTokenProjectionBuilder();
+            if (hasText(token.getAudience())) {
+                builder.withAudience(token.getAudience());
             }
-            if (d.getServiceAccountToken().getExpirationSeconds() != null) {
-                s.withExpirationSeconds(d.getServiceAccountToken().getExpirationSeconds());
+            if (token.getExpirationSeconds() != null) {
+                builder.withExpirationSeconds(token.getExpirationSeconds());
             }
-            if (hasText(d.getServiceAccountToken().getPath())) {
-                s.withPath(d.getServiceAccountToken().getPath());
+            if (hasText(token.getPath())) {
+                builder.withPath(token.getPath());
             }
-            b.withServiceAccountToken(s.build());
+            projection.withServiceAccountToken(builder.build());
         }
-        if (d.getConfigMap() != null) {
-            ConfigMapProjectionBuilder c = new ConfigMapProjectionBuilder();
-            if (hasText(d.getConfigMap().getName())) {
-                c.withName(d.getConfigMap().getName());
+        ConfigMapProjectionDTO configMap = source.getConfigMap();
+        if (configMap != null) {
+            ConfigMapProjectionBuilder builder = new ConfigMapProjectionBuilder();
+            if (hasText(configMap.getName())) {
+                builder.withName(configMap.getName());
             }
-            if (d.getConfigMap().getOptional() != null) {
-                c.withOptional(d.getConfigMap().getOptional());
+            if (configMap.getOptional() != null) {
+                builder.withOptional(configMap.getOptional());
             }
-            if (notEmpty(d.getConfigMap().getItems())) {
-                c.withItems(toKeyToPath(d.getConfigMap().getItems()));
+            if (notEmpty(configMap.getItems())) {
+                // 只映射指定的键、相对路径和权限，未指定 items 时由集群投影所有键。
+                builder.withItems(toKeyToPath(configMap.getItems()));
             }
-            b.withConfigMap(c.build());
+            projection.withConfigMap(builder.build());
         }
-        if (d.getSecret() != null) {
-            SecretProjectionBuilder s = new SecretProjectionBuilder();
-            if (hasText(d.getSecret().getName())) {
-                s.withName(d.getSecret().getName());
+        SecretProjectionDTO secret = source.getSecret();
+        if (secret != null) {
+            SecretProjectionBuilder builder = new SecretProjectionBuilder();
+            if (hasText(secret.getName())) {
+                builder.withName(secret.getName());
             }
-            if (d.getSecret().getOptional() != null) {
-                s.withOptional(d.getSecret().getOptional());
+            if (secret.getOptional() != null) {
+                builder.withOptional(secret.getOptional());
             }
-            if (notEmpty(d.getSecret().getItems())) {
-                s.withItems(toKeyToPath(d.getSecret().getItems()));
+            if (notEmpty(secret.getItems())) {
+                // 这里只转换键与文件的映射，不读取 Secret 内容。
+                builder.withItems(toKeyToPath(secret.getItems()));
             }
-            b.withSecret(s.build());
+            projection.withSecret(builder.build());
         }
-        if (d.getDownwardAPI() != null) {
-            DownwardAPIProjectionBuilder p = new DownwardAPIProjectionBuilder();
-            if (notEmpty(d.getDownwardAPI().getItems())) {
-                p.withItems(d.getDownwardAPI().getItems().stream().map(this::toDownwardAPIFile).toList());
+        DownwardAPIProjectionDTO downward = source.getDownwardAPI();
+        if (downward != null) {
+            DownwardAPIProjectionBuilder builder = new DownwardAPIProjectionBuilder();
+            if (notEmpty(downward.getItems())) {
+                // 沿用独立 Downward API 卷的文件转换，资源除数从基础单位写回 Quantity。
+                builder.withItems(downward.getItems().stream().map(this::toDownwardAPIFile).toList());
             }
-            b.withDownwardAPI(p.build());
+            projection.withDownwardAPI(builder.build());
         }
-        if (d.getClusterTrustBundle() != null) {
-            ClusterTrustBundleProjectionBuilder c = new ClusterTrustBundleProjectionBuilder();
-            if (hasText(d.getClusterTrustBundle().getName())) {
-                c.withName(d.getClusterTrustBundle().getName());
-            }
-            if (hasText(d.getClusterTrustBundle().getSignerName())) {
-                c.withSignerName(d.getClusterTrustBundle().getSignerName());
-            }
-            LabelSelector ls = toLabelSelector(d.getClusterTrustBundle().getLabelSelector());
-            if (ls != null) {
-                c.withLabelSelector(ls);
-            }
-            if (d.getClusterTrustBundle().getOptional() != null) {
-                c.withOptional(d.getClusterTrustBundle().getOptional());
-            }
-            if (hasText(d.getClusterTrustBundle().getPath())) {
-                c.withPath(d.getClusterTrustBundle().getPath());
-            }
-            b.withClusterTrustBundle(c.build());
+        if (source.getClusterTrustBundle() != null) {
+            // 按对象名或签名者写入信任根选择条件及输出路径。
+            projection.withClusterTrustBundle(toClusterTrustBundle(source.getClusterTrustBundle()));
         }
-        if (d.getPodCertificate() != null) {
-            PodCertificateProjectionBuilder pc = new PodCertificateProjectionBuilder();
-            if (hasText(d.getPodCertificate().getSignerName())) {
-                pc.withSignerName(d.getPodCertificate().getSignerName());
-            }
-            if (hasText(d.getPodCertificate().getKeyType())) {
-                pc.withKeyType(d.getPodCertificate().getKeyType());
-            }
-            if (hasText(d.getPodCertificate().getCredentialBundlePath())) {
-                pc.withCredentialBundlePath(d.getPodCertificate().getCredentialBundlePath());
-            }
-            if (hasText(d.getPodCertificate().getKeyPath())) {
-                pc.withKeyPath(d.getPodCertificate().getKeyPath());
-            }
-            if (hasText(d.getPodCertificate().getCertificateChainPath())) {
-                pc.withCertificateChainPath(d.getPodCertificate().getCertificateChainPath());
-            }
-            if (d.getPodCertificate().getMaxExpirationSeconds() != null) {
-                pc.withMaxExpirationSeconds(d.getPodCertificate().getMaxExpirationSeconds());
-            }
-            if (d.getPodCertificate().getUserAnnotations() != null && !d.getPodCertificate().getUserAnnotations().isEmpty()) {
-                pc.withUserAnnotations(d.getPodCertificate().getUserAnnotations());
-            }
-            b.withPodCertificate(pc.build());
+        if (source.getPodCertificate() != null) {
+            // 证书申请参数和各输出文件独立写回，不能用其中一条路径推断其他路径。
+            projection.withPodCertificate(toPodCertificate(source.getPodCertificate()));
         }
-        return b.build();
+        return projection.build();
     }
 
-    /**
-     * DTO LabelSelector → fabric8；空壳（两字段皆无）返回 null 不写空对象
-     */
+    /** 保留按名称和按签名者两种信任根选择方式，以及显式的 optional=false。 */
+    private ClusterTrustBundleProjection toClusterTrustBundle(ClusterTrustBundleProjectionDTO trust) {
+        ClusterTrustBundleProjectionBuilder builder = new ClusterTrustBundleProjectionBuilder();
+        if (hasText(trust.getName())) {
+            builder.withName(trust.getName());
+        }
+        if (hasText(trust.getSignerName())) {
+            builder.withSignerName(trust.getSignerName());
+        }
+        if (trust.getLabelSelector() != null) {
+            // 只有设置过选择器才写字段。空对象匹配该签名者的全部信任根，省略则不匹配。
+            builder.withLabelSelector(toLabelSelector(trust.getLabelSelector()));
+        }
+        if (trust.getOptional() != null) {
+            builder.withOptional(trust.getOptional());
+        }
+        if (hasText(trust.getPath())) {
+            builder.withPath(trust.getPath());
+        }
+        return builder.build();
+    }
+
+    /** 证书包、私钥和证书链可以分别指定文件，未填写的路径不参与写入。 */
+    private PodCertificateProjection toPodCertificate(PodCertificateProjectionDTO certificate) {
+        PodCertificateProjectionBuilder builder = new PodCertificateProjectionBuilder();
+        if (hasText(certificate.getSignerName())) {
+            builder.withSignerName(certificate.getSignerName());
+        }
+        if (hasText(certificate.getKeyType())) {
+            builder.withKeyType(certificate.getKeyType());
+        }
+        if (hasText(certificate.getCredentialBundlePath())) {
+            builder.withCredentialBundlePath(certificate.getCredentialBundlePath());
+        }
+        if (hasText(certificate.getKeyPath())) {
+            builder.withKeyPath(certificate.getKeyPath());
+        }
+        if (hasText(certificate.getCertificateChainPath())) {
+            builder.withCertificateChainPath(certificate.getCertificateChainPath());
+        }
+        if (certificate.getMaxExpirationSeconds() != null) {
+            builder.withMaxExpirationSeconds(certificate.getMaxExpirationSeconds());
+        }
+        if (certificate.getUserAnnotations() != null && !certificate.getUserAnnotations().isEmpty()) {
+            builder.withUserAnnotations(certificate.getUserAnnotations());
+        }
+        return builder.build();
+    }
+
+    /** 将显式设置的信任根选择器转成 Fabric8 对象，两个条件都未填时保留空对象。 */
     private LabelSelector toLabelSelector(LabelSelectorDTO d) {
-        if (d == null) {
-            return null;
-        }
-        boolean hasLabels = d.getMatchLabels() != null && !d.getMatchLabels().isEmpty();
-        boolean hasExprs = notEmpty(d.getMatchExpressions());
-        if (!hasLabels && !hasExprs) {
-            return null;
-        }
         LabelSelectorBuilder b = new LabelSelectorBuilder();
-        if (hasLabels) {
+        if (d.getMatchLabels() != null && !d.getMatchLabels().isEmpty()) {
             b.withMatchLabels(d.getMatchLabels());
         }
-        if (hasExprs) {
+        if (notEmpty(d.getMatchExpressions())) {
+            // 按原顺序保留表达式的键、运算符和值列表。
             b.withMatchExpressions(d.getMatchExpressions().stream().map(r -> new LabelSelectorRequirementBuilder()
                     .withKey(r.getKey())
                     .withOperator(r.getOperator())

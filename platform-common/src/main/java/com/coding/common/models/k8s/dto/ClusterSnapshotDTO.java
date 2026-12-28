@@ -28,7 +28,7 @@ public class ClusterSnapshotDTO {
     private StorageStatDTO storage;
 
     /**
-     * 本次聚合里出现过的命名空间名（升序）。<b>它只是索引</b>：「要 MGET 哪些 ns 键」。
+     * 本次集群采样的命名空间名（升序），包含没有资源的空间，用于批量读取各空间的缓存。
      * 不要往这里塞任何 per-ns 数值。
      */
     private List<String> namespaceNames;

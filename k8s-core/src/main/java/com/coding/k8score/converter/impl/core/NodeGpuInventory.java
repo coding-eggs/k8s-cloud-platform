@@ -1,19 +1,17 @@
 package com.coding.k8score.converter.impl.core;
 
 import com.coding.common.models.k8s.dto.NodeGpuDTO;
-import io.fabric8.kubernetes.api.model.Node;
 
 import java.time.Instant;
 import java.util.Map;
 
-/** 从节点信息提取 GPU 资源及归属信息，供节点视图使用。 */
+/** 从节点标签提取 GPU 发现线索及驱动、工具包的归属信息。 */
 final class NodeGpuInventory {
     private static final String BASE = "platform.node-restriction.kubernetes.io/gpu-";
     private NodeGpuInventory() {}
 
-    /** 根据节点资源和标签生成 GPU 观测视图。 */
-    static NodeGpuDTO observe(Node node) {
-        Map<String, String> labels = node.getMetadata() == null ? Map.of() : node.getMetadata().getLabels();
+    /** 只用节点标签判断发现状态和归属，整卡供给仍由后续 ResourceSlice 清单确认。 */
+    static NodeGpuDTO observe(Map<String, String> labels) {
         String product = labels.get("nvidia.com/gpu.product");
         boolean hardware = product != null || "true".equals(labels.get("nvidia.com/gpu.present"))
                 || labels.entrySet().stream().anyMatch(e -> "true".equals(e.getValue())
@@ -27,6 +25,7 @@ final class NodeGpuInventory {
         gpu.setProduct(product);
         gpu.setDiscovery(hardware ? "DISCOVERED" : "PENDING");
         gpu.setMode("UNKNOWN");
+        // 驱动归属同时参考 NVIDIA 部署开关和管理员标记的宿主机基线。
         owner(gpu.getDriver(), labels.get("nvidia.com/gpu.deploy.driver"), labels.get(BASE + "driver-owner"));
         gpu.getToolkit().setExpected("EXTERNAL");
         if ("host".equals(labels.get(BASE + "toolkit-owner"))) {

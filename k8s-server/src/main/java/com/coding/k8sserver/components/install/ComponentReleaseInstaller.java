@@ -15,6 +15,7 @@ import com.coding.k8sserver.components.install.ComponentLifecycle.ManagedRelease
 import com.coding.k8sserver.helm.ChartBundle;
 import com.coding.k8sserver.helm.HelmResult;
 import com.coding.k8sserver.helm.HelmRunner;
+import com.coding.k8sserver.helm.HelmValuesFile;
 import com.coding.k8sserver.kube.ManifestApplier;
 import io.fabric8.kubernetes.api.model.APIResourceList;
 import io.fabric8.kubernetes.client.KubernetesClient;
@@ -27,7 +28,6 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.dataformat.yaml.YAMLMapper;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -102,7 +102,7 @@ public final class ComponentReleaseInstaller {
         if (lifecycle == ComponentLifecycle.STANDARD && (adminOnly || "gpu-operator".equals(code))) {
             throw new IllegalStateException("缺少组件安装处理器：" + code);
         }
-        // GPU 的实时归属和驱动条件在获取批次凭据前复核。
+        // 在获取批次凭据前复核 GPU 实时归属、驱动条件或共享网关的监听冲突。
         lifecycle.preflight(request);
         // 集群校验通过后读取本次批次共用的管理凭据。
         String kubeconfig = clientFactory.adminKubeconfig(request.getClusterId());
@@ -149,7 +149,7 @@ public final class ComponentReleaseInstaller {
                 current = status(spec, FAILED, failure.getMessage());
             } finally {
                 // 单条发布结束立即清理临时参数，清理结果不覆盖安装状态。
-                deleteValuesFile(release.valuesFile());
+                HelmValuesFile.delete(release.valuesFile());
             }
             statuses.add(current);
             if (FAILED.equals(current.getStatus())) {
@@ -404,18 +404,6 @@ public final class ComponentReleaseInstaller {
 
     /** JSON 是合法的 YAML 子集，空参数仍写入一个空对象。 */
     private static Path writeValues(Map<String, Object> values) throws IOException {
-        Path file = Files.createTempFile("values-", ".yaml");
-        Files.writeString(file, JSON.writeValueAsString(values == null ? Map.of() : values));
-        return file;
-    }
-
-    /** 只清理由当前发布成功返回的临时参数文件，清理异常不会改变已有结果。 */
-    private static void deleteValuesFile(Path file) {
-        try {
-            Files.deleteIfExists(file);
-        } catch (Exception failure) {
-            // 清理失败不能覆盖原来的安装结果。
-            log.warn("清理组件安装临时参数文件失败", failure);
-        }
+        return HelmValuesFile.write("values-", JSON.writeValueAsString(values == null ? Map.of() : values));
     }
 }

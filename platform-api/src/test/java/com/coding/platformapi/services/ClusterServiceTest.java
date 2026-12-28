@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.components.cache.RedisJsonCache;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.k8s.dto.AbnormalPodDTO;
 import com.coding.common.models.k8s.dto.ClusterAggregateDTO;
@@ -14,29 +15,36 @@ import com.coding.common.models.k8s.dto.NodeHealthDTO;
 import com.coding.common.models.k8s.dto.QuotaState;
 import com.coding.common.models.k8s.dto.ResourceCapacityDTO;
 import com.coding.common.models.k8s.dto.StorageStatDTO;
+import com.coding.common.security.AuthContext;
 import com.coding.data.mapper.k8s.K8sClusterMapper;
+import com.coding.data.models.k8s.K8sCluster;
 import com.coding.data.models.system.PlatformIngressPort;
+import com.coding.platformapi.k8s.K8sLifecycleClient;
+import com.coding.platformapi.k8s.K8sNamespaceStatClient;
+import com.coding.platformapi.models.ClusterCreateRequest;
 import com.coding.platformapi.models.ClusterKeyRequest;
 import com.coding.platformapi.models.ClusterToggleRequest;
-import com.coding.data.models.k8s.K8sCluster;
-import com.coding.common.components.cache.RedisJsonCache;
-import com.coding.platformapi.models.ClusterCreateRequest;
 import com.coding.platformapi.models.ClusterUpdateRequest;
 import com.coding.platformapi.models.ComponentStatusDTO;
-import com.coding.platformapi.k8s.K8sLifecycleClient;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.data.redis.connection.RedisConnection;
+import org.springframework.data.redis.connection.RedisStringCommands;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.data.redis.core.types.Expiration;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -52,6 +60,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -92,6 +101,9 @@ class ClusterServiceTest {
                 {"istioVersion":{"value":"1.31.3","sampledAt":10},
                  "containerRuntime":{"value":"containerd","sampledAt":30}}
                 """);
+        assertThat(svc.probeState("c")).isNull();
+        when(clusterMapper.selectProbedVersions("c")).thenReturn(cluster);
+        assertThat(svc.probeState("c")).isEqualTo(new ClusterService.ProbeState(4, 30));
         when(clusterMapper.lockProbedVersions("c")).thenReturn(cluster);
         when(adminClient.environment("c")).thenReturn(new ClusterEnvironment("v1.37.4","docker"));
         ComponentStatusDTO calico = new ComponentStatusDTO();
@@ -129,6 +141,25 @@ class ClusterServiceTest {
         when(ops.get(anyString())).thenAnswer(inv -> store.get(inv.getArgument(0, String.class)));
         doAnswer(inv -> store.put(inv.getArgument(0), inv.getArgument(1)))
                 .when(ops).set(anyString(), anyString(), any(Duration.class));
+        // 执行真实缓存的批量编解码，内存只替代 Redis 的 MGET 和流水线写入。
+        when(ops.multiGet(any())).thenAnswer(inv -> {
+            Collection<String> keys = inv.getArgument(0);
+            return keys.stream().map(store::get).toList();
+        });
+        RedisConnection connection = mock(RedisConnection.class);
+        RedisStringCommands strings = mock(RedisStringCommands.class);
+        when(connection.stringCommands()).thenReturn(strings);
+        when(strings.set(any(byte[].class), any(byte[].class), any(Expiration.class),
+                any(RedisStringCommands.SetOption.class))).thenAnswer(inv -> {
+            String key = new String(inv.getArgument(0, byte[].class), StandardCharsets.UTF_8);
+            store.put(key, new String(inv.getArgument(1, byte[].class), StandardCharsets.UTF_8));
+            return true;
+        });
+        when(redis.executePipelined(ArgumentMatchers.<RedisCallback<?>>any())).thenAnswer(inv -> {
+            RedisCallback<?> write = inv.getArgument(0);
+            write.doInRedis(connection);
+            return List.of();
+        });
         return new RedisJsonCache(redis, JsonMapper.builder().build());
     }
 
@@ -234,6 +265,81 @@ class ClusterServiceTest {
     }
 
     // ==================== T6：按作用域拆键 ====================
+
+    /** 真实空空间必须随集群索引缓存，概览总数、切片和资源明细共用这份名单。 */
+    @Test
+    void emptyNamespaceSurvivesTheClusterCacheAndResourceBreakdown() {
+        stubCluster(null);
+        ClusterAggregateDTO aggregate = aggregateWithNodes();
+        NamespaceSnapshotDTO empty = snap("empty");
+        NamespaceSnapshotDTO busy = kubeSystemSlice();
+        aggregate.setNamespaceSnapshots(List.of(empty, busy));
+        aggregate.setNamespaces(List.of(empty.getStat(), busy.getStat()));
+        aggregate.getTotal().setNamespaceCount(2);
+        when(adminClient.resourceAggregate("c1")).thenReturn(aggregate);
+        List<String> index = List.of("empty", "kube-system");
+        RedisJsonCache cache = inMemoryCache(cacheStore);
+        K8sNamespaceStatClient client = mock(K8sNamespaceStatClient.class);
+        NamespaceStatService rows = new NamespaceStatService(cache, client, mock(AuthContext.class));
+        ClusterService service = new ClusterService(clusterMapper, adminClient, JsonMapper.builder().build(), cache,
+                capabilityService, rows, new TransactionTemplate(mock(PlatformTransactionManager.class)));
+
+        // 首屏触发一次聚合，后续索引和资源明细必须直接复用写入的零值行。
+        ClusterOverviewDTO result = service.overview("c1");
+        assertThat(result.getResourceTotal().getNamespaceCount()).isEqualTo(2);
+        assertThat(result.getResourceTotal().getPodCount()).isEqualTo(42);
+        assertThat(service.snapshot("c1").getNamespaceNames()).isEqualTo(index);
+        assertThat(service.resourceBreakdown("c1")).extracting(r -> r.getSnapshot().getStat().getNamespace())
+                .containsExactly("empty", "kube-system");
+        verify(adminClient).resourceAggregate("c1");
+        assertThat(cacheStore).containsKeys("platform:cache:ns:c1:empty", "platform:cache:ns:c1:kube-system");
+        assertThat(rows.row(null, "c1", "empty").getSampledAt()).isEqualTo(result.getSampledAt());
+        verifyNoInteractions(client);
+    }
+
+    /** 聚合响应缺行时不能按剩余切片重建索引，否则会把缺数缓存成正常结果。 */
+    @Test
+    void incompleteAggregateIsNotCachedAndCanRecoverOnNextRead() {
+        ClusterAggregateDTO broken = aggregateWithNodes();
+        broken.setNamespaceSnapshots(List.of());
+        when(adminClient.resourceAggregate("c1")).thenReturn(broken, aggregateWithNodes());
+        assertThat(svc.snapshot("c1")).isNull();
+        verify(statService, never()).putClusterSlices(anyString(), any());
+        assertThat(svc.snapshot("c1").getNamespaceNames()).containsExactly("kube-system");
+        verify(adminClient, times(2)).resourceAggregate("c1");
+    }
+
+    /** 即使两份明细碰巧同时少了一行，资源总数也应阻止不完整的集群快照进入缓存。 */
+    @Test
+    void aggregateCannotSeedACacheWhenItsTotalDisagreesWithBothLists() {
+        ClusterAggregateDTO broken = aggregateWithNodes();
+        broken.getTotal().setNamespaceCount(2);
+        when(adminClient.resourceAggregate("c1")).thenReturn(broken);
+
+        assertThat(svc.snapshot("c1")).isNull();
+        assertThat(cacheStore).isEmpty();
+        verify(statService, never()).putClusterSlices(anyString(), any());
+    }
+
+    /** 计数恰好相同也要核对归属，名称错位的单行不能写入另一个空间的缓存。 */
+    @Test
+    void aggregateCannotSeedUnrelatedNamespaces() {
+        ClusterAggregateDTO broken = aggregateWithNodes();
+        broken.setNamespaceSnapshots(List.of(snap("another")));
+        when(adminClient.resourceAggregate("c1")).thenReturn(broken);
+        assertThat(svc.snapshot("c1")).isNull();
+        verify(statService, never()).putClusterSlices(anyString(), any());
+    }
+
+    @Test
+    void incompleteRowsDegradeTheClusterSummaryAndBreakdownTogether() {
+        stubCluster(null);
+        List<String> names = List.of("one", "two");
+        seedClusterSnapshot("c1", snapshot("c1", names, 1_000L));
+        when(statService.rows(null, "c1", names)).thenReturn(Arrays.asList(snap("one"), null));
+        assertThat(svc.overview("c1").getResourceTotal()).isNull();
+        assertThat(svc.resourceBreakdown("c1")).isNull();
+    }
 
     @Test
     void resource_breakdown_comes_from_namespace_slices() {
@@ -414,7 +520,7 @@ class ClusterServiceTest {
         ClusterAggregateDTO agg = new ClusterAggregateDTO();
         agg.setTotal(total);
         agg.setNamespaces(List.of(ns));
-        // 集群键的 ns 索引与 ns 键都改由 namespaceSnapshots（per-ns 真值）来
+        // 名单、总数和切片对应同一个命名空间，切片另含异常明细。
         agg.setNamespaceSnapshots(List.of(kubeSystemSlice()));
         agg.setNodeCapacity(capacity);
         agg.setStorage(storage);

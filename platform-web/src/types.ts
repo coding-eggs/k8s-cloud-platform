@@ -1134,9 +1134,9 @@ export interface PlatformAlertEvent {
    * null = 规则没绑通知方式，按默认渠道发送。
    */
   notifyChannelName?: string | null
-  /** 最新一次投递的状态（PENDING / SENT / FAILED）；null = 还没有投递记录 */
+  /** 最新一次投递的状态（PENDING / SENT / FAILED / UNKNOWN），null 表示还没有投递记录 */
   deliveryStatus?: string | null
-  /** 最新一次投递失败的原因（只有 FAILED 时才有值） */
+  /** 投递失败或结果未知时的提示 */
   deliveryError?: string | null
   /** 所在集群的显示名（查询时补的；查不到回落 clusterId） */
   clusterName?: string | null
@@ -1423,7 +1423,7 @@ export interface K8sComponentStatus {
    * 安装表单里不给这个选项 —— 判据在后端 `ImageMirroring`，前端不要自己按 code 判断。
    */
   imageMirroring?: boolean
-  /** GPU 组件上次使用的镜像来源 */
+  /** 组件快照中记录的镜像来源 */
   imageSourceCurrent?: 'PLATFORM' | 'OFFICIAL' | null
   platformImageSource?: string | null
   platformImageIssue?: string | null
@@ -1563,7 +1563,7 @@ export interface K8sHarborInstall {
   tlsKey?: string
   /** 出网代理（http://host:port）：复制/扫描是 Harbor 在集群里发起的，节点够不到上游时必填 */
   httpProxy?: string
-  /** HTTPS_PROXY：表单不单独暴露，提交时跟随 httpProxy；保留给 API 调用方 */
+  /** 单独设置的 HTTPS 代理，只有主动修改代理地址时才跟随 HTTP 代理 */
   httpsProxy?: string
   /** 不走代理的地址（逗号分隔）；留空 = 平台补「集群内 + 内网」 */
   noProxy?: string
@@ -1631,16 +1631,11 @@ export interface K8sSecretRef {
 export interface K8sTempoStorage {
   /** 存储来源：PLATFORM=平台对象存储（默认）/ EXTERNAL=自己填外部地址 */
   source?: 'PLATFORM' | 'EXTERNAL'
-  /** PLATFORM 专用：桶归属租户（空 = 后端复用同名桶的归属，否则落到 default 租户） */
+  /** 平台桶的归属租户，首次安装可留空使用默认租户 */
   tenantId?: string
   endpoint: string
-  /** 独立桶（默认 tempo，不与 Thanos 共用）；Tempo 的 block 直接落在桶根，没有前缀 */
-  bucket: string
-  /**
-   * PLATFORM 专用：表单里填的**逻辑桶名**（如 tempo）。`bucket` 此时是后端拼出的真实全名
-   * （t-<租户短码>-<名字>），编辑回填必须用逻辑名，否则再保存会建出一个新桶。
-   */
-  bucketName?: string
+  /** 平台存储填逻辑名，外部存储填真实桶名。默认 tempo。 */
+  bucketName: string
   credentialSecret: K8sSecretRef
   insecureSkipVerify: boolean
   /** 明文 HTTP（表单的「传输方式」）；null/缺省时后端按 endpoint 的 scheme 推断 */

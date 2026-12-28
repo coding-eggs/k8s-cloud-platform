@@ -18,6 +18,7 @@ import com.coding.platformapi.registry.HarborInstallLocator;
 import com.coding.platformapi.registry.HarborProjectLock;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
 import java.util.List;
@@ -82,6 +83,22 @@ class HarborRegistryServiceTest {
         when(credentialService.resolveSecret(anyString()))
                 .thenReturn(new CredentialSecret("robot$any+ci", "pw"));
         when(harbor.probeRobot(anyString(), anyString(), anyString(), anyString())).thenReturn(null);
+    }
+
+    /** 安装钩子应只开放预设的七个项目，即使旧快照仍存在也不能访问旧地址。 */
+    @Test
+    void publicProjectsUseTheInstallingEndpointAndExcludeTenants() {
+        svc.ensurePlatformPublic("c1", "new.example.com:30443", true);
+
+        ArgumentCaptor<String> names = ArgumentCaptor.forClass(String.class);
+        verify(harbor, Mockito.times(7)).ensurePublicProject(eq("https://new.example.com:30443"),
+                eq("admin"), eq("pw"), eq(0L), names.capture());
+        assertThat(names.getAllValues()).containsExactly("platform", "docker.io", "quay.io", "ghcr.io",
+                "registry.k8s.io", "docker.elastic.co", "registry.istio.io");
+        for (String name : names.getAllValues()) {
+            verify(locks).requireOwnership("c1", name);
+        }
+        verify(operations, never()).selectLatestSuccess("c1", "harbor");
     }
 
     @Test

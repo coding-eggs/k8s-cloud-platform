@@ -14,7 +14,7 @@ public class KeyToPathDTO {
     @Schema(description = "挂载路径")
     private String path;
 
-    @Schema(description = "文件权限（八进制整数，如 420=0644）")
+    @Schema(description = "文件权限，可选十进制整数 0–511，420 对应八进制 0644", minimum = "0", maximum = "511")
     private Integer mode;
 
 }

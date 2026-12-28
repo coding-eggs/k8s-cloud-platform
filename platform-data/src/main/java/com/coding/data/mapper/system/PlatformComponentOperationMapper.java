@@ -19,10 +19,10 @@ public interface PlatformComponentOperationMapper {
     int insert(PlatformComponentOperation record);
 
     /**
-     * 按 ID 更新组件操作的状态和执行结果。
+     * 按 ID 和允许的前置状态推进组件操作，已结束的操作不能重新写入。
      *
      * @param record 包含操作 ID 及待更新字段的记录，仅写入非空的状态、消息、日志尾部和结束时间
-     * @return 更新的操作记录数
+     * @return 更新成功为 1，记录不存在或已不符合前置状态为 0
      */
     int updateById(PlatformComponentOperation record);
 

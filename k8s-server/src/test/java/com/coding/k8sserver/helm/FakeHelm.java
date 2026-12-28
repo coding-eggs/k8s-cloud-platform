@@ -77,8 +77,13 @@ public final class FakeHelm {
             System.err.println("Error: release: not found");
             System.exit(1);
         }
+        if (System.getenv("FAKE_HELM_WARNING") != null) {
+            System.err.println("helm warning");
+        }
         if (stdoutFile != null) {
-            System.out.print(Files.readString(Path.of(stdoutFile), StandardCharsets.UTF_8));
+            // 模拟 Helm 的 UTF-8 字节流，避免 Windows 下测试子进程按本地控制台编码重新编码。
+            Files.copy(Path.of(stdoutFile), System.out);
+            System.out.flush();
         }
 
         // 模拟 helm pull：按 --destination 生成一个 .tgz（内容来自环境变量），供 ChartFetcher 校验

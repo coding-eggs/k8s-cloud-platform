@@ -138,10 +138,10 @@ class MiddlewareInstanceServiceTest {
         return meta;
     }
 
-    /** R01-F11 的旧估算只使用分片数。其余产品的配额系数也应在更换入口后保持。 */
+    /** R01-F11 整个 Redis 集群的预检包含主分片和每个分片的从节点。 */
     @ParameterizedTest
     @CsvSource({
-            "redis,CLUSTER,3,3", "redis,SENTINEL,2,5", "redis,STANDALONE,1,1", "mysql,CLUSTER,3,6",
+            "redis,CLUSTER,3,6", "redis,SENTINEL,2,5", "redis,STANDALONE,1,1", "mysql,CLUSTER,3,6",
             "nacos,CLUSTER,3,3", "postgresql,HA,3,3", "rabbitmq,SINGLE,1,1", "elasticsearch,CLUSTER,2,2",
             "kafka,CLUSTER,3,3", "milvus,CLUSTER,2,9", "milvus,STANDALONE,1,2"
     })
@@ -152,5 +152,17 @@ class MiddlewareInstanceServiceTest {
         request.setReplicas(replicas);
         request.setReplicasPerShard(1);
         assertThat(MiddlewareQuota.quotaPodCount(request)).isEqualTo(estimate);
+    }
+
+    /** 集群最少三个分片，未指定时默认每个分片一个从节点。 */
+    @ParameterizedTest
+    @CsvSource({"1,,6", "4,0,4", "4,2,12"})
+    void redisQuotaMatchesClusterSize(int shards, Integer followers, int expected) {
+        MiddlewareCreateRequestDTO request = new MiddlewareCreateRequestDTO();
+        request.setCode("redis");
+        request.setMode("CLUSTER");
+        request.setReplicas(shards);
+        request.setReplicasPerShard(followers);
+        assertThat(MiddlewareQuota.quotaPodCount(request)).isEqualTo(expected);
     }
 }

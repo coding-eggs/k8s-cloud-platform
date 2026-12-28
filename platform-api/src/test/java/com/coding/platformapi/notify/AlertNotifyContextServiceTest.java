@@ -8,12 +8,12 @@ import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.data.models.k8s.K8sCluster;
 import com.coding.data.models.k8s.PlatformAlertEvent;
 import com.coding.platformapi.metrics.PromRulesClient;
+import com.coding.platformapi.metrics.PromRulesClient.AlertExpression;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.Date;
 import java.util.List;
-import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -112,7 +112,7 @@ class AlertNotifyContextServiceTest {
         cluster("coding-cluster", "http://prom:9090");
         allocation("monitor", "t1");
         when(promRules.alertExpressions("http://prom:9090"))
-                .thenReturn(Map.of("HighCPU", "rate(x[5m]) > 1"));
+                .thenReturn(List.of(new AlertExpression("monitor", null, "HighCPU", "rate(x[5m]) > 1")));
 
         NotifyContext ctx = svc.build("c1", List.of(event(1, "monitor", "HighCPU")));
 

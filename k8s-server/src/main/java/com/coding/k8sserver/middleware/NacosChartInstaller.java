@@ -8,10 +8,10 @@ import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8sserver.helm.ChartBundle;
 import com.coding.k8sserver.helm.HelmResult;
 import com.coding.k8sserver.helm.HelmRunner;
+import com.coding.k8sserver.helm.HelmValuesFile;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 
@@ -63,7 +63,7 @@ public class NacosChartInstaller {
                         "Nacos 安装失败：" + tail(r.output()));
             }
         } finally {
-            deleteQuietly(values);
+            HelmValuesFile.delete(values);
         }
     }
 
@@ -197,19 +197,9 @@ public class NacosChartInstaller {
 
     private static Path writeValues(String content) {
         try {
-            Path p = Files.createTempFile("nacos-values-", ".yaml");
-            Files.writeString(p, content);
-            return p;
+            return HelmValuesFile.write("nacos-values-", content);
         } catch (IOException e) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "无法写临时 values：" + e.getMessage());
-        }
-    }
-
-    private static void deleteQuietly(Path p) {
-        try {
-            Files.deleteIfExists(p);
-        } catch (IOException ignored) {
-            // 删不掉不影响结果
         }
     }
 

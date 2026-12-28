@@ -94,14 +94,28 @@ public final class MilvusProductHandler implements MiddlewareProductHandler {
         long quota = quantityBytes(req.getStorageSize());
         // 0 = 没填/识别不了；createBucket 对 <=0 会直接拒，所以转成 null（= 桶不限容量）
         body.setQuotaBytes(quota <= 0 ? null : quota);
-        // 先建租户桶，再签发凭据。这里失败时调用方还没有取得完整授权，见 R01-F08。
+        // 准备结果返回前，调用方还没有补偿句柄。失败时只回收此次创建的租户桶及其凭据。
         ObjectStorageBucketView bucket = objectStorage.createBucket(body, operator);
+        try {
+            return prepareGrant(req, operator, type, bucket);
+        } catch (RuntimeException failure) {
+            MiddlewareBuckets.deleteQuietly(objectStorage, bucket.getId(), operator);
+            throw failure;
+        }
+    }
+
+    /** 凭据和地址都准备妥当后才把清理责任交给创建流程。 */
+    private StorageGrant prepareGrant(MiddlewareCreateRequest req, String operator, String type,
+                                       ObjectStorageBucketView bucket) {
         ObjectStorageBucketRef ref = new ObjectStorageBucketRef();
         ref.setBucketId(bucket.getId());
         // 使用本次新建的桶标识申请访问凭据，凭据不进配置快照。
         ObjectCredentialDTO credential = objectStorage.issueCredential(ref, operator);
         // 以平台实际地址决定是否启用 SSL，传给执行面时只保留主机和端口。
         String raw = objectStorage.s3Endpoint(req.getClusterId());
+        if (isBlank(raw)) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, "平台对象存储入口不可用");
+        }
         // CR 里的 endpoint 只能是 host:port（operator 自己按 useSSL 补默认端口）；scheme 只用来定 TLS
         String bucketId = bucket.getId();
         return new StorageGrant(type, hostPort(raw), bucket.getBucket(), bucketId,

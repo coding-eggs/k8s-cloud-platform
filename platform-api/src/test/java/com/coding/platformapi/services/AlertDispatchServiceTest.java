@@ -1,36 +1,44 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.lock.DistributedLockExecutor;
+import com.coding.common.lock.DistributedLockExecutor.HeldLock;
 import com.coding.data.mapper.alert.AlertDeliveryMapper;
 import com.coding.data.mapper.alert.RuleNotifyMapper;
 import com.coding.data.models.alert.AlertDelivery;
 import com.coding.data.models.alert.NotificationChannel;
 import com.coding.data.models.alert.RuleNotify;
+import com.coding.data.models.k8s.AlertSource;
 import com.coding.data.models.k8s.PlatformAlertEvent;
+import com.coding.platformapi.notify.AlertDeliveryService;
 import com.coding.platformapi.notify.AlertNotifyContextService;
 import com.coding.platformapi.notify.NotificationSender;
 import com.coding.platformapi.notify.NotifyContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -49,6 +57,8 @@ class AlertDispatchServiceTest {
     private final Map<String, String> nsToTenant = new HashMap<>();
     private NotificationSender sender;
     private AlertDispatchService svc;
+    private DistributedLockExecutor locks;
+    private final List<Long> waits = new ArrayList<>();
 
     @BeforeEach
     void setUp() throws Exception {
@@ -76,10 +86,24 @@ class AlertDispatchServiceTest {
         });
         sender = mock(NotificationSender.class);
         when(sender.type()).thenReturn("EMAIL");
-        svc = spy(new AlertDispatchService(channels, bindings, resolver, deliveries, users, notifyContext,
-                List.of(sender)));
-        doNothing().when(svc).sleep(anyLong());          // 重试退避在测试里不真等
-        when(deliveries.insertIfAbsent(any())).thenReturn(1);
+        locks = mock(DistributedLockExecutor.class);
+        when(locks.acquire(anyString(), any())).thenAnswer(inv -> mock(HeldLock.class));
+        AlertDeliveryService delivery = new AlertDeliveryService(deliveries, locks, channels, List.of(sender)) {
+            @Override
+            protected void sleep(long ms) {
+                waits.add(ms);
+            }
+        };
+        svc = new AlertDispatchService(channels, bindings, resolver, users, notifyContext, delivery);
+        when(deliveries.sendableIds(anyString(), any())).thenAnswer(inv -> inv.getArgument(1));
+        // 模拟 MyBatis 回填投递主键。投递主键和事件主键刻意使用不同值。
+        when(deliveries.insertIfAbsent(any())).thenAnswer(inv -> {
+            AlertDelivery row = inv.getArgument(0);
+            row.setId(100L + row.getEventId());
+            return 1;
+        });
+        when(deliveries.markSent(anyLong())).thenReturn(1);
+        when(deliveries.markFailed(anyLong(), anyString(), any())).thenReturn(1);
     }
 
     // ---------- 夹具 ----------
@@ -110,7 +134,8 @@ class AlertDispatchServiceTest {
     }
 
     private void bindingFrom(String ruleName, List<String> userIds) {
-        when(resolver.crNameOf(eq("c1"), any(), any())).thenReturn(ruleName);
+        when(resolver.resolve(eq("c1"), any(), any())).thenReturn(
+                Map.of(RuleSourceResolver.key("ns", "HighCPU"), List.of(new AlertSource(ruleName, "group"))));
         RuleNotify r = new RuleNotify();
         r.setChannelCode("ops-mail");
         r.setUserIds(userIds.stream().map(u -> "\"" + u + "\"")
@@ -230,15 +255,16 @@ class AlertDispatchServiceTest {
         e.setAnnotations("{\"platform_rule\":\"app-rules\"}");
         svc.dispatch("c1", List.of(e));
 
-        verify(resolver, never()).crNameOf(any(), any(), any());
+        verify(resolver, never()).resolve(any(), any(), any());
         verify(sender).send(any(), eq(List.of("u9@x.com")), any(), any());
     }
 
     /** 规则改名/删除后绑定查不到 → 回落到该命名空间所属租户的管理员。 */
     @Test
-    void recipients_fall_back_to_the_tenant_admin_when_the_binding_is_gone() throws Exception {        tenantOwns("ns", "t1");
+    void recipients_fall_back_to_the_tenant_admin_when_the_binding_is_gone() throws Exception {
+        tenantOwns("ns", "t1");
         when(channels.resolveEnabled("ops-mail")).thenReturn(channel("ops-mail", null, true));
-        when(resolver.crNameOf(eq("c1"), any(), any())).thenReturn(null);
+        when(resolver.resolve(eq("c1"), any(), any())).thenReturn(null);
         when(users.tenantAdminUserIds("t1")).thenReturn(List.of("admin1"));
         when(users.emailsOf(any())).thenReturn(List.of("admin@x.com"));
 
@@ -255,7 +281,7 @@ class AlertDispatchServiceTest {
     void recipients_fall_back_to_platform_admins() throws Exception {
         tenantOwns("ns", "t1");
         when(channels.resolveEnabled("ops-mail")).thenReturn(channel("ops-mail", null, true));
-        when(resolver.crNameOf(eq("c1"), any(), any())).thenReturn(null);
+        when(resolver.resolve(eq("c1"), any(), any())).thenReturn(null);
         when(users.tenantAdminUserIds("t1")).thenReturn(List.of("admin1"));   // 没填邮箱
         when(users.platformAdminUserIds()).thenReturn(List.of("pa1"));
         when(users.emailsOf(any())).thenAnswer(inv -> {
@@ -275,7 +301,7 @@ class AlertDispatchServiceTest {
     @Test
     void a_cluster_scoped_alert_goes_to_platform_admins() throws Exception {
         when(channels.resolveEnabled("ops-mail")).thenReturn(channel("ops-mail", null, true));
-        when(resolver.crNameOf(eq("c1"), any(), any())).thenReturn(null);
+        when(resolver.resolve(eq("c1"), any(), any())).thenReturn(null);
         when(users.platformAdminUserIds()).thenReturn(List.of("pa1"));
         when(users.emailsOf(any())).thenAnswer(inv -> {
             Collection<String> ids = inv.getArgument(0);
@@ -359,7 +385,7 @@ class AlertDispatchServiceTest {
         tenantOwns("ns", "t1");
         when(channels.resolveEnabled("ops-mail")).thenReturn(channel("ops-mail", null, true));
         bindingFrom("app-rules", List.of("u1"));
-        when(deliveries.insertIfAbsent(any())).thenReturn(0);      // ← 已有记录
+        Mockito.doReturn(0).when(deliveries).insertIfAbsent(any());      // 已有记录
 
         svc.dispatch("c1", List.of(event(1, "ns", "{\"platform_notify\":\"ops-mail\"}", "firing")));
 
@@ -412,19 +438,265 @@ class AlertDispatchServiceTest {
         verify(deliveries, times(2)).markSent(any());
     }
 
-    /** 发送失败 → 重试 3 次后记 FAILED，attempts=3。 */
+    /** 三次尝试均失败时，日志与投递记录不携带 SMTP 的邮箱、主机和多行诊断信息。 */
     @Test
-    void a_failing_sender_is_retried_three_times_then_marked_failed() throws Exception {
+    @ExtendWith(OutputCaptureExtension.class)
+    void a_failing_sender_is_retried_three_times_then_marked_failed(CapturedOutput output) throws Exception {
         tenantOwns("ns", "t1");
         when(channels.resolveEnabled("ops-mail")).thenReturn(channel("ops-mail", null, true));
         bindingFrom("app-rules", List.of("u1"));
-        doThrow(new RuntimeException("smtp down")).when(sender).send(any(), any(), any(), any());
+        doThrow(new RuntimeException("550 user@example.invalid\nhost=smtp.example.invalid"))
+                .when(sender).send(any(), any(), any(), any());
 
         svc.dispatch("c1", List.of(event(1, "ns", "{\"platform_notify\":\"ops-mail\"}", "firing")));
 
         verify(sender, times(3)).send(any(), any(), any(), any());
-        verify(deliveries).markFailed(any(), eq("smtp down"), eq(3));
+        assertThat(waits).containsExactly(1000L, 5000L);
+        verify(deliveries).markFailed(101L, "通知发送失败，请检查通知渠道配置", 3);
+        assertThat(output.getAll()).doesNotContain("user@example.invalid", "smtp.example.invalid");
         verify(deliveries, never()).markSent(any());
+    }
+
+    /** 用户仍是租户成员，但账号停用或没有邮箱时，管理员兜底以邮箱能否发送为准。 */
+    @Test
+    void boundAccountsWithoutUsableAddressesFallBackToTenantFirst() throws Exception {
+        prepareTwoChannels();
+        when(users.tenantAdminUserIds("t1")).thenReturn(List.of("t-admin"));
+        when(users.platformAdminUserIds()).thenReturn(List.of("p-admin"));
+        when(users.emailsOf(List.of("u1"))).thenReturn(List.of());
+        when(users.emailsOf(List.of("t-admin"))).thenReturn(List.of("tenant@example.test"));
+        when(users.emailsOf(List.of("p-admin"))).thenReturn(List.of("platform@example.test"));
+
+        svc.dispatch("c1", List.of(boundEvent(1, "first", "good")));
+
+        verify(sender).send(any(), eq(List.of("tenant@example.test")), any(), any());
+        verify(users, never()).platformAdminUserIds();
+    }
+
+    /** 账号资料可保存非空的无效地址。每一级都没有单个有效邮箱时才继续兜底。 */
+    @Test
+    void malformedUserAndTenantMailboxesFallBackToPlatform() throws Exception {
+        prepareTwoChannels();
+        when(users.tenantAdminUserIds("t1")).thenReturn(List.of("t-admin"));
+        when(users.platformAdminUserIds()).thenReturn(List.of("p-admin"));
+        when(users.emailsOf(List.of("u1"))).thenReturn(List.of("not-a-mailbox", "invalid@@example.test"));
+        when(users.emailsOf(List.of("t-admin"))).thenReturn(List.of("a@example.test,b@example.test",
+                "team:a@example.test;", "a@example.test\r\nBcc: b@example.test"));
+        when(users.emailsOf(List.of("p-admin"))).thenReturn(List.of("platform@example.test"));
+
+        svc.dispatch("c1", List.of(boundEvent(1, "first", "good")));
+
+        verify(sender).send(any(), eq(List.of("platform@example.test")), any(), any());
+        verify(deliveries).markSent(101L);
+    }
+
+    /** 绑定中存在可用邮箱时，只过滤坏地址，不能扩大到管理员或影响其他接收者。 */
+    @Test
+    void malformedMailboxCannotBlockOtherBoundRecipients() throws Exception {
+        prepareTwoChannels();
+        when(users.emailsOf(List.of("u1"))).thenReturn(List.of(
+                "invalid@@example.test", "ops+alert@example.test", "Alice <alice@example.test>"));
+
+        svc.dispatch("c1", List.of(boundEvent(1, "first", "good")));
+
+        verify(sender).send(any(), eq(List.of("Alice <alice@example.test>", "ops+alert@example.test")), any(), any());
+        verify(users, never()).tenantAdminUserIds(any());
+        verify(users, never()).platformAdminUserIds();
+    }
+
+    /** 同渠道一条规则读取失败，不能影响已准备的邮件、后续事件或下一个渠道。 */
+    @Test
+    void failedRecipientLookupOnlyFailsThatEvent() throws Exception {
+        prepareTwoChannels();
+        when(bindings.selectByRule("c1", "ns", "bad")).thenThrow(new IllegalStateException("binding error"));
+        PlatformAlertEvent first = boundEvent(1, "first", "good");
+        PlatformAlertEvent last = boundEvent(3, "first", "good");
+        PlatformAlertEvent other = boundEvent(4, "second", "good");
+        List<PlatformAlertEvent> events = List.of(first, boundEvent(2, "first", "bad"), last, other);
+
+        assertThatCode(() -> svc.dispatch("c1", events)).doesNotThrowAnyException();
+
+        verify(sender).send(any(), any(), eq(List.of(first, last)), any());
+        verify(sender).send(any(), any(), eq(List.of(other)), any());
+        verify(deliveries).markFailed(102L, "通知收件人查询失败", 0);
+        verify(deliveries).markSent(101L);
+        verify(deliveries).markSent(103L);
+        verify(deliveries).markSent(104L);
+    }
+
+    /** 发送成功后只允许重试写库，后续同组和不同渠道的记录仍然逐条写回。 */
+    @Test
+    void sentMailIsNotRepeatedEvenIfWritingItsResultFails() throws Exception {
+        prepareTwoChannels();
+        when(deliveries.markSent(101L)).thenThrow(new IllegalStateException("write failed"));
+        PlatformAlertEvent first = boundEvent(1, "first", "good");
+        PlatformAlertEvent second = boundEvent(2, "first", "good");
+        PlatformAlertEvent third = boundEvent(3, "second", "good");
+
+        assertThatCode(() -> svc.dispatch("c1", List.of(first, second, third))).doesNotThrowAnyException();
+
+        verify(sender, times(2)).send(any(), any(), any(), any());
+        verify(sender).send(any(), any(), eq(List.of(first, second)), any());
+        verify(sender).send(any(), any(), eq(List.of(third)), any());
+        verify(deliveries, times(2)).markSent(101L);
+        verify(deliveries).markSent(102L);
+        verify(deliveries).markSent(103L);
+        verify(deliveries, never()).markFailed(any(), any(), any());
+    }
+
+    /** 不能因为一条渠道配置读取失败或领取异常中止后面的健康渠道。 */
+    @Test
+    void selectionAndClaimFaultsAreConfinedToTheirEvents() throws Exception {
+        prepareTwoChannels();
+        when(channels.resolveEnabled("broken")).thenThrow(new IllegalStateException("read failed"));
+        doThrow(new IllegalStateException("claim failed")).doAnswer(inv -> {
+            AlertDelivery row = inv.getArgument(0);
+            row.setId(100L + row.getEventId());
+            return 1;
+        }).when(deliveries).insertIfAbsent(any());
+        PlatformAlertEvent good = boundEvent(3, "second", "good");
+        List<PlatformAlertEvent> events = List.of(
+                boundEvent(1, "broken", "good"), boundEvent(2, "first", "good"), good);
+        assertThatCode(() -> svc.dispatch("c1", events)).doesNotThrowAnyException();
+        verify(sender).send(any(), any(), eq(List.of(good)), any());
+        verify(sender, times(1)).send(any(), any(), any(), any());
+    }
+
+    /** 发送前第二次检查渠道，防止已停用或已经改属其他租户的渠道继续投递。 */
+    @Test
+    void aChangedChannelIsSkippedBeforeClaim() throws Exception {
+        prepareTwoChannels();
+        when(channels.resolveEnabled("first")).thenReturn(channel("first", null, true)).thenReturn(null);
+        when(channels.resolveEnabled("second")).thenReturn(channel("second", null, true))
+                .thenReturn(channel("second", "other", true));
+        svc.dispatch("c1", List.of(boundEvent(1, "first", "good"), boundEvent(2, "second", "good")));
+        verify(deliveries, never()).insertIfAbsent(any());
+        verify(sender, never()).send(any(), any(), any(), any());
+    }
+
+    /** 在获取事件锁的等待期间渠道可能被停用，恢复执行后不能沿用旧的可发送状态。 */
+    @Test
+    void disabledWhileWaitingForTheEventLockNeverReachesSmtp() throws Exception {
+        prepareTwoChannels();
+        AtomicBoolean enabled = new AtomicBoolean(true);
+        when(channels.resolveEnabled("first")).thenAnswer(inv -> enabled.get() ? channel("first", null, true) : null);
+        when(locks.acquire(eq("alert-delivery:1"), any())).thenAnswer(inv -> {
+            enabled.set(false);
+            return mock(HeldLock.class);
+        });
+        svc.dispatch("c1", List.of(boundEvent(1, "first", "good")));
+        verify(deliveries, never()).insertIfAbsent(any());
+        verify(sender, never()).send(any(), any(), any(), any());
+    }
+
+    /** 首次邮件失败后管理员停用渠道，退避结束应停止重试，不能继续使用原 SMTP 配置。 */
+    @Test
+    void disabledDuringRetryStopsAtTheFirstFailure() throws Exception {
+        prepareTwoChannels();
+        AtomicBoolean active = new AtomicBoolean(true);
+        when(channels.resolveEnabled("first")).thenAnswer(inv -> active.get() ? channel("first", null, true) : null);
+        Mockito.doAnswer(inv -> {
+            active.set(false);
+            throw new IllegalStateException("send failed");
+        }).when(sender).send(any(), any(), any(), any());
+        svc.dispatch("c1", List.of(boundEvent(1, "first", "good")));
+        verify(sender).send(any(), any(), any(), any());
+        verify(deliveries).markFailed(101L, "通知渠道已不可用，已停止重试", 1);
+    }
+
+    /** 部分事件拿不到锁或失去锁时，只有仍然持有锁的记录允许外发。 */
+    @Test
+    void lockFailuresAndLostOwnershipNeverSendUnprotectedEvents() throws Exception {
+        prepareTwoChannels();
+        when(locks.acquire(eq("alert-delivery:1"), any())).thenThrow(new IllegalStateException("unavailable"));
+        doThrow(new IllegalStateException("lost")).when(locks).requireOwnership("alert-delivery:2");
+        PlatformAlertEvent third = boundEvent(3, "first", "good");
+        svc.dispatch("c1", List.of(boundEvent(1, "first", "good"), boundEvent(2, "first", "good"), third));
+        verify(sender).send(any(), any(), eq(List.of(third)), any());
+        verify(sender).send(any(), any(), any(), any());
+        verify(deliveries, times(2)).insertIfAbsent(any());
+        verify(deliveries).markFailed(102L, "无法确认告警状态，已停止发送", 0);
+        verify(deliveries).markSent(103L);
+    }
+
+    /** 即使无法识别通知类型，也不能替未取得锁的事件领取或写入失败状态。 */
+    @Test
+    void unsupportedSenderOnlyRejectsLockedEvents() throws Exception {
+        prepareTwoChannels();
+        NotificationChannel unknown = channel("first", null, true);
+        unknown.setType("UNSUPPORTED");
+        when(channels.resolveEnabled("first")).thenReturn(unknown);
+        when(locks.acquire(eq("alert-delivery:1"), any())).thenThrow(new IllegalStateException("busy"));
+
+        svc.dispatch("c1", List.of(boundEvent(1, "first", "good"), boundEvent(2, "first", "good")));
+
+        verify(deliveries).insertIfAbsent(any());
+        verify(deliveries).markFailed(102L, "不支持的通知类型", 0);
+        verify(sender, never()).send(any(), any(), any(), any());
+    }
+
+    /** 同一渠道的首个收件组查不到有效状态时，后面的其他收件组仍应收到通知。 */
+    @Test
+    void checkFailureOnlyStopsTheAffectedAudience() throws Exception {
+        prepareTwoChannels();
+        tenantOwns("another", "t2");
+        when(users.tenantAdminUserIds("t2")).thenReturn(List.of("second"));
+        when(users.emailsOf(List.of("second"))).thenReturn(List.of("second@example.test"));
+        when(deliveries.sendableIds("c1", List.of(101L))).thenThrow(new IllegalStateException("db"));
+        PlatformAlertEvent second = boundEvent(2, "first", "unbound");
+        second.setNamespace("another");
+        svc.dispatch("c1", List.of(boundEvent(1, "first", "good"), second));
+        verify(deliveries).markFailed(101L, "无法确认告警状态，已停止发送", 0);
+        verify(sender).send(any(), eq(List.of("second@example.test")), eq(List.of(second)), any());
+        verify(deliveries).markSent(102L);
+    }
+
+    /** 中断属于任务取消，不能继续休眠、重试或清除中断标记。 */
+    @Test
+    void interruptStopsRetryButPreservesCancellation() throws Exception {
+        prepareTwoChannels();
+        doThrow(new InterruptedException("stop")).when(sender).send(any(), any(), any(), any());
+        try {
+            svc.dispatch("c1", List.of(boundEvent(1, "first", "good")));
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+            verify(sender).send(any(), any(), any(), any());
+            verify(deliveries).markFailed(101L, "通知发送已中断", 1);
+            assertThat(waits).isEmpty();
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
+    /** 相同租户和命名空间一次反查多个告警，来源不唯一的一条只交给租户管理员。 */
+    @Test
+    void missingAnnotationsShareLookupAndAmbiguityCannotPickOneBinding() throws Exception {
+        prepareTwoChannels();
+        when(resolver.resolve(eq("c1"), eq("t1"), any())).thenReturn(Map.of(
+                RuleSourceResolver.key("ns", "HighCPU"), List.of(new AlertSource("good", "a")),
+                RuleSourceResolver.key("ns", "RAM"), List.of(new AlertSource("bad", "b"), new AlertSource("c", "c"))));
+        when(users.tenantAdminUserIds("t1")).thenReturn(List.of("admin"));
+        when(users.emailsOf(List.of("admin"))).thenReturn(List.of("admin@example.test"));
+        PlatformAlertEvent first = event(1, "ns", "{\"platform_notify\":\"first\"}", "firing");
+        PlatformAlertEvent second = event(2, "ns", first.getLabels(), "firing");
+        second.setAlertname("RAM");
+        svc.dispatch("c1", List.of(first, second));
+        verify(resolver).resolve("c1", "t1", List.of(first, second));
+        verify(bindings, never()).selectByRule("c1", "ns", "bad");
+        verify(sender).send(any(), eq(List.of("ops@x.com")), eq(List.of(first)), any());
+        verify(sender).send(any(), eq(List.of("admin@example.test")), eq(List.of(second)), any());
+    }
+
+    private void prepareTwoChannels() {
+        tenantOwns("ns", "t1");
+        when(channels.resolveEnabled("first")).thenReturn(channel("first", null, true));
+        when(channels.resolveEnabled("second")).thenReturn(channel("second", null, true));
+        bindingFrom("good", List.of("u1"));
+    }
+
+    private static PlatformAlertEvent boundEvent(long id, String channel, String rule) {
+        PlatformAlertEvent event = event(id, "ns", "{\"platform_notify\":\"" + channel + "\"}", "firing");
+        event.setAnnotations("{\"platform_rule\":\"" + rule + "\"}");
+        return event;
     }
 
     /** 发送成功 → 记 SENT。 */
@@ -454,7 +726,14 @@ class AlertDispatchServiceTest {
         when(channels.resolveEnabled("ops-mail")).thenReturn(channel("ops-mail", null, true));
         bindingFrom("app-rules", List.of("u1"));
         // 第一条领取成功，第二条已有投递记录
-        when(deliveries.insertIfAbsent(any())).thenReturn(1, 0);
+        Mockito.doAnswer(inv -> {
+            AlertDelivery row = inv.getArgument(0);
+            if (row.getEventId().equals(2L)) {
+                return 0;
+            }
+            row.setId(101L);
+            return 1;
+        }).when(deliveries).insertIfAbsent(any());
 
         PlatformAlertEvent e1 = event(1, "ns", "{\"platform_notify\":\"ops-mail\"}", "firing");
         e1.setAnnotations("{\"platform_rule\":\"app-rules\"}");

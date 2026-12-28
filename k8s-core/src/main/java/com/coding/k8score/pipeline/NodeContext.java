@@ -13,11 +13,10 @@ import java.util.Map;
  * 「字段没填 → 用什么默认值」是表单的事，不是渲染器的事。
  *
  * @param nodeId 节点标识
- * @param nodeName 节点名称
+ * @param nodeName 任务名，画布渲染时使用节点 ID，显示名另行设置
  * @param workspaceName 工作区名称
  * @param node 待渲染的画布节点
- * @param connections 本次运行可用的连接（**已授权、已解密**），按 id 索引。
- *                    ⚠️ 预览与保存校验时是空的 —— 那种路径不该拿到凭据。
+ * @param connections 按连接 ID 索引的可用连接。预览和保存校验只传地址等信息，不传凭据内容
  * @param renderedAt  **这次渲染发生的时刻**（渲染器在整张画布上只取一次）。
  *                    给「时间戳当 tag」这类必须知道"什么时候"的节点用。
  *                    ⚠️ 不走 {@code LocalDateTime.now()} 当场取，是为了两件事：

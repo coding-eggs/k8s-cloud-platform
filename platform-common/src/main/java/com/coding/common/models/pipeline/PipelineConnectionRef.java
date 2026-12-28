@@ -3,25 +3,15 @@ package com.coding.common.models.pipeline;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 /**
- * 一条**被授权、且已解密**的平台连接，随画布一起交给渲染方。
- *
- * <p>⚠️ <b>它带明文凭据，所以有两件事绝不能发生</b>：
- * <ol>
- *   <li><b>不能进渲染结果</b> —— 凭据一旦写进 step 的 script，就会出现在 PipelineRun 的 spec 里，
- *       而 {@code /pipeline/preview} 会把渲染结果**原样给用户看**。所以脚本只读**挂进来的文件**，
- *       凭据本身只用于在集群里建一个 Secret。</li>
- *   <li><b>不能进日志与预览路径</b> —— {@code render} 与 {@code renderYaml} 的入参**不带**连接；
- *       只有「创建运行」那条路径才带。</li>
- * </ol>
- *
- * <p>它在**同机回环**上走一趟（platform-api → k8s-server），用的是已有那条带共享密钥之外的服务内通道；
- * 不落盘、不缓存。
+ * 已授权的流水线连接。预览和保存校验只传连接元数据，运行时才传解密后的认证信息。
+ * 凭据只用于创建挂载的 Secret，不能写入脚本、日志和渲染结果。
  *
  * @param id 连接标识
  * @param endpoint 服务地址
  * @param username 认证用户名
  * @param secret 已解密的认证凭据
  * @param project 仓库项目
+ * @param anonymous 是否已明确配置匿名认证，预览缺少密钥不代表匿名
  */
 @Schema(description = "流水线渲染时使用的已授权连接与认证信息")
 public record PipelineConnectionRef(
@@ -29,17 +19,18 @@ public record PipelineConnectionRef(
         @Schema(description = "服务地址") String endpoint,
         @Schema(description = "认证用户名") String username,
         @Schema(description = "已解密的认证凭据") String secret,
-                                    /**
-                                     * 这条连接**固定的镜像项目**（Harbor 自动建的凭据才有，如 {@code platform}
-                                     * / {@code t-<sa>}）；null = 没有这个概念（git 连接、手建凭据、
-                                     * Docker Hub 这类扁平仓库）。
-                                     *
-                                     * <p>为什么给渲染方：Harbor 的镜像名是 {@code <host>/<项目>/<仓库>}，
-                                     * 项目是平台自己建出来的，让用户再手打一遍只会打错
-                                     * （2026-10-29 实报：漏了项目段 → {@code harbor.x/k8s-server}，
-                                     * Harbor 把它当成一个叫 {@code k8s-server} 的项目，直接拒）。
-                                     */
-                                    @Schema(description = "仓库项目") String project) {
+        @Schema(description = "连接绑定的镜像项目，未绑定时为空") String project,
+        @Schema(description = "连接已明确配置为匿名访问") boolean anonymous) {
+
+    /** 未明确声明匿名时，缺少凭据的引用只能用于预览。 */
+    public PipelineConnectionRef(String id, String endpoint, String username, String secret, String project) {
+        this(id, endpoint, username, secret, project, false);
+    }
+
+    @Override
+    public String toString() {
+        return "PipelineConnectionRef[id=" + id + ", anonymous=" + anonymous + "]";
+    }
 
     /** 老形状（无项目）：测试与手建连接的兼容构造。 */
     public PipelineConnectionRef(String id, String endpoint, String username, String secret) {

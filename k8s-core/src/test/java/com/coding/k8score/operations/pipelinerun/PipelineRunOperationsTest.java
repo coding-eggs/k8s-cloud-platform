@@ -24,6 +24,10 @@ import io.fabric8.tekton.v1.WorkspaceBinding;
 import com.coding.k8score.converter.impl.pipeline.PipelineRunConverter;
 import com.coding.k8score.pipeline.PipelineCanvasOperations;
 import com.coding.common.models.k8s.dto.PipelineRunDTO;
+import com.coding.common.models.pipeline.PipelineConnectionRef;
+import io.fabric8.kubernetes.client.utils.Serialization;
+import io.fabric8.tekton.v1.PipelineTask;
+import io.fabric8.tekton.v1.WorkspacePipelineTaskBinding;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
@@ -31,6 +35,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -377,6 +382,104 @@ class PipelineRunOperationsTest {
         dto.setPipelineCanvasJson(canvasJson);
         dto.setWorkspacePvc("platform-pipeline-ws-" + dto.getName());
         return dto;
+    }
+
+    /** 同一主机上的两个机器人必须各用各的认证文件，重复选择同一连接则复用。 */
+    @Test
+    void tasksMountOnlyTheSelectedConnectionRegardlessOfOrder() {
+        PipelineRunDTO dto = runOf("""
+                {"nodes":[
+                  {"id":"first","type":"image","config":{"registryConnectionId":"one","imageName":"team-a/app"}},
+                  {"id":"second","type":"image","config":{"registryConnectionId":"two","imageName":"team-b/app"}},
+                  {"id":"again","type":"image","config":{"registryConnectionId":"one","imageName":"team-a/other"}},
+                  {"id":"elsewhere","type":"image","config":{"registryConnectionId":"other","imageName":"app"}},
+                  {"id":"clone","type":"git","config":{"connectionId":"git","repo":"https://example.org/src.git"}}
+                ]}""");
+        List<PipelineConnectionRef> connections = List.of(
+                new PipelineConnectionRef("one", "https://example.org/", "robot-a", "fixture-first"),
+                new PipelineConnectionRef("two", "example.org", "robot-b", "fixture-second"),
+                new PipelineConnectionRef("other", "different.example.org", "robot-c", "fixture-third"),
+                new PipelineConnectionRef("git", "https://example.org", "reader", "fixture-source"));
+
+        for (List<PipelineConnectionRef> order : List.of(connections, connections.reversed())) {
+            dto.setConnections(order);
+            Map<String, String> data = new LinkedHashMap<>();
+            PipelineRun run = opsForBuild().buildRun(dto, null, data);
+            String first = credentialsPath(run, "first");
+            assertThat(first).isNotBlank().isEqualTo(credentialsPath(run, "again"));
+            assertThat(List.of(first, credentialsPath(run, "second"), credentialsPath(run, "elsewhere"),
+                    credentialsPath(run, "clone"))).doesNotHaveDuplicates();
+            assertThat(bindingOf(run, "creds").getSecret().getItems()).extracting(item -> item.getPath())
+                    .containsExactlyInAnyOrder(first + "/config.json", credentialsPath(run, "second") + "/config.json",
+                            credentialsPath(run, "elsewhere") + "/config.json",
+                            credentialsPath(run, "clone") + "/git-credentials");
+            assertRegistryAccount(data, first, "example.org", "robot-a:fixture-first");
+            assertRegistryAccount(data, credentialsPath(run, "second"), "example.org", "robot-b:fixture-second");
+            assertRegistryAccount(data, credentialsPath(run, "elsewhere"), "different.example.org", "robot-c:fixture-third");
+            assertThat(data).hasSize(4);
+            String git = new String(Base64.getDecoder().decode(data.get(credentialsPath(run, "clone"))),
+                    StandardCharsets.UTF_8);
+            assertThat(git.equals("machine example.org login reader password fixture-source\n")).isTrue();
+            assertThat(Serialization.asYaml(run)).doesNotContain("robot-a", "robot-b", "reader", "fixture-");
+        }
+    }
+
+    private static void assertRegistryAccount(Map<String, String> data, String path, String host, String expected) {
+        byte[] bytes = Base64.getDecoder().decode(data.get(path));
+        String auth = Base64.getEncoder().encodeToString(expected.getBytes(StandardCharsets.UTF_8));
+        String actual = new JsonMapper().readTree(bytes).path("auths").path(host).path("auth").asString();
+        assertThat(auth.equals(actual)).isTrue();
+    }
+
+    /** 混合使用未选连接、匿名与认证连接时，只有认证任务能看到凭据，收尾阶段同样生效。 */
+    @Test
+    void onlyTheAuthenticatedCloneNeedsNetrc() {
+        PipelineRunDTO dto = runOf("""
+                {"nodes":[
+                  {"id":"open","type":"git","config":{"repo":"https://g/r.git"}},
+                  {"id":"anon","type":"git","config":{"repo":"https://g/r.git","connectionId":"public"}},
+                  {"id":"private","type":"git","finallyTask":true,
+                   "config":{"repo":"https://g/s.git","connectionId":"private"}}
+                ]}""");
+        PipelineConnectionRef anonymous = new PipelineConnectionRef("public", "https://g", null, null, null, true);
+        PipelineConnectionRef privateGit = new PipelineConnectionRef("private", "https://g", "reader", "fixture");
+        dto.setConnections(List.of(anonymous, privateGit));
+        Map<String, String> data = new LinkedHashMap<>();
+        PipelineRun run = opsForBuild().buildRun(dto, null, data);
+        for (PipelineTask task : run.getSpec().getPipelineSpec().getTasks()) {
+            assertThat(task.getWorkspaces()).extracting(WorkspacePipelineTaskBinding::getName).containsExactly("ws");
+            assertThat(task.getTaskSpec().getSteps().getFirst().getScript()).contains("git clone")
+                    .doesNotContain(".netrc", "/creds");
+        }
+        PipelineTask authenticated = run.getSpec().getPipelineSpec().getFinally().getFirst();
+        assertThat(authenticated.getTaskSpec().getSteps().getFirst().getScript()).contains("/creds/git-credentials");
+        assertThat(data).hasSize(1);
+        assertThat(Serialization.asYaml(run)).doesNotContain("reader", "fixture");
+
+        dto.setPipelineCanvasJson("""
+                {"nodes":[{"id":"anon","type":"git","config":{"repo":"https://g/r.git","connectionId":"public"}}]}""");
+        dto.setConnections(List.of(anonymous));
+        Map<String, String> anonymousData = new LinkedHashMap<>();
+        PipelineRun onlyAnonymous = opsForBuild().buildRun(dto, null, anonymousData);
+        assertThat(anonymousData).isEmpty();
+        assertThat(onlyAnonymous.getSpec().getWorkspaces()).extracting(WorkspaceBinding::getName).containsExactly("ws");
+    }
+
+    private static String credentialsPath(PipelineRun run, String taskId) {
+        PipelineTask task = run.getSpec().getPipelineSpec().getTasks().stream()
+                .filter(candidate -> taskId.equals(candidate.getName())).findFirst().orElseThrow();
+        return task.getWorkspaces().stream().filter(binding -> "creds".equals(binding.getName()))
+                .findFirst().map(WorkspacePipelineTaskBinding::getSubPath).orElse(null);
+    }
+
+    /** 选中的连接未获解析或只有预览地址时，运行不能静默改为匿名拉取。 */
+    @Test
+    void unresolvedConnectionsAreNeverRunAnonymously() {
+        PipelineRunDTO dto = runOf("""
+                {"nodes":[{"id":"clone","type":"git","config":{"connectionId":"git","repo":"https://g/r.git"}}]}""");
+        assertThatThrownBy(() -> opsForBuild().buildRun(dto)).isInstanceOf(CloudPlatformException.class);
+        dto.setConnections(List.of(new PipelineConnectionRef("git", "https://g", null, null)));
+        assertThatThrownBy(() -> opsForBuild().buildRun(dto)).isInstanceOf(CloudPlatformException.class);
     }
 
     @Test

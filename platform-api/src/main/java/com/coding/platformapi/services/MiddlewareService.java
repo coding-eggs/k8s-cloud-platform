@@ -35,6 +35,7 @@ import com.coding.platformapi.images.ImageRegistry;
 import com.coding.platformapi.images.ImageRegistryService;
 import com.coding.platformapi.images.ImageSource;
 import com.coding.platformapi.k8s.K8sMiddlewareClient;
+import com.coding.platformapi.k8s.MiddlewareResultUnknownException;
 import com.coding.platformapi.metrics.MetricsService;
 import com.coding.platformapi.metrics.dto.MiddlewareMetricsResponse;
 import com.coding.platformapi.middleware.MiddlewareBuckets;
@@ -501,17 +502,19 @@ public class MiddlewareService {
         product.validateCreate(req);
 
         String name = "mw-" + req.getCode() + "-" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
-        // 仅本次创建持有凭据。准备阶段的异常仍在原补偿范围之外，见 R01-F08。
-        Prepared prepared = product.prepareCreate(req, operator, target.tenantId(), name);
-        // 台账初始状态是 CREATING，应用入口还会保留来源应用和依赖键。
+        // 先组装实例，避免本地参数处理失败时已经建桶。
         PlatformMiddlewareInstance instance = newInstance(req, operator, name, target);
+        // 产品在返回前负责回收本次准备失败的资源，返回后由创建流程负责。
+        Prepared prepared = product.prepareCreate(req, operator, target.tenantId(), name);
         PlatformMiddlewareOperation op = null;
         boolean inserted = false;
         boolean k8sCalled = false;
         try {
             // 先生成不含凭据的配置快照。只有插入成功后，失败路径才会更新该实例。
             instance.setSpecJson(toSpecJson(req, prepared));
-            instances.insert(instance);
+            if (instances.insert(instance) != 1) {
+                throw new CloudPlatformException(EnumResponseType.ERROR, "未能保存中间件实例记录，未下发创建");
+            }
             inserted = true;
             // 记录操作成功后才允许下发，避免没有操作记录的集群写入。
             op = newOperation(instance, "CREATE", operator);
@@ -523,23 +526,54 @@ public class MiddlewareService {
             dto.setTenantId(target.tenantId());
             // 选用平台镜像源时按当前集群的镜像仓库改写。
             applyImageRegistry(dto, instance.getClusterId(), req.getImageSource());
-            // 请求一旦发出，传输异常无法证明资源未创建。成功记账失败仍沿用原补偿路径，见 R01-F05。
+            // 下发后仅明确的业务拒绝可判为创建失败，回执缺失时保留实例供核对。
             k8sCalled = true;
-            client.create(req.getCode(), dto);
-            finish(op, "SUCCESS", null);
-        } catch (RuntimeException e) {
-            if (inserted) {
-                // 保持先处理已写入的实例、再处理配套资源和操作记录的顺序。
-                markCreateFailed(instance, e);
-            }
-            // 由本次准备结果决定是否可以回收资源，集群侧结果未知时保留平台桶。
+            requireAcknowledged(client.create(req.getCode(), dto));
+        } catch (RuntimeException failure) {
+            // 先回收可确认尚未使用的资源，记账异常不能阻止这一步。
             prepared.onFailure(k8sCalled);
-            if (op != null) {
-                finish(op, "FAILED", e.getMessage());
+            boolean uncertain = k8sCalled && (failure instanceof MiddlewareResultUnknownException
+                    || !(failure instanceof CloudPlatformException));
+            if (inserted && !uncertain) {
+                markCreateFailed(instance, failure);
             }
-            throw e;
+            if (op != null) {
+                finish(op, uncertain ? UNKNOWN_STATUS : "FAILED",
+                        uncertain ? "创建结果未确认，请先核对实例状态" : failure.getMessage());
+            }
+            throw failure;
         }
+        // 集群已经确认创建。成功记录保存异常不得触发创建补偿、软删除或失败记账。
+        confirmCreation(op);
         return op.getId();
+    }
+
+    /** 只重试成功记账。若写入响应丢失，条件更新返回零行时还需核对实际终态。 */
+    private void confirmCreation(PlatformMiddlewareOperation op) {
+        op.setStatus("SUCCESS");
+        op.setFinishedAt(new Date());
+        boolean saved = false;
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            try {
+                saved = operations.updateById(op) == 1;
+                break;
+            } catch (RuntimeException failure) {
+                log.warn("中间件创建操作 {} 第 {} 次保存结果失败，异常类型 {}",
+                        op.getId(), attempt, failure.getClass().getSimpleName());
+            }
+        }
+        if (saved) {
+            return;
+        }
+        try {
+            PlatformMiddlewareOperation current = operations.selectByPrimaryKey(op.getId());
+            if (current != null && "SUCCESS".equals(current.getStatus())) {
+                return;
+            }
+        } catch (RuntimeException failure) {
+            log.error("中间件创建操作 {} 无法核对记账结果，异常类型 {}", op.getId(), failure.getClass().getSimpleName());
+        }
+        throw new CloudPlatformException(EnumResponseType.ERROR, "集群已确认创建，操作记录未确认，请核对实例状态，勿重复创建");
     }
 
     /**
@@ -657,7 +691,14 @@ public class MiddlewareService {
         return dto;
     }
 
-    /** 创建异常时将已插入的台账标记失败并软删除。 */
+    /** 空响应或否定回执都不足以授权后续的清理和成功记账。 */
+    private static void requireAcknowledged(Boolean accepted) {
+        if (!Boolean.TRUE.equals(accepted)) {
+            throw new MiddlewareResultUnknownException();
+        }
+    }
+
+    /** 明确创建失败时将已插入的台账标记失败并软删除。 */
     private void markCreateFailed(PlatformMiddlewareInstance instance, RuntimeException failure) {
         instance.setStatus("FAILED");
         instance.setMessage(failure.getMessage());
@@ -933,8 +974,8 @@ public class MiddlewareService {
                 // Helm 升级需要存量规格，Operator 产品不能因此带上旧的 PVC 容量。
                 product.configureScale(dto, spec);
             }
-            // 集群调用正常返回后再按原顺序回写 IK、指标和 Kibana，见 R01-F10。
-            client.scale(instance.getCode(), dto);
+            // 只有执行面明确确认后才回写 IK、指标和 Kibana。
+            requireAcknowledged(client.scale(instance.getCode(), dto));
             if (Boolean.TRUE.equals(req.getIk())) {
                 // IK 只标记开启，沿用集群调用返回后的单向写入。
                 markSpecFlag(instance, "ik", true);
@@ -947,11 +988,12 @@ public class MiddlewareService {
                 // Kibana 支持安装和移除，连接页按开关展示，实际状态仍看附属 CR。
                 markSpecFlag(instance, "kibana", req.getKibana());
             }
-            finish(op, "SUCCESS", null);
         } catch (RuntimeException e) {
-            finish(op, "FAILED", e.getMessage());
+            finish(op, e instanceof MiddlewareResultUnknownException ? UNKNOWN_STATUS : "FAILED", e.getMessage());
             throw e;
         }
+        // 已完成的集群操作不因后续记账异常改报执行失败。
+        finish(op, "SUCCESS", null);
         return op.getId();
     }
 
@@ -1051,7 +1093,7 @@ public class MiddlewareService {
             dto.setInstanceId(instance.getId());
             dto.setTenantId(tenantId);
             // 先请求集群删除，失败时不动暴露记录、桶或实例台账。
-            client.delete(instance.getCode(), dto);
+            requireAcknowledged(client.delete(instance.getCode(), dto));
             // 集群正常返回后再回收路由和端口，保留原有异常处理顺序。
             expose.cleanup(instance);
 
@@ -1066,11 +1108,12 @@ public class MiddlewareService {
             instance.setUpdatedAt(new Date());
             instance.setDeletedAt(new Date());
             instances.updateById(instance);
-            finish(op, "SUCCESS", null);
         } catch (RuntimeException e) {
-            finish(op, "FAILED", e.getMessage());
+            finish(op, e instanceof MiddlewareResultUnknownException ? UNKNOWN_STATUS : "FAILED", e.getMessage());
             throw e;
         }
+        // 已完成的集群操作不因后续记账异常改报执行失败。
+        finish(op, "SUCCESS", null);
         return op.getId();
     }
 
@@ -1113,8 +1156,11 @@ public class MiddlewareService {
             op.setStatus("UNKNOWN");
             op.setMessage("操作超时（进程重启或 worker 丢失）");
             op.setFinishedAt(new Date());
-            operations.updateById(op);
-            // 超时操作统一记为 UNKNOWN，关联实例只有在尚未就绪时才改为 FAILED。
+            // 操作可能刚刚完成。创建超时也无法证明实例不存在，保留台账供实时状态查询核对。
+            if (operations.updateById(op) != 1 || "CREATE".equals(op.getAction())) {
+                continue;
+            }
+            // 其余操作仍沿用原来的未就绪实例处理。
             PlatformMiddlewareInstance instance = instances.selectByPrimaryKey(op.getInstanceId());
             if (instance != null && !"READY".equals(instance.getStatus())) {
                 instance.setStatus("FAILED");
@@ -1184,7 +1230,9 @@ public class MiddlewareService {
         op.setOperator(operator);
         op.setStartedAt(new Date());
         try {
-            operations.insert(op);
+            if (operations.insert(op) != 1 || op.getId() == null) {
+                throw new CloudPlatformException(EnumResponseType.ERROR, "未能保存中间件操作记录，未下发集群操作");
+            }
         } catch (DuplicateKeyException e) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "该实例已有进行中的操作");
         }

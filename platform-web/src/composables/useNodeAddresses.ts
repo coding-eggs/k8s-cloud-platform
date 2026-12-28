@@ -2,6 +2,7 @@ import { computed, reactive } from 'vue'
 import { nodeApi } from '@/api'
 import { apiCodes } from '@/apiCodes'
 import { usePermission } from '@/stores/permission'
+import { hostForPort } from '@/utils/ipUtil'
 import type { NodeAddress } from '@/types'
 
 /**
@@ -27,8 +28,8 @@ const state = reactive({
 
 /** 一个节点可用的直连 host：外网 IP 优先（跨网可达），否则内网 IP；都没有则 null（不可直连） */
 export function nodeHost(n: NodeAddress | null | undefined): string | null {
-  if (!n) return null
-  return n.externalIp || n.internalIp || null
+  const ip = n?.externalIp || n?.internalIp
+  return ip ? hostForPort(ip) : null
 }
 
 export function useNodeAddresses() {

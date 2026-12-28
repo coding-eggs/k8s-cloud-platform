@@ -2,8 +2,10 @@ package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.app.AppInjectDTO;
 import com.coding.common.models.app.AppNodeDTO;
 import com.coding.common.models.app.AppRenderRequestDTO;
+import com.coding.common.models.middleware.MiddlewareConnectionDTO.ConnInfo;
 import com.coding.data.mapper.system.PlatformAppReleaseMapper;
 import com.coding.data.mapper.system.PlatformAppServiceMapper;
 import com.coding.data.mapper.system.PlatformApplicationMapper;
@@ -114,6 +116,72 @@ class AppReleasePipelineTest {
         assertThat(node.getParams()).containsEntry("expose", "none");
         assertThat((Map<String, Object>) node.getParams().get("route")).isEqualTo(Map.of(
                 "kind", "tcp", "parentName", "platform-ingress", "sectionName", "p20003"));
+    }
+
+    /** 历史快照没有经过新建表单，预检和构建渲染请求都要核对变量和配置文件引用。 */
+    @Test
+    void invalidStableAndCanarySnapshotsStopValidationAndRendering() {
+        ConnInfo db = ConnInfo.of("mysql", "db", 3306).extra(Map.of("username", "root")).build();
+        when(dependencies.connectionsOf(any(), eq("t1"), eq("app1"), eq("demo"))).thenReturn(Map.of("db", db));
+        Map<String, Object> stable = svc(null);
+        stable.put("env", List.of(Map.of("name", "PASS", "kind", "SECRET", "secretKey", "p"),
+                Map.of("name", "BROKEN", "kind", "REF", "value", "${api}")));
+        Map<String, Object> canary = svc(null);
+        canary.put("env", List.of(Map.of("name", "KEY", "kind", "SECRET", "secretName", "demo")));
+        canary.put("configFiles", List.of(Map.of("path", "/app.yaml", "content", "user: ${db.username}")));
+        Map<String, Object> combined = AppCanary.with(stable, new AppCanary.Spec(canary, 1, 10, null));
+        AppSnapshot snapshot = AppSnapshot.parse(new AppSnapshot(Map.of("api", combined), List.of()).toJson());
+
+        List<String> issues = pipeline.validate(app, snapshot);
+
+        assertThat(issues).hasSize(4).allMatch(message -> message.startsWith("api："));
+        assertThat(String.join(" ", issues)).contains("PASS", "BROKEN", "KEY", "/app.yaml", "${db.username}")
+                .doesNotContain("root");
+        assertThat(pipeline.problems(app, snapshot)).isEqualTo(issues);
+        assertThatThrownBy(() -> pipeline.buildRequest(app, 3, snapshot))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining(String.join("；", issues));
+    }
+
+    /** 环境变量列表或行结构损坏时，不能把原服务当作没有环境变量继续发布。 */
+    @Test
+    void malformedSnapshotEnvironmentCannotDisappearBeforePreflight() {
+        for (Object malformed : List.of("not-a-list", List.of("not-a-row"),
+                List.of(Map.of("name", "HOST", "value", "ok"), false))) {
+            Map<String, Object> desired = svc(null);
+            desired.put("env", malformed);
+            AppSnapshot snapshot = new AppSnapshot(Map.of("api", desired), List.of());
+            assertThat(pipeline.validate(app, snapshot)).singleElement()
+                    .satisfies(message -> assertThat(message).contains("api", "环境变量"));
+            assertThatThrownBy(() -> pipeline.buildRequest(app, 3, snapshot)).hasMessageContaining("环境变量");
+        }
+    }
+
+    /** 稳定版和灰度版独立编号，同一节点的凭据在应用命名空间中只引用一次副本名。 */
+    @Test
+    void stableAndCanaryReuseSecretsOnlyWithinTheirOwnNode() {
+        ConnInfo db = ConnInfo.of("mysql", "db", 3306).secret("mwdep-app-db-copy", "u", "p").build();
+        when(dependencies.connectionsOf(any(), eq("t1"), eq("app1"), eq("demo"))).thenReturn(Map.of("db", db));
+        Map<String, Object> stable = svc(null);
+        stable.put("env", List.of(Map.of("name", "URL", "value", "p=${db.password}"),
+                Map.of("name", "ALSO", "value", "p=${db.password}")));
+        Map<String, Object> canary = svc(null);
+        canary.put("env", List.of(Map.of("name", "USER", "value", "u=${db.username}")));
+        Map<String, Object> combined = AppCanary.with(stable, new AppCanary.Spec(canary, 1, 10, null));
+        AppSnapshot snapshot = new AppSnapshot(Map.of("api", combined), List.of());
+        String before = snapshot.toJson();
+
+        assertThat(pipeline.validate(app, snapshot)).isEmpty();
+        AppRenderRequestDTO request = pipeline.buildRequest(app, 3, snapshot);
+
+        List<AppInjectDTO> primary = request.getInjectByNode().get("api");
+        List<AppInjectDTO> preview = request.getInjectByNode().get("api-canary");
+        assertThat(primary).extracting(AppInjectDTO::getName).containsExactly("_REF_0", "URL", "ALSO");
+        assertThat(primary.getFirst()).isEqualTo(AppInjectDTO.secret("_REF_0", "mwdep-app-db-copy", "p"));
+        assertThat(primary.getLast().getValue()).isEqualTo("p=$(_REF_0)");
+        assertThat(preview).extracting(AppInjectDTO::getName).containsExactly("_REF_0", "USER");
+        assertThat(preview.getFirst()).isEqualTo(AppInjectDTO.secret("_REF_0", "mwdep-app-db-copy", "u"));
+        assertThat(preview.getLast().getValue()).isEqualTo("u=$(_REF_0)");
+        assertThat(snapshot.toJson()).isEqualTo(before);
     }
 
     @Test

@@ -280,7 +280,8 @@ public class ObjectStorageService {
                 "List:" + bucket.getBucket(),
                 "Tagging:" + bucket.getBucket());
 
-        String accessKey = s3.createCredential(clusterId, endpoint(clusterId), identity, secretName, actions);
+        String s3Endpoint = endpoint(clusterId);
+        String accessKey = s3.createCredential(clusterId, s3Endpoint, identity, secretName, actions);
 
         PlatformObjectCredential row = new PlatformObjectCredential();
         row.setId("ocr_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16));
@@ -293,11 +294,38 @@ public class ObjectStorageService {
         row.setStatus("ACTIVE");
         row.setCreatedBy(operator);
         row.setCreatedAt(new Date());
-        credentials.insert(row);
-        log.info("对象存储：为桶 {} 发放凭据 {}（操作者 {}）", bucket.getBucket(), identity, operator);
+        try {
+            // 先核对新建 Secret，避免把尚不能使用的凭据发布到台账。
+            ObjectCredentialDTO issued = s3.getCredential(clusterId, secretName);
+            if (issued == null || isBlank(accessKey) || !accessKey.equals(issued.getAccessKey())
+                    || isBlank(issued.getSecretKey())) {
+                throw new CloudPlatformException(EnumResponseType.ERROR, "对象存储凭据读取不完整，请重试");
+            }
+            if (credentials.insert(row) != 1) {
+                throw new CloudPlatformException(EnumResponseType.ERROR, "对象存储凭据保存失败，请重试");
+            }
+            log.info("对象存储：为桶 {} 发放凭据 {}（操作者 {}）", bucket.getBucket(), identity, operator);
+            return issued;
+        } catch (RuntimeException failure) {
+            // 调用方还未收到密钥，仅回收刚刚签发的身份，不能按桶批量清理。
+            revokeUndelivered(row, s3Endpoint);
+            throw failure;
+        }
+    }
 
-        ObjectCredentialDTO all = s3.getCredential(clusterId, secretName);
-        return new ObjectCredentialDTO(accessKey, all == null ? null : all.getSecretKey());
+    /** 写入可能已提交但响应丢失。远端撤销后核对本次身份，再同步对应台账。 */
+    private void revokeUndelivered(PlatformObjectCredential row, String s3Endpoint) {
+        try {
+            s3.revokeCredential(row.getClusterId(), s3Endpoint, row.getIdentityName(), row.getSecretName());
+            PlatformObjectCredential saved = credentials.selectById(row.getId());
+            if (saved != null && row.getIdentityName().equals(saved.getIdentityName())
+                    && row.getSecretName().equals(saved.getSecretName())) {
+                credentials.revoke(row.getId(), new Date());
+            }
+        } catch (RuntimeException cleanup) {
+            log.warn("集群 {} 的未交付凭据 {} 回收失败，需人工核对，异常类型 {}",
+                    row.getClusterId(), row.getId(), cleanup.getClass().getSimpleName());
+        }
     }
 
     /**

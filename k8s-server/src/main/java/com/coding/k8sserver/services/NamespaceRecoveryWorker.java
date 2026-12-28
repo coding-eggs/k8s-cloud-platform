@@ -131,7 +131,7 @@ public class NamespaceRecoveryWorker {
         }
     }
 
-    /** 根据当前回收阶段选择下一步操作。 */
+    /** 按集群现状推进一轮回收。已请求删除的资源要等后续轮次确认消失。 */
     void advance(PlatformTenantNamespace row) {
         String state = row.getLifecycle();
         if ("ACTIVE".equals(state) && (row.getExpiresAt() == null || row.getExpiresAt() > System.currentTimeMillis())) {
@@ -144,109 +144,161 @@ public class NamespaceRecoveryWorker {
         if (NamespaceProtection.protectedSpace(ns, protectedNamespaces)) {
             throw new IllegalStateException("受保护空间，已停止回收操作");
         }
-        if (row.getNamespaceUid() == null || row.getNamespaceUid().isBlank()) {
+        String uid = row.getNamespaceUid();
+        if (uid == null || uid.isBlank()) {
             throw new IllegalStateException("缺少原空间 UID");
         }
+
         KubernetesClient client = clients.getAdminClient(row.getClusterId());
         Namespace live = client.namespaces().withName(ns).get();
-        if (live == null && "DELETING".equals(state)) {
-            checkExclusive(row);
-            allocations.requireDeletable(row);
-            allocations.releasePorts(row);
-            allocations.removeReferences(row);
-            allocations.removeExposures(row);
-            allocations.retirePipelineRuns(row);
-            allocations.removePipelines(row);
-            allocations.removePlans(row);
-            allocations.closeRequests(row);
-            allocations.retireApplications(row);
-            allocations.retireMiddleware(row);
-            if (allocations.deleteByPrimaryKey(row.getId()) != 1) {
-                throw new IllegalStateException("分配记录发生变化");
-            }
+        boolean deletionRequested = "DELETING".equals(state);
+        if (live == null && deletionRequested) {
+            // 只有删除任务确认原空间已消失，才允许清理平台记录。
+            cleanupDeletedNamespace(row);
             return;
         }
-        if (live == null || row.getNamespaceUid() == null || !row.getNamespaceUid().equals(live.getMetadata().getUid())) {
+        if (live == null || !uid.equals(live.getMetadata().getUid())) {
             throw new IllegalStateException("原空间不存在或 UID 已改变，请核对");
         }
+        // 同一集群中的这个空间必须唯一对应当前分配和租户。
         checkExclusive(row);
         String label = live.getMetadata().getLabels().get(NamespaceOwnership.LABEL);
         String request = live.getMetadata().getAnnotations().get("platform.coding/namespace-request");
         if ((label != null && !row.getId().equals(label)) || (request != null && !row.getId().equals(request))) {
             throw new IllegalStateException("空间上的分配 ID 或原申请标识不符");
         }
-        if (live.getMetadata().getDeletionTimestamp() != null) {
-            if (!"DELETING".equals(state)) {
-                throw new IllegalStateException("命名空间正在删除");
-            }
+
+        boolean terminating = live.getMetadata().getDeletionTimestamp() != null;
+        if (terminating && !deletionRequested) {
+            throw new IllegalStateException("命名空间正在删除");
+        }
+        if (terminating) {
             allocations.transition(row.getId(), state, "等待集群完成删除，请检查剩余资源和 finalizer");
             return;
         }
+
         PlatformTenant tenant = tenants.selectByPrimaryKey(row.getTenantId());
         String sa = K8sNaming.tenantServiceAccount(tenant.getServiceAccount());
-
         if ("ACTIVE".equals(state) || "STOPPING".equals(state)) {
             RoleBinding binding = client.rbac().roleBindings().inNamespace(ns).withName(sa).get();
             if (binding != null) {
+                // 只撤销原角色模板授予当前租户服务账号的权限。
                 requireBinding(binding, sa, expectedRole(row));
+                // 本轮到此为止，下一轮确认绑定消失后再标记过期或停用工作负载。
                 client.resource(binding).lockResourceVersion(binding.getMetadata().getResourceVersion()).delete();
                 return;
             }
         }
+
         switch (state) {
+            // 到期只撤销访问，保留工作负载等待管理员处理。
             case "ACTIVE" -> allocations.transition(row.getId(), "EXPIRED", null);
+            // 停用时先限制新 Pod 创建，再处理已有工作负载。
             case "STOPPING" -> stopPods(row, client, ns);
             case "DELETING" -> {
+                // 发起删除前重新检查阻塞项和仍然存在的租户绑定。
                 allocations.requireDeletable(row);
                 RoleBinding binding = client.rbac().roleBindings().inNamespace(ns).withName(sa).get();
                 if (binding != null) {
+                    // 同名绑定的主体或角色不符时，禁止删除整个空间。
                     requireBinding(binding, sa, expectedRole(row));
                 }
+                // 仅提交这个版本的删除请求，关联记录留待后续轮次清理。
                 client.resource(live).lockResourceVersion(live.getMetadata().getResourceVersion()).delete();
             }
-            case "RESTORING" -> {
-                if (row.getExpiresAt() != null && row.getExpiresAt() <= System.currentTimeMillis()) {
-                    allocations.transition(row.getId(), "ACTIVE", "续期时间已过，等待撤销访问");
-                    return;
-                }
-                String role = expectedRole(row);
-                NamespaceAllocationLabels.ensureVerified(client, live, row.getId());
-                Resource<RoleBinding> resource = client.rbac().roleBindings().inNamespace(ns).withName(sa);
-                RoleBinding existing = resource.get();
-                if (existing != null) {
-                    requireBinding(existing, sa, role);
-                }
-                ResourceQuota quota = client.resourceQuotas().inNamespace(ns).withName(QUOTA).get();
-                if (quota != null) {
-                    if (!row.getId().equals(quota.getMetadata().getLabels().get(MARKER))) {
-                        throw new IllegalStateException("回收配额归属不符");
-                    }
-                    client.resource(quota).lockResourceVersion(quota.getMetadata().getResourceVersion()).delete();
-                    return;
-                }
-                for (CronJob cron : client.batch().v1().cronjobs().inNamespace(ns).list().getItems()) {
-                    if (row.getId().equals(cron.getMetadata().getAnnotations().get(MARKER))) {
-                        cron.getMetadata().getAnnotations().remove(MARKER);
-                        cron.getSpec().setSuspend(false);
-                        client.resource(cron).lockResourceVersion().update();
-                    }
-                }
-                wakeBlockedReplicaSets(client, ns);
-                existing = resource.get();
-                if (existing != null) {
-                    requireBinding(existing, sa, role);
-                }
-                if (existing == null) {
-                    client.rbac().roleBindings().inNamespace(ns).resource(new RoleBindingBuilder()
-                            .withNewMetadata().withName(sa).withNamespace(ns).endMetadata()
-                            .withNewRoleRef().withApiGroup("rbac.authorization.k8s.io").withKind("ClusterRole").withName(role).endRoleRef()
-                            .addNewSubject().withKind("ServiceAccount").withName(sa).withNamespace(SystemConstant.SYSTEM_NAMESPACE).endSubject()
-                            .build()).create();
-                }
-                allocations.transition(row.getId(), "ACTIVE", null);
-            }
+            // 恢复时先解除回收配额，再恢复任务和租户访问。
+            case "RESTORING" -> restoreNamespace(row, client, live, sa);
             default -> throw new IllegalStateException(state);
         }
+    }
+
+    /** 原空间已消失，在当前事务内清理关联数据，最后删除分配记录。 */
+    private void cleanupDeletedNamespace(PlatformTenantNamespace row) {
+        // 无法再从集群核对归属，仍须确认台账中的唯一分配。
+        checkExclusive(row);
+        // 等待集群删除期间可能新增阻塞项，清账前重新检查。
+        allocations.requireDeletable(row);
+        // 根据应用和中间件的归属释放已分配的网关端口。
+        allocations.releasePorts(row);
+        // 按应用归属和原空间 UID 清除应用引用。
+        allocations.removeReferences(row);
+        // 仅移除本次分配下中间件实例的暴露配置。
+        allocations.removeExposures(row);
+        // 先根据流水线 ID 标记历史运行记录所属的空间已回收。
+        allocations.retirePipelineRuns(row);
+        // 保留运行历史，删除本次分配的流水线定义。
+        allocations.removePipelines(row);
+        // 只清理当前租户在本次分配下的快照计划。
+        allocations.removePlans(row);
+        // 关闭仍待审批或执行失败的申请。
+        allocations.closeRequests(row);
+        // 应用按原空间 UID 和分配归属软删除。
+        allocations.retireApplications(row);
+        // 中间件按租户、集群、空间和分配记录软删除。
+        allocations.retireMiddleware(row);
+        if (allocations.deleteByPrimaryKey(row.getId()) != 1) {
+            throw new IllegalStateException("分配记录发生变化");
+        }
+    }
+
+    /** 已核对空间归属。若回收配额仍在，解除配额后留待下一轮恢复工作负载和访问权限。 */
+    private void restoreNamespace(PlatformTenantNamespace row, KubernetesClient client, Namespace live, String sa) {
+        if (row.getExpiresAt() != null && row.getExpiresAt() <= System.currentTimeMillis()) {
+            // 交回过期处理分支，由下一轮撤销访问。
+            allocations.transition(row.getId(), "ACTIVE", "续期时间已过，等待撤销访问");
+            return;
+        }
+        String ns = row.getNamespace();
+        // 根据原角色模板确定应授予的集群角色，缺少模板时停止恢复。
+        String role = expectedRole(row);
+        // 解除配额前确认空间标签仍属于本次分配，缺失时补齐。
+        NamespaceAllocationLabels.ensureVerified(client, live, row.getId());
+        Resource<RoleBinding> resource = client.rbac().roleBindings().inNamespace(ns).withName(sa);
+        RoleBinding existing = resource.get();
+        if (existing != null) {
+            // 同名绑定冲突时，保留回收配额及任务的暂停状态。
+            requireBinding(existing, sa, role);
+        }
+
+        ResourceQuota quota = client.resourceQuotas().inNamespace(ns).withName(QUOTA).get();
+        if (quota != null) {
+            if (!row.getId().equals(quota.getMetadata().getLabels().get(MARKER))) {
+                throw new IllegalStateException("回收配额归属不符");
+            }
+            // 只删除已核对过的配额版本，下一轮再确认它已消失。
+            client.resource(quota).lockResourceVersion(quota.getMetadata().getResourceVersion()).delete();
+            return;
+        }
+
+        // 只恢复本次分配暂停的定时任务，保留其他任务原有的暂停状态。
+        for (CronJob cron : client.batch().v1().cronjobs().inNamespace(ns).list().getItems()) {
+            if (!row.getId().equals(cron.getMetadata().getAnnotations().get(MARKER))) {
+                continue;
+            }
+            cron.getMetadata().getAnnotations().remove(MARKER);
+            cron.getSpec().setSuspend(false);
+            client.resource(cron).lockResourceVersion().update();
+        }
+        // 提醒曾被回收配额阻止的 ReplicaSet 重试，更新冲突不阻断授权。
+        wakeBlockedReplicaSets(client, ns);
+
+        // 恢复工作负载期间绑定可能变化，重新读取后再决定校验还是补建。
+        existing = resource.get();
+        if (existing != null) {
+            requireBinding(existing, sa, role);
+        } else {
+            // 将空间内的角色绑定到系统命名空间中的租户服务账号。
+            RoleBinding binding = new RoleBindingBuilder()
+                    .withNewMetadata().withName(sa).withNamespace(ns).endMetadata()
+                    .withNewRoleRef().withApiGroup("rbac.authorization.k8s.io")
+                        .withKind("ClusterRole").withName(role).endRoleRef()
+                    .addNewSubject().withKind("ServiceAccount").withName(sa)
+                        .withNamespace(SystemConstant.SYSTEM_NAMESPACE).endSubject()
+                    .build();
+            client.rbac().roleBindings().inNamespace(ns).resource(binding).create();
+        }
+        // 已有绑定校验通过或新绑定创建成功后，才将分配标为可用。
+        allocations.transition(row.getId(), "ACTIVE", null);
     }
 
     // 停止期间反复被回收配额拒绝的 ReplicaSet 可能仍在退避。仅触发一次重新协调，

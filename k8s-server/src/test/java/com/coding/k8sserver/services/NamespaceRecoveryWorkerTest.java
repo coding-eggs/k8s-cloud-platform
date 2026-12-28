@@ -2,15 +2,23 @@ package com.coding.k8sserver.services;
 
 import com.coding.data.mapper.auth.PlatformTenantMapper;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
+import com.coding.data.mapper.k8s.PlatformRbacTemplateMapper;
 import com.coding.data.models.auth.PlatformTenant;
 import com.coding.data.models.auth.PlatformTenantNamespace;
+import com.coding.data.models.k8s.PlatformRbacTemplate;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import io.fabric8.kubernetes.api.model.Namespace;
 import io.fabric8.kubernetes.api.model.NamespaceBuilder;
 import io.fabric8.kubernetes.api.model.NamespaceList;
 import io.fabric8.kubernetes.api.model.Pod;
+import io.fabric8.kubernetes.api.model.ResourceQuota;
+import io.fabric8.kubernetes.api.model.ResourceQuotaBuilder;
 import io.fabric8.kubernetes.api.model.apps.ReplicaSet;
 import io.fabric8.kubernetes.api.model.apps.ReplicaSetBuilder;
+import io.fabric8.kubernetes.api.model.apps.ReplicaSetList;
+import io.fabric8.kubernetes.api.model.batch.v1.CronJob;
+import io.fabric8.kubernetes.api.model.batch.v1.CronJobBuilder;
+import io.fabric8.kubernetes.api.model.batch.v1.CronJobList;
 import io.fabric8.kubernetes.api.model.rbac.RoleBinding;
 import io.fabric8.kubernetes.api.model.rbac.RoleBindingBuilder;
 import io.fabric8.kubernetes.api.model.rbac.RoleBindingList;
@@ -22,18 +30,25 @@ import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
 import io.fabric8.kubernetes.client.dsl.Resource;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 
 /** 验证命名空间回收的状态与重试边界。 */
 class NamespaceRecoveryWorkerTest {
-    final Resource<Namespace> namespace = mock(Resource.class);
+    private static final String MARKER = "platform.coding.com/recovery-allocation";
+    final Resource<Namespace> namespace = mock();
+    final Resource<RoleBinding> newBinding = mock();
     final KubernetesClient client = mock(KubernetesClient.class, RETURNS_DEEP_STUBS);
     final KubernetesClientFactory clients = mock(KubernetesClientFactory.class);
     final PlatformTenantNamespaceMapper allocations = mock(PlatformTenantNamespaceMapper.class);
     final PlatformTenantMapper tenants = mock(PlatformTenantMapper.class);
-    final NamespaceRecoveryWorker worker = new NamespaceRecoveryWorker(allocations, tenants, null, clients, null);
+    final PlatformRbacTemplateMapper templates = mock();
+    final NamespaceRecoveryWorker worker = new NamespaceRecoveryWorker(allocations, tenants, templates, clients, null);
 
     PlatformTenantNamespace allocation(String state) {
         PlatformTenantNamespace row = new PlatformTenantNamespace();
@@ -51,6 +66,140 @@ class NamespaceRecoveryWorkerTest {
     Namespace live(String uid) {
         return new NamespaceBuilder().withNewMetadata().withUid(uid).withName("demo").withResourceVersion("18").endMetadata().build();
     }
+
+    /** 显式提供命名空间内的操作对象，避免 Fabric8 的泛型返回值在深度模拟时丢失。 */
+    private static <T, L, R extends Resource<T>> NonNamespaceOperation<T, L, R> inDemo(MixedOperation<T, L, R> operations) {
+        NonNamespaceOperation<T, L, R> scoped = mock();
+        when(operations.inNamespace("demo")).thenReturn(scoped);
+        return scoped;
+    }
+
+    /** 模拟原空间和租户角色模板，允许各轮读取不同的绑定。 */
+    private Resource<RoleBinding> prepareAccess(PlatformTenantNamespace row) {
+        when(namespace.get()).thenReturn(live("original"));
+        row.setRoleTemplateId("template");
+        PlatformRbacTemplate template = new PlatformRbacTemplate();
+        template.setName("admin");
+        when(templates.selectByPrimaryKey("template")).thenReturn(template);
+        Resource<RoleBinding> access = mock();
+        NonNamespaceOperation<RoleBinding, RoleBindingList, Resource<RoleBinding>> bindings =
+                inDemo(client.rbac().roleBindings());
+        when(bindings.withName("tn-tenant-a")).thenReturn(access);
+        when(bindings.resource(any(RoleBinding.class))).thenReturn(newBinding);
+        return access;
+    }
+
+    private Resource<ResourceQuota> recoveryQuota() {
+        Resource<ResourceQuota> quota = mock();
+        when(inDemo(client.resourceQuotas()).withName("platform-recovery")).thenReturn(quota);
+        return quota;
+    }
+
+    private void prepareWorkloads(CronJob... jobs) {
+        CronJobList list = new CronJobList();
+        list.setItems(List.of(jobs));
+        when(inDemo(client.batch().v1().cronjobs()).list()).thenReturn(list);
+        when(inDemo(client.apps().replicaSets()).list()).thenReturn(new ReplicaSetList());
+    }
+
+    private RoleBinding tenantBinding() {
+        return new RoleBindingBuilder()
+                .withNewMetadata().withName("tn-tenant-a").withResourceVersion("21").endMetadata()
+                .withNewRoleRef().withName("tn-tpl-admin").withKind("ClusterRole").withApiGroup("rbac.authorization.k8s.io").endRoleRef()
+                .addNewSubject().withKind("ServiceAccount").withName("tn-tenant-a").withNamespace("platform-system").endSubject()
+                .build();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ACTIVE", "STOPPING"})
+    void revokingAccessEndsTheRoundBeforeExpiryOrStoppingPods(String state) {
+        PlatformTenantNamespace row = allocation(state);
+        Resource<RoleBinding> access = prepareAccess(row);
+        RoleBinding binding = tenantBinding();
+        when(access.get()).thenReturn(binding);
+        // 若同轮继续停用，直接指出越过了撤权边界。
+        doThrow(new AssertionError("撤权后应等待下一轮")).when(client).resourceQuotas();
+
+        worker.advance(row);
+
+        verify(client.resource(binding).lockResourceVersion("21")).delete();
+        verify(allocations, never()).transition(anyString(), anyString(), any());
+        verify(client, never()).resourceQuotas();
+        verify(client, never()).pods();
+    }
+
+    @Test void restoreWaitsForQuotaRemovalThenResumesOnlyOwnedJobsAndRestoresAccess() {
+        PlatformTenantNamespace row = allocation("RESTORING");
+        row.setExpiresAt(null);
+        Resource<RoleBinding> access = prepareAccess(row);
+        ResourceQuota quota = new ResourceQuotaBuilder().withNewMetadata().withResourceVersion("22")
+                .addToLabels(MARKER, "a").endMetadata().build();
+        when(recoveryQuota().get()).thenReturn(quota).thenReturn(null);
+        CronJob owned = new CronJobBuilder().withNewMetadata().addToAnnotations(MARKER, "a").endMetadata()
+                .withNewSpec().withSuspend(true).endSpec().build();
+        CronJob other = new CronJobBuilder(owned).editMetadata().addToAnnotations(MARKER, "other").endMetadata().build();
+        prepareWorkloads(owned, other);
+
+        // 排除准备模拟数据时的客户端调用，检查首轮没有提前恢复任务、授权或记录成功。
+        clearInvocations(client);
+        worker.advance(row);
+        verify(client.resource(quota).lockResourceVersion("22")).delete();
+        verify(client, never()).batch();
+        verify(client.rbac().roleBindings().inNamespace("demo"), never()).resource(any(RoleBinding.class));
+        verify(allocations, never()).transition(anyString(), anyString(), any());
+
+        // 下一轮配额已消失，只有本次分配暂停的任务允许恢复。
+        worker.advance(row);
+
+        verify(client.resource(owned).lockResourceVersion()).update();
+        assertThat(owned.getSpec().getSuspend()).isFalse();
+        assertThat(owned.getMetadata().getAnnotations()).doesNotContainKey(MARKER);
+        assertThat(other.getSpec().getSuspend()).isTrue();
+        verify(client, never()).resource(other);
+        verify(access, times(3)).get();
+        // 恢复的绑定仍使用原模板和系统命名空间中的租户服务账号。
+        ArgumentCaptor<RoleBinding> binding = ArgumentCaptor.forClass(RoleBinding.class);
+        verify(client.rbac().roleBindings().inNamespace("demo")).resource(binding.capture());
+        RoleBinding expected = tenantBinding();
+        RoleBinding restored = binding.getValue();
+        assertThat(restored.getMetadata().getNamespace()).isEqualTo("demo");
+        assertThat(restored.getMetadata().getName()).isEqualTo("tn-tenant-a");
+        assertThat(restored.getRoleRef()).isEqualTo(expected.getRoleRef());
+        assertThat(restored.getSubjects()).isEqualTo(expected.getSubjects());
+        InOrder order = inOrder(newBinding, allocations);
+        order.verify(newBinding).create();
+        order.verify(allocations).transition("a", "ACTIVE", null);
+    }
+
+    @Test void restoreLeavesAnotherAllocationsQuotaUntouched() {
+        PlatformTenantNamespace row = allocation("RESTORING");
+        row.setExpiresAt(null);
+        prepareAccess(row);
+        ResourceQuota other = new ResourceQuotaBuilder().withNewMetadata().addToLabels(MARKER, "other")
+                .endMetadata().build();
+        when(recoveryQuota().get()).thenReturn(other);
+
+        assertThatThrownBy(() -> worker.advance(row)).hasMessageContaining("回收配额归属不符");
+        verify(client, never()).resource(other);
+        verify(client, never()).batch();
+        verify(allocations, never()).transition(anyString(), anyString(), any());
+    }
+
+    @Test void conflictingBindingAppearingDuringRestorePreventsActivation() {
+        PlatformTenantNamespace row = allocation("RESTORING");
+        row.setExpiresAt(Long.MAX_VALUE);
+        Resource<RoleBinding> access = prepareAccess(row);
+        RoleBinding replacement = tenantBinding();
+        replacement.getRoleRef().setName("unrelated");
+        when(access.get()).thenReturn(null, replacement);
+        recoveryQuota();
+        prepareWorkloads();
+
+        assertThatThrownBy(() -> worker.advance(row)).hasMessageContaining("同名 RoleBinding");
+        verify(client.rbac().roleBindings().inNamespace("demo"), never()).resource(any(RoleBinding.class));
+        verify(allocations, never()).transition(anyString(), anyString(), any());
+    }
+
     @Test void replacementIsNeverTouchedByAnOldTask() {
         for (String state : new String[]{"DELETING","STOPPING","RESTORING","ACTIVE"}) {
             PlatformTenantNamespace row = allocation(state);
@@ -63,11 +212,7 @@ class NamespaceRecoveryWorkerTest {
     }
     @Test void expiredSpaceWaitsForAnAdministrator() {
         PlatformTenantNamespace row = allocation("ACTIVE");
-        when(namespace.get()).thenReturn(live("original"));
-        MixedOperation<RoleBinding, RoleBindingList, Resource<RoleBinding>> roles = client.rbac().roleBindings();
-        NonNamespaceOperation bindings = mock(NonNamespaceOperation.class);
-        doReturn(bindings).when(roles).inNamespace("demo");
-        doReturn(mock(Resource.class)).when(bindings).withName(anyString());
+        prepareAccess(row);
         worker.advance(row);
         verify(allocations).transition("a","EXPIRED",null);
         verify(client, never()).pods();
@@ -101,7 +246,7 @@ class NamespaceRecoveryWorkerTest {
     }
 
     @Test void zeroingRequiresAnAdmissionDenialFromTheRecoveryQuota() {
-        NamespaceableResource pod = mock(NamespaceableResource.class);
+        NamespaceableResource<Pod> pod = mock();
         doReturn(pod).when(client).resource(any(Pod.class));
         doReturn(pod).when(pod).dryRun();
         assertThatThrownBy(() -> worker.verifyPodAdmission(client, "demo")).hasMessageContaining("仍允许");
@@ -115,16 +260,35 @@ class NamespaceRecoveryWorkerTest {
 
     @Test void namespaceMustDisappearBeforeReleasingTheAllocation() {
         PlatformTenantNamespace row = allocation("DELETING");
+        prepareAccess(row);
         Namespace ns = live("original");
-        ns.getMetadata().setDeletionTimestamp("2026-11-19T00:00:00Z");
-        when(namespace.get()).thenReturn(ns,null);
+        Namespace deleting = live("original");
+        deleting.getMetadata().setDeletionTimestamp("2026-11-19T00:00:00Z");
+        when(namespace.get()).thenReturn(ns, deleting, null);
         when(allocations.deleteByPrimaryKey("a")).thenReturn(1);
+        // 发出删除请求和等待 finalizer 时都不能提前清账。
         worker.advance(row);
+        verify(client.resource(ns).lockResourceVersion("18")).delete();
         verify(allocations, never()).deleteByPrimaryKey(anyString());
         worker.advance(row);
-        verify(allocations).retireApplications(row);
-        verify(allocations).retireMiddleware(row);
-        verify(allocations).deleteByPrimaryKey("a");
+        verify(allocations).transition(eq("a"), eq("DELETING"), contains("finalizer"));
+        verify(allocations, never()).releasePorts(row);
+        verify(allocations, never()).deleteByPrimaryKey(anyString());
+
+        // 集群确认空间消失后，依次清理关联数据，最后删除分配记录。
+        worker.advance(row);
+        InOrder order = inOrder(allocations);
+        order.verify(allocations, times(2)).requireDeletable(row);
+        order.verify(allocations).releasePorts(row);
+        order.verify(allocations).removeReferences(row);
+        order.verify(allocations).removeExposures(row);
+        order.verify(allocations).retirePipelineRuns(row);
+        order.verify(allocations).removePipelines(row);
+        order.verify(allocations).removePlans(row);
+        order.verify(allocations).closeRequests(row);
+        order.verify(allocations).retireApplications(row);
+        order.verify(allocations).retireMiddleware(row);
+        order.verify(allocations).deleteByPrimaryKey("a");
     }
 
     @Test void conflictingCreationMarkerStopsDeletionEvenForTheSameUid() {

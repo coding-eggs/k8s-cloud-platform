@@ -337,6 +337,11 @@ public class CredentialService {
         if (c == null) {
             throw new CloudPlatformException(EnumResponseType.CREDENTIAL_NOT_EXIST);
         }
+        return credentialOf(c);
+    }
+
+    /** 只解密已核准的这一行，授权和发证之间不再按 ID 重查其他版本的凭据。 */
+    private CredentialSecret credentialOf(PlatformCredential c) {
         // ⚠️ 匿名的行没有密文（auth_type=NONE，两列都是 null）—— 返回两个 null 字段而不是抛。
         // 抛的话「测试连接」对**每一条**匿名连接都报「凭据密文为空」，
         // 而不是那句专门为匿名写的「匿名仍可拉取公开仓库」。
@@ -603,6 +608,11 @@ public class CredentialService {
 
     /** 带租户帽的版本：别家的凭据、平台共享的 HARBOR 凭据一律拒（见 {@link #visibleTo}） */
     public void assertUsableByPipelines(String id, String expectedType, String hatTenantId) {
+        requirePipelineCredential(id, expectedType, hatTenantId);
+    }
+
+    /** 校验授权后返回同一条凭据，供预览和真实运行分别读取。 */
+    private PlatformCredential requirePipelineCredential(String id, String expectedType, String hatTenantId) {
         PlatformCredential c = id == null ? null : mapper.selectById(id);
         if (c == null) {
             throw new CloudPlatformException(EnumResponseType.CREDENTIAL_NOT_EXIST,
@@ -626,6 +636,7 @@ public class CredentialService {
                                     ? "（平台级连接只能在平台视图里使用；租户请用自己租户的连接）"
                                     : "（这条连接属于别的租户）"));
         }
+        return c;
     }
 
     /**
@@ -675,12 +686,6 @@ public class CredentialService {
     }
 
     /**
-     * 解析一条连接，给「触发一次运行」用：**先校授权、再解密**，一次拿到 endpoint 与凭据。
-     *
-     * <p>⚠️ 返回值里带明文凭据，调用方只许把它交给 k8s-server 去建 Secret ——
-     * 绝不进渲染结果（预览页会把渲染结果原样给用户看），也不进日志。
-     */
-    /**
      * 只校授权 + 取 endpoint，**不解密** —— 给「预览 / 保存校验」那条路径用。
      *
      * <p>为什么要有它：带镜像节点的画布**离开连接就渲染不出来**（目标镜像地址 = 连接 endpoint +
@@ -697,10 +702,9 @@ public class CredentialService {
     public PipelineConnectionRef endpointOnlyRef(String id,
                                                                                   String expectedType,
                                                                                   String hatTenantId) {
-        assertUsableByPipelines(id, expectedType, hatTenantId);
-        PlatformCredential c = mapper.selectById(id);
+        PlatformCredential c = requirePipelineCredential(id, expectedType, hatTenantId);
         return new PipelineConnectionRef(
-                c.getId(), c.getEndpoint(), null, null, projectOf(c.getId()));
+                c.getId(), c.getEndpoint(), null, null, projectOf(c.getId()), AUTH_NONE.equals(c.getAuthType()));
     }
 
     /** 在流水线访问范围内解析凭据引用。 */
@@ -713,15 +717,20 @@ public class CredentialService {
     public PipelineConnectionRef resolveForPipeline(String id,
                                                                                        String expectedType,
                                                                                        String hatTenantId) {
-        assertUsableByPipelines(id, expectedType, hatTenantId);
-        PlatformCredential c = mapper.selectById(id);
+        PlatformCredential c = requirePipelineCredential(id, expectedType, hatTenantId);
         // 解析流水线凭据时，先核对平台 Harbor 的端点状态，再读取用户名和密钥。
         if ("HARBOR".equals(c.getSource())) {
             harborInstalls.requireEndpoint(c.getEndpoint());
         }
-        CredentialSecret secret = resolveSecret(id);
-        return new PipelineConnectionRef(
-                c.getId(), c.getEndpoint(), secret.getUsername(), secret.getSecret(),
+        // 只有显式 NONE 才可匿名访问。预览不解密，运行和源码读取遇到残缺密文则拒绝。
+        if (AUTH_NONE.equals(c.getAuthType())) {
+            return new PipelineConnectionRef(c.getId(), c.getEndpoint(), null, null, projectOf(c.getId()), true);
+        }
+        CredentialSecret secret = credentialOf(c);
+        if (secret == null || !StringUtils.hasText(secret.getUsername()) || !StringUtils.hasText(secret.getSecret())) {
+            throw new CloudPlatformException(EnumResponseType.CREDENTIAL_INVALID, "连接凭据不完整，请重新配置");
+        }
+        return new PipelineConnectionRef(c.getId(), c.getEndpoint(), secret.getUsername(), secret.getSecret(),
                 projectOf(c.getId()));
     }
 

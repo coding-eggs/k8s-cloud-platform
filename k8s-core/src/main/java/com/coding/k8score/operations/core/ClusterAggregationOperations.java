@@ -16,6 +16,7 @@ import io.fabric8.kubernetes.api.model.ContainerStateTerminated;
 import io.fabric8.kubernetes.api.model.ContainerStateWaiting;
 import io.fabric8.kubernetes.api.model.ContainerStatus;
 import io.fabric8.kubernetes.api.model.HasMetadata;
+import io.fabric8.kubernetes.api.model.Namespace;
 import io.fabric8.kubernetes.api.model.Node;
 import io.fabric8.kubernetes.api.model.NodeCondition;
 import io.fabric8.kubernetes.api.model.NodeSystemInfo;
@@ -57,25 +58,25 @@ import java.util.TreeSet;
  * 「总量 / per-ns 明细 / 异常 Pod / 节点健康 / 存储」看着是五件事，其实是<i>同一份内存数据的五个切面</i>：
  * 一次把对象列到手，剩下的都是 {@code Map} 归并。反过来做（每段一个端点、或每命名空间一次 list）
  * 会让 API 调用次数随命名空间数量线性增长 —— 大集群上是 O(ns) 次 round trip。故本类的
- * {@link #aggregate()} 固定 <b>9 次 list</b>（pods、3 种 workload、services、quotas、PVC、PV、nodes），
+ * {@link #aggregate()} 固定 <b>10 次 list</b>（pods、3 种 workload、services、quotas、PVC、PV、nodes、namespaces），
  * <b>与命名空间数量无关</b>；这条约束有单测盯着（{@code ClusterAggregationOperationsTest}）。
  *
  * <h2>为什么这份聚合留在适配器侧（2026-10-10 与用户确认，有意为之）</h2>
  * 本仓库的立场是「k8s-server = 适配器，唯一的业务是 RBAC 边界隔离」；按那条立场，"平台的概览视图"本该在
- * platform-api。这里有意留在适配器侧，理由<b>只有规模这一条</b>：它要读 7 族全量对象（大集群上是几十万对象），
+ * platform-api。这里有意留在适配器侧，理由<b>只有规模这一条</b>：它要读取全量资源（大集群上是几十万对象），
  * 搬上去就得把全量 DTO 搬过 api↔k8s-server 那一跳 —— {@code K8sServerGateway} 会把整个响应体缓冲成 String，
  * k8s-server 还要为每个对象跑一遍 converter；而在这里直接读 fabric8 对象、回一个 <b>几 KB</b> 的
  * {@link ClusterAggregateDTO}。而且 api 侧当时并不具备所需的跨命名空间出口（见下）。
  * <p><b>换句话说：留在这儿的不是策略，是「读一次集群状态并汇总」这件事本身。</b>
  * 配套的判据边界（新增代码时守这条）：<b>任何引用租户 / 分配表 / 权限模板 / 产品命名约定 / 产品阈值的逻辑
  * 都不许进本类</b> —— 那些属 platform-api（如：哪些段进首屏、TTL、降级、能力 flag、Top-N、给谁看）。
- * <p>反方意见与何时该改判：若目标集群规模在几千 Pod 量级，把 7 族对象搬过这一跳只是几 MB，
+ * <p>反方意见与何时该改判：若目标集群规模在几千 Pod 量级，把全量对象搬过这一跳只是几 MB，
  * 那时"聚合归业务侧、适配器只剩薄 CRUD"更划算。届时需要的改动见
  * {@code docs/development/backend-layering.md} §5.1（需为 workloads / services / resourcequotas / PVC
  * 各补一个 {@code listAll} 覆写 + 对应权限行）。
  *
  * <h2>性能与降级</h2>
- * 9 次全量 list 在大集群上不便宜，故结果在 platform-api 侧有短 TTL 缓存（45s，同 B7 CalicoService），
+ * 10 次全量 list 在大集群上不便宜，故结果在 platform-api 侧有短 TTL 缓存（45s，同 B7 CalicoService），
  * 且 per-ns 明细是懒加载（概览首屏只吃总量段）。<b>本类不吞异常</b>：任一次 list 失败即整体抛错 ——
  * 半个快照比没有快照更危险（「0 个 Pending PVC」与「读不到 PVC」在运维上是相反结论），
  * 降级由调用方整段做成 null。
@@ -165,11 +166,12 @@ public class ClusterAggregationOperations {
     }
 
     /**
-     * 全集群聚合。固定 9 次 list（见类注释），与命名空间数量无关。
+     * 全集群聚合。固定 10 次 list（见类注释），与命名空间数量无关。
      * <p>admin client（cluster-admin kubeconfig）下 {@code .inAnyNamespace()} 可读全部命名空间，
      * 含 kube-system 等非租户命名空间 —— 这是集群级概览要的视野。
      */
     public ClusterAggregateDTO aggregate() {
+        // 资源清单用于计算用量，命名空间名单另查一次，覆盖尚未部署资源的空间。
         ClusterObjects objects = new ClusterObjects(
                 client.pods().inAnyNamespace().list().getItems(),
                 client.apps().deployments().inAnyNamespace().list().getItems(),
@@ -180,15 +182,27 @@ public class ClusterAggregationOperations {
                 client.persistentVolumeClaims().inAnyNamespace().list().getItems(),
                 client.persistentVolumes().list().getItems(),
                 client.nodes().list().getItems());
+        List<Namespace> namespaces = client.namespaces().list().getItems();
         long start = System.nanoTime();
-        ClusterAggregateDTO out = aggregate(objects);
+        long now = Instant.now().getEpochSecond();
+        // 两份清单分次读取，保留已采样的资源，只给尚无资源的命名空间补零。
+        Map<String, NamespaceSnapshotDTO> byNs = namespaceSnapshots(objects, now);
+        for (Namespace namespace : namespaces) {
+            String name = namespace.getMetadata().getName();
+            if (name == null || name.isBlank()) {
+                throw new IllegalStateException("集群返回了无名称的命名空间");
+            }
+            byNs.computeIfAbsent(name, key -> NamespaceStatOperations.emptySnapshot(key, now * 1000L));
+        }
+        // 总量、明细和缓存切片共用按名称排序的完整名单。
+        ClusterAggregateDTO out = assemble(objects, byNs);
         out.setServerVersion(serverVersion());
         warnIfSlow(objects, (System.nanoTime() - start) / 1_000_000);
         return out;
     }
 
     /**
-     * 慢聚合告警（性能可观测性）：大集群上这 9 次全量 list 本来就慢，而 platform-api 侧有 45s TTL 缓存兜着
+     * 慢聚合告警（性能可观测性）：大集群上这 10 次全量 list 本来就慢，而 platform-api 侧有 45s TTL 缓存兜着
      * ——「慢」在接口耗时上因此看不出来。留一条<b>带对象规模</b>的日志，用来判断缓存是否生效、
      * 以及哪一族大到需要改成窄查询（分页/只取必要字段）。阈值取 5s：低于它的聚合不值一提，
      * 高于它说明这次没吃到缓存或集群真的很大。
@@ -228,20 +242,13 @@ public class ClusterAggregationOperations {
                           List<Node> nodes) {
     }
 
-    /** 纯内存聚合；包内可见便于单测（不依赖 client）。now = 计算 ageSeconds 的基准（unix 秒）。 */
-    ClusterAggregateDTO aggregate(ClusterObjects objects) {
-        return aggregate(objects, Instant.now().getEpochSecond());
+    /** 对已有的资源列表做纯内存计算，未提供命名空间名单时只统计资源所在空间。 */
+    static ClusterAggregateDTO aggregate(ClusterObjects objects, long nowEpochSecond) {
+        return assemble(objects, namespaceSnapshots(objects, nowEpochSecond));
     }
 
-    /**
-     * 全集群聚合。**由 {@link #namespaceSnapshots} 派生** —— 全局的 per-ns 行 / 异常 / 不健康
-     * 就是各切片的合并（排序 + 封顶沿用同一套：union 后重排再封顶，等价于对全量重排封顶），
-     * 计数与 reason 分组是切片求和。
-     * <p>为什么派生而不是各算一遍：这样「全局聚合」与「单命名空间采样」永远是同一份口径 ——
-     * 两条采样路径不会各自漂移（这是<b>机制保证</b>，不是靠人工对齐）。
-     */
-    static ClusterAggregateDTO aggregate(ClusterObjects objects, long nowEpochSecond) {
-        Map<String, NamespaceSnapshotDTO> byNs = namespaceSnapshots(objects, nowEpochSecond);
+    /** 从同一份切片生成总量和明细。异常计数按全量累加，异常名单合并后再做全局排序与截断。 */
+    private static ClusterAggregateDTO assemble(ClusterObjects objects, Map<String, NamespaceSnapshotDTO> byNs) {
         List<NamespaceStatDTO> rows = byNs.values().stream().map(NamespaceSnapshotDTO::getStat).toList();
 
         // ---- nodes：健康投影 + allocatable 合计（cluster-scoped，1 次 list）----

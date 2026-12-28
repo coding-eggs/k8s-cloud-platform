@@ -2,6 +2,7 @@ package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.pipeline.PipelineNodeId;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -269,9 +270,7 @@ final class PipelineCanvasMask {
         Set<String> seen = new LinkedHashSet<>();
         for (JsonNode n : root.path("nodes")) {
             String id = text(n, "id");
-            if (id.isBlank()) {
-                throw invalid("画布里有节点没有 id");
-            }
+            PipelineNodeId.validate(id);
             if (!seen.add(id)) {
                 throw invalid("节点 id 重复：" + id);
             }

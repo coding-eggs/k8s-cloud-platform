@@ -93,14 +93,14 @@ public class PlatformAlertEvent {
     private String notifyChannelName;
 
     /**
-     * **查询时补的**，不落库：这条告警**最新一次**投递的状态（PENDING / SENT / FAILED）。
+     * 查询时补充最新投递状态。UNKNOWN 表示投递中断且无法确认外部发送结果。
      * null = 还没有投递记录（例如投递引擎还没跑到，或重启时丢在队列里）。
      */
-    @Schema(description = "最近一次告警投递状态（PENDING / SENT / FAILED）")
+    @Schema(description = "最近一次告警投递状态（PENDING 发送中、SENT 已发送、FAILED 失败、UNKNOWN 结果未知）")
     private String deliveryStatus;
 
-    /** 最新一次投递失败的原因（只有 FAILED 时才有值） */
-    @Schema(description = "最新一次投递失败的原因（只有 FAILED 时才有值）")
+    /** 投递失败或结果未知时显示的安全提示。 */
+    @Schema(description = "投递失败或结果未知时的提示，不含通知服务的原始响应")
     private String deliveryError;
 
     /**

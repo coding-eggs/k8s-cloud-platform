@@ -13,6 +13,7 @@ import com.coding.common.security.AuthContext;
 import com.coding.common.utils.K8sNaming;
 import com.coding.data.mapper.auth.*;
 import com.coding.data.models.auth.NamespaceRequest;
+import com.coding.data.models.auth.NamespaceRequest.GpuItem;
 import com.coding.data.models.auth.NamespaceRequest.QuotaItem;
 import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.platformapi.k8s.K8sLifecycleClient;
@@ -33,6 +34,7 @@ import java.util.Date;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -143,9 +145,9 @@ public class NamespaceRequestService {
             @Schema(description = "到期时间") Long expiresAt) {}
 
     /**
-     * 校验申请人和目标范围，重新提交时还要核对原申请的归属与状态。
+     * 在同一事务内校验并提交开通、扩容或续期申请。相同内容的重试沿用已写入的申请。
      *
-     * @param r 待提交的命名空间申请
+     * @param r 待提交的申请，提交时回填当前租户、申请人和平台申请 ID
      */
     @Transactional
     public void submit(NamespaceRequest r) {
@@ -154,89 +156,226 @@ public class NamespaceRequestService {
                 || r.getPurpose() == null || r.getPurpose().isBlank() || r.getPurpose().length() > 1000) {
             throw new IllegalArgumentException("需要租户身份、提交标识及申请原因");
         }
+        // 租户和申请人取自当前身份，覆盖表单传入的值。
         r.setTenantId(tenant);
         r.setApplicant(auth.current().getUsername());
-        r.setId(UUID.nameUUIDFromBytes((tenant + "|" + r.getApplicant() + "|" + r.getId())
-                .getBytes(StandardCharsets.UTF_8)).toString());
+        // 同一租户、同一申请人用原提交标识重试时，必须生成相同的申请 ID。
+        String submissionKey = tenant + "|" + r.getApplicant() + "|" + r.getId();
+        r.setId(UUID.nameUUIDFromBytes(submissionKey.getBytes(StandardCharsets.UTF_8)).toString());
+        // 响应丢失后可重试原表单。命中时直接核对已提交内容，避免再次访问执行面。
         if (requests.submitted(r.getId()) != null) {
+            requireSameSubmission(r, requests.findForComparison(r.getId()));
             return;
         }
-        if (r.getSourceRequestId() != null) {
-            NamespaceRequest source = requests.lock(r.getSourceRequestId());
-            // 重新提交只接受本人在同一租户下符合关闭或驳回条件的原申请。
-            if (source == null || !tenant.equals(source.getTenantId()) || !r.getApplicant().equals(source.getApplicant())
-                    || !Set.of("REJECTED","EXEC_CLOSED").contains(source.getStatus()) || !Objects.equals(r.getKind(), source.getKind())) {
-                throw new IllegalArgumentException("只能根据本人已驳回的申请重新提交");
-            }
-        }
+
+        // 重新提交先锁定并核对原申请，再校验本次申请类型。
+        validateResubmission(r, tenant);
         r.setPreviousExpiresAt(null);
-        if (r.getKind() == null || !Set.of("OPEN","EXPAND","RENEW").contains(r.getKind())) {
+        if (r.getKind() == null || !Set.of("OPEN", "EXPAND", "RENEW").contains(r.getKind())) {
             throw new IllegalArgumentException("申请类型无效");
         }
-        if ("OPEN".equals(r.getKind())) {
-            K8sNaming.validateRawName(r.getNamespace(), "", "namespace");
-            if (r.getClusterId() == null || requests.clusterChoices().stream().noneMatch(c -> c.clusterId().equals(r.getClusterId()))) {
-                throw new IllegalArgumentException("请选择已启用的目标集群");
-            }
-            namespaces.assertTenantNamespaceName(r.getNamespace());
-            if (!lifecycle.namespaceNameAvailable(r.getClusterId(), r.getNamespace())) {
-                throw new IllegalArgumentException("该命名空间名称已占用");
-            }
-            if (requests.lockEnabledCluster(r.getClusterId()) == null) {
-                throw new IllegalArgumentException("目标集群不可用");
-            }
-            String pendingId = requests.openInProgress(r.getClusterId(), r.getNamespace());
-            if (r.getId().equals(pendingId)) {
-                return;
-            }
-            if (!allocations.selectByClusterAndNs(r.getClusterId(), r.getNamespace()).isEmpty()
-                    || pendingId != null) {
-                throw new IllegalArgumentException("该名称已有分配或开通申请，请查看申请记录或更换名称");
-            }
-            r.setAllocationId(null);
+        boolean opening = "OPEN".equals(r.getKind());
+        if (opening) {
+            // 只校验目标和集群实际占用，暂不持有集群行锁。
+            checkOpenTarget(r);
         } else {
-            PlatformTenantNamespace allocation = allocations.selectByPrimaryKey(r.getAllocationId());
-            if (allocation == null || !tenant.equals(allocation.getTenantId())) {
-                throw new IllegalArgumentException("空间分配不存在");
-            }
-            r.setPreviousExpiresAt(allocation.getExpiresAt());
-            r.setNamespace(allocation.getNamespace());
-            r.setClusterId(allocation.getClusterId());
-            if ("RENEW".equals(r.getKind()) && (allocation.getExpiresAt() == null || r.getExpiresAt() == null ||
-                    r.getExpiresAt() <= allocation.getExpiresAt())) {
-                throw new IllegalArgumentException("请选择更晚的续期日期");
-            }
-            if ("EXPAND".equals(r.getKind()) && (!"ACTIVE".equals(allocation.getLifecycle()) || expired(allocation))) {
-                throw new IllegalArgumentException("分配已到期或正在回收");
-            }
+            // 扩容和续期以原分配为准，回填实际集群、空间和原到期时间。
+            prepareExistingAllocation(r, tenant);
         }
         if (r.getExpiresAt() != null && r.getExpiresAt() <= System.currentTimeMillis()) {
             throw new IllegalArgumentException("申请期限已过");
         }
-        List<QuotaItem> items = r.getQuotaItems();
-        if (items != null && r.getQuotaKey() != null) {
+
+        // GPU 选项查询可能阻塞，放在集群行锁之前。实际执行仍须复核快照、额度和版本。
+        prepareQuotas(r);
+        if (opening && !lockOpenName(r)) {
+            return;
+        }
+        try {
+            // 仅处理写入申请时的重复键冲突，其他步骤的异常继续交给事务处理。
+            requests.insert(r);
+        } catch (DuplicateKeyException e) {
+            // 并发插入发生冲突时锁定同一 ID 的记录，仅接受本租户、本人已提交的申请。
+            NamespaceRequest existing = requests.lock(r.getId());
+            if (existing == null || !tenant.equals(existing.getTenantId())
+                    || !r.getApplicant().equals(existing.getApplicant())) {
+                throw e;
+            }
+            requireSameSubmission(r, existing);
+        }
+    }
+
+    /** 三条重试路径共用核对规则。开通后的分配 ID、审批结果与 GPU 快照均由服务端生成。 */
+    private void requireSameSubmission(NamespaceRequest request, NamespaceRequest saved) {
+        if (saved == null || !Objects.equals(request.getTenantId(), saved.getTenantId())
+                || !Objects.equals(request.getApplicant(), saved.getApplicant())
+                || !Objects.equals(request.getKind(), saved.getKind())
+                || !Objects.equals(request.getPurpose(), saved.getPurpose())
+                || !Objects.equals(request.getSourceRequestId(), saved.getSourceRequestId())
+                || !Objects.equals(request.getExpiresAt(), saved.getExpiresAt())) {
+            throw submissionConflict();
+        }
+        // 续期和扩容按分配 ID 定位，不能比较由平台回填的集群和空间名称。
+        boolean sameTarget = "OPEN".equals(request.getKind())
+                ? Objects.equals(request.getClusterId(), saved.getClusterId())
+                        && Objects.equals(request.getNamespace(), saved.getNamespace())
+                : Objects.equals(request.getAllocationId(), saved.getAllocationId());
+        if (!sameTarget || !requestedAmounts(request).equals(requestedAmounts(withQuotaItems(saved)))) {
+            throw submissionConflict();
+        }
+    }
+
+    /**
+     * 只比较申请时的数值，去除数据库小数列和表单序列化产生的尾零。
+     *
+     * @param baseline 申请前的限额，开通时为空
+     * @param target 申请的目标上限
+     */
+    private record RequestedAmount(BigDecimal baseline, BigDecimal target) {
+        private RequestedAmount {
+            baseline = baseline == null ? null : baseline.stripTrailingZeros();
+            target = target == null ? null : target.stripTrailingZeros();
+        }
+    }
+
+    /** 单项和列表按资源键比较，不依赖表单顺序，也不能让重复键覆盖不同的申请。 */
+    private static Map<String, RequestedAmount> requestedAmounts(NamespaceRequest request) {
+        if (request.getQuotaItems() != null && request.getQuotaKey() != null) {
+            throw submissionConflict();
+        }
+        Map<String, RequestedAmount> amounts = new LinkedHashMap<>();
+        for (QuotaItem item : quotaItems(request)) {
+            if (item == null || item.key() == null || amounts.putIfAbsent("quota/" + item.key(),
+                    new RequestedAmount(item.baseline(), item.targetValue())) != null) {
+                throw submissionConflict();
+            }
+        }
+        if (!hasGpu(request)) {
+            return amounts;
+        }
+        for (GpuItem item : request.getGpuItems()) {
+            if (item == null || item.specId() == null) {
+                throw submissionConflict();
+            }
+            BigDecimal baseline = item.baseline() == null ? null : BigDecimal.valueOf(item.baseline());
+            if (amounts.putIfAbsent("gpu/" + item.specId(), new RequestedAmount(baseline, item.targetValue())) != null) {
+                throw submissionConflict();
+            }
+        }
+        return amounts;
+    }
+
+    private static IllegalArgumentException submissionConflict() {
+        return new IllegalArgumentException("该提交标识已用于其他申请内容，请先查看原申请，确认需要新申请时重新打开表单");
+    }
+
+    /** 仅允许在同一租户下，按本人已驳回或已结束执行的原申请重新提交同类申请。 */
+    private void validateResubmission(NamespaceRequest request, String tenant) {
+        if (request.getSourceRequestId() == null) {
+            return;
+        }
+        // 持有原申请的行锁，避免核对归属和状态后、写入新申请前原记录被并发修改。
+        NamespaceRequest source = requests.lock(request.getSourceRequestId());
+        if (source == null || !tenant.equals(source.getTenantId()) || !request.getApplicant().equals(source.getApplicant())
+                || !Set.of("REJECTED", "EXEC_CLOSED").contains(source.getStatus())
+                || !Objects.equals(request.getKind(), source.getKind())) {
+            throw new IllegalArgumentException("只能根据本人已驳回的申请重新提交");
+        }
+    }
+
+    /** 校验新空间名称和目标集群，忽略表单传入的分配 ID，确保只查询开通范围的 GPU 选项。 */
+    private void checkOpenTarget(NamespaceRequest request) {
+        request.setAllocationId(null);
+        String namespace = request.getNamespace();
+        // 开通直接使用空间名，按无前缀的 Kubernetes 名称规则校验。
+        K8sNaming.validateRawName(namespace, "", "namespace");
+        String clusterId = request.getClusterId();
+        // 仅允许在当前可申请的集群中检查空间名称。
+        if (clusterId == null || requests.clusterChoices().stream().noneMatch(c -> c.clusterId().equals(clusterId))) {
+            throw new IllegalArgumentException("请选择已启用的目标集群");
+        }
+        // 受保护的空间不能提交给执行面检查。
+        namespaces.assertTenantNamespaceName(namespace);
+        // 先检查集群中的实际占用情况，再取得数据库行锁。
+        if (!lifecycle.namespaceNameAvailable(clusterId, namespace)) {
+            throw new IllegalArgumentException("该命名空间名称已占用");
+        }
+    }
+
+    /** 远程检查结束后复核集群与名称占用，持锁直到提交。相同申请已入库时无需再次写入。 */
+    private boolean lockOpenName(NamespaceRequest request) {
+        String clusterId = request.getClusterId();
+        String namespace = request.getNamespace();
+        // 加锁时再次确认集群仍然启用，锁保留至提交事务结束。
+        if (requests.lockEnabledCluster(clusterId) == null) {
+            throw new IllegalArgumentException("目标集群不可用");
+        }
+        // 同名开通处于待审批、执行中或执行失败时，只有本次提交的重试可以直接返回。
+        String pendingId = requests.openInProgress(clusterId, namespace);
+        if (request.getId().equals(pendingId)) {
+            // 锁定读可见等待集群行锁期间已提交的记录，不能沿用首次查重的快照。
+            requireSameSubmission(request, requests.lock(pendingId));
+            return false;
+        }
+        // 任一租户已有分配，或其他申请已占用该名称，都不能再次开通。
+        if (!allocations.selectByClusterAndNs(clusterId, namespace).isEmpty() || pendingId != null) {
+            throw new IllegalArgumentException("该名称已有分配或开通申请，请查看申请记录或更换名称");
+        }
+        return true;
+    }
+
+    /** 扩容要求分配仍在生效，续期要求已有到期时间且新期限更晚。 */
+    private void prepareExistingAllocation(NamespaceRequest request, String tenant) {
+        // 分配不存在与跨租户访问使用相同提示，确认归属后才读取目标信息。
+        PlatformTenantNamespace allocation = allocations.selectByPrimaryKey(request.getAllocationId());
+        if (allocation == null || !tenant.equals(allocation.getTenantId())) {
+            throw new IllegalArgumentException("空间分配不存在");
+        }
+        request.setPreviousExpiresAt(allocation.getExpiresAt());
+        request.setNamespace(allocation.getNamespace());
+        request.setClusterId(allocation.getClusterId());
+        if ("RENEW".equals(request.getKind()) && (allocation.getExpiresAt() == null || request.getExpiresAt() == null
+                || request.getExpiresAt() <= allocation.getExpiresAt())) {
+            throw new IllegalArgumentException("请选择更晚的续期日期");
+        }
+        // 即使回收任务尚未更新 ACTIVE 状态，到期后也不再允许扩容。
+        if ("EXPAND".equals(request.getKind()) && (!"ACTIVE".equals(allocation.getLifecycle()) || expired(allocation))) {
+            throw new IllegalArgumentException("分配已到期或正在回收");
+        }
+    }
+
+    /** 按提交格式校验普通配额，在逐项校验前固定 GPU 规格、原上限和版本。 */
+    private void prepareQuotas(NamespaceRequest request) {
+        List<QuotaItem> items = request.getQuotaItems();
+        if (items != null && request.getQuotaKey() != null) {
             throw new IllegalArgumentException("配额请使用同一种提交格式");
         }
-        List<QuotaItem> requested = quotaItems(r);
-        boolean expand = "EXPAND".equals(r.getKind());
-        r.setGpuItemsJson(null);
-        boolean wantsGpu = r.getGpuItems() != null && !r.getGpuItems().isEmpty();
+        // 单项和列表共用校验规则，落库时仍区分单项字段、空列表和非空列表。
+        List<QuotaItem> requested = quotaItems(request);
+        boolean expand = "EXPAND".equals(request.getKind());
+        request.setGpuItemsJson(null);
+        boolean wantsGpu = hasGpu(request);
         if (wantsGpu) {
-            if ("RENEW".equals(r.getKind())) {
+            if ("RENEW".equals(request.getKind())) {
                 throw new IllegalArgumentException("续期申请不能修改 GPU 配额");
             }
-            GpuRequestOptions options = gpuOptions(new GpuScope(r.getClusterId(),r.getAllocationId()));
-            r.setGpuItems(NamespaceGpuRequests.snapshot(r.getGpuItems(),options));
-            r.setGpuItemsJson(JSON.writeValueAsString(r.getGpuItems()));
+            // 开通按已启用集群查询，扩容按原分配复核租户及已记录的空间 UID。
+            GpuRequestOptions options = gpuOptions(new GpuScope(request.getClusterId(), request.getAllocationId()));
+            // 核对目标张数和原上限，使用执行面返回的规格与版本生成申请快照。
+            request.setGpuItems(NamespaceGpuRequests.snapshot(request.getGpuItems(), options));
+            request.setGpuItemsJson(JSON.writeValueAsString(request.getGpuItems()));
         }
-        if ((expand && requested.isEmpty() && !wantsGpu) || ("RENEW".equals(r.getKind()) && !requested.isEmpty())) {
+        // 扩容可仅申请 GPU，续期不能同时修改普通配额。
+        if ((expand && requested.isEmpty() && !wantsGpu) || ("RENEW".equals(request.getKind()) && !requested.isEmpty())) {
             throw new IllegalArgumentException("申请类型与配额内容不符");
         }
-        HashSet<String> keys = new HashSet<String>();
+
+        Set<String> keys = new HashSet<>();
         for (QuotaItem item : requested) {
             if (item == null || item.key() == null || !QUOTAS.contains(item.key()) || !keys.add(item.key())) {
                 throw new IllegalArgumentException("配额项无效或重复");
             }
+            // 先按资源单位校验目标值，再与扩容前的上限比较。
             validateAmount(item.key(), item.targetValue());
             if (expand && (item.baseline() == null || item.baseline().signum() < 0
                     || item.targetValue().compareTo(item.baseline()) <= 0)) {
@@ -247,15 +386,10 @@ public class NamespaceRequestService {
             }
         }
         if (items != null) {
-            r.setQuotaItemsJson(JSON.writeValueAsString(items.stream()
-                    .map(item -> new QuotaItem(item.key(), item.baseline(), item.targetValue(), null)).toList()));
-        }
-        try { requests.insert(r); }
-        catch (DuplicateKeyException e) {
-            NamespaceRequest existing = requests.lock(r.getId());
-            if (existing == null || !tenant.equals(existing.getTenantId()) || !r.getApplicant().equals(existing.getApplicant())) {
-                throw e;
-            }
+            // 列表只保存原值和申请目标，清除表单中的审批值，审批通过时再填入。
+            List<QuotaItem> submitted = items.stream()
+                    .map(item -> new QuotaItem(item.key(), item.baseline(), item.targetValue(), null)).toList();
+            request.setQuotaItemsJson(JSON.writeValueAsString(submitted));
         }
     }
 
@@ -532,7 +666,7 @@ public class NamespaceRequestService {
 
     private NamespaceRequest withQuotaItems(NamespaceRequest request) {
         if (request.getGpuItemsJson() != null) {
-            request.setGpuItems(Arrays.asList(JSON.readValue(request.getGpuItemsJson(),NamespaceRequest.GpuItem[].class)));
+            request.setGpuItems(Arrays.asList(JSON.readValue(request.getGpuItemsJson(),GpuItem[].class)));
         }
         if (request.getQuotaItemsJson() != null) {
             request.setQuotaItems(Arrays.asList(JSON.readValue(request.getQuotaItemsJson(), QuotaItem[].class)));

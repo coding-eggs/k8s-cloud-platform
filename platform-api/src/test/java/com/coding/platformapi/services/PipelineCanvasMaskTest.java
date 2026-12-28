@@ -2,6 +2,9 @@ package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 import java.util.Set;
@@ -20,6 +23,26 @@ class PipelineCanvasMaskTest {
               {"id":"c","type":"shell","config":{"command":"echo c"}},
               {"id":"fin","type":"shell","config":{"command":"echo done"},"finallyTask":true,"finallyWhen":"failed"}
             ],"edges":[{"from":"a","to":"b"},{"from":"b","to":"c"}]}""";
+
+    /** 裁剪不能放行预览和保存不接受的任务名。 */
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {" ", "UPPER", "a.b", "a_b", "-a", "a-", "a b", "中文",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"})
+    void rejectsInvalidTaskIdsBeforeMasking(String id) {
+        String node = id == null ? "{}" : "{\"id\":\"" + id + "\"}";
+        assertThatThrownBy(() -> PipelineCanvasMask.parse("{\"nodes\":[" + node + "]}"))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("节点 id");
+    }
+
+    @Test
+    void duplicateIdsAreRejectedButChineseDisplayNamesAreAllowed() {
+        String id = "9" + "a".repeat(60) + "-b";
+        String valid = CHAIN.replace("\"a\"", "\"" + id + "\"");
+        assertThat(PipelineCanvasMask.parse(valid).nodes().getFirst().id()).isEqualTo(id);
+        assertThatThrownBy(() -> PipelineCanvasMask.parse(CHAIN.replace("\"b\"", "\"a\"")))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("节点 id 重复");
+    }
 
     @Test
     void maskingALeafOnlyMasksThatLeaf() {

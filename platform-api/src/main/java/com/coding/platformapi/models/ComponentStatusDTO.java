@@ -155,8 +155,8 @@ public class ComponentStatusDTO {
      */
     @Schema(description = "镜像能否指向平台 Harbor（false = 固定走上游官方，安装表单里不给出该选项）")
     private boolean imageMirroring = true;
-    /** GPU 组件上次使用的镜像来源，编辑、重试及升级沿用。 */
-    @Schema(description = "GPU 组件上次使用的镜像来源，编辑、重试及升级沿用")
+    /** 编辑、重试和升级时回填上一次明确选择的镜像来源。 */
+    @Schema(description = "快照中的镜像来源（PLATFORM / OFFICIAL），未记录时可为空")
     private String imageSourceCurrent;
     /** Calico 默认值（表单预填） */
     @Schema(description = "Calico 默认值（表单预填）")

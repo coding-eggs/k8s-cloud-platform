@@ -20,7 +20,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.time.Duration;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
 
 /**
@@ -101,9 +104,9 @@ public class HelmRunner {
 
     /** 客户端渲染校验（不连集群）—— 模板/values 错误在这一步硬失败 */
     public HelmResult renderLocal(Path chartDir, Path valuesFile, String namespace) {
-        // Explicit empty config prevents fallback to a developer's default kubeconfig.
+        // 本地模板使用空集群配置，完整读取成功清单，非零退出仍走统一的错误限长。
         return exec("apiVersion: v1\nkind: Config\nclusters: []\ncontexts: []\nusers: []\n",
-                renderArgs(chartDir, valuesFile, namespace, false));
+                renderArgs(chartDir, valuesFile, namespace, false), false);
     }
 
     /**
@@ -526,49 +529,65 @@ public class HelmRunner {
     private HelmResult run(List<String> command, List<String> logicalArgs, boolean truncateOutput, Duration limit)
             throws IOException, InterruptedException {
         ProcessBuilder pb = new ProcessBuilder(command);
-        pb.redirectErrorStream(true);
+        // 完整模板的标准输出是资源清单，成功时不能把 Helm 警告当成资源内容。
+        boolean manifest = !truncateOutput && "template".equals(logicalArgs.getFirst());
+        pb.redirectErrorStream(!manifest);
         pb.environment().putAll(extraEnv);
-        Process p = pb.start();
+        Process process = pb.start();
+        // 同时排空两个管道，避免子进程被输出缓冲区阻塞。读取失败时不能把半份清单交给发布流程。
+        FutureTask<String> stdout = readOutput(process.getInputStream());
+        FutureTask<String> stderr = manifest ? readOutput(process.getErrorStream()) : null;
+        try {
+            if (!process.waitFor(limit.toMillis(), TimeUnit.MILLISECONDS)) {
+                return new HelmResult(false, -1, "helm 超时（" + limit.toSeconds() + " 秒）");
+            }
+            int exit = process.exitValue();
+            String output = stdout.get(5, TimeUnit.SECONDS);
+            String diagnostic = stderr == null ? "" : stderr.get(5, TimeUnit.SECONDS);
+            if (exit != 0 && !diagnostic.isEmpty()) {
+                output = output + "\n" + diagnostic;
+            }
+            log.info("helm {} 退出码 {}（{} 字符输出）", logicalArgs.getFirst(), exit, output.length());
+            return new HelmResult(exit == 0, exit, truncateOutput || exit != 0 ? truncate(output) : output);
+        } catch (ExecutionException | TimeoutException failure) {
+            log.warn("Helm 输出读取未完成", failure);
+            return new HelmResult(false, -1, "Helm 输出读取未完成");
+        } finally {
+            if (process.isAlive()) {
+                process.destroyForcibly();
+            }
+        }
+    }
 
-        // ⚠️ 输出**必须**在另一个线程读：readAllBytes 会阻塞到进程关闭 stdout，
-        //    放在 waitFor 之前的话超时永远不会触发（helm 卡住 = 线程永久阻塞）。
-        StringBuilder out = new StringBuilder();
-        Thread reader = Thread.ofVirtual().start(() -> {
-            try (InputStream in = p.getInputStream()) {
-                out.append(new String(in.readAllBytes(), StandardCharsets.UTF_8));
-            } catch (IOException ignored) {
-                // 进程被 kill 时读端会报错，输出按已读到的部分处理
+    /** 子进程退出后等待完整内容或读取异常，避免读取线程仍在写入时截取结果。 */
+    private static FutureTask<String> readOutput(InputStream stream) {
+        FutureTask<String> reader = new FutureTask<>(() -> {
+            try (stream) {
+                return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
             }
         });
-
-        boolean finished = p.waitFor(limit.toMillis(), TimeUnit.MILLISECONDS);
-        if (!finished) {
-            p.destroyForcibly();
-            reader.join(2000);
-            return new HelmResult(false, -1, "helm 超时（" + limit.toSeconds() + " 秒）");
-        }
-        reader.join(5000);
-        int exit = p.exitValue();
-        String output = out.toString();
-        log.info("helm {} 退出码 {}（{} 字节输出）", logicalArgs.get(0), exit, output.length());
-        return new HelmResult(exit == 0, exit, truncateOutput || exit != 0 ? truncate(output) : output);
+        Thread.ofVirtual().name("helm-output").start(reader);
+        return reader;
     }
 
     private Path writeTemp(String kubeconfig) throws IOException {
         Path file = Files.createTempFile(tempDir, "kubeconfig-", ".yaml");
         try {
+            // 设置权限和写入内容都发生在路径返回之前，任一步失败都必须清理。
+            restrictPermissions(file);
+            return Files.writeString(file, kubeconfig, StandardCharsets.UTF_8);
+        } catch (IOException | RuntimeException failure) {
+            deleteQuietly(file);
+            throw failure;
+        }
+    }
+
+    private static void restrictPermissions(Path file) throws IOException {
+        try {
             Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------"));
         } catch (UnsupportedOperationException ignored) {
-            // 非 POSIX 文件系统（Windows 测试机）：退化为默认权限，生产镜像里是 Linux
+            // 非 POSIX 文件系统（Windows 测试机）使用系统默认权限。
         }
-        try {
-            Files.writeString(file, kubeconfig, StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            // 写失败时 exec() 还没拿到路径 —— 必须在这里删掉，否则 0600 的明文会留在临时目录
-            deleteQuietly(file);
-            throw e;
-        }
-        return file;
     }
 
     private static void deleteQuietly(Path file) {
@@ -577,8 +596,8 @@ public class HelmRunner {
         }
         try {
             Files.deleteIfExists(file);
-        } catch (IOException e) {
-            log.warn("删除临时 kubeconfig 失败（{}）：{}", file, e.getMessage());
+        } catch (IOException | RuntimeException failure) {
+            log.warn("删除临时 kubeconfig 失败，异常类型 {}", failure.getClass().getSimpleName());
         }
     }
 

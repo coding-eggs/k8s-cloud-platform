@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 import static com.coding.k8sserver.components.health.DaemonSetReadiness.check;
 import static com.coding.k8sserver.components.health.DaemonSetReadiness.offlineNodes;
@@ -20,6 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /** 验证 DaemonSet 就绪状态与补充查询的触发条件。 */
 class DaemonSetReadinessTest {
     private static final Map<String, String> BEFORE = Map.of("gpu", "gpu-uid");
+    private static final Supplier<List<ControllerRevision>> REVISIONS = () -> List.of(revision("ds", 5, "new"));
 
     private static DaemonSet daemonSet(int desired, int available) {
         return new DaemonSetBuilder().withNewMetadata().withName("exporter").withUid("ds").withGeneration(3L)
@@ -38,7 +40,12 @@ class DaemonSetReadinessTest {
     }
 
     private static Pod pod(String node, boolean ready) {
+        return pod(node, ready, "new");
+    }
+
+    private static Pod pod(String node, boolean ready, String hash) {
         return new PodBuilder().withNewMetadata().withName("exporter-" + node)
+                .addToLabels("controller-revision-hash", hash)
                 .addNewOwnerReference().withUid("ds").withController(true).endOwnerReference().endMetadata()
                 .withNewSpec().withNodeName(node).endSpec().withNewStatus().withPhase("Running")
                 .addNewCondition().withType("Ready").withStatus(ready ? "True" : "False").endCondition()
@@ -52,17 +59,68 @@ class DaemonSetReadinessTest {
                 .addToLabels("controller-revision-hash", hash).endMetadata().build();
     }
 
-    private static Pod pod(String node, boolean ready, String hash) {
-        return new PodBuilder(pod(node, ready)).editMetadata().addToLabels("controller-revision-hash", hash)
-                .endMetadata().build();
-    }
-
     @Test
     void noExtraQueriesForHealthyOrZeroDesiredDaemonSets() {
         for (int desired : List.of(0, 4)) {
             assertThat(check(daemonSet(desired, desired), BEFORE, null, null, null))
                     .isEqualTo(new DaemonSetReadiness.Result(null, List.of()));
         }
+    }
+
+    /** 节点选择范围缩小至零时，仍要等不再符合条件的节点清除旧 Pod。 */
+    @Test
+    void zeroDesiredWaitsForMisscheduledPodsToDisappear() {
+        DaemonSet ds = daemonSet(0, 0);
+        ds.getStatus().setNumberMisscheduled(1);
+        assertThat(check(ds, BEFORE, null, null, null).waiting()).contains("调度");
+        ds.getStatus().setNumberMisscheduled(0);
+        assertThat(check(ds, BEFORE, null, null, null)).isEqualTo(new DaemonSetReadiness.Result(null, List.of()));
+    }
+
+    /** 同一组旧副本在手动删除策略下已可用，滚动更新则必须继续等新版本。 */
+    @Test
+    void onDeleteAcceptsAvailableOldPodsWithoutWaitingForAutomaticReplacement() {
+        DaemonSet ds = new DaemonSetBuilder(daemonSet(2, 2)).withNewSpec()
+                .withNewUpdateStrategy().withType("OnDelete").endUpdateStrategy().endSpec().build();
+        ds.getStatus().setUpdatedNumberScheduled(0);
+        assertThat(ComponentReplicas.read(ds).pending()).isNull();
+        assertThat(check(ds, BEFORE, null, null, null)).isEqualTo(new DaemonSetReadiness.Result(null, List.of()));
+
+        ds.getSpec().getUpdateStrategy().setType("RollingUpdate");
+        assertThat(ComponentReplicas.read(ds).pending()).isNotNull();
+        assertThat(check(ds, BEFORE, null, null, null).waiting()).contains("更新");
+    }
+
+    /** 手动删除只放宽版本要求，离线节点身份和在线 Pod 就绪状态仍须逐个确认。 */
+    @Test
+    void onDeleteStillChecksOfflineIdentityAndOnlineReadiness() {
+        DaemonSet ds = new DaemonSetBuilder(daemonSet(2, 1)).withNewSpec()
+                .withNewUpdateStrategy().withType("OnDelete").endUpdateStrategy().endSpec().build();
+        List<Node> nodes = List.of(node("n1", "True"), node("gpu", "Unknown"));
+        Pod online = pod("n1", true, "old");
+        List<Pod> pods = List.of(online, pod("gpu", false, "new"));
+        ds.getStatus().setUpdatedNumberScheduled(1);
+        assertThat(check(ds, BEFORE, () -> nodes, () -> pods, REVISIONS))
+                .isEqualTo(new DaemonSetReadiness.Result(null, List.of("gpu")));
+        assertThat(check(ds, Map.of("gpu", "replaced"), () -> nodes, () -> pods, null).waiting()).isNotNull();
+        online.getStatus().getConditions().getFirst().setStatus("False");
+        assertThat(check(ds, BEFORE, () -> nodes, () -> pods, null).waiting()).contains("n1");
+    }
+
+    /** 控制器和 Pod 分开读取，更新数已满也不能用离线节点掩盖在线 Pod 的旧版本。 */
+    @Test
+    void reportedFullUpdateStillRequiresCurrentOnlineRevisionForExemption() {
+        DaemonSet ds = daemonSet(2, 1);
+        List<Node> nodes = List.of(node("n1", "True"), node("gpu", "Unknown"));
+        Pod online = pod("n1", true, "old");
+        List<Pod> pods = List.of(online, pod("gpu", false));
+        assertThat(check(ds, BEFORE, () -> nodes, () -> pods, REVISIONS).waiting()).contains("n1", "更新");
+        online.getMetadata().setLabels(null);
+        assertThat(check(ds, BEFORE, () -> nodes, () -> pods, REVISIONS).waiting()).contains("n1");
+        online.getMetadata().setLabels(Map.of("controller-revision-hash", "new"));
+        assertThat(check(ds, BEFORE, () -> nodes, () -> pods, List::of).waiting()).contains("无法确认");
+        assertThat(check(ds, BEFORE, () -> nodes, () -> pods, REVISIONS))
+                .isEqualTo(new DaemonSetReadiness.Result(null, List.of("gpu")));
     }
 
     @Test
@@ -73,7 +131,7 @@ class DaemonSetReadinessTest {
         unrelated.getMetadata().getOwnerReferences().getFirst().setUid("another-controller");
         List<Pod> pods = List.of(pod("master", true), pod("n1", true), pod("n2", true), pod("gpu", false), unrelated);
         assertThat(offlineNodes(nodes)).isEqualTo(BEFORE);
-        assertThat(check(daemonSet(4, 3), BEFORE, () -> nodes, () -> pods, null))
+        assertThat(check(daemonSet(4, 3), BEFORE, () -> nodes, () -> pods, REVISIONS))
                 .isEqualTo(new DaemonSetReadiness.Result(null, List.of("gpu")));
     }
 
@@ -139,7 +197,8 @@ class DaemonSetReadinessTest {
         assertThat(offlineNodes(List.of(recovered, node("n", "False")))).isEmpty();
         for (Node other : List.of(replaced, recovered, node("gpu", "False"), node("new", "Unknown"))) {
             assertThat(check(daemonSet(2, 1), BEFORE, () -> List.of(node("n1", "True"), other),
-                    () -> List.of(pod("n1", true), pod(other.getMetadata().getName(), false)), null).waiting()).isNotNull();
+                    () -> List.of(pod("n1", true), pod(other.getMetadata().getName(), false)), REVISIONS)
+                    .waiting()).isNotNull();
         }
     }
 
@@ -150,12 +209,15 @@ class DaemonSetReadinessTest {
         Map<String, String> before = offlineNodes(nodes);
         Pod ready = pod("n1", true);
         Pod down = pod("gpu", false);
-        assertThat(check(daemonSet(3, 1), before, () -> nodes, () -> List.of(ready, down, pod("n2", false)), null)
-                .waiting()).contains("n2");
-        assertThat(check(daemonSet(3, 1), before, () -> nodes, () -> List.of(ready, down), null).waiting()).isNotNull();
-        assertThat(check(daemonSet(3, 1), before, () -> nodes, () -> List.of(ready, down, down), null).waiting()).isNotNull();
+        assertThat(check(daemonSet(3, 1), before, () -> nodes, () -> List.of(ready, down, pod("n2", false)),
+                REVISIONS).waiting()).contains("n2");
+        assertThat(check(daemonSet(3, 1), before, () -> nodes, () -> List.of(ready, down), REVISIONS)
+                .waiting()).isNotNull();
+        assertThat(check(daemonSet(3, 1), before, () -> nodes, () -> List.of(ready, down, down), REVISIONS)
+                .waiting()).isNotNull();
         down.getMetadata().getOwnerReferences().getFirst().setController(false);
-        assertThat(check(daemonSet(2, 1), before, () -> nodes, () -> List.of(ready, down), null).waiting()).isNotNull();
+        assertThat(check(daemonSet(2, 1), before, () -> nodes, () -> List.of(ready, down), REVISIONS)
+                .waiting()).isNotNull();
     }
 
     @Test

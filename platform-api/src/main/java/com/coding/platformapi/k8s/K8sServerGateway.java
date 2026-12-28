@@ -138,6 +138,12 @@ public class K8sServerGateway {
         return exchangeWith(streamRestClient, method, path, params, body, respType);
     }
 
+    /** 只有实例创建、调整和删除依赖写入回执决定后续台账或清理动作。 */
+    private static boolean middlewareWrite(String path) {
+        return path.startsWith("/middleware/") && (path.endsWith("/instances")
+                || path.endsWith("/instances/scale") || path.endsWith("/instances/delete"));
+    }
+
     /** 向执行面发送请求并按调用方声明的类型读取响应。 */
     private <T> T exchangeWith(RestClient client, HttpMethod method, String path, Map<String, String> params,
                                Object body, JavaType respType) {
@@ -160,6 +166,11 @@ public class K8sServerGateway {
             if (K8sComponentClient.ISTIO_HTTPS_PATH.equals(path)) {
                 // 序列化或上游异常可能包含 PEM，禁止将异常详情转给日志和操作记录。
                 throw new CloudPlatformException(EnumResponseType.ERROR, "调用 Istio HTTPS 证书接口失败");
+            }
+            if (middlewareWrite(path)) {
+                // 传输中断可能发生在集群写入后，不能把它当成业务拒绝，也不打印请求内容。
+                log.error("中间件执行面未返回回执，路径 {}，异常类型 {}", path, e.getClass().getSimpleName());
+                throw new MiddlewareResultUnknownException();
             }
             log.error("调用 k8s-server {} {} 失败", method, path, e);
             throw new CloudPlatformException(EnumResponseType.ERROR, "调用 k8s-server 失败: " + e.getMessage());
@@ -210,6 +221,10 @@ public class K8sServerGateway {
                 throw new K8sServerUnauthorizedException(EnumResponseType.USER_UN_LOGIN.getCode(),
                         "k8s-server 拒绝了凭据 (HTTP 401)");
             }
+            if (middlewareWrite(path)) {
+                log.error("中间件操作响应无法解析，路径 {}，HTTP {}，异常类型 {}", path, status, e.getClass().getSimpleName());
+                throw new MiddlewareResultUnknownException();
+            }
             if (in.totalBytes() == 0) {
                 log.error("k8s-server {} 返回空响应，HTTP {}", path, status);
                 throw new CloudPlatformException(EnumResponseType.ERROR,
@@ -224,6 +239,10 @@ public class K8sServerGateway {
             log.error("解析 k8s-server {} 响应失败（HTTP {}，共 {} 字节，前 8KB：{}）",
                     path, status, in.totalBytes(), in.previewText(), e);
             throw new CloudPlatformException(EnumResponseType.ERROR, "k8s-server 响应解析失败");
+        }
+        // 代理错误或无业务码的响应不能证明集群未执行写入。
+        if (middlewareWrite(path) && status != 401 && (status >= 500 || resp == null || resp.getCode() == null)) {
+            throw new MiddlewareResultUnknownException();
         }
         if (resp == null || resp.getCode() == null || !resp.getCode().equals(EnumResponseType.SUCCESS.getCode())) {
             Integer code = resp != null && resp.getCode() != null ? resp.getCode() : EnumResponseType.ERROR.getCode();

@@ -11,6 +11,8 @@ import com.coding.common.models.k8s.dto.NodeEventDTO;
 import com.coding.common.models.k8s.dto.NodePodStatDTO;
 import com.coding.common.models.k8s.dto.NodeTaintDTO;
 import com.coding.k8score.converter.CommonConverter;
+import com.coding.k8score.converter.impl.core.NodeAddresses;
+import com.coding.k8score.util.QuantityUtil;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.api.model.DeleteOptionsBuilder;
 import io.fabric8.kubernetes.api.model.Container;
@@ -19,7 +21,6 @@ import io.fabric8.kubernetes.api.model.ListOptions;
 import io.fabric8.kubernetes.api.model.ListOptionsBuilder;
 import io.fabric8.kubernetes.api.model.Event;
 import io.fabric8.kubernetes.api.model.Node;
-import io.fabric8.kubernetes.api.model.NodeAddress;
 import io.fabric8.kubernetes.api.model.NodeCondition;
 import io.fabric8.kubernetes.api.model.NodeSpec;
 import io.fabric8.kubernetes.api.model.NodeStatus;
@@ -36,13 +37,16 @@ import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.utils.Serialization;
 import org.springframework.util.StringUtils;
 
+import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 
 /**
  * core/v1 Node 操作（集群级）。节点无平台侧 create/delete；提供 cordon/uncordon、drain、标签+Taint 编辑、
@@ -86,7 +90,10 @@ public class CoreV1NodeOperations {
         if (StringUtils.hasText(fieldSelector)) {
             o.setFieldSelector(fieldSelector);
         }
-        List<NodeDTO> nodes = client.nodes().list(o).getItems().stream().map(converter::revert).toList();
+        // 空行没有节点身份，不能参与后续的硬件发现或切片匹配。
+        List<NodeDTO> nodes = client.nodes().list(o).getItems().stream()
+                .filter(Objects::nonNull).map(converter::revert).toList();
+        // 仅对发现结果待确认且带相关特征标签的节点补查 NFD。
         NfdGpuDiscovery.complete(client, nodes);
         return nodes;
     }
@@ -117,40 +124,46 @@ public class CoreV1NodeOperations {
     }
 
     /**
-     * 窄投影的纯函数部分（供单测）。无 status 的节点（刚注册）不抛异常：两个 IP 为 null、ready=false，
-     * 由前端跳过 —— 它有 IP 才可能被选为直连 host。
+     * 仅提取租户直连所需的节点名、内外网 IP 和 Ready 标记。未上报状态的节点保留名称。
+     *
+     * @param nodes 集群节点列表
+     * @return 按原顺序生成的节点地址列表
      */
     public List<NodeAddressDTO> projectAddresses(List<Node> nodes) {
         List<NodeAddressDTO> out = new ArrayList<>();
         if (nodes == null) {
             return out;
         }
-        for (Node n : nodes) {
-            NodeAddressDTO dto = new NodeAddressDTO();
-            dto.setName(n.getMetadata() != null ? n.getMetadata().getName() : null);
-            dto.setReady(false);
-            NodeStatus st = n.getStatus();
-            if (st != null) {
-                if (st.getAddresses() != null) {
-                    for (NodeAddress a : st.getAddresses()) {
-                        if ("InternalIP".equals(a.getType())) {
-                            dto.setInternalIp(a.getAddress());
-                        } else if ("ExternalIP".equals(a.getType())) {
-                            dto.setExternalIp(a.getAddress());
-                        }
-                    }
-                }
-                if (st.getConditions() != null) {
-                    for (NodeCondition c : st.getConditions()) {
-                        if ("Ready".equals(c.getType())) {
-                            dto.setReady("True".equals(c.getStatus()));
-                        }
-                    }
-                }
+        for (Node node : nodes) {
+            if (node == null) {
+                continue;
             }
+            NodeAddressDTO dto = new NodeAddressDTO();
+            dto.setName(node.getMetadata() == null ? null : node.getMetadata().getName());
+            NodeStatus status = node.getStatus();
+            // 只复用地址选择，不读取节点标签、容量、设备和 Pod 信息。
+            if (status != null) {
+                dto.setInternalIp(NodeAddresses.preferredIp(status.getAddresses(), "InternalIP"));
+                dto.setExternalIp(NodeAddresses.preferredIp(status.getAddresses(), "ExternalIP"));
+            }
+            // 直连只在最后一条 Ready 的状态为 True 时标作就绪。
+            dto.setReady(status != null && isReady(status.getConditions()));
             out.add(dto);
         }
         return out;
+    }
+
+    private boolean isReady(List<NodeCondition> conditions) {
+        if (conditions == null) {
+            return false;
+        }
+        boolean ready = false;
+        for (NodeCondition condition : conditions) {
+            if (condition != null && "Ready".equals(condition.getType())) {
+                ready = "True".equals(condition.getStatus());
+            }
+        }
+        return ready;
     }
 
     /**
@@ -198,24 +211,48 @@ public class CoreV1NodeOperations {
         return converter.revert(updated);
     }
 
-    /** 整体替换标签 + Taint（前端提交全量）。 */
+    /**
+     * 只整体替换本次提交的字段，保留其他调度配置。
+     *
+     * @param name 节点名称
+     * @param labels 新标签，null 保持原值，空映射清空
+     * @param taints 新污点，null 保持原值，空列表清空
+     * @return 编辑后的节点基础信息，不含额外查询的 GPU 和 Pod 统计
+     * @throws CloudPlatformException 名称缺失或污点列表包含空项
+     */
     public NodeDTO updateLabelsTaints(String name, Map<String, String> labels, List<NodeTaintDTO> taints) {
         requireName(name);
-        Node updated = client.nodes().withName(name).edit(n -> {
-            n.getMetadata().setLabels(labels != null ? new LinkedHashMap<>(labels) : new LinkedHashMap<>());
-            if (n.getSpec() == null) {
-                n.setSpec(new NodeSpec());
+        if (taints != null && taints.stream().anyMatch(Objects::isNull)) {
+            throw new CloudPlatformException(EnumResponseType.INVALID_FORMAT_FAIL, "节点污点列表不能包含空项");
+        }
+        // 在同一次 edit 中读取当前值，仅修改用户明确提交的字段。
+        Node updated = client.nodes().withName(name).edit(node -> {
+            if (labels != null) {
+                node.getMetadata().setLabels(new LinkedHashMap<>(labels));
             }
-            List<Taint> ts = new ArrayList<>();
             if (taints != null) {
-                for (NodeTaintDTO t : taints) {
-                    ts.add(new TaintBuilder().withKey(t.getKey()).withValue(t.getValue()).withEffect(t.getEffect()).build());
-                }
+                NodeSpec spec = node.getSpec() == null ? new NodeSpec() : node.getSpec();
+                List<Taint> existing = spec.getTaints() == null ? List.of() : spec.getTaints();
+                // 按表单顺序重建列表，未改动的 NoExecute 污点保留集群记录的生效时间。
+                spec.setTaints(taints.stream().map(row -> toTaint(row, existing))
+                        .collect(Collectors.toCollection(ArrayList::new)));
+                node.setSpec(spec);
             }
-            n.getSpec().setTaints(ts);
-            return n;
+            return node;
         });
         return converter.revert(updated);
+    }
+
+    /** 表单将未填写的值回传为空串。键、值和作用方式均相同才能沿用原污点的 timeAdded。 */
+    private Taint toTaint(NodeTaintDTO row, List<Taint> existing) {
+        for (Taint current : existing) {
+            if (current != null && Objects.equals(current.getKey(), row.getKey())
+                    && Objects.equals(current.getEffect(), row.getEffect())
+                    && Objects.toString(current.getValue(), "").equals(Objects.toString(row.getValue(), ""))) {
+                return current;
+            }
+        }
+        return new TaintBuilder().withKey(row.getKey()).withValue(row.getValue()).withEffect(row.getEffect()).build();
     }
 
     /**
@@ -392,20 +429,12 @@ public class CoreV1NodeOperations {
         return (long) Math.round(Double.parseDouble(q.getAmount()) * 1000);
     }
 
-    private long memToBytes(Quantity q) {
-        if (q == null) {
+    /** 按完整 Quantity 区分十进制和二进制单位，正的不足一字节部分向上取整。 */
+    private long memToBytes(Quantity quantity) {
+        if (quantity == null) {
             return 0L;
         }
-        String f = q.getFormat();
-        double n = Double.parseDouble(q.getAmount());
-        return switch (f == null ? "" : f) {
-            case "m" -> (long) (n / 1024);
-            case "k", "K" -> (long) (n * 1024);
-            case "M", "Mi" -> (long) (n * 1024 * 1024);
-            case "G", "Gi" -> (long) (n * 1024L * 1024 * 1024);
-            case "T", "Ti" -> (long) (n * 1024L * 1024 * 1024 * 1024);
-            default -> (long) n; // 纯字节
-        };
+        return QuantityUtil.toBase(quantity).setScale(0, RoundingMode.CEILING).longValueExact();
     }
 
     /** 节点相关事件（跨命名空间全量拉取后内存过滤）：

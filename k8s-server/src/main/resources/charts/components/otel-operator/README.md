@@ -106,16 +106,20 @@ data stream；写普通索引就 404。修法见 §6.2。
 
 | 字段 | 必填 | 默认 | 说明 |
 |---|---|---|---|
-| `tempoEndpoint` | 是 | MANAGEMENT：`platform-tempo.monitor.svc:4317`；BUSINESS：空 | collector 的 traces 目标，gRPC `host:port`，不带 scheme |
+| `tempoEndpoint` | 是 | MANAGEMENT：`platform-tempo.monitor.svc:4317`；BUSINESS：空 | collector 的 traces 目标，gRPC `host:port`，IPv6 如 `[2001:db8::1]:4317`，端口为 1 至 65535 |
 | `samplingPercentage` | 否 | `10` | 1..100 |
 | `gatewayReplicas` | 否 | `1` | gateway 副本数（整数） |
 | `logsEnabled` | 否 | `false` | 打开后 gateway 增加 logs 管道 |
+| `gatewayCpuRequest` / `gatewayCpuLimit` | 否 | `200m` / `1` | CPU 请求量不得超过上限，按单位换算后比较 |
+| `gatewayMemoryRequest` / `gatewayMemoryLimit` | 否 | `256Mi` / `1Gi` | 内存请求量不得超过上限，允许 `1024Mi` 与 `1Gi` 等量 |
 | `tempoRetention` | 否 | `168h` | Tempo 保留期（chart 默认 24h） |
 | `tempoTlsMode` | 否 | `plaintext` | `plaintext` / `tls` / `tls-skip-verify` |
 | `tempoStorage.*` | MANAGEMENT 必填 | — | 见 Tempo README |
-| `es.endpoint` | 日志开启必填 | — | 完整 URL，必须带 `http(s)://` |
+| `es.endpoint` | 日志开启必填 | — | HTTP(S) 服务地址，可带端口和代理路径，不带凭据、查询参数或片段 |
 | `es.credentialSecret` | 日志开启必填 | — | `monitor` 内，key 固定 `username` / `password` |
-| `es.insecureSkipVerify` | 否 | `true` | ECK 自签证书 |
+| `es.insecureSkipVerify` | 否 | 表单默认 `true` | HTTPS 使用 `false` 校验证书，`true` 跳过校验，与 Tempo 的 TLS 设置独立 |
+
+升级前请核对 ES 证书与表单选项。旧版本固定跳过校验，升级后会按快照中保存的布尔值执行。若快照已选 `false`，请确保网关信任 ES 证书且地址与证书匹配。未保存该开关的旧快照沿用原行为。关闭日志时保留 ES 设置，不创建日志管道或引用 ES Secret。
 
 ## 5. 契约 values（operator）
 
@@ -140,6 +144,8 @@ contrib 镜像不能换回默认 `-k8s` 发行版：**没有 elasticsearch expor
 | `platform-instrumentation` | ✓ | — | 只开追踪 |
 | `platform-instrumentation-logs` | — | ✓ | 只开应用日志（sampler `always_off`） |
 | `platform-instrumentation-all` | ✓ | ✓ | 两者都开 |
+
+仅追踪模板显式设置 `OTEL_LOGS_EXPORTER=none`，另外两种模板设置 `otlp`。同时启用追踪与文件日志时，探针只发链路，文件日志由 sidecar 采集。已运行的 Pod 需要重新注入才能更新探针环境变量。
 
 ### 6.2 ES exporter（mapping mode = none）
 
@@ -166,16 +172,19 @@ logstash_format: { enabled: true, prefix_separator: "-", date_format: "%Y.%m.%d"
   "no pipeline" 错误）。应用指标统一由 Prometheus + ServiceMonitor 采集；
 - sidecar：文件日志用，只有工作负载显式开启时注入；卷 `platform-otel-logs`（emptyDir）；
   采哪个文件由 Pod 注解 `platform.coding/otel-log-file` 经 downward API 注入 `OTEL_FILELOG_INCLUDE`；
-  sidecar 通过 Downward API 携带 Pod UID。网关先清除业务自报的空间名称、分配 ID 和 Pod IP，
-  再按连接来源与 Pod UID 同时匹配 Pod，从 Namespace 的 platform.ackcp.cloud/allocation-id 读取归属。
+  sidecar 通过 Downward API 携带 Pod UID。网关先清除自报的命名空间、分配 ID、Pod IP 及
+  Pod、Deployment、StatefulSet、DaemonSet、Job 和 Node 名称，再按连接来源与 Pod UID 同时匹配 Pod。
+  匹配成功后从集群补齐名称，从 Namespace 的 `platform.ackcp.cloud/allocation-id` 标签读取归属。
   业务 Pod 的 SA 无需读取集群元数据。经过代理、丢失源地址或缺少 UID 时，租户无法查询这些数据。
   组件升级后应检查已注入的应用是否携带 k8s.pod.uid，必要时滚动更新。
+
+Collector 0.161.0 仍接受 `k8sattributes`、`otlp` 导出器和 `filelog`，启动时会提示这些别名已弃用。升级镜像前应复测 `k8s_attributes`、`otlp_grpc` 和 `file_log`，同时核对管道中的引用及处理器顺序。
 
 ### 6.4 安装后平台做的动作
 
 | 时机 | 动作 |
 |---|---|
-| helm 前 | Tempo 凭证 Secret → `monitor/platform-tempo-objstore`；ES Secret → `monitor/platform-otel-es` |
+| helm 前 | Tempo 凭证 Secret → `monitor/platform-tempo-objstore`；仅启用日志时复制 ES Secret → `monitor/platform-otel-es` |
 | helm 后 | collector ServiceMonitor（无 CRD 则跳过） |
 | helm 后 | ingress gateway 的 `Telemetry`（Gateway/CRD 缺失则跳过） |
 

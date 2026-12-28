@@ -405,6 +405,7 @@ const clusterDesc = computed(() => {
             <template #default="{ row }">
               <el-tag v-if="row.deliveryStatus === 'SENT'" size="small" type="success" effect="plain">已发送</el-tag>
               <el-tag v-else-if="row.deliveryStatus === 'FAILED'" size="small" type="danger" effect="plain" :title="row.deliveryError">失败</el-tag>
+              <el-tag v-else-if="row.deliveryStatus === 'UNKNOWN'" size="small" type="warning" effect="plain" :title="row.deliveryError">结果未知</el-tag>
               <el-tag v-else-if="row.deliveryStatus === 'PENDING'" size="small" type="info" effect="plain">发送中</el-tag>
               <span v-else class="muted">—</span>
             </template>
@@ -471,6 +472,7 @@ const clusterDesc = computed(() => {
         <el-descriptions-item label="投递">
           <el-tag v-if="detail?.deliveryStatus === 'SENT'" size="small" type="success" effect="plain">已发送</el-tag>
           <el-tag v-else-if="detail?.deliveryStatus === 'FAILED'" size="small" type="danger" effect="plain">失败</el-tag>
+          <el-tag v-else-if="detail?.deliveryStatus === 'UNKNOWN'" size="small" type="warning" effect="plain">结果未知</el-tag>
           <el-tag v-else-if="detail?.deliveryStatus === 'PENDING'" size="small" type="info" effect="plain">发送中</el-tag>
           <span v-else class="muted">—</span>
           <div v-if="detail?.deliveryError" class="muted">{{ detail.deliveryError }}</div>

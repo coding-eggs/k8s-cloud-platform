@@ -138,6 +138,12 @@ public class NotificationChannelService {
         return c != null && !Boolean.FALSE.equals(c.getEnabled());
     }
 
+    /** 候选渠道和发送前的复核共用同一条件。无租户归属的事件只能使用启用的全局渠道。 */
+    public static boolean availableTo(NotificationChannel channel, String tenantId) {
+        return isEnabled(channel)
+                && (!StringUtils.hasText(channel.getTenantId()) || channel.getTenantId().equals(tenantId));
+    }
+
     /** 发送用：把 passwordEnc 解成 password，去掉 passwordEnc。 */
     public Map<String, String> decryptedConfig(NotificationChannel c) {
         Map<String, String> cfg = parse(c.getConfig());

@@ -9,7 +9,6 @@ import com.coding.data.mapper.auth.PlatformUserMapper;
 import com.coding.data.models.auth.PlatformUser;
 import com.coding.data.models.system.SecurityRole;
 import com.coding.data.models.system.SecurityUser;
-import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.Data;
@@ -83,6 +82,8 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain defaultSecurityFilterChain(HttpSecurity http, Properties properties,
             SessionRegistry sessionRegistry, DaoAuthenticationProvider formLoginProvider) throws Exception {
+        // Spring Session 在应用上下文路径下签发 SESSION，失效跳转和登出按同一路径清理。
+        CookieClearingLogoutHandler sessionCookieHandler = new CookieClearingLogoutHandler("SESSION");
         http
                 .authenticationManager(new ProviderManager(formLoginProvider))
                 .authorizeHttpRequests(authorize ->
@@ -138,11 +139,8 @@ public class SecurityConfig {
                                         response.getWriter().write(jsonMapper.writeValueAsString(responseData));
                                     }else {
                                         log.info("session 不可用 重定向到登录页");
-                                        //清除session
-                                        Cookie cookie = new Cookie("JSESSIONID",null);
-                                        cookie.setMaxAge(0);
-                                        cookie.setPath("/");
-                                        response.addCookie(cookie);
+                                        // 服务端已没有该会话，跳转前清理旧 Cookie，避免登录页再次触发失效处理。
+                                        sessionCookieHandler.logout(request, response, null);
                                         response.sendRedirect(request.getContextPath() + "/login.html");
                                     }
                                 })
@@ -162,11 +160,7 @@ public class SecurityConfig {
                                         response.getWriter().write(jsonMapper.writeValueAsString(responseData));
                                     }else {
                                         log.info("session 过期 重定向到登录页");
-                                        //清除session
-                                        Cookie cookie = new Cookie("JSESSIONID",null);
-                                        cookie.setMaxAge(0);
-                                        cookie.setPath("/");
-                                        response.addCookie(cookie);
+                                        // 并发会话过滤器已先执行登出处理器，直接跳转到登录页。
                                         response.sendRedirect(request.getContextPath() + "/login.html");
                                     }
                                 })
@@ -181,10 +175,8 @@ public class SecurityConfig {
                 // LogoutFilter 排在授权过滤器之前，会话已过期时重复调用是幂等 no-op（不报错）。
                 .logout(logout -> logout
                         .logoutUrl("/session/logout")
-                        // SecurityContextLogoutHandler（默认）invalidate 掉 Redis 会话；Spring Session 会在
-                        // 响应提交时把 SESSION cookie 置为过期。这里再显式清一次同名 cookie 兜底——
-                        // 默认的 CookieClearingLogoutHandler 清的是 JSESSIONID，而本应用的会话 cookie 名是 SESSION。
-                        .addLogoutHandler(new CookieClearingLogoutHandler("SESSION"))
+                        // 即使 Redis 会话已经失效，登出仍需清除浏览器中的会话 Cookie。
+                        .addLogoutHandler(sessionCookieHandler)
                         .logoutSuccessHandler((request, response, authentication) -> {
                             response.setContentType(MediaType.APPLICATION_JSON_VALUE);
                             response.setCharacterEncoding(StandardCharsets.UTF_8.name());

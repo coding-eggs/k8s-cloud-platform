@@ -84,25 +84,25 @@ spec:
           {{- if or .Values.workload.env .Values.workload.secretEnv .Values.workload.inlineEnv .Values.workload.extraEnv }}
           env:
             {{- range .Values.workload.env }}
-            - name: {{ .name }}
+            - name: {{ .name | quote }}
               valueFrom:
                 configMapKeyRef:
-                  name: {{ include "app.name" $ }}-env
-                  key: {{ .name }}
+                  name: {{ printf "%s-env" (include "app.name" $) | quote }}
+                  key: {{ .name | quote }}
             {{- end }}
             {{- range .Values.workload.secretEnv }}
-            - name: {{ .name }}
+            - name: {{ .name | quote }}
               valueFrom:
                 secretKeyRef:
-                  name: {{ .secretName }}
-                  key: {{ .secretKey }}
+                  name: {{ .secretName | quote }}
+                  key: {{ .secretKey | quote }}
             {{- end }}
             {{- range .Values.workload.inlineEnv }}
-            - name: {{ .name }}
+            - name: {{ .name | quote }}
               value: {{ .value | quote }}
             {{- end }}
             {{- range .Values.workload.extraEnv }}
-            - name: {{ .name }}
+            - name: {{ .name | quote }}
               value: {{ .value | quote }}
             {{- end }}
           {{- end }}

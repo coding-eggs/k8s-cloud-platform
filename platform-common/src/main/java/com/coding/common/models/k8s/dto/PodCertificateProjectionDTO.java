@@ -5,12 +5,12 @@ import lombok.Data;
 
 import java.util.Map;
 
-/** Pod 证书投影（Kubelet 自动生成密钥并向 signer 申请证书，自动轮换；credentialBundlePath 与 keyPath+certificateChainPath 二选一）。 */
+/** Pod 证书投影。证书包、私钥和证书链至少指定一个输出文件，各路径不能重复。 */
 @Data
-@Schema(description = "Pod 证书投影（Kubelet 自动生成密钥并向 signer 申请证书，自动轮换；credentialBundlePath 与 keyPath+certificateChainPath 二选一）")
+@Schema(description = "Kubelet 申请并轮换 Pod 证书。证书包、私钥和证书链至少填写一个相对路径，各路径不能重复")
 public class PodCertificateProjectionDTO {
 
-    @Schema(description = "CSR 指向的签名者名（必填）")
+    @Schema(description = "Pod 证书请求使用的签名者名（必填）")
     private String signerName;
 
     @Schema(description = "Kubelet 生成的密钥类型：RSA3072/RSA4096/ECDSAP256/ECDSAP384/ECDSAP521/ED25519（必填）")
@@ -19,10 +19,10 @@ public class PodCertificateProjectionDTO {
     @Schema(description = "凭据 bundle 写入路径（单文件：PKCS#8 私钥 + 证书链，推荐）")
     private String credentialBundlePath;
 
-    @Schema(description = "私钥写入路径（与 certificateChainPath 配套，非推荐）")
+    @Schema(description = "单独写入私钥的相对路径")
     private String keyPath;
 
-    @Schema(description = "证书链写入路径（与 keyPath 配套，非推荐）")
+    @Schema(description = "单独写入证书链的相对路径")
     private String certificateChainPath;
 
     @Schema(description = "证书最大有效期秒数（缺省 86400；下限 3600，上限 7862400）")

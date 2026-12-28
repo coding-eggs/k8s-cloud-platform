@@ -9,8 +9,8 @@ import java.util.List;
 /**
  * 服务网格拓扑：节点 = 工作负载，边 = 「谁调谁」。
  *
- * <p>⚠️ {@code meshMetricsAvailable} 判的是「这个集群**在不在采集**网格指标」（哨兵 {@code istio_build}），
- * <b>不是</b>「有没有流量」。两者主查询都是空的，只有哨兵能分开 —— 前端因此有两种不同的空态文案。
+ * <p>平台通过 istio_build 判断集群采集状态。租户只统计两端在其分配范围内的 L4、L7 序列，
+ * 即使当前窗口没有流量，也可通过仍存在的序列确认采集状态。
  */
 @Data
 @Schema(description = "服务网格拓扑")
@@ -25,7 +25,7 @@ public class MeshTopologyResponse {
     @Schema(description = "查询时间窗（秒）")
     private int windowSeconds;
 
-    @Schema(description = "true = 这个集群在采集网格指标（与有没有流量无关）")
+    @Schema(description = "当前身份可见的网格指标是否已采集，包含 L4 和 L7")
     private boolean meshMetricsAvailable;
 
     /** 拓扑里的一个节点。 */

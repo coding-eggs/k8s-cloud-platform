@@ -9,10 +9,12 @@ import java.util.Date;
 public class AlertDelivery {
     private Long id;
     private Long eventId;
+    /** 领取时核对事件所属集群，投递表通过 event_id 关联，不重复存储该字段。 */
+    private String clusterId;
     private String channelCode;
     /** 投递时的告警状态 firing/resolved */
     private String alertStatus;
-    /** PENDING/SENT/FAILED */
+    /** PENDING/SENT/FAILED/UNKNOWN，UNKNOWN 表示无法确认是否已交给发送器。 */
     private String status;
     private Integer attempts;
     private String lastError;

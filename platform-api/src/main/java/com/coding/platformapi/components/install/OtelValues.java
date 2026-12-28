@@ -64,17 +64,20 @@ final class OtelValues {
     }
 
     /** 先补充模板变量，再给最后一次 Operator 发布生成采集对象。 */
-    static List<ReleaseSpec> resolve(List<ReleaseSpec> releases, Map<String, String> context, OtelInstallRequest otel) {
+    static List<ReleaseSpec> resolve(List<ReleaseSpec> releases, Map<String, String> context, OtelInstallRequest otel,
+                                     String physicalBucket) {
         context.put("tempo.endpoint", otel.getTempoEndpoint());
         // 将表单中的采样百分比换成 OTel 使用的比例，例如 25 转为 0.25。
         context.put("otel.sampling", samplingRatio(otel.getSamplingPercentage()));
         if (otel.getTempoStorage() != null) {
             // Tempo 的 S3 地址只保留主机和端口，传输协议由单独的配置项控制。
             context.put("tempo.minio.endpoint", tempoMinioHost(otel.getTempoStorage().getEndpoint()));
-            context.put("tempo.minio.bucket", otel.getTempoStorage().getBucket());
+            // 平台模式使用本次核对过的台账全名，外部模式直接使用用户指定的桶名。
+            context.put("tempo.minio.bucket", physicalBucket);
         }
-        if (otel.getEs() != null) {
-            context.put("otel.es.endpoint", otel.getEs().getEndpoint());
+        EsConfig es = otel.getEs();
+        if (es != null) {
+            context.put("otel.es.endpoint", es.getEndpoint());
         }
 
         // Instrumentation/collector 只下发给**最后一个** otel-operator release（第二遍）；
@@ -92,13 +95,13 @@ final class OtelValues {
             Map<String, Object> values = r.contractValues();
             if (i == lastOtelOperator) {
                 Map<String, Object> copy = new LinkedHashMap<>(values);
-                // 根据日志开关、网关副本数、资源配置和 Tempo TLS 模式生成采集配置。
-                copy.put("extraObjects", OtelObjects.build(
-                        Boolean.TRUE.equals(otel.getLogsEnabled()), otel.getGatewayReplicas(),
-                        otel.getTempoTlsMode(),
-                        new OtelObjects.GatewayResources(otel.getGatewayCpuRequest(),
-                                otel.getGatewayMemoryRequest(), otel.getGatewayCpuLimit(),
-                                otel.getGatewayMemoryLimit())));
+                OtelObjects.GatewayResources resources = new OtelObjects.GatewayResources(
+                        otel.getGatewayCpuRequest(), otel.getGatewayMemoryRequest(),
+                        otel.getGatewayCpuLimit(), otel.getGatewayMemoryLimit());
+                // 分开传入 Tempo 模式与 ES 证书开关，避免把布尔值渲染为模板字符串。
+                copy.put("extraObjects", OtelObjects.build(Boolean.TRUE.equals(otel.getLogsEnabled()),
+                        otel.getGatewayReplicas(), otel.getTempoTlsMode(), resources,
+                        es != null && es.isInsecureSkipVerify()));
                 values = copy;
             }
             // Tempo 保留期按表单注入（chart 默认只有 24h）
@@ -179,13 +182,14 @@ final class OtelValues {
         if (otel.getTempoStorage() != null) {
             TempoStorageConfig s = otel.getTempoStorage();
             Map<String, Object> t = new LinkedHashMap<>();
-            // source 必须记：不记的话编辑表单分不清「平台对象存储 / 外部地址」，
-            // 回填时 source 为 null → 前端落进「外部地址」分支（2026-10-30 用户实报）
             t.put("source", s.getSource());
-            // 逻辑桶名单独记：bucket 是平台拼出的真实全名，直接回填会拼成 t-xxx-t-xxx-xxx
             t.put("bucketName", s.getBucketName());
+            if (TempoStorageConfig.SOURCE_PLATFORM.equals(s.getSource())) {
+                // 逻辑名可以跨租户重复，后续操作必须校验原租户及同一条桶记录。
+                t.put("tenantId", s.getTenantId());
+                t.put("bucketId", s.getBucketId());
+            }
             t.put("endpoint", s.getEndpoint());
-            t.put("bucket", s.getBucket());
             // 平台和外部存储都只保存 Secret 名与命名空间，未配置引用时记录空对象。
             t.put("credentialSecret", secretRefSnapshot(s.getCredentialSecret()));
             t.put("insecureSkipVerify", s.isInsecureSkipVerify());
@@ -232,26 +236,24 @@ final class OtelValues {
         out.setGatewayMemoryRequest(asString(map.get("gatewayMemoryRequest")));
         out.setGatewayCpuLimit(asString(map.get("gatewayCpuLimit")));
         out.setGatewayMemoryLimit(asString(map.get("gatewayMemoryLimit")));
-        // 恢复 Tempo 存储来源和桶名，同时兼容未保存来源字段的旧快照。
+        // 恢复存储来源、唯一的表单桶名以及服务端保存的桶绑定。
         out.setTempoStorage(tempoStorageOf(map.get("tempoStorage")));
         // 恢复日志导出地址和 ES 凭据引用，供下次启用日志采集时使用。
         out.setEs(esOf(map.get("es")));
         return out;
     }
 
-    /** 兼容仅记录实际桶名和凭据引用的旧版本。 */
+    /** 发证前还要在目标集群中核实托管桶的身份。 */
     private static TempoStorageConfig tempoStorageOf(Object value) {
         if (!(value instanceof Map<?, ?> map)) {
             return null;
         }
         TempoStorageConfig out = new TempoStorageConfig();
-        // 旧快照缺少来源时，结合专用 Secret 名和桶名格式判断是否使用平台存储。
-        out.setSource(TempoStorageConfig.sourceOf(map));
-        // 平台桶回填逻辑名，避免下次提交时重复拼接租户前缀。
-        out.setBucketName(TempoStorageConfig.logicalBucket(out.getSource(),
-                map.get("bucketName"), map.get("bucket")));
+        out.setSource(asString(map.get("source")));
+        out.setBucketName(asString(map.get("bucketName")));
+        out.setTenantId(asString(map.get("tenantId")));
+        out.setBucketId(asString(map.get("bucketId")));
         out.setEndpoint(asString(map.get("endpoint")));
-        out.setBucket(asString(map.get("bucket")));
         out.setCredentialSecret(secretRefOf(map.get("credentialSecret")));
         out.setInsecureSkipVerify(Boolean.TRUE.equals(map.get("insecureSkipVerify")));
         out.setPlaintext(map.get("plaintext") instanceof Boolean b ? b : null);
@@ -266,7 +268,9 @@ final class OtelValues {
         EsConfig out = new EsConfig();
         out.setEndpoint(asString(map.get("endpoint")));
         out.setCredentialSecret(secretRefOf(map.get("credentialSecret")));
-        out.setInsecureSkipVerify(Boolean.TRUE.equals(map.get("insecureSkipVerify")));
+        // 只有未记录开关的旧快照沿用跳过校验的历史行为，显式 false 必须保留。
+        out.setInsecureSkipVerify(!map.containsKey("insecureSkipVerify")
+                || Boolean.TRUE.equals(map.get("insecureSkipVerify")));
         return out;
     }
 

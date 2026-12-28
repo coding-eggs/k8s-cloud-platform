@@ -11,10 +11,10 @@ public class ClusterTrustBundleProjectionDTO {
     @Schema(description = "按对象名选择单个 ClusterTrustBundle（与 signerName/labelSelector 互斥）")
     private String name;
 
-    @Schema(description = "按签名者名选择全部匹配的 ClusterTrustBundle（与 name 互斥）")
+    @Schema(description = "按签名者和 labelSelector 选择信任根，与 name 互斥")
     private String signerName;
 
-    @Schema(description = "标签选择器，仅在设置 signerName 时生效（与 name 互斥）")
+    @Schema(description = "仅供 signerName 使用。省略时不匹配任何信任根，空对象 {} 匹配该签名者的全部信任根")
     private LabelSelectorDTO labelSelector;
 
     @Schema(description = "引用的 ClusterTrustBundle 不可用时是否不阻塞 Pod 启动")

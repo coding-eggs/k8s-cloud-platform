@@ -478,8 +478,8 @@ public class SourcePreviewService {
         }
         PipelineConnectionRef ref =
                 credentials.resolveForPipeline(connectionId, "GIT", callerTenantId);
-        if (!StringUtils.hasText(ref.username()) || !StringUtils.hasText(ref.secret())) {
-            return null; // 匿名连接（没存密钥）
+        if (ref.anonymous()) {
+            return null; // 只接受授权后的显式匿名连接
         }
         return new UsernamePasswordCredentialsProvider(ref.username(), ref.secret());
     }

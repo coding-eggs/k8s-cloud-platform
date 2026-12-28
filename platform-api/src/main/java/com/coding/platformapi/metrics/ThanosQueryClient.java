@@ -57,6 +57,18 @@ public class ThanosQueryClient {
                 .build();
     }
 
+    /** 拓扑需要区分集群采集状态与当前租户可见的样本。 */
+    boolean tenantView() {
+        return scope.tenantView();
+    }
+
+    /** 拓扑查询保留部分响应，使用监控短连接与读取超时，避免过期请求持续占用线程。 */
+    public <T> List<PromResult<T>> topology(String sql, Class<T> labels) {
+        Map<String, String> params = common();
+        params.put("timeout", "6s");
+        return unwrap(post(monitorClient, "/api/v1/query", params, sql, labels));
+    }
+
     /** 即时查询 → vector。time 可空（空 = now） */
     public <T> List<PromResult<T>> query(String sql, String time, Class<T> labels) {
         Map<String, String> p = common();

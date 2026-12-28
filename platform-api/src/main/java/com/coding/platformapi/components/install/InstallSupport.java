@@ -1,5 +1,8 @@
 package com.coding.platformapi.components.install;
 
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
+
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -22,6 +25,14 @@ public final class InstallSupport {
     /** 只接受快照中的文本字段，数值、布尔值和对象不隐式转成文本。 */
     public static String asString(Object value) {
         return value instanceof String s ? s : null;
+    }
+
+    /** 地址会进入快照并回显，禁止在账号段、查询串或片段中夹带认证信息。报错只标明字段。 */
+    public static void requireSafeAddress(String field, String address) {
+        if (address != null && (address.contains("@") || address.contains("?") || address.contains("#"))) {
+            throw new CloudPlatformException(EnumResponseType.ERROR,
+                    field + " 地址不能包含账号口令、查询参数或片段");
+        }
     }
 
     static boolean isBlank(String value) {

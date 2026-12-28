@@ -1,18 +1,29 @@
 package com.coding.common.models.k8s.gpu;
 
 import com.coding.common.models.k8s.dto.GpuNamespaceQuota;
-import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO;
 import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO.NodeEvidence;
+import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO;
 import com.coding.common.models.k8s.dto.NodeDTO;
 import com.coding.common.models.k8s.dto.NodeGpuDTO;
-
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.stream.Collectors;
 
-/** Builds cluster-local validation scopes from observed nodes and running operands. */
+/** 按节点设备和运行环境划分集群内的 GPU 验收组。 */
 public final class GpuValidationGroups {
     private static final String ADMIN = "platform.node-restriction.kubernetes.io/gpu-";
     private static final String MATRIX = "https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/";
@@ -39,11 +50,25 @@ public final class GpuValidationGroups {
      * @param baseline 验收基线
      * @param scope 验收范围
      * @param blockedReason 阻断验收的原因
+     * @param busyNodes 本轮满足调度条件但该规格已无空闲卡的节点，不参与指纹计算和历史快照
      */
     public record Group(String groupKey, String pool, String specId, String product, String architecture,
                         String resourceKey, String officialStatus, String officialSource, List<String> nodes,
                         String representative, Map<String, String> selector, Map<String, String> baseline,
-                        String scope, String blockedReason) {}
+                        String scope, String blockedReason, @JsonIgnore Set<String> busyNodes) {
+        public Group {
+            busyNodes = busyNodes == null ? Set.of() : Set.copyOf(busyNodes);
+        }
+
+        /** 无本轮设备用量的调用方不能推定任何节点缺卡。 */
+        public Group(String groupKey, String pool, String specId, String product, String architecture,
+                     String resourceKey, String officialStatus, String officialSource, List<String> nodes,
+                     String representative, Map<String, String> selector, Map<String, String> baseline,
+                     String scope, String blockedReason) {
+            this(groupKey, pool, specId, product, architecture, resourceKey, officialStatus, officialSource,
+                    nodes, representative, selector, baseline, scope, blockedReason, Set.of());
+        }
+    }
 
     /**
      * 参与验收分组的候选设备。
@@ -62,6 +87,10 @@ public final class GpuValidationGroups {
      * 按设备特征组织 GPU 验收分组。
      *
      * @param clusterId 目标集群标识
+     * @param nodes 本轮观测的节点及 GPU 资源
+     * @param preflight 运行组件和节点的预检信息，缺失时沿用节点可提供的证据
+     * @return 按配置指纹排序的验收组，包含可用代表节点和本轮已用满的节点
+     * @throws IllegalArgumentException 集群标识为空
      */
     public static List<Group> build(String clusterId, List<NodeDTO> nodes, GpuOperatorPreflightDTO preflight) {
         if (clusterId == null || clusterId.isBlank()) {
@@ -81,11 +110,11 @@ public final class GpuValidationGroups {
                     || !"WHOLE".equals(gpu.getMode()) || gpu.getResources().isEmpty()) {
                 continue;
             }
-            for (String key : gpu.getResources().keySet()) {
-                if (!key.startsWith(GpuNamespaceQuota.RESOURCE_PREFIX)) {
-                    continue;
-                }
-                Candidate candidate = candidate(clusterId,node,evidence.get(node.getName()),preflight,key);
+            // 只按平台整卡规格分组，不能把同一节点上其他资源的余量计入当前规格。
+            List<String> deviceKeys = gpu.getResources().keySet().stream()
+                    .filter(key -> key.startsWith(GpuNamespaceQuota.RESOURCE_PREFIX)).toList();
+            for (String key : deviceKeys) {
+                Candidate candidate = candidate(clusterId, node, evidence.get(node.getName()), preflight, key);
                 groups.computeIfAbsent(fingerprint(candidate.baseline()), unused -> new ArrayList<>()).add(candidate);
             }
         }
@@ -197,9 +226,13 @@ public final class GpuValidationGroups {
             String series = version.replaceFirst("^v", "").replaceFirst("\\.\\d+$", "");
             source = MATRIX + series + "/platform-support.html";
         }
+        // 同组可能有多台机器，原节点可调度但无余量时才认定为选点后缺卡。
+        Set<String> busyNodes = candidates.stream().filter(c -> c.blocked() == null && !c.free())
+                .map(c -> c.node().getName()).collect(Collectors.toSet());
         return new Group(key, b.get("pool"), b.get("specId"), b.get("product"), b.get("architecture"), b.get("resourceKey"),
                 officialStatus(b), source, candidates.stream().map(c -> c.node().getName()).toList(),
-                representative.map(c -> c.node().getName()).orElse(null), sample.selector(), Map.copyOf(b), sample.scope(), reason);
+                representative.map(c -> c.node().getName()).orElse(null), sample.selector(), Map.copyOf(b), sample.scope(),
+                reason, busyNodes);
     }
 
     /** Conservative subset verified against the repository's 26.7 matrix. Unreviewed combinations remain unknown. */
@@ -259,7 +292,7 @@ public final class GpuValidationGroups {
         if (!"PLATFORM".equals(controller.getOwnership()) || controller.getImage() == null) {
             return null;
         }
-        String image = controller.getImage().split("@", 2)[0];
+        String image = controller.getImage().replaceFirst("(?s)@.*$", "");
         int tag = image.lastIndexOf(':');
         if (tag > image.lastIndexOf('/')) {
             image = image.substring(0, tag);

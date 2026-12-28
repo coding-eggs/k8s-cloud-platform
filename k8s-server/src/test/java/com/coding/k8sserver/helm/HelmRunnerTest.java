@@ -2,7 +2,10 @@ package com.coding.k8sserver.helm;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.MockedStatic;
+import org.mockito.Mockito;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -19,6 +22,21 @@ class HelmRunnerTest {
 
     @TempDir
     Path tmp;
+
+    /** 在设置文件权限时失败，外层还未接管路径，临时 kubeconfig 也应被移除。 */
+    @Test
+    void permissionFailureCleansUpTheTemporaryKubeconfig() throws IOException {
+        Path file = Files.createTempFile(tmp, "kubeconfig-", ".yaml");
+        HelmRunner helm = runner(tmp.resolve("argv.log"), 0);
+        try (MockedStatic<Files> files = Mockito.mockStatic(Files.class)) {
+            files.when(() -> Files.createTempFile(tmp, "kubeconfig-", ".yaml")).thenReturn(file);
+            files.when(() -> Files.setPosixFilePermissions(Mockito.eq(file), Mockito.anySet()))
+                    .thenThrow(new IOException("permission denied"));
+            files.when(() -> Files.deleteIfExists(file)).thenCallRealMethod();
+            assertThat(helm.renderLocal(tmp, tmp.resolve("values"), "demo").ok()).isFalse();
+        }
+        assertThat(file).doesNotExist();
+    }
 
     private HelmRunner runner(Path log, int exit) {
         return runner(log, exit, Map.of(), Duration.ofMinutes(15));
@@ -301,6 +319,46 @@ class HelmRunnerTest {
 
         // POSIX 上必须是 rw-------；Windows 测试机上是 n/a（无法设 POSIX 权限，生产镜像是 Linux）
         assertThat(Files.readString(permLog)).isIn("rw-------", "n/a");
+    }
+
+    @Test
+    void renderLocalPreservesAllObjectsAndLimitsFailedOutput() throws Exception {
+        Path log = tmp.resolve("argv.log");
+        Path output = tmp.resolve("manifest.yaml");
+        Path values = Files.writeString(tmp.resolve("values.yaml"), "{}\n");
+        Path chartDir = chart();
+        HelmRunner runner = runner(log, 0, Map.of("FAKE_HELM_STDOUT_FILE", output.toString()), Duration.ofMinutes(1));
+
+        String last = "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: last}\n";
+        Files.writeString(output, last);
+        HelmResult small = runner.renderLocal(chartDir, values, "demo");
+        assertThat(small.ok()).isTrue();
+        assertThat(small.output()).isEqualTo(last);
+        assertThat(Files.readAllLines(log)).containsSubsequence("template", "--namespace", "demo", "--kubeconfig");
+
+        // 第一个对象超过日志限长时，后续对象和多字节内容也必须原样保留。
+        int limit = 64 * 1024;
+        String first = "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: first}\ndata:\n  body: " + "x".repeat(limit);
+        String manifest = first + "中文配置\n---\n" + last;
+        Files.writeString(output, manifest);
+        HelmResult large = runner.renderLocal(chartDir, values, "demo");
+        assertThat(large.ok()).isTrue();
+        assertThat(large.output()).isEqualTo(manifest);
+        HelmRunner failed = runner(log, 1, Map.of("FAKE_HELM_STDOUT_FILE", output.toString()), Duration.ofSeconds(10));
+        HelmResult error = failed.renderLocal(chartDir, values, "demo");
+        assertThat(error.ok()).isFalse();
+        assertThat(error.output()).hasSize(limit).endsWith(last);
+    }
+
+    /** Helm 成功时警告只属于诊断信息，不能混入待解析清单。 */
+    @Test
+    void warningsDoNotBecomeManifestDocuments() throws Exception {
+        Path output = Files.writeString(tmp.resolve("out.yaml"), "kind: Service\n");
+        HelmRunner runner = runner(tmp.resolve("argv.log"), 0, Map.of(
+                "FAKE_HELM_STDOUT_FILE", output.toString(), "FAKE_HELM_WARNING", "yes"), Duration.ofSeconds(10));
+        HelmResult result = runner.renderLocal(chart(), Files.writeString(tmp.resolve("v.yaml"), "{}"), "demo");
+        assertThat(result.ok()).isTrue();
+        assertThat(result.output()).isEqualTo("kind: Service\n");
     }
 
     @Test

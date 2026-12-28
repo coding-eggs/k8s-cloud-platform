@@ -98,11 +98,11 @@ spec:
             - name: http
               containerPort: 80
           env:
-            - name: A
+            - name: "A"
               valueFrom:
                 configMapKeyRef:
-                  name: shop-api-env
-                  key: A
+                  name: "shop-api-env"
+                  key: "A"
           volumeMounts:
             - name: config-files
               mountPath: "/etc/app/app.yaml"

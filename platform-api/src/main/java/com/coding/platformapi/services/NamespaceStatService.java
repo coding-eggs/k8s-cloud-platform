@@ -78,6 +78,9 @@ public class NamespaceStatService {
      *
      * @param tenantId 租户标识
      * @param clusterId 目标集群标识
+     * @param namespaces 需要读取的命名空间名称
+     * @return 按命名空间名排序的统计行，空空间也有零值行
+     * @throws IllegalStateException 取得的统计行缺失或与请求的命名空间不符
      */
     public List<NamespaceSnapshotDTO> rows(String tenantId, String clusterId, Collection<String> namespaces) {
         if (namespaces == null || namespaces.isEmpty()) {
@@ -118,39 +121,52 @@ public class NamespaceStatService {
         String clusterError = null;
         for (Map.Entry<String, String> entry : keys.entrySet()) {
             String ns = entry.getKey();
-            NamespaceSnapshotDTO s = hits.get(entry.getValue());
-            if (s == null || newest - s.getSampledAt() > SKEW_TOLERANCE_MILLIS) {
-                // 已确认连接故障后不再逐个等待超时，仍保留其他未过期的缓存行。
-                if (clusterError != null) {
-                    errors.put(ns, clusterError);
-                    continue;
-                }
-                try {
-                    s = sample(tenantId, clusterId, ns);
-                } catch (RuntimeException ex) {
-                    if (errors == null) {
-                        throw ex;
-                    }
-                    Issue issue = samplingIssue(ex);
-                    errors.put(ns, issue.reason());
-                    if (issue.clusterWide()) {
-                        clusterError = issue.reason();
-                    }
-                    continue;
-                }
-                if (s != null) {
-                    toWrite.put(entry.getValue(), s);
-                }
-            }
-            if (errors != null && (s == null || s.getStat() == null || !ns.equals(s.getStat().getNamespace()))) {
-                errors.put(ns, "未取得有效的命名空间快照");
-                toWrite.remove(entry.getValue());
+            NamespaceSnapshotDTO cached = hits.get(entry.getValue());
+            boolean stale = cached == null || newest - cached.getSampledAt() > SKEW_TOLERANCE_MILLIS;
+            // 只有租户概览允许局部缺数。遇到集群级故障后跳过后续补采，仍可使用其他有效缓存。
+            if (stale && clusterError != null) {
+                errors.put(ns, clusterError);
                 continue;
             }
-            out.add(s);
+            NamespaceSnapshotDTO row;
+            try {
+                // 按当前请求的身份补采，命中且在时间容差内时直接复用该行。
+                row = stale ? sample(tenantId, clusterId, ns) : cached;
+            } catch (RuntimeException ex) {
+                clusterError = recordFailure(errors, ns, ex);
+                continue;
+            }
+            // 单行也要与请求的键一一对应，避免两个空间返回值互换后集合校验仍通过。
+            if (row == null || row.getStat() == null || !ns.equals(row.getStat().getNamespace())) {
+                reportInvalidRow(errors, ns);
+                continue;
+            }
+            if (stale) {
+                toWrite.put(entry.getValue(), row);
+            }
+            out.add(row);
         }
         cache.setMany(toWrite, TTL);
         return out;
+    }
+
+    /** 平台批量查询沿用原异常。租户页记录当前空间的错误，并在集群级故障时返回后续补采的跳过原因。 */
+    private static String recordFailure(Map<String, String> errors, String namespace, RuntimeException failure) {
+        if (errors == null) {
+            throw failure;
+        }
+        Issue issue = samplingIssue(failure);
+        errors.put(namespace, issue.reason());
+        return issue.clusterWide() ? issue.reason() : null;
+    }
+
+    /** 没有逐空间错误栏的概览必须整批降级，不能把无效行当成空空间。 */
+    private static void reportInvalidRow(Map<String, String> errors, String namespace) {
+        String reason = "未取得有效的命名空间快照";
+        if (errors == null) {
+            throw new IllegalStateException(reason);
+        }
+        errors.put(namespace, reason);
     }
 
     /**

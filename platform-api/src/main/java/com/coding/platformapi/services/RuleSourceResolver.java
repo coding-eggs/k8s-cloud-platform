@@ -16,13 +16,12 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 「这条告警是哪个 PrometheusRule 的哪个组定义的」—— 反查的唯一实现。
+ * 根据命名空间和告警名反查定义告警的 PrometheusRule 及规则组。
  *
- * <p>Alertmanager 的 payload 里**没有 CR 名和组名**，所以只能拿 {@code (namespace, alertname)}
- * 去 K8s 对象里找。两处消费它：告警列表的「来源」列，与投递引擎按 CR 名找通知绑定。
+ * <p>告警列表展示所有匹配来源。投递时优先使用推送的 {@code platform_rule} 注解，
+ * 缺少注解时只使用能定位到唯一 CR 的结果，以免选错收件人绑定。
  *
- * <p>反查覆盖所有规则（Helm 装的、kubectl 建的都行），代价是规则改名/删除之后历史告警查不到
- * —— 调用方一律降级，不抛。
+ * <p>查询基于集群当前的规则，规则改名或删除后历史告警可能不再匹配。
  */
 @Slf4j
 @Component
@@ -48,28 +47,18 @@ public class RuleSourceResolver {
         try {
             rules = loadRules(rows, clusterId, tenantId);
         } catch (Exception e) {
-            log.warn("反查告警来源失败（cluster={}）: {}", clusterId, e.getMessage());
+            log.warn("反查告警来源失败，集群={}，异常类型={}", clusterId, e.getClass().getSimpleName());
             return null;
         }
 
-        // (namespace, alertname) → 来源；同一 CR/组可能重复（chart 里有同名规则写两次），去重
+        // 同一 CR、组和告警名只保留一次，不同来源全部留给列表展示和通知歧义判断。
         Map<String, LinkedHashSet<AlertSource>> index = new HashMap<>();
         for (PrometheusRuleDTO cr : rules) {
-            if (cr.getGroups() == null) {
+            if (cr == null || cr.getGroups() == null) {
                 continue;
             }
-            for (PrometheusRuleDTO.Group g : cr.getGroups()) {
-                if (g.getRules() == null) {
-                    continue;
-                }
-                for (PrometheusRuleDTO.Rule r : g.getRules()) {
-                    if (!StringUtils.hasText(r.getAlert())) {
-                        continue;                       // 只有 alert 规则会产生告警
-                    }
-                    index.computeIfAbsent(key(cr.getNamespace(), r.getAlert()),
-                                    k -> new LinkedHashSet<>())
-                            .add(new AlertSource(cr.getName(), g.getName()));
-                }
+            for (PrometheusRuleDTO.Group group : cr.getGroups()) {
+                indexGroup(index, cr, group);
             }
         }
 
@@ -78,18 +67,44 @@ public class RuleSourceResolver {
         return out;
     }
 
-    /** 单条查询：这条告警来自哪个 CR（找不到 / 反查失败都返回 null）。投递引擎用它找通知绑定。 */
+    /** recording 规则不产生告警，不参与来源匹配。 */
+    private static void indexGroup(Map<String, LinkedHashSet<AlertSource>> index,
+                                   PrometheusRuleDTO cr, PrometheusRuleDTO.Group group) {
+        if (group == null || group.getRules() == null) {
+            return;
+        }
+        AlertSource source = new AlertSource(cr.getName(), group.getName());
+        for (PrometheusRuleDTO.Rule rule : group.getRules()) {
+            if (rule != null && StringUtils.hasText(rule.getAlert())) {
+                String key = key(cr.getNamespace(), rule.getAlert());
+                index.computeIfAbsent(key, ignored -> new LinkedHashSet<>()).add(source);
+            }
+        }
+    }
+
+    /** 查询告警所属的唯一 CR，来源不明或存在歧义时返回 null。 */
     public String crNameOf(String clusterId, String tenantId, PlatformAlertEvent e) {
         if (e == null) {
             return null;
         }
         Map<String, List<AlertSource>> index = resolve(clusterId, tenantId, List.of(e));
+        return uniqueCr(index, e);
+    }
+
+    /** 多个组可以属于同一个 CR。不同 CR 对应不同收件人绑定，不能依赖集群列表顺序。 */
+    static String uniqueCr(Map<String, List<AlertSource>> index, PlatformAlertEvent event) {
         if (index == null) {
             return null;
         }
-        List<AlertSource> hits = index.get(key(e.getNamespace(), e.getAlertname()));
-        // 同一空间内多个规则组声明同名告警时，单条反查取索引中最先加入的来源。
-        return hits == null || hits.isEmpty() ? null : hits.get(0).cr();
+        List<AlertSource> hits = index.getOrDefault(key(event.getNamespace(), event.getAlertname()), List.of());
+        String cr = null;
+        for (AlertSource source : hits) {
+            if (!StringUtils.hasText(source.cr()) || cr != null && !cr.equals(source.cr())) {
+                return null;
+            }
+            cr = source.cr();
+        }
+        return cr;
     }
 
     /**

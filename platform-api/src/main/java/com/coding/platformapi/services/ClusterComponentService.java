@@ -52,9 +52,11 @@ import tools.jackson.databind.json.JsonMapper;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 /**
@@ -82,11 +84,11 @@ public class ClusterComponentService {
     public static final String NOT_INSTALLED = "NOT_INSTALLED";
     public static final String UNKNOWN = "UNKNOWN";
 
-    // 旧缓存不含 IPAM 的 API 版本限制，滚动升级中不能复用。
-    private static final String KEY_PREFIX = "cluster:components:v4:";
+    // v5 将连接版本和采样顺序纳入校验，不读取旧实例写入的无版本列表。
+    private static final String KEY_PREFIX = "cluster:components:v5:";
     /** 45s —— 组件是分钟级变化的东西；装完想看最新状态走「重新探测」（探完覆写缓存） */
     private static final Duration TTL = Duration.ofSeconds(45);
-    private static final TypeReference<List<ComponentStatusDTO>> LIST_TYPE = new TypeReference<>() {};
+    private static final TypeReference<StatusSnapshot> STATUS_TYPE = new TypeReference<>() {};
     private static final TypeReference<Map<String, Object>> SNAPSHOT_TYPE = new TypeReference<>() {};
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
@@ -104,7 +106,7 @@ public class ClusterComponentService {
 
     /** full 投影：状态 + 版本 + 命名空间 + detail + 功能映射（管理员） */
     public List<ComponentStatusDTO> status(String clusterId) {
-        return cache.get(KEY_PREFIX + clusterId, TTL, LIST_TYPE, () -> probe(clusterId));
+        return sample(clusterId, false).statuses();
     }
 
     /** 仅管理员组件页需要的实时配置和归属信息，不能改动共享探测缓存。 */
@@ -307,19 +309,61 @@ public class ClusterComponentService {
         }
     }
 
-    /**
-     * 「重新探测」：探一次并**覆写**缓存。
-     *
-     * <p>⚠️ 不是"清缓存让下次重探" —— {@link RedisJsonCache} 的公开方法只有 get / getMany / setMany，
-     * <b>没有 evict</b>，这是有意的（TTL-only，见 memory「别做手工失效」）。本类恰好受得了这条约束：
-     * 失效点只有这一个，写成"探完覆写"即可。
-     */
+    /** 主动探测绕过缓存，返回真正写入版本历史的字段名。 */
     public List<String> refresh(String clusterId) {
-        long sampledAt = System.currentTimeMillis();
-        long revision = clusterService.probeRevision(clusterId);
+        return sample(clusterId, true).saved();
+    }
+
+    /**
+     * 同一个连接版本的共享缓存内容。
+     *
+     * @param sampledAt 采样顺序，和持久化的版本时间使用同一值
+     * @param statuses 集群组件状态，不包含管理页面的实时配置
+     */
+    record StatusSnapshot(long sampledAt, List<ComponentStatusDTO> statuses) {}
+
+    /**
+     * 两种探测入口共享的结果。
+     *
+     * @param statuses 本次读取或实际探测的组件状态
+     * @param saved 主动刷新时已保存的版本字段，普通查询为空
+     */
+    private record ProbeResult(List<ComponentStatusDTO> statuses, List<String> saved) {}
+
+    /** 主动刷新和缓存未命中共用采样顺序，普通查询不写版本历史。 */
+    private ProbeResult sample(String clusterId, boolean refresh) {
+        ClusterService.ProbeState before = clusterService.probeState(clusterId);
+        if (before == null) {
+            return new ProbeResult(probe(clusterId), List.of());
+        }
+        // 相同集群的采样标记和结果落在同一个 Redis 槽，连接变更后直接隔离旧缓存。
+        String key = KEY_PREFIX + "{" + clusterId + "}:" + before.revision();
+        if (!refresh) {
+            StatusSnapshot cached = cache.getMany(List.of(key), STATUS_TYPE).get(key);
+            if (cached != null && cached.sampledAt() >= before.latestSample() && cached.statuses() != null) {
+                return new ProbeResult(cached.statuses(), List.of());
+            }
+        }
+
+        // 在发出集群请求前登记。Redis 不可用时仍探测和保存版本，但不能无条件回填缓存。
+        long earliest = Math.max(System.currentTimeMillis(), before.latestSample() + 1);
+        long stamp = cache.beginSample(key, earliest, TTL);
+        long sampledAt = stamp > 0 ? stamp : earliest;
         List<ComponentStatusDTO> statuses = probe(clusterId);
-        cache.setMany(Map.of(KEY_PREFIX + clusterId, statuses), TTL);
-        return clusterService.saveProbedVersions(clusterId, revision, sampledAt, statuses);
+        List<String> saved = refresh
+                ? clusterService.saveProbedVersions(clusterId, before.revision(), sampledAt, statuses) : List.of();
+        if (stamp > 0) {
+            // 先确认数据库没有更新的观察结果，再由 Redis 原子拒绝晚到的旧采样。
+            publishCurrent(clusterId, key, before.revision(), new StatusSnapshot(stamp, statuses));
+        }
+        return new ProbeResult(statuses, saved);
+    }
+
+    private void publishCurrent(String clusterId, String key, long revision, StatusSnapshot sample) {
+        ClusterService.ProbeState current = clusterService.probeState(clusterId);
+        if (current != null && current.revision() == revision && current.latestSample() <= sample.sampledAt()) {
+            cache.publishSample(key, sample.sampledAt(), sample, TTL);
+        }
     }
 
     // ---------- 派生 ----------
@@ -408,147 +452,183 @@ public class ClusterComponentService {
     }
 
     /**
-     * 对照组件定义与集群观测结果判断组件状态。
+     * 按集群画像生成组件状态和各项功能的阻断、降级提示。
      *
      * @param clusterId 目标集群标识
+     * @return 按目录顺序排列、适用于当前画像的组件状态
+     * @throws K8sServerUnauthorizedException 本次工作负载探测未通过身份认证
      */
     private List<ComponentStatusDTO> probe(String clusterId) {
+        // 能力快照用于判断 API 组和版本，工作负载的实际状态由本次探测决定。
         Map<String, List<String>> groups = capabilityService.groups(clusterId);
-        // 画像决定可用 recipe；读不到就按"没有 recipe"处理（版本列留空），不让探测整体失败
+        // 画像不可读时保留全部组件，配方版本留空。
         String profile = profileOf(clusterId);
 
-        // 目录 → 探测候选（顺序即结果顺序；(ns,kind) 在目录里唯一）
-        List<String> codes = new ArrayList<>();
-        List<WorkloadProbeTargetDTO> targets = new ArrayList<>();
+        ProbeResults results = new ProbeResults();
+        // 每个候选在加入批次时就绑定自己的处理规则，同命名空间、同类型的目标也分别保留。
+        List<ProbeTask> plan = buildProbePlan(results);
+        // 所有目标只发一次请求。执行面按请求顺序逐项返回，空项也要消费，避免后续结果错配。
+        Iterator<WorkloadProbeResultDTO> replies = probeWorkloads(clusterId, plan).iterator();
+        for (ProbeTask task : plan) {
+            // 短响应的剩余目标仍按各自规则处理，不能把缺项统一当成未安装。
+            WorkloadProbeResultDTO reply = replies.hasNext() ? replies.next() : null;
+            task.onResult().accept(reply);
+        }
+
+        // 先合成安装状态，再过滤画像专属组件，避免业务集群因没有本地 Harbor 被误报。
+        List<ComponentStatusDTO> statuses = catalog.all().stream()
+                .map(def -> compose(def, results.byCode, groups, profile))
+                .filter(row -> profile == null || profile.isBlank()
+                        || !recipes.supports(row.getCode())
+                        || recipes.supportsProfile(row.getCode(), profile))
+                .toList();
+        for (ComponentStatusDTO row : statuses) {
+            // 只给当前画像可见的组件附加功能限制和告警，保留组件本身的就绪状态。
+            applyFeatureState(row, groups, results);
+        }
+        // 从成功记录恢复生效参数，最近一次尝试只参与表单预填。
+        applyEffectivePlatformInputs(statuses, clusterId, profile);
+        return statuses;
+    }
+
+    /**
+     * 同一条任务同时用于生成请求和接收对应结果，只有目标会发往执行面。
+     *
+     * @param target 本次探测的工作负载或 CRD
+     * @param onResult 接收该目标的结果，响应缺项时传入 null
+     */
+    private record ProbeTask(WorkloadProbeTargetDTO target, Consumer<WorkloadProbeResultDTO> onResult) {}
+
+    /** 按组件主体、功能依赖、可选 Operator、节点覆盖的顺序组装一次探测。 */
+    private List<ProbeTask> buildProbePlan(ProbeResults results) {
+        List<ProbeTask> plan = new ArrayList<>();
         for (ComponentDef def : catalog.all()) {
-            for (ComponentProbe p : def.probes()) {
-                codes.add(def.code());
-                targets.add(targetOf(p));
+            for (ComponentProbe candidate : def.probes()) {
+                // 使用目录中的组件编码归并候选，不能用实际命中的工作负载名反查组件。
+                WorkloadProbeTargetDTO target = targetOf(candidate);
+                plan.add(new ProbeTask(target, reply -> results.collectComponent(def.code(), target, reply)));
+            }
+        }
+        // 必需依赖失败只阻断对应功能，不参与主体是否已安装的判断。
+        for (FeatureProbe dependency : FEATURE_PROBES) {
+            plan.add(new ProbeTask(targetOf(dependency.target()), reply -> results.collectFeature(dependency, reply)));
+        }
+        // 只在 Calico 命中 calico-system 时使用 Operator 的就绪信息。
+        plan.add(new ProbeTask(targetOf(TIGERA_OPERATOR), reply -> results.operator = reply));
+        // 节点插件覆盖不足只提示影响范围，不阻断集群管理或查询。
+        for (FeatureProbe plugin : COVERAGE_PROBES) {
+            plan.add(new ProbeTask(targetOf(plugin.target()), reply -> results.collectCoverage(plugin, reply)));
+        }
+        return plan;
+    }
+
+    /** 整批调用失败时为每个目标保留错误，仍允许只依赖 API 组的组件使用能力快照。 */
+    private List<WorkloadProbeResultDTO> probeWorkloads(String clusterId, List<ProbeTask> plan) {
+        if (plan.isEmpty()) {
+            return List.of();
+        }
+        List<WorkloadProbeTargetDTO> targets = plan.stream().map(ProbeTask::target).toList();
+        try {
+            List<WorkloadProbeResultDTO> replies = client.probe(clusterId, targets);
+            return replies == null ? List.of() : replies;
+        } catch (K8sServerUnauthorizedException denied) {
+            // 401 只反映本次请求的身份，不能把 UNKNOWN 写进全体租户共用的组件缓存。
+            throw denied;
+        } catch (Exception e) {
+            String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            log.warn("集群 {} 工作负载探测失败（工作负载判据按 UNKNOWN 处理）: {}", clusterId, msg);
+            return targets.stream().map(target -> errorResult(target, msg)).toList();
+        }
+    }
+
+    /** 单次探测的归并结果。各功能保留首个阻断原因，告警按探测顺序合并。 */
+    private static final class ProbeResults {
+        private final Map<String, WorkloadProbeResultDTO> byCode = new HashMap<>();
+        private final Map<String, WorkloadProbeResultDTO> calicoNodes = new HashMap<>();
+        private final Map<String, String> problems = new LinkedHashMap<>();
+        private final Map<String, String> warnings = new LinkedHashMap<>();
+        private WorkloadProbeResultDTO operator;
+
+        /** 单个候选缺失时先记为探测失败，再沿用同一组件多候选的原有优先级。 */
+        private void collectComponent(String code, WorkloadProbeTargetDTO target, WorkloadProbeResultDTO reply) {
+            WorkloadProbeResultDTO result = reply == null ? incompleteResult(target) : reply;
+            // 任一可信命中都可确认安装。所有位置都明确未命中，才能判为未安装。
+            byCode.merge(code, result, ClusterComponentService::prefer);
+            if ("calico".equals(code) && "daemonset".equals(target.getKind())) {
+                calicoNodes.put(target.getNamespace(), result);
+            }
+            if ("longhorn-manager".equals(target.getName()) && result.isFound() && result.getError() == null) {
+                // Manager 同时是主体候选，它的部分就绪提示排在 CSI 节点插件之前。
+                addWarning(warnings, "longhorn-storage", "Longhorn Manager", result);
             }
         }
 
-        FEATURE_PROBES.forEach(p -> targets.add(targetOf(p.target())));
-        int operatorIndex = targets.size();
-        targets.add(targetOf(TIGERA_OPERATOR));
-        int coverageIndex = targets.size();
-        COVERAGE_PROBES.forEach(p -> targets.add(targetOf(p.target())));
-        WorkloadProbeResultDTO operator = null;
-        Map<String, WorkloadProbeResultDTO> calicoNodes = new HashMap<>();
-        Map<String, String> problems = new LinkedHashMap<>();
-        Map<String, String> warnings = new LinkedHashMap<>();
-        Map<String, WorkloadProbeResultDTO> byCode = new HashMap<>();
-        if (!targets.isEmpty()) {
-            List<WorkloadProbeResultDTO> results;
-            try {
-                results = client.probe(clusterId, targets);
-            } catch (K8sServerUnauthorizedException denied) {
-                // 401 只反映本次请求的身份，不能把 UNKNOWN 写进全体租户共用的组件缓存。
-                throw denied;
-            } catch (Exception e) {
-                // 探测整体失败（集群不可达 / 网关异常）：**不整体返回 UNKNOWN** ——
-                // 只有依赖工作负载判据的组件失去答案；若将来有纯 group 判据的组件，
-                // 仍能从 DB 快照得出答案（spec 决策 7：group 存在性的唯一判据就是 capability 列）。
-                String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-                log.warn("集群 {} 工作负载探测失败（工作负载判据按 UNKNOWN 处理）: {}", clusterId, msg);
-                results = new ArrayList<>();
-                for (WorkloadProbeTargetDTO t : targets) {
-                    results.add(errorResult(t, msg));
-                }
+        /** 同一功能可能依赖多个工作负载，保留第一个不可用原因。 */
+        private void collectFeature(FeatureProbe probe, WorkloadProbeResultDTO result) {
+            // 依赖缺失、读取失败或没有可服务副本时阻断该功能。
+            String problem = probeProblem(probe, result);
+            if (problem != null) {
+                problems.putIfAbsent(probe.feature(), problem);
+                return;
             }
-            if (results == null) {
-                results = List.of();
+            // 仍有可服务副本时只记录部分就绪提示。
+            addWarning(warnings, probe.feature(), probe.label(), result);
+        }
+
+        /** 忽略无法确认的节点覆盖情况。已知期望节点数为正且无就绪节点时单独提示。 */
+        private void collectCoverage(FeatureProbe probe, WorkloadProbeResultDTO result) {
+            if (result == null || !result.isFound() || result.getError() != null) {
+                return;
             }
-            // ⚠️ 按入参下标对齐；条数不足**不得**静默当成"没命中" —— 那会把"探测结果不完整"
-            //    说成"没装"（与 UNKNOWN/NOT_INSTALLED 同一条原则）。
-            for (int i = 0; i < codes.size(); i++) {
-                WorkloadProbeResultDTO r = i < results.size() && results.get(i) != null
-                        ? results.get(i)
-                        : incompleteResult(targets.get(i));
-                byCode.merge(codes.get(i), r, ClusterComponentService::prefer);
-                WorkloadProbeTargetDTO target = targets.get(i);
-                if ("calico".equals(codes.get(i)) && "daemonset".equals(target.getKind())) {
-                    calicoNodes.put(target.getNamespace(), r);
-                }
-                if ("longhorn-manager".equals(target.getName()) && r.isFound() && r.getError() == null) {
-                    addWarning(warnings, "longhorn-storage", "Longhorn Manager", r);
-                }
+            if (Integer.valueOf(0).equals(result.getReady())
+                    && result.getDesired() != null && result.getDesired() > 0) {
+                warnings.merge(probe.feature(), probe.label() + " 暂无就绪节点（0/" + result.getDesired()
+                        + "），请检查节点覆盖情况。", ComponentFeatureGuard::mergeWarnings);
+                return;
             }
-            if (operatorIndex < results.size()) {
-                operator = results.get(operatorIndex);
-            }
-            for (int i = 0; i < FEATURE_PROBES.size(); i++) {
-                FeatureProbe probe = FEATURE_PROBES.get(i);
-                int index = codes.size() + i;
-                WorkloadProbeResultDTO result = index < results.size() ? results.get(index) : null;
-                String problem = probeProblem(probe, result);
-                if (problem != null) {
-                    problems.putIfAbsent(probe.feature(), problem);
-                }
-                else {
-                    addWarning(warnings, probe.feature(), probe.label(), result);
-                }
-            }
-            for (int i = 0; i < COVERAGE_PROBES.size() && coverageIndex + i < results.size(); i++) {
-                FeatureProbe p = COVERAGE_PROBES.get(i);
-                WorkloadProbeResultDTO r = results.get(coverageIndex + i);
-                if (r == null || !r.isFound() || r.getError() != null) {
-                    continue;
-                }
-                if (Integer.valueOf(0).equals(r.getReady()) && r.getDesired() != null && r.getDesired() > 0) {
-                    warnings.merge(p.feature(), p.label() + " 暂无就绪节点（0/" + r.getDesired()
-                            + "），请检查节点覆盖情况。", ComponentFeatureGuard::mergeWarnings);
-                } else {
-                    addWarning(warnings, p.feature(), p.label(), r);
-                }
+            addWarning(warnings, probe.feature(), probe.label(), result);
+        }
+    }
+
+    /** 区分组件级提示和单项功能限制。同一功能存在阻断原因时，不再附加降级告警。 */
+    private static void applyFeatureState(ComponentStatusDTO row, Map<String, List<String>> groups,
+                                          ProbeResults results) {
+        Map<String, String> blocked = new LinkedHashMap<>();
+        boolean available = canServe(row);
+        if (available && "calico".equals(row.getCode())) {
+            // 只检查本次命中的安装位置，不能混用新旧两套 Calico 的节点副本。
+            WorkloadProbeResultDTO nodes = results.calicoNodes.get(row.getNamespace());
+            row.setFeatureWarning(calicoWarning(row.getNamespace(), nodes, results.operator));
+            // 缺 IPAMBlock 只限制 IPAM 查询，地址池、BGP 和策略仍按各自 API 判断。
+            String ipamIssue = CalicoApi.IPAM.unavailableReason(groups);
+            if (ipamIssue != null) {
+                blocked.put(CalicoApi.IPAM.feature, ipamIssue);
             }
         }
-        List<ComponentStatusDTO> statuses = catalog.all().stream()
-                .map(d -> compose(d, byCode, groups, profile))
-                // **画像专属组件**在本画像下不列：Harbor 只在管理集群装（业务集群的镜像来源自动回退到
-                // 管理集群那一个）。列出来的话它会显示「缺它 → 镜像仓库不可用」，那句话是错的。
-                // 画像读不出来时不做这个判断（全列，版本列自然为空）。
-                .filter(s -> profile == null || profile.isBlank()
-                        || !recipes.supports(s.getCode())
-                        || recipes.supportsProfile(s.getCode(), profile))
-                .toList();
-        for (ComponentStatusDTO row : statuses) {
-            LinkedHashMap<String, String> blocked = new LinkedHashMap<String, String>();
-            if (canServe(row) && "calico".equals(row.getCode())) {
-                // 只检查本次命中的安装位置，不能混用新旧两套 Calico 的节点副本。
-                row.setFeatureWarning(calicoWarning(row.getNamespace(), calicoNodes.get(row.getNamespace()), operator));
-                // 缺 IPAMBlock 只限制 IPAM 查询，地址池、BGP 和策略仍按各自 API 判断。
-                String ipamIssue = CalicoApi.IPAM.unavailableReason(groups);
-                if (ipamIssue != null) {
-                    blocked.put(CalicoApi.IPAM.feature, ipamIssue);
-                }
+        if (available && !"daemonset".equals(row.getWorkloadKind())) {
+            // NFS 卷供应控制器也由存储类接口直接检查，统一名称便于合并相同的提示。
+            String label = "csi-driver-nfs".equals(row.getCode()) ? "NFS CSI 卷供应控制器" : row.getName();
+            String primary = partialWarning(label, row.getReady(), row.getDesired(), false);
+            if (primary != null) {
+                // 主工作负载的副本提示排在组件专项提示之前。
+                row.setFeatureWarning(ComponentFeatureGuard.mergeWarnings(primary, row.getFeatureWarning()));
             }
-            if (canServe(row) && !"daemonset".equals(row.getWorkloadKind())) {
-                // NFS 卷供应控制器也由存储类接口直接检查，统一名称便于合并相同的提示。
-                String label = "csi-driver-nfs".equals(row.getCode()) ? "NFS CSI 卷供应控制器" : row.getName();
-                String primary = partialWarning(label, row.getReady(), row.getDesired(), false);
-                if (primary != null) {
-                    row.setFeatureWarning(ComponentFeatureGuard.mergeWarnings(primary, row.getFeatureWarning()));
-                }
-            }
-            LinkedHashMap<String, String> degraded = new LinkedHashMap<String, String>();
-            ArrayList<String> features = new ArrayList<>(row.getFeatures());
-            // Harbor 的 route 安装模式固定引用平台对外网关。其余路由可选其他控制器。
-            if ("istio".equals(row.getCode())) {
-                features.add(HARBOR_ROUTE);
-            }
-            for (String code : features) {
-                if (problems.containsKey(code)) {
-                    blocked.put(code, problems.get(code));
-                }
-                else if (canServe(row) && warnings.containsKey(code)) {
-                    degraded.put(code, warnings.get(code));
-                }
-            }
-            row.setFeatureBlocks(blocked);
-            row.setFeatureWarnings(degraded);
         }
-        applyEffectivePlatformInputs(statuses, clusterId, profile);
-        return statuses;
+        Map<String, String> degraded = new LinkedHashMap<>();
+        List<String> features = new ArrayList<>(row.getFeatures());
+        // Harbor 的 route 安装模式固定引用平台对外网关。其余路由可选其他控制器。
+        if ("istio".equals(row.getCode())) {
+            features.add(HARBOR_ROUTE);
+        }
+        for (String code : features) {
+            if (results.problems.containsKey(code)) {
+                blocked.put(code, results.problems.get(code));
+            } else if (available && results.warnings.containsKey(code)) {
+                degraded.put(code, results.warnings.get(code));
+            }
+        }
+        row.setFeatureBlocks(blocked);
+        row.setFeatureWarnings(degraded);
     }
 
     /**
@@ -584,25 +664,27 @@ public class ClusterComponentService {
                 // 否则装失败后表单全变默认值，用户得凭记忆重填一遍（2026-10-27 用户撞到）。
                 PlatformComponentOperation attempt = attempts.get(s.getCode());
                 if (attempt != null && !"UNINSTALL".equals(attempt.getAction())) {
-                    prefillFrom(s, parseSnapshot(attempt.getValuesSnapshot()), profile);
+                    prefillFrom(s, parseSnapshot(attempt.getValuesSnapshot()), profile, false);
                 }
                 continue;
             }
             // 「版本 → chart」显示已装版本（这条记录的 toVersion），不是 recipe 的当前版本
             s.setInstalledChartVersion(installedChartVersionOf(recipes.recipeOf(s.getCode(), profile), op));
-            prefillFrom(s, parseSnapshot(op.getValuesSnapshot()), profile);
+            prefillFrom(s, parseSnapshot(op.getValuesSnapshot()), profile, true);
         }
     }
 
     /** 把一份 values 快照里的平台输入 / 可编辑当前值填回状态（成功与失败记录共用） */
-    private void prefillFrom(ComponentStatusDTO s, Map<String, Object> snapshot, String profile) {
+    private void prefillFrom(ComponentStatusDTO s, Map<String, Object> snapshot, String profile, boolean successful) {
         Map<String, Object> platform = platformOf(snapshot);
         if ("longhorn".equals(s.getCode()) && snapshot.get(LonghornPlan.RELEASE) instanceof Map<?, ?> values
                 && values.get("platformLonghorn") != null) {
             s.setLonghorn(JSON.convertValue(values.get("platformLonghorn"), LonghornPlan.class));
-            s.setImageSourceCurrent(ImageSource.saved(platform).name());
         }
-        if ("gpu-operator".equals(s.getCode())) {
+        // 普通组件优先沿用显式选择；GPU 和已有 Longhorn 计划保留未记载来源时的官方镜像语义。
+        boolean recorded = platform.get("imageSource") instanceof String;
+        if ((recorded && s.isImageMirroring() && !"harbor".equals(s.getCode()))
+                || s.getLonghorn() != null || "gpu-operator".equals(s.getCode())) {
             s.setImageSourceCurrent(ImageSource.saved(platform).name());
         }
         if (s.isPlatformAlerting() && platform.get("alertWebhookUrl") instanceof String url) {
@@ -626,8 +708,8 @@ public class ClusterComponentService {
         if (s.isSeaweedStorage()) {
             s.setSeaweedCurrent(seaweedOf(platform));
         }
-        if ("istio".equals(s.getCode())) {
-            // 与安装回填使用相同的域名和 Secret 解析规则，忽略无法识别的旧设置。
+        if (successful && "istio".equals(s.getCode())) {
+            // 失败记录中的域名和 Secret 尚未生效，重试必须由用户重新选择。
             s.setIstioHttpsCurrent(IstioInstallHandler.istioHttpsOf(platform));
         }
         if (s.isHarborRegistry()) {
@@ -837,14 +919,11 @@ public class ClusterComponentService {
             return null;
         }
         TempoStorageConfig out = new TempoStorageConfig();
-        // 编辑表单要按 source 决定显示「平台对象存储」还是「外部地址」；旧快照没有这个字段，
-        // 由 TempoStorageConfig.sourceOf 按凭证 Secret + 桶名形状反推
-        out.setSource(TempoStorageConfig.sourceOf(m));
-        // 回填的桶名必须是逻辑名（t-xxx-tempo 要显示成 tempo），否则再保存会建出一个新桶
-        out.setBucketName(TempoStorageConfig.logicalBucket(out.getSource(),
-                m.get("bucketName"), m.get("bucket")));
+        // 表单不接收内部桶 ID，重放时由安装处理器读取原快照核验。
+        out.setSource(asString(m.get("source")));
+        out.setTenantId(asString(m.get("tenantId")));
+        out.setBucketName(asString(m.get("bucketName")));
         out.setEndpoint(asString(m.get("endpoint")));
-        out.setBucket(asString(m.get("bucket")));
         out.setCredentialSecret(secretRefOf(m.get("credentialSecret")));
         out.setInsecureSkipVerify(Boolean.TRUE.equals(m.get("insecureSkipVerify")));
         out.setPlaintext(m.get("plaintext") instanceof Boolean b ? b : null);
@@ -858,7 +937,9 @@ public class ClusterComponentService {
         EsConfig out = new EsConfig();
         out.setEndpoint(asString(m.get("endpoint")));
         out.setCredentialSecret(secretRefOf(m.get("credentialSecret")));
-        out.setInsecureSkipVerify(Boolean.TRUE.equals(m.get("insecureSkipVerify")));
+        // 只有未记录开关的旧快照沿用跳过校验的历史行为，显式 false 必须保留。
+        out.setInsecureSkipVerify(!m.containsKey("insecureSkipVerify")
+                || Boolean.TRUE.equals(m.get("insecureSkipVerify")));
         return out;
     }
 
@@ -1157,12 +1238,15 @@ public class ClusterComponentService {
         return t;
     }
 
-    /** 一个组件有多条判据时怎么合并：命中优先于未命中，成功结果优先于错误结果 */
+    /** 同一优先级保留目录中先出现的候选。读取失败或缺项时，其他位置的未命中无法证明组件不存在。 */
     private static WorkloadProbeResultDTO prefer(WorkloadProbeResultDTO a, WorkloadProbeResultDTO b) {
-        if (a.isFound() != b.isFound()) {
-            return a.isFound() ? a : b;
+        if (a.isFound() && a.getError() == null) {
+            return a;
         }
-        return a.getError() == null ? a : b;
+        if (b.isFound() && b.getError() == null) {
+            return b;
+        }
+        return a.getError() == null && b.getError() != null ? b : a;
     }
 
     private static void addWarning(Map<String, String> warnings, String feature, String label, WorkloadProbeResultDTO result) {

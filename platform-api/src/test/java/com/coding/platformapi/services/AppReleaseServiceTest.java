@@ -1566,6 +1566,24 @@ class AppReleaseServiceTest {
         verify(services, never()).updateWithVersion(any());
     }
 
+    /** 回滚来源中凭据引用缺键，必须在同步草稿和写入发布记录之前拒绝。 */
+    @Test
+    void rollbackRejectsIncompleteSecretBeforeAnyReleaseWrite() {
+        Map<String, Object> invalid = svc("1");
+        invalid.put("env", List.of(Map.of("name", "DB_PASSWORD", "kind", "SECRET", "secretName", "db")));
+        live(3, Map.of("api", svc("2")));
+        history(1, "DEPLOYED", Map.of("api", invalid), List.of());
+        when(releases.selectMaxNo("app1")).thenReturn(3);
+        when(services.selectByApp("app1")).thenReturn(List.of(row("api", svc("2"), false)));
+
+        assertThatThrownBy(() -> service.rollback("app1", 1, null, "bob", "t1"))
+                .hasMessageContaining("无法回滚到发布 1").hasMessageContaining("api")
+                .hasMessageContaining("DB_PASSWORD").hasMessageContaining("Secret");
+        verify(services, never()).updateWithVersion(any());
+        verify(releases, never()).insert(any());
+        verify(executions, never()).insert(any());
+    }
+
     @Test
     void rollbackCreatesRollbackReleaseFromSourceSnapshot() {
         live(3, Map.of("api", svc("2")));

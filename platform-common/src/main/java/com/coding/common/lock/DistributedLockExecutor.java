@@ -18,8 +18,23 @@ public class DistributedLockExecutor {
 
     /** 在指定分布式锁的保护下执行回调。 */
     public <T> T withLock(String key, Duration waitTime, Supplier<T> action) {
-        Objects.requireNonNull(waitTime, "waitTime");
         Objects.requireNonNull(action, "action");
+        // 回调和解锁同时失败时，保留业务异常并附上解锁异常。
+        try (HeldLock ignored = acquire(key, waitTime)) {
+            return action.get();
+        }
+    }
+
+    /**
+     * 分批取得资源锁。需要同时保护多项资源时，调用方应按固定顺序获取，在同一线程逐个释放。
+     *
+     * @param key 业务资源的相对键
+     * @param waitTime 等待上限，零表示立即尝试
+     * @return 当前线程持有的锁，调用方负责关闭
+     * @throws DistributedLockException 等待超时或被中断
+     */
+    public HeldLock acquire(String key, Duration waitTime) {
+        Objects.requireNonNull(waitTime, "waitTime");
         if (waitTime.isNegative()) {
             throw new IllegalArgumentException("waitTime must be non-negative");
         }
@@ -34,10 +49,7 @@ public class DistributedLockExecutor {
             Thread.currentThread().interrupt();
             throw new DistributedLockException(DistributedLockException.Reason.INTERRUPTED, key, e);
         }
-        // try-with-resources 会在业务和解锁同时抛错时保留业务异常，并附上解锁异常。
-        try (HeldLock ignored = () -> unlock(lock, key)) {
-            return action.get();
-        }
+        return () -> unlock(lock, key);
     }
 
     /** 确认当前线程仍持有锁，防止失去所有权后继续受保护操作。 */
@@ -65,8 +77,11 @@ public class DistributedLockExecutor {
 
     /** 表示当前操作已取得的锁。 */
     @FunctionalInterface
-    private interface HeldLock extends AutoCloseable {
-        /** 释放当前持有的分布式锁。 */
+    public interface HeldLock extends AutoCloseable {
+        /**
+         * 由取得锁的线程释放一次。
+         * @throws DistributedLockException 锁已失去所有权
+         */
         @Override
         void close();
     }

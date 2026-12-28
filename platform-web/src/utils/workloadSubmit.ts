@@ -1,4 +1,43 @@
-import type { NodeSelectorTerm, WorkloadDetail } from '@/types/workload'
+import type { NodeSelectorTerm, ProjectedVolume, WorkloadDetail } from '@/types/workload'
+
+/** 回填时去除未选择的互斥子结构，避免空对象被表单当作实际来源。 */
+export function workloadForEdit(detail: WorkloadDetail): WorkloadDetail {
+  return normalizeEmpty(detail) as WorkloadDetail
+}
+
+function normalizeEmpty(value: unknown, parent = ''): unknown {
+  if (Array.isArray(value)) return value.length ? value.map(item => normalizeEmpty(item, parent)) : null
+  if (value === null || typeof value !== 'object') return value
+
+  const result: Record<string, unknown> = {}
+  for (const [key, raw] of Object.entries(value)) {
+    const normalized = normalizeEmpty(raw, key)
+    // 信任根的 {} 匹配该签名者的全部对象。省略和 null 表示不匹配，不能补成 {}。
+    const explicitSelector = parent === 'clusterTrustBundle' && key === 'labelSelector'
+      && raw !== null && typeof raw === 'object' && !Array.isArray(raw)
+    result[key] = explicitSelector && normalized === null ? {} : normalized
+  }
+  // 空字符串、零和 false 均有业务含义。
+  if (Object.values(result).some(item => item !== null)) return result
+  // Downward API 可以没有文件。只在整行没有其他已选来源时保留它，避免把空占位当作第二个来源。
+  if (parent === 'sources' && 'downwardAPI' in value && value.downwardAPI !== null
+      && typeof value.downwardAPI === 'object' && !Array.isArray(value.downwardAPI)) {
+    return { ...result, downwardAPI: {} }
+  }
+  return null
+}
+
+/** 数字框设置上下限时会把越界输入改写为边界值，尤其不能把 644 自动改成 511（0777）。 */
+export function projectedModeProblem(projected?: ProjectedVolume | null): string {
+  const invalid = (mode?: number | null) => mode != null && (!Number.isInteger(mode) || mode < 0 || mode > 511)
+  const hint = '权限须填 0 到 511 的十进制整数，420 对应八进制 0644'
+  if (invalid(projected?.defaultMode)) return '投影卷默认' + hint
+  for (const source of projected?.sources ?? []) {
+    const items = source?.configMap?.items ?? source?.secret?.items ?? source?.downwardAPI?.items
+    if (items?.some(item => invalid(item?.mode))) return '投影文件' + hint
+  }
+  return ''
+}
 
 export function workloadForSubmit(form: WorkloadDetail, staticIpAllowed: boolean): WorkloadDetail {
   // 只清理独立的请求快照，避免响应式表单在异步序列化前重新写入空行。

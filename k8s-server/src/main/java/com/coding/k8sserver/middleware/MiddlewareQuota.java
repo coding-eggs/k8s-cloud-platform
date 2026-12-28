@@ -22,7 +22,7 @@ final class MiddlewareQuota {
         if (quotas.isEmpty()) {
             return;
         }
-        // 沿用现有估算。Redis CLUSTER 仍只按基础副本数预检，见 R01-F11。
+        // 按各产品实际部署的 Pod 数同时估算请求量和上限。
         int n = quotaPodCount(req);
         BigDecimal needCpu = amount(req.getCpuRequest()).multiply(BigDecimal.valueOf(n));
         BigDecimal needMem = amount(req.getMemoryRequest()).multiply(BigDecimal.valueOf(n));
@@ -48,6 +48,11 @@ final class MiddlewareQuota {
      * Milvus 集群形态每类组件各一个（queryNode 按用户节点数）+ operator 另起的 etcd。
      */
     static int quotaPodCount(MiddlewareCreateRequestDTO req) {
+        if ("redis".equals(req.getCode()) && "CLUSTER".equals(req.getMode())) {
+            // 每个分片都包含一个主节点，乘法溢出不能让大规格按负数通过预检。
+            int perShard = Math.addExact(1, RedisMiddlewareAdapter.followersPerShard(req));
+            return Math.multiplyExact(RedisMiddlewareAdapter.clusterShards(req), perShard);
+        }
         int base = replicas(req);
         if ("milvus".equals(req.getCode())) {
             // proxy + mixCoord + dataNode + streamingNode（各 1）+ queryNode×N

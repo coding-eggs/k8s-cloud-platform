@@ -1,5 +1,21 @@
-import type { AlertBreakdown, CountBreakdown, NamespaceCounts, OverviewPods } from '@/types/overview'
+import type { AlertBreakdown, CountBreakdown, NamespaceCounts, OverviewPods, PlatformOverview } from '@/types/overview'
 import type { K8sNamespaceStatEntry, MiddlewareInstance } from '@/types'
+
+/** 集群全部不可用时由连接区提示，单项缺失则说明影响范围。 */
+export function platformOverviewNotice(
+  overview: Pick<PlatformOverview, 'clusters' | 'applications' | 'alertsFiring'> | null,
+): string {
+  if (!overview?.clusters.connected) return ''
+
+  const messages: string[] = []
+  if (overview.applications == null) messages.push('应用统计暂不可用')
+  if (overview.alertsFiring == null) messages.push('告警统计暂不可用')
+  const names = overview.clusters.middlewareUnavailableNames ?? []
+  if (names.length) {
+    messages.push(`${names.join('、')} 的中间件状态不完整，未计入中间件总数和明细`)
+  }
+  return messages.join('。')
+}
 
 export type Tone = 'success' | 'warning' | 'danger' | 'info'
 

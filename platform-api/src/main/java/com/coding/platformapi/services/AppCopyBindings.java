@@ -209,7 +209,8 @@ public class AppCopyBindings {
                 && list.stream().anyMatch(s -> s instanceof String name && name.startsWith(PREFIX));
     }
 
-    static Set<String> retainedResourceSlots(Map<String, Object> current) {
+    /** 保存、镜像更新与晋级补变量都只允许保留草稿里已有的复制占位符。 */
+    public static Set<String> retainedResourceSlots(Map<String, Object> current) {
         return AppCopyResources.fields(current).stream().map(AppCopyResources.Field::value)
                 .filter(s -> s.startsWith(PREFIX)).collect(Collectors.toSet());
     }

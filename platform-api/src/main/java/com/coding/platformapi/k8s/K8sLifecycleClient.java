@@ -130,8 +130,8 @@ public class K8sLifecycleClient {
     }
 
     /**
-     * 集群资源聚合快照（集群概览的数据面）：跨命名空间一次 pass 出总量 + per-ns 明细 + 异常 Pod +
-     * 节点健康 + 存储统计。较慢（9 次全量 list）→ 调用方 {@code ClusterService} 加短 TTL 缓存。
+     * 一次调用返回集群总量、各命名空间明细、异常 Pod、节点健康和存储统计。
+     * 执行面共做 10 次列表查询，包含空命名空间。{@code ClusterService} 短期缓存结果。
      */
     public ClusterAggregateDTO resourceAggregate(String clusterId) {
         AdminClusterKeyRequest req = new AdminClusterKeyRequest();

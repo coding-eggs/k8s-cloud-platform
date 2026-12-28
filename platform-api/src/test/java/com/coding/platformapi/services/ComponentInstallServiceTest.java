@@ -17,6 +17,7 @@ import com.coding.data.mapper.system.PlatformAppServiceMapper;
 import com.coding.data.mapper.system.PlatformComponentOperationMapper;
 import com.coding.data.mapper.system.PlatformMiddlewareExposeMapper;
 import com.coding.data.models.system.PlatformAppService;
+import com.coding.data.models.auth.PlatformTenant;
 import com.coding.data.models.system.PlatformComponentOperation;
 import com.coding.data.models.system.PlatformIngressPort;
 import com.coding.data.models.system.PlatformMiddlewareExpose;
@@ -139,6 +140,8 @@ class ComponentInstallServiceTest {
 
     @BeforeEach
     void insertReturnsAnId() {
+        // 默认模拟当前状态允许写入，竞争用例显式返回零行。
+        when(mapper.updateById(any())).thenReturn(1);
         // MyBatis 的 useGeneratedKeys 在真实 DB 上回填 id；mock 必须模拟这件事
         doAnswer(inv -> {
             inv.getArgument(0, PlatformComponentOperation.class).setId(1L);
@@ -495,6 +498,10 @@ class ComponentInstallServiceTest {
         verify(client, timeout(5000)).ensureExternalGateway(eq("c1"), eq("istio-system"),
                 eq("external-gateway"), eq("external-gateway"), listeners.capture(),
                 ArgumentMatchers.<Map<String, String>>any());
+        // 发布前核对的监听与实际下发相同，其他发布不携带网关参数。
+        assertThat(gatewayRelease.getGatewayListeners()).isEqualTo(listeners.getValue());
+        assertThat(specs.getValue()).filteredOn(r -> r != gatewayRelease)
+                .allSatisfy(r -> assertThat(r.getGatewayListeners()).isNull());
         // 15021 仅 Service（不监听）；80 → HTTP；443 → TLS Passthrough
         assertThat(listeners.getValue()).extracting(GatewayListenerDTO::getPort)
                 .containsExactly(80, 443);
@@ -622,6 +629,74 @@ class ComponentInstallServiceTest {
         }
         verify(mapper, never()).insert(any());
         verify(client, never()).applyComponent(any(), any(), any(), any());
+    }
+
+    private static List<Map<String, Object>> invalidGatewayRows() {
+        return List.of(
+                Map.of("name", "harbor-https", "port", 80, "listener", "HTTP"),
+                Map.of("name", "web", "port", 80, "targetPort", "web", "listener", "HTTP"),
+                Map.of("name", "web", "port", 80, "targetPort", 65536, "listener", "HTTP"),
+                Map.of("name", "web", "port", 80, "targetPort", 80.5, "listener", "HTTP"),
+                Map.of("name", "web", "port", 80, "targetPort", 20001, "listener", "HTTP"),
+                Map.of("name", "web", "port", 80, "protocol", "UDP", "listener", "HTTP"),
+                Map.of("name", "web", "port", 80, "listener", "UDP"),
+                Map.of("name", "web", "port", 80, "listener", "HTTPS"),
+                Map.of("name", "web", "port", 80, "listener", "HTTPS", "tlsMode", "Passthrough"));
+    }
+
+    /** 表单中能确定的监听错误不得等到 Helm 改完 Service 才暴露。 */
+    @ParameterizedTest
+    @MethodSource("invalidGatewayRows")
+    void invalidGatewayRowsStopBeforeSavingOrDispatching(Map<String, Object> row) {
+        ComponentApplyRequest request = istioRequest(null);
+        request.setEditableValues(Map.of("service.ports", List.of(row)));
+        assertThatThrownBy(() -> service().apply(request, "admin")).isInstanceOf(CloudPlatformException.class);
+        verify(mapper, never()).insert(any());
+        verify(client, never()).applyComponent(any(), any(), any(), any());
+    }
+
+    /** 两个不同的 Service 端口不能在同一目标端口声明重复的 HTTP 监听。 */
+    @Test
+    void gatewayConflictsAreCheckedOnTargetPorts() {
+        ComponentApplyRequest request = istioRequest(null);
+        request.setEditableValues(Map.of("service.ports", List.of(
+                Map.of("name", "web", "port", 80, "targetPort", 8080, "listener", "HTTP"),
+                Map.of("name", "other", "port", 81, "targetPort", 8080, "listener", "HTTP"))));
+        assertThatThrownBy(() -> service().apply(request, "admin"))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("8080");
+        verify(mapper, never()).insert(any());
+    }
+
+    /** 只有 Service 转发的行可以使用命名端口，关闭端口池后需要显式通知执行面清理旧监听。 */
+    @Test
+    void serviceOnlyIstioClearsOldListenersWithoutRejectingNamedServiceTargets() throws InterruptedException {
+        ComponentApplyRequest request = istioRequest(null);
+        Map<String, Object> disabled = new HashMap<>();
+        disabled.put("from", null);
+        disabled.put("to", null);
+        request.setEditableValues(Map.of("platform.ingressPortPool", disabled, "service.ports", List.of(
+                Map.of("name", "health", "port", 15021, "targetPort", "status", "listener", ""))));
+        submitAndWait(service(), request);
+        completedOperation("SUCCESS");
+        verify(client).clearExternalGatewayListeners("c1", "istio");
+    }
+
+    /** 端口池仍依赖父网关时，不能把所有端口改成仅 Service。 */
+    @Test
+    void cannotClearLastListenerWithApplicationPool() {
+        ComponentApplyRequest request = istioRequest(null);
+        request.setEditableValues(Map.of("service.ports", List.of(
+                Map.of("name", "health", "port", 15021, "listener", ""))));
+        assertThatThrownBy(() -> service().apply(request, "admin"))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("端口池");
+        verify(mapper, never()).insert(any());
+    }
+
+    /** Gateway API 暂未安装时保留 Helm 成功状态，给用户可见的补救提示。 */
+    @Test
+    void missingGatewayCrdIsReportedInSuccessfulOperation() throws InterruptedException {
+        submitAndWait(service(), istioRequest(null));
+        assertThat(completedOperation("SUCCESS").getMessage()).contains("external-gateway", "Gateway API");
     }
 
     @Test
@@ -2027,6 +2102,20 @@ class ComponentInstallServiceTest {
         verify(mapper, never()).updateById(any());
     }
 
+    /** 扫描后工作线程先写入终态，超时任务不能计为处理成功，管理员也不能收到中止成功的提示。 */
+    @Test
+    void finishedAfterReadDoesNotCountAsAbandonedOrStale() {
+        PlatformComponentOperation pending = new PlatformComponentOperation();
+        pending.setId(7L);
+        pending.setStatus("RUNNING");
+        when(mapper.selectByPrimaryKey(7L)).thenReturn(pending);
+        when(mapper.selectStaleRunning(35)).thenReturn(List.of(pending));
+        when(mapper.updateById(any())).thenReturn(0);
+        ComponentInstallService svc = service();
+        assertThatThrownBy(() -> svc.abandon(7L, "admin")).hasMessageContaining("已结束");
+        assertThat(svc.markStaleRunning()).isZero();
+    }
+
     @Test
     void listingOperationsAllowsTheFullThirtyMinuteCallBeforeReleasingStaleLocks() {
         PlatformComponentOperation stale = new PlatformComponentOperation();
@@ -2081,6 +2170,45 @@ class ComponentInstallServiceTest {
         verify(mapper, never()).insert(any());
     }
 
+    /** 管理集群的无效表单应在平台建桶、发证或插入操作记录前被拒绝。 */
+    @ParameterizedTest
+    @CsvSource({
+            "tempo.monitor.svc, https://es:9200, monitor, 200m, 256Mi, Tempo",
+            "tempo:4317, https://, monitor, 200m, 256Mi, ES 地址",
+            "tempo:4317, https://es:9200, default, 200m, 256Mi, monitor",
+            "tempo:4317, https://es:9200, monitor, 1001m, 256Mi, CPU",
+            "tempo:4317, https://es:9200, monitor, 200m, 1025Mi, 内存"
+    })
+    void rejectsInvalidOtelBeforeProvisioning(String tempo, String es, String namespace, String cpu,
+                                              String memory, String error) {
+        when(clusterService.requireProfile("c1")).thenReturn("MANAGEMENT");
+        when(clusterService.requireName("c1")).thenReturn("coding-cluster");
+        when(components.status("c1")).thenReturn(List.of(healthy("cert-manager")));
+        OtelInstallRequest otel = baseOtel();
+        otel.setTempoStorage(new TempoStorageConfig());
+        otel.setTempoEndpoint(tempo);
+        otel.setLogsEnabled(true);
+        otel.setEs(new EsConfig(es, new SecretRef(namespace, "logs"), false));
+        otel.setGatewayCpuRequest(cpu);
+        otel.setGatewayMemoryRequest(memory);
+        // 让旧流程能够正常复用桶和发证，避免存储不可用掩盖 ES 校验过晚的问题。
+        ObjectStorageBucketView existing = new ObjectStorageBucketView();
+        existing.setId("obk_tempo");
+        existing.setBucket("t-25c6a969-tempo");
+        when(objectStorage.s3Endpoint("c1")).thenReturn("http://s3:8333");
+        when(objectStorage.listBuckets(eq("c1"), any())).thenReturn(List.of(existing));
+        when(objectStorage.issueCredential(any(), eq("admin"))).thenReturn(new ObjectCredentialDTO("test", "test"));
+        ComponentApplyRequest request = new ComponentApplyRequest("c1", "otel-operator", "INSTALL", null, Map.of());
+        request.setOtel(otel);
+
+        assertThatThrownBy(() -> service().apply(request, "admin"))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining(error);
+
+        Mockito.verifyNoInteractions(objectStorage);
+        verify(mapper, never()).insert(any());
+        verify(client, never()).applyComponent(anyString(), anyString(), anyString(), any());
+    }
+
     @Test
     void otelInjectsCrObjectsOnlyIntoTheSecondOperatorPass() {
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
@@ -2111,6 +2239,58 @@ class ComponentInstallServiceTest {
         assertThat(extra.toString()).contains("platform-instrumentation", "ClusterRoleBinding",
                 "platform.ackcp.cloud/allocation-id", "platform-otel-gateway-collector")
                 .contains("platform-otel-gateway").contains("platform-otel-sidecar").contains("4318");
+    }
+
+    /** 不论当前功能是否启用，能写入安装快照的地址都不能携带明文认证信息。 */
+    @ParameterizedTest
+    @CsvSource({
+            "harbor, http, http://fixture:marker@proxy:8080",
+            "harbor, https, https://proxy?token=marker",
+            "harbor, bypass, http://fixture:marker@internal",
+            "prometheus-operator, receive, https://fixture:marker@receive/write",
+            "prometheus-operator, thanos, fixture:marker@s3:9000",
+            "seaweedfs, s3, http://s3:8333?access_key=marker",
+            "otel-operator, storage, http://fixture:marker@s3:9000",
+            "otel-operator, es, https://es:9200?token=marker",
+            "otel-operator, es, https://fixture:marker@es:9200"
+    })
+    void rejectsCredentialsInSnapshotAddresses(String code, String field, String address) {
+        when(clusterService.requireProfile("c1")).thenReturn("MANAGEMENT");
+        when(clusterService.requireName("c1")).thenReturn("cluster");
+        when(components.status("c1")).thenReturn(List.of(healthy("cert-manager")));
+        when(client.applyComponent(any(), any(), any(), any())).thenReturn(successResult());
+        ComponentApplyRequest input = new ComponentApplyRequest("c1", code, "INSTALL", null, Map.of());
+        HarborInstallRequest harbor = new HarborInstallRequest("nodePort", "registry.test", 30002, 80);
+        switch (field) {
+            case "http" -> harbor.setHttpProxy(address);
+            case "https" -> harbor.setHttpsProxy(address);
+            case "bypass" -> harbor.setNoProxy(address);
+            case "receive", "thanos" -> {
+                input.setAlertWebhookUrl("https://gateway.example/api/alert/webhook");
+                input.setThanosReceiveUrl("receive".equals(field) ? address : "https://receive/write");
+                input.setThanosInstall(new ThanosInstallRequest("monitor", "origin",
+                        "thanos".equals(field) ? address : "s3:9000", "traces", true));
+            }
+            case "s3" -> input.setSeaweed(new SeaweedInstallRequest(
+                    "nfs", "1Gi", "30Gi", "10Gi", 1, 1, 1, false, address));
+            case "storage", "es" -> {
+                OtelInstallRequest otel = baseOtel();
+                otel.setTempoStorage(new TempoStorageConfig("storage".equals(field) ? address : "s3:9000",
+                        "traces", new SecretRef("monitor", "obj"), false, false));
+                otel.setEs(new EsConfig("es".equals(field) ? address : "https://es", null, false));
+                input.setOtel(otel);
+            }
+            default -> throw new AssertionError(field);
+        }
+        if ("harbor".equals(code)) {
+            input.setHarbor(harbor);
+        }
+
+        assertThatThrownBy(() -> submitAndWait(service(), input))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("地址").hasMessageNotContaining("marker");
+        verify(mapper, never()).insert(any());
+        verify(client, never()).applyComponent(any(), any(), any(), any());
+        Mockito.verifyNoInteractions(objectStorage);
     }
 
     @Test
@@ -2645,6 +2825,33 @@ class ComponentInstallServiceTest {
         assertThat(snapshot.path("__platform").path("imageSource").asString()).isEqualTo(expected);
     }
 
+    /** 普通组件重新发布时尊重上次选择，调用方显式切换时仍校验平台镜像仓库。 */
+    @ParameterizedTest
+    @CsvSource({"OFFICIAL,,OFFICIAL", "OFFICIAL,PLATFORM,PLATFORM", "PLATFORM,OFFICIAL,OFFICIAL"})
+    void ordinaryUpgradeKeepsImageSource(String previous, String requested, String expected) throws Exception {
+        PlatformComponentOperation last = new PlatformComponentOperation();
+        last.setValuesSnapshot("""
+                {"__platform":{"imageSource":"%s"}}
+                """.formatted(previous));
+        when(mapper.selectLatestSuccess("c1", "metrics-server")).thenReturn(last);
+        when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
+        when(imageRegistry.resolve("c1")).thenReturn(HARBOR_REGISTRY);
+        when(client.applyComponent(any(), any(), any(), any())).thenReturn(successResult());
+        ComponentApplyRequest req = new ComponentApplyRequest("c1", "metrics-server", "UPGRADE", null, Map.of());
+        req.setImageSource(requested);
+
+        submitAndWait(service(), req);
+
+        ArgumentCaptor<PlatformComponentOperation> op = ArgumentCaptor.captor();
+        verify(mapper).insert(op.capture());
+        JsonNode saved = new ObjectMapper().readTree(op.getValue().getValuesSnapshot());
+        assertThat(saved.at("/__platform/imageSource").asText()).isEqualTo(expected);
+        ArgumentCaptor<List<ReleaseInstallSpecDTO>> releases = ArgumentCaptor.captor();
+        verify(client).applyComponent(eq("c1"), eq("metrics-server"), eq("UPGRADE"), releases.capture());
+        assertThat(releases.getValue()).singleElement().extracting(ReleaseInstallSpecDTO::getImageRegistryHost)
+                .isEqualTo("PLATFORM".equals(expected) ? HARBOR_REGISTRY.host() : null);
+    }
+
     @Test
     void officialImageSourceSendsNoRegistry() {
         when(imageRegistry.resolve("c1")).thenReturn(HARBOR_REGISTRY);
@@ -2771,6 +2978,11 @@ class ComponentInstallServiceTest {
         assertThat(values).contains("enabled=false");
         // 证书在 helm 之前写成 istio-system 的 Secret（Gateway 的 certificateRefs 只能同命名空间）
         verify(client, timeout(3000)).applyTlsSecret("c1", "istio-system", "harbor-tls", CRT_PEM, KEY_PEM);
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<ReleaseInstallSpecDTO>> releases = ArgumentCaptor.forClass(List.class);
+        verify(client).applyComponent(eq("c1"), eq("harbor"), any(), releases.capture());
+        assertThat(releases.getValue().getFirst().getGatewayListeners())
+                .extracting(GatewayListenerDTO::getName).containsExactly("harbor-https");
         // 443 listener 以 merge 方式并进 external-gateway
         verify(client, timeout(3000)).ensureExternalGateway(
                 ArgumentMatchers.eq("c1"),
@@ -2807,6 +3019,7 @@ class ComponentInstallServiceTest {
         // 不走网关：证书写到 harbor 命名空间，而不是 istio-system
         verify(client, timeout(3000)).applyTlsSecret("c1", "harbor", "harbor-tls", CRT_PEM, KEY_PEM);
         verify(harborRegistry, timeout(3000)).ensureAll("c1", "harbor.example.com", true, true);
+        verify(harborRegistry).ensurePlatformPublic("c1", "harbor.example.com", true);
     }
 
     @Test
@@ -2836,6 +3049,45 @@ class ComponentInstallServiceTest {
         String snapshot = op.getValue().getValuesSnapshot();
         assertThat(snapshot).contains("\"https\":true");
         assertThat(snapshot).doesNotContain("BEGIN CERTIFICATE").doesNotContain("PRIVATE KEY");
+    }
+
+    /** 端口变更不能覆盖独立的 HTTPS 代理，清空代理要同时移除历史 Chart 参数。 */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void harborProxyFollowsExplicitClearOrOmission(boolean clear) throws Exception {
+        when(clusterService.requireProfile("c1")).thenReturn("MANAGEMENT");
+        when(client.applyComponent(any(), any(), any(), any())).thenReturn(successResult());
+        PlatformComponentOperation last = new PlatformComponentOperation();
+        last.setValuesSnapshot("""
+                {"__platform":{"harbor":{"host":"repo.example","httpProxy":"http://proxy-a:80",
+                  "httpsProxy":"http://proxy-b:80","noProxy":".svc"}},
+                 "platform-harbor":{"proxy":{"httpProxy":"http://proxy-a:80","httpsProxy":"http://proxy-b:80",
+                  "noProxy":".svc","components":["core"]}}}
+                """);
+        when(mapper.selectLatestSuccess("c1", "harbor")).thenReturn(last);
+        HarborInstallRequest edit = new HarborInstallRequest("nodePort", "repo.example", 30008, 80);
+        if (clear) {
+            edit.setHttpProxy("");
+            edit.setHttpsProxy("");
+        }
+        ComponentApplyRequest request = harborRequest(edit);
+        request.setAction("UPGRADE");
+        submitAndWait(service(), request);
+
+        ArgumentCaptor<PlatformComponentOperation> op = ArgumentCaptor.captor();
+        verify(mapper).insert(op.capture());
+        ObjectMapper json = new ObjectMapper();
+        JsonNode saved = json.readTree(op.getValue().getValuesSnapshot());
+        JsonNode proxy = saved.at("/platform-harbor/proxy");
+        assertThat(proxy.at("/components/0").asText()).isEqualTo("core");
+        assertThat(proxy.path("httpProxy").asText("")).isEqualTo(clear ? "" : "http://proxy-a:80");
+        assertThat(proxy.path("httpsProxy").asText("")).isEqualTo(clear ? "" : "http://proxy-b:80");
+        assertThat(proxy.path("noProxy").asText("")).isEqualTo(clear ? "" : ".svc");
+        assertThat(saved.at("/__platform/harbor/httpsProxy").asText("")).isEqualTo(clear ? "" : "http://proxy-b:80");
+        assertThat(saved.at("/__platform/harbor/noProxy").asText("")).isEqualTo(clear ? "" : ".svc");
+        ArgumentCaptor<List<ReleaseInstallSpecDTO>> releases = ArgumentCaptor.captor();
+        verify(client).applyComponent(eq("c1"), eq("harbor"), eq("UPGRADE"), releases.capture());
+        assertThat(json.valueToTree(releases.getValue().getFirst().getValues()).path("proxy")).isEqualTo(proxy);
     }
 
     /** 出网代理要真的写进 chart values，并且记进快照（否则下次没改动的重放会把它丢掉） */
@@ -2894,6 +3146,7 @@ class ComponentInstallServiceTest {
         verify(client, timeout(3000)).applyHarborSecrets("c1", "harbor", "platform-harbor-secrets");
         // 平台调 Harbor API / 凭据 endpoint 都必须带端口
         verify(harborRegistry, timeout(3000)).ensureAll("c1", "10.0.0.5:30002", false, true);
+        verify(harborRegistry).ensurePlatformPublic("c1", "10.0.0.5:30002", false);
     }
 
     @Test
@@ -3200,6 +3453,53 @@ class ComponentInstallServiceTest {
 
     // ---------- Tempo 存储来源：平台对象存储（默认）/ 外部地址 ----------
 
+    /** 平台桶属于默认租户，真实全名由租户短码与逻辑名组成。 */
+    private void prepareTempoBucket() {
+        PlatformTenant tenant = new PlatformTenant();
+        tenant.setId("tenant-a");
+        tenant.setName("default");
+        when(tenantService.list()).thenReturn(List.of(tenant));
+        ObjectStorageBucketView bucket = new ObjectStorageBucketView();
+        bucket.setId("obk_tempo");
+        bucket.setTenantId("tenant-a");
+        bucket.setClusterId("c1");
+        bucket.setBucket("t-b21d6bfe-tempo");
+        bucket.setStatus("ACTIVE");
+        when(objectStorage.s3Endpoint("c1")).thenReturn("http://seaweedfs-s3.platform-storage:8333");
+        when(objectStorage.listBuckets("c1", "tenant-a")).thenReturn(List.of(bucket));
+        when(objectStorage.issueCredential(any(), anyString()))
+                .thenReturn(new ObjectCredentialDTO("AK-TEMPO", "SK-TEMPO"));
+    }
+
+    /** 版本、入库或启动授权失败时不能提前发证，复用的存储桶也不能被回收。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"version", "insert", "permission"})
+    void rejectedTempoAttemptDoesNotIssueCredentials(String stage) throws Exception {
+        when(clusterService.requireProfile("c1")).thenReturn("MANAGEMENT");
+        when(clusterService.requireName("c1")).thenReturn("coding-cluster");
+        when(components.status("c1")).thenReturn(List.of(healthy("cert-manager")));
+        prepareTempoBucket();
+        ComponentApplyRequest request = new ComponentApplyRequest("c1", "otel-operator", "INSTALL",
+                "version".equals(stage) ? "invalid-version" : null, Map.of());
+        OtelInstallRequest otel = baseOtel();
+        otel.setTempoStorage(new TempoStorageConfig());
+        request.setOtel(otel);
+        if ("permission".equals(stage)) {
+            doThrow(new ComponentAuthorization.Denied("权限已收回")).when(authorization).checkBearer(any(), eq(false));
+            submitAndWait(service(), request);
+            completedOperation("CANCELED");
+        } else if ("insert".equals(stage)) {
+            doThrow(new IllegalStateException("write failed")).when(mapper).insert(any());
+            assertThatThrownBy(() -> service().apply(request, "admin")).hasMessage("write failed");
+        } else {
+            assertThatThrownBy(() -> service().apply(request, "admin")).hasMessageContaining("目标版本");
+            verify(objectStorage, never()).listBuckets(any(), any());
+        }
+        verify(objectStorage, never()).issueCredential(any(), any());
+        verify(objectStorage, never()).deleteBucket(any(), any());
+        verify(client, never()).applyComponent(any(), any(), any(), any());
+    }
+
     @Test
     void tempoStorageDefaultsToPlatformObjectStorage() {
         when(clusterService.requireProfile("c1")).thenReturn("MANAGEMENT");
@@ -3208,14 +3508,7 @@ class ComponentInstallServiceTest {
         when(components.status("c1")).thenReturn(List.of(healthy("cert-manager")));
         when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
 
-        ObjectStorageBucketView bucket = new ObjectStorageBucketView();
-        bucket.setId("obk_tempo");
-        bucket.setClusterId("c1");
-        bucket.setBucket("t-25c6a969-tempo");
-        when(objectStorage.s3Endpoint("c1")).thenReturn("http://seaweedfs-s3.platform-storage:8333");
-        when(objectStorage.listBuckets(eq("c1"), any())).thenReturn(List.of(bucket));
-        when(objectStorage.issueCredential(any(), anyString()))
-                .thenReturn(new ObjectCredentialDTO("AK-TEMPO", "SK-TEMPO"));
+        prepareTempoBucket();
 
         ComponentApplyRequest req = new ComponentApplyRequest(
                 "c1", "otel-operator", "INSTALL", null, Map.of());
@@ -3239,7 +3532,7 @@ class ComponentInstallServiceTest {
                 .findFirst().orElseThrow();
         // 地址取集群的 S3 连接地址（scheme 剥掉），桶是平台拼出来的全名，传输是明文
         assertThat(s3).containsEntry("endpoint", "seaweedfs-s3.platform-storage:8333")
-                .containsEntry("bucket", "t-25c6a969-tempo")
+                .containsEntry("bucket", "t-b21d6bfe-tempo")
                 .containsEntry("insecure", true);
 
         // 凭据是本次刚发放的：直接下发，不去读来源 Secret；桶已存在就不再建
@@ -3249,23 +3542,15 @@ class ComponentInstallServiceTest {
     }
 
     @Test
-    void tempoPlatformStorageSnapshotKeepsSourceAndTheLogicalBucket() {
-        // 编辑表单靠 __platform.otel.tempoStorage.source 决定显示「平台对象存储」还是「外部地址」；
-        // 漏记 source 会让表单回填成外部地址（2026-10-30 用户实报）。
-        // 桶要分开记：bucketName 是表单用的逻辑名（tempo），bucket 是平台拼出的真实全名。
+    void tempoPlatformStorageSnapshotKeepsSourceAndTheLogicalBucket() throws Exception {
+        // 表单只保存逻辑名和归属，Helm 独立使用实际桶名。
         when(clusterService.requireProfile("c1")).thenReturn("MANAGEMENT");
         when(clusterService.requireName("c1")).thenReturn("coding-cluster");
         when(mapper.countRunning("c1", "otel-operator")).thenReturn(0);
         when(components.status("c1")).thenReturn(List.of(healthy("cert-manager")));
         when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
 
-        ObjectStorageBucketView bucket = new ObjectStorageBucketView();
-        bucket.setId("obk_tempo");
-        bucket.setBucket("t-25c6a969-tempo");
-        when(objectStorage.s3Endpoint("c1")).thenReturn("http://seaweedfs-s3.platform-storage:8333");
-        when(objectStorage.listBuckets(eq("c1"), any())).thenReturn(List.of(bucket));
-        when(objectStorage.issueCredential(any(), anyString()))
-                .thenReturn(new ObjectCredentialDTO("AK-TEMPO", "SK-TEMPO"));
+        prepareTempoBucket();
 
         OtelInstallRequest otel = baseOtel();
         otel.setTempoStorage(new TempoStorageConfig());
@@ -3278,17 +3563,20 @@ class ComponentInstallServiceTest {
         ArgumentCaptor<PlatformComponentOperation> captor =
                 ArgumentCaptor.forClass(PlatformComponentOperation.class);
         verify(mapper).insert(captor.capture());
-        assertThat(captor.getValue().getValuesSnapshot())
-                .contains("\"source\":\"PLATFORM\"")
-                .contains("\"bucketName\":\"tempo\"")
-                .contains("\"bucket\":\"t-25c6a969-tempo\"");
+        JsonNode snapshot = new ObjectMapper().readTree(captor.getValue().getValuesSnapshot());
+        JsonNode saved = snapshot.at("/__platform/otel/tempoStorage");
+        assertThat(saved.path("source").asText()).isEqualTo("PLATFORM");
+        assertThat(saved.path("bucketName").asText()).isEqualTo("tempo");
+        assertThat(saved.path("bucketId").asText()).isEqualTo("obk_tempo");
+        assertThat(saved.path("tenantId").asText()).isEqualTo("tenant-a");
+        assertThat(saved.has("bucket")).isFalse();
+        assertThat(snapshot.at("/platform-tempo/tempo/storage/trace/s3/bucket").asText()).isEqualTo("t-b21d6bfe-tempo");
+        assertThat(snapshot.toString()).doesNotContain("AK-TEMPO", "SK-TEMPO");
     }
 
     @Test
-    void aLegacySnapshotWithoutSourceStillResolvesThePlatformBucket() {
-        // 2026-10-30 之前的快照没有 source / bucketName：只能按「凭证是平台发的 + 桶名是平台拼的」反推。
-        // 反推后必须用剥掉前缀的逻辑名去找桶 —— 把全名当逻辑名会建出 t-xxx-t-xxx-tempo 的新桶，
-        // Tempo 指向新桶 = 历史 trace 全"消失"。
+    void migratedSnapshotReusesBoundBucketWithoutAddingAnotherPrefix() {
+        // 测试库按安装当时的桶台账补齐绑定，升级只按已保存的归属与 ID 发证。
         when(clusterService.requireProfile("c1")).thenReturn("MANAGEMENT");
         when(clusterService.requireName("c1")).thenReturn("coding-cluster");
         when(mapper.countRunning("c1", "otel-operator")).thenReturn(0);
@@ -3301,19 +3589,13 @@ class ComponentInstallServiceTest {
                 + "\"tempoEndpoint\":\"platform-tempo.monitor.svc:4317\","
                 + "\"samplingPercentage\":10,\"gatewayReplicas\":1,\"logsEnabled\":false,"
                 + "\"tempoStorage\":{\"endpoint\":\"seaweedfs-s3.platform-storage:8333\","
-                + "\"bucket\":\"t-25c6a969-tempo\","
+                + "\"source\":\"PLATFORM\",\"bucketName\":\"tempo\",\"tenantId\":\"tenant-a\",\"bucketId\":\"obk_tempo\","
                 + "\"credentialSecret\":{\"namespace\":\"monitor\",\"name\":\"platform-tempo-objstore\"},"
                 + "\"insecureSkipVerify\":true,\"plaintext\":true},"
                 + "\"es\":{\"endpoint\":\"https://es:9200\"}}}}");
         when(mapper.selectLatestSuccess("c1", "otel-operator")).thenReturn(prev);
 
-        ObjectStorageBucketView bucket = new ObjectStorageBucketView();
-        bucket.setId("obk_tempo");
-        bucket.setBucket("t-25c6a969-tempo");
-        when(objectStorage.s3Endpoint("c1")).thenReturn("http://seaweedfs-s3.platform-storage:8333");
-        when(objectStorage.listBuckets(eq("c1"), any())).thenReturn(List.of(bucket));
-        when(objectStorage.issueCredential(any(), anyString()))
-                .thenReturn(new ObjectCredentialDTO("AK-TEMPO", "SK-TEMPO"));
+        prepareTempoBucket();
 
         // 没改动的编辑：表单不会下发 otel，后端只用上次成功的快照
         ComponentApplyRequest req = new ComponentApplyRequest(
@@ -3326,9 +3608,10 @@ class ComponentInstallServiceTest {
         ArgumentCaptor<List<ReleaseInstallSpecDTO>> captor = ArgumentCaptor.forClass(List.class);
         verify(client, timeout(5000)).applyComponent(
                 eq("c1"), eq("otel-operator"), eq("EDIT"), captor.capture());
-        assertThat(captor.getValue().get(1).getValues().toString())
-                .contains("t-25c6a969-tempo")
-                .doesNotContain("t-25c6a969-t-25c6a969-tempo");
+        ReleaseInstallSpecDTO tempo = captor.getValue().stream()
+                .filter(spec -> "platform-tempo".equals(spec.getReleaseName())).findFirst().orElseThrow();
+        assertThat(tempo.getValues().toString()).contains("t-b21d6bfe-tempo")
+                .doesNotContain("t-b21d6bfe-t-b21d6bfe-tempo");
     }
 
     @Test
@@ -3344,7 +3627,7 @@ class ComponentInstallServiceTest {
         TempoStorageConfig storage = new TempoStorageConfig();
         storage.setSource(TempoStorageConfig.SOURCE_EXTERNAL);
         storage.setEndpoint("192.168.31.80:9002");
-        storage.setBucket("tempo");
+        storage.setBucketName("tempo");
         storage.setPlaintext(false);
         otel.setTempoStorage(storage);
         req.setOtel(otel);
@@ -3632,20 +3915,102 @@ class ComponentInstallServiceTest {
         verify(clusterService, never()).refreshCapabilityQuietly(any());
     }
 
-    /** RUNNING 写入位于工作线程的异常处理范围之外，保存失败时不能继续下发或再次写入。 */
-    @Test
-    void failedRunningUpdateDoesNotDispatchOrWriteAnotherStatus() throws InterruptedException {
+    /** 未插入有效的待执行记录时，不能提交没有可追踪 ID 的任务。 */
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1})
+    void missingOperationIdStopsBeforeDispatch(int inserted) {
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
-        when(mapper.updateById(any())).thenThrow(new IllegalStateException("操作状态写入失败"));
-
-        submitAndWait(service(), new ComponentApplyRequest("c1", "metrics-server", "INSTALL", null, Map.of()));
-
-        // 捕获所有写入，防止只匹配 RUNNING 而漏掉工作线程再次尝试写 FAILED。
-        ArgumentCaptor<PlatformComponentOperation> onlyUpdate =
-                ArgumentCaptor.forClass(PlatformComponentOperation.class);
-        verify(mapper).updateById(onlyUpdate.capture());
-        assertThat(onlyUpdate.getValue().getStatus()).isEqualTo("RUNNING");
+        Mockito.doReturn(inserted).when(mapper).insert(any());
+        ComponentInstallService svc = service();
+        ComponentApplyRequest request = new ComponentApplyRequest("c1", "metrics-server", "INSTALL", null, Map.of());
+        assertThatThrownBy(() -> svc.apply(request, "admin")).hasMessageContaining("操作记录");
+        verify(mapper, never()).updateById(any());
         Mockito.verifyNoInteractions(authorization, client);
+    }
+
+    /** 抢占失败时，任务已由其他写入方结束，不能下发或覆盖终态。 */
+    @Test
+    void noDispatchWhenPendingOperationHasAlreadyEnded() throws InterruptedException {
+        when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
+        when(mapper.updateById(any())).thenReturn(0);
+        submitAndWait(service(), new ComponentApplyRequest("c1", "metrics-server", "INSTALL", null, Map.of()));
+        verify(mapper).updateById(ArgumentMatchers.argThat(op -> "RUNNING".equals(op.getStatus())));
+        Mockito.verifyNoInteractions(authorization, client);
+    }
+
+    /** 启动写入失败后仍尝试释放本次操作的并发锁，不能执行安装。 */
+    @Test
+    void failedRunningUpdateClosesWithoutDispatch() throws InterruptedException {
+        when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
+        when(mapper.updateById(any())).thenThrow(new IllegalStateException("db-sensitive")).thenReturn(1);
+        submitAndWait(service(), new ComponentApplyRequest("c1", "metrics-server", "INSTALL", null, Map.of()));
+        PlatformComponentOperation done = completedOperation("FAILED");
+        assertThat(done.getMessage()).doesNotContain("db-sensitive");
+        Mockito.verifyNoInteractions(authorization, client);
+    }
+
+    /** 已经成功的安装只允许重试保存，不能改写成执行失败或再次下发。 */
+    @Test
+    void successfulInstallRetriesOnlyTheResultWrite() throws InterruptedException {
+        when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
+        when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
+        when(mapper.updateById(any())).thenReturn(1).thenThrow(new IllegalStateException("db")).thenReturn(1);
+        submitAndWait(service(), new ComponentApplyRequest("c1", "metrics-server", "INSTALL", null, Map.of()));
+        ArgumentCaptor<PlatformComponentOperation> writes = ArgumentCaptor.captor();
+        verify(mapper, Mockito.times(3)).updateById(writes.capture());
+        assertThat(writes.getAllValues()).extracting(PlatformComponentOperation::getStatus)
+                .containsExactly("RUNNING", "SUCCESS", "SUCCESS");
+        verify(client).applyComponent(anyString(), anyString(), anyString(), any());
+        verify(components).refresh("c1");
+        verify(clusterService).refreshCapabilityQuietly("c1");
+    }
+
+    /** 更新响应丢失后重试影响零行，回读确认成功才能触发刷新，不得覆盖管理员先写入的终态。 */
+    @ParameterizedTest
+    @CsvSource({"SUCCESS,1", "CANCELED,0", "UNKNOWN,0"})
+    void lostCommitResponseRefreshesOnlyConfirmedSuccess(String status, int refreshes) throws InterruptedException {
+        when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
+        when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
+        when(mapper.updateById(any())).thenReturn(1).thenThrow(new IllegalStateException("lost reply")).thenReturn(0);
+        PlatformComponentOperation stored = new PlatformComponentOperation();
+        stored.setStatus(status);
+        when(mapper.selectByPrimaryKey(1L)).thenReturn(stored);
+        submitAndWait(service(), new ComponentApplyRequest("c1", "metrics-server", "INSTALL", null, Map.of()));
+        verify(client).applyComponent(anyString(), anyString(), anyString(), any());
+        verify(mapper).selectByPrimaryKey(1L);
+        verify(components, Mockito.times(refreshes)).refresh("c1");
+        verify(clusterService, Mockito.times(refreshes)).refreshCapabilityQuietly("c1");
+        verify(mapper, never()).updateById(ArgumentMatchers.argThat(row -> "FAILED".equals(row.getStatus())));
+    }
+
+    /** 连续两次无法确认结果时，保留可核对状态，不能把成功误报成执行失败。 */
+    @Test
+    void unavailableResultStorageDoesNotMarkSuccessfulExecutionFailed() throws InterruptedException {
+        when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
+        when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
+        when(mapper.updateById(any())).thenReturn(1).thenThrow(new IllegalStateException("db-sensitive"))
+                .thenThrow(new IllegalStateException("db-sensitive")).thenReturn(1);
+        submitAndWait(service(), new ComponentApplyRequest("c1", "metrics-server", "INSTALL", null, Map.of()));
+        ArgumentCaptor<PlatformComponentOperation> writes = ArgumentCaptor.captor();
+        verify(mapper, Mockito.times(4)).updateById(writes.capture());
+        assertThat(writes.getAllValues()).extracting(PlatformComponentOperation::getStatus)
+                .containsExactly("RUNNING", "SUCCESS", "SUCCESS", "UNKNOWN");
+        assertThat(writes.getValue().getMessage()).contains("成功").doesNotContain("db-sensitive");
+        verify(client).applyComponent(anyString(), anyString(), anyString(), any());
+    }
+
+    /** 超时扫描、手动中止读到的旧快照都不能算作写入成功。 */
+    @Test
+    void lostRaceDoesNotCountStaleRowsOrAcknowledgeAbandon() {
+        PlatformComponentOperation row = new PlatformComponentOperation();
+        row.setId(16L);
+        row.setStatus("RUNNING");
+        when(mapper.selectStaleRunning(35)).thenReturn(List.of(row));
+        when(mapper.selectByPrimaryKey(16L)).thenReturn(row);
+        when(mapper.updateById(any())).thenReturn(0);
+        ComponentInstallService service = service();
+        assertThat(service.markStaleRunning()).isZero();
+        assertThatThrownBy(() -> service.abandon(16L, "admin")).hasMessageContaining("已结束");
     }
 
     /** 执行结果同时出现失败和跳过时保留失败，不能执行告警联动或刷新。 */
@@ -3709,12 +4074,42 @@ class ComponentInstallServiceTest {
         Mockito.verifyNoInteractions(harborRegistry);
     }
 
+    /** Harbor 退出网关 HTTPS 模式后，升级完成再请求清理原监听，不影响仓库凭据。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"route", "nodePort", "loadBalancer"})
+    void leavingHarborHttpsRouteClearsOnlyItsListener(String mode) throws InterruptedException {
+        ComponentApplyRequest request = harborRouteUpgrade(false);
+        PlatformComponentOperation last = new PlatformComponentOperation();
+        last.setValuesSnapshot("""
+                {"__platform":{"harbor":{"exposeMode":"route","https":true,"host":"harbor.example.com"}}}
+                """);
+        when(mapper.selectLatestSuccess("c1", "harbor")).thenReturn(last);
+        request.getHarbor().setExposeMode(mode);
+        request.getHarbor().setHttps(false);
+        submitAndWait(service(), request);
+        completedOperation("SUCCESS");
+        InOrder order = Mockito.inOrder(client);
+        order.verify(client).applyComponent(eq("c1"), eq("harbor"), eq("UPGRADE"), any());
+        order.verify(client).clearExternalGatewayListeners("c1", "harbor");
+    }
+
+    /** 已切换到直连的操作仍能重试清理。上次清理失败时成功快照可能已不包含原路由。 */
+    @Test
+    void harborCleanupRetryIsSafeAndDoesNotExposeRawErrors() throws InterruptedException {
+        ComponentApplyRequest request = harborRouteUpgrade(false);
+        request.getHarbor().setExposeMode("nodePort");
+        request.getHarbor().setHttps(false);
+        when(client.clearExternalGatewayListeners("c1", "harbor")).thenThrow(new IllegalStateException(KEY_PEM));
+        submitAndWait(service(), request);
+        assertThat(completedOperation("SUCCESS").getMessage()).contains("旧监听未清理").doesNotContain("PRIVATE KEY");
+    }
+
     /** 四处联动故障独立处理。网关提示排在 GC 和租户提示之前，公开读和 GC 的原始异常不进入消息。 */
     @Test
     void harborWarningsKeepTheirOrderAndDoNotLeakGcOrPublicProjectErrors() throws InterruptedException {
         when(client.ensureExternalGateway(eq("c1"), eq("istio-system"), eq("external-gateway"),
-                eq("external-gateway"), any(), eq(true))).thenThrow(new IllegalStateException("网关写入失败"));
-        doThrow(new IllegalStateException("公开读失败")).when(harborRegistry).ensurePlatformPublic("c1");
+                eq("external-gateway"), any(), eq(true))).thenThrow(new IllegalStateException("网关写入失败 raw-upstream"));
+        doThrow(new IllegalStateException("公开读失败")).when(harborRegistry).ensurePlatformPublic("c1", "harbor.example.com", true);
         when(harborRegistry.ensureAll("c1", "harbor.example.com", true, false))
                 .thenThrow(new IllegalStateException("租户不可用"));
         when(harborRegistry.refreshGcSchedule("c1", "harbor.example.com", true))
@@ -3723,10 +4118,11 @@ class ComponentInstallServiceTest {
         submitAndWait(service(), harborRouteUpgrade(false));
 
         PlatformComponentOperation done = completedOperation("SUCCESS");
-        assertThat(done.getMessage()).containsSubsequence("升级完成", "网关写入失败", "GC 定时任务刷新失败", "租户不可用")
-                .doesNotContain("GC 原始响应", "公开读失败");
+        assertThat(done.getMessage()).contains("未能设置公共项目匿名拉取")
+                .containsSubsequence("升级完成", "网关写入失败", "GC 定时任务刷新失败", "租户不可用")
+                .doesNotContain("GC 原始响应", "公开读失败", "raw-upstream");
         InOrder order = Mockito.inOrder(harborRegistry);
-        order.verify(harborRegistry).ensurePlatformPublic("c1");
+        order.verify(harborRegistry).ensurePlatformPublic("c1", "harbor.example.com", true);
         order.verify(harborRegistry).ensureAll("c1", "harbor.example.com", true, false);
         order.verify(harborRegistry).refreshGcSchedule("c1", "harbor.example.com", true);
     }
@@ -3763,6 +4159,7 @@ class ComponentInstallServiceTest {
         order.verify(authorization).checkBearer(any(), eq(false));
         order.verify(client).applyComponent(eq("c1"), eq("harbor"), eq("INSTALL"), any());
         order.verify(harborRegistry).ensureAll("c1", "harbor.example.com:30443", true, true);
+        verify(client, never()).clearExternalGatewayListeners(any(), any());
         verify(harborRegistry, never()).refreshGcSchedule(any(), any(), ArgumentMatchers.anyBoolean());
         ArgumentCaptor<PlatformComponentOperation> saved = ArgumentCaptor.forClass(PlatformComponentOperation.class);
         verify(mapper).insert(saved.capture());
@@ -3810,7 +4207,8 @@ class ComponentInstallServiceTest {
 
         submitAndWait(service(), istioRequest(null));
 
-        completedOperation("SUCCESS");
+        assertThat(completedOperation("SUCCESS").getMessage()).contains("external-gateway")
+                .doesNotContain("Gateway 未就绪");
         InOrder order = Mockito.inOrder(client);
         order.verify(client).ensureExternalGateway(eq("c1"), eq("istio-system"), eq("external-gateway"),
                 eq("external-gateway"), any(), ArgumentMatchers.<Map<String, String>>any());
@@ -4253,9 +4651,9 @@ class ComponentInstallServiceTest {
         }
     }
 
-    /** R01-F06 保存现有边界。投递被拒时操作已入库，异常传回调用方，后台没有开始执行。 */
+    /** R01-F06 投递被拒后保留原异常，释放并发锁且禁止下发。 */
     @Test
-    void rejectedSubmissionLeavesPendingOperationWithoutDispatch() {
+    void rejectedSubmissionClosesPendingOperationWithoutDispatch() {
         ComponentInstallService service = service();
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
         ExecutorService executor = (ExecutorService) ReflectionTestUtils.getField(service, "executor");
@@ -4269,7 +4667,8 @@ class ComponentInstallServiceTest {
         ArgumentCaptor<PlatformComponentOperation> saved = ArgumentCaptor.captor();
         verify(mapper).insert(saved.capture());
         assertThat(saved.getValue().getStatus()).isEqualTo("PENDING");
-        verify(mapper, never()).updateById(any());
+        verify(mapper).updateById(ArgumentMatchers.argThat(op -> "FAILED".equals(op.getStatus())
+                && op.getId().equals(1L) && op.getFinishedAt() != null));
         Mockito.verifyNoInteractions(authorization, client);
     }
 }

@@ -35,6 +35,12 @@
             <version>${project.parent.version}</version>
         </dependency>
 
+        <!-- 使用 NetUtil 校验 IP 字面量，避免为节点地址发起 DNS 查询。版本沿用父项目的 BOM。 -->
+        <dependency>
+            <groupId>io.netty</groupId>
+            <artifactId>netty-common</artifactId>
+        </dependency>
+
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>

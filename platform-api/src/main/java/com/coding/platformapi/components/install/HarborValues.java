@@ -1,5 +1,6 @@
 package com.coding.platformapi.components.install;
 
+import com.coding.common.models.k8s.GatewayListenerRules;
 import com.coding.platformapi.components.DeepMerge;
 import com.coding.platformapi.components.ReleaseSpec;
 import com.coding.platformapi.models.HarborInstallRequest;
@@ -13,9 +14,9 @@ import java.util.Map;
 public final class HarborValues {
 
     /** Harbor 的 HTTPS 证书 Secret（route 模式必须放 istio-system：Gateway 的 certificateRefs 只能同命名空间） */
-    static final String HARBOR_TLS_SECRET = "harbor-tls";
+    static final String HARBOR_TLS_SECRET = GatewayListenerRules.HARBOR_TLS_SECRET;
     /** Harbor 在 443 上的 listener 名（HTTPRoute 用 sectionName 绑它，避免挂到别的 HTTP listener 上） */
-    static final String HARBOR_HTTPS_LISTENER = "harbor-https";
+    static final String HARBOR_HTTPS_LISTENER = GatewayListenerRules.HARBOR_HTTPS_LISTENER;
     /** 外部数据库 / Redis 的口令 Secret（键：password / REDIS_PASSWORD[+REDIS_USERNAME]） */
     static final String HARBOR_EXTERNAL_DB_SECRET = "platform-harbor-external-db";
     static final String HARBOR_EXTERNAL_REDIS_SECRET = "platform-harbor-external-redis";
@@ -177,7 +178,14 @@ public final class HarborValues {
         // 即使由网关终止 TLS，仍要为客户端生成 HTTPS 访问地址。
         values.put("externalURL", (https ? "https://" : "http://") + harborAuthority(h));
         // 启用出网代理时，补齐缺省的 HTTPS 代理和免代理地址。
-        Map<String, Object> proxy = harborProxyValues(h);
+        Map<String, Object> proxy = new LinkedHashMap<>();
+        if (releases.stream().anyMatch(r -> r.contractValues().containsKey("proxy"))) {
+            // 深合并不会删除旧键。仅重置平台管理的三个值，保留 Chart 中的其他代理选项。
+            proxy.put("httpProxy", "");
+            proxy.put("httpsProxy", "");
+            proxy.put("noProxy", "");
+        }
+        proxy.putAll(harborProxyValues(h));
         if (!proxy.isEmpty()) {
             values.put("proxy", proxy);
         }

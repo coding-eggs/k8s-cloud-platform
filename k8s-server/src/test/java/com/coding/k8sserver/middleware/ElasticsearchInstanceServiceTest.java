@@ -224,9 +224,9 @@ class ElasticsearchInstanceServiceTest {
         assertThat(api.posted(monitors)).contains(NAME + "-platform-metrics");
     }
 
-    /** R01-F09 的旧行为。主 CR 删除被拒后仍继续删除附属资源，当前调用不会把拒绝抛给 API。 */
+    /** R01-F09 删除被拒后保留 Kibana，并将原始错误交给 API。 */
     @Test
-    void mainDeletionRejectionDoesNotStopAccessoryCleanup() {
+    void mainDeletionRejectionStopsAccessoryCleanup() {
         MiddlewareDeleteRequestDTO req = new MiddlewareDeleteRequestDTO();
         req.setClusterId("c");
         req.setNamespace("demo");
@@ -236,19 +236,35 @@ class ElasticsearchInstanceServiceTest {
         req.setKeepPvc(true);
         api.write("DELETE", ES, 403, Map.of("kind", "Status", "code", 403, "reason", "Forbidden"));
         api.write("DELETE", KIBANA, 200, KIBANA_CR);
-        service.delete(req);
+        assertThatThrownBy(() -> service.delete(req)).isInstanceOfSatisfying(
+                KubernetesClientException.class, e -> assertThat(e.getCode()).isEqualTo(403));
         assertThat(api.written("DELETE", ES)).isNotNull();
-        assertThat(api.written("DELETE", KIBANA)).isNotNull();
+        assertThat(api.written("DELETE", KIBANA)).isNull();
     }
 
-    /** R01-F10 的旧行为。只提交 IK 不符合现有扩容字段判断，不会触发主 CR 更新。 */
+    /** R01-F10 仅开启 IK 时也要更新 ES，原有资源请求和副本数不能丢失。 */
     @Test
-    void onlyIkSkipsTheMainPatch() {
+    void onlyIkUpdatesTheMainTemplate() {
+        Map<String, Object> container = Map.of("name", "elasticsearch",
+                "resources", Map.of("requests", Map.of("cpu", "321m")));
+        Map<String, Object> template = Map.of("spec", Map.of("containers", List.of(container)));
+        api.get(ES, Map.of("apiVersion", ES_CR.get("apiVersion"), "kind", ES_CR.get("kind"),
+                "metadata", ES_CR.get("metadata"), "spec", Map.of("version", "9.5.0",
+                        "nodeSets", List.of(Map.of("name", "default", "count", 2, "podTemplate", template)))));
         MiddlewareScaleRequestDTO req = editRequest();
         req.setIk(true);
         api.write("PATCH", ES, 200, ES_CR);
         service.scale(req);
-        assertThat(api.written("PATCH", ES)).isNull();
+        assertThat(api.written("PATCH", ES)).contains("install-ik", "321m", "9.5.0", "\"count\":2");
         assertThat(api.written("PATCH", KIBANA)).isNull();
+    }
+
+    /** 模板不完整时必须拒绝，不能让平台记录一个并不存在的 IK 安装。 */
+    @Test
+    void missingTemplateCannotAcknowledgeIk() {
+        MiddlewareScaleRequestDTO req = editRequest();
+        req.setIk(true);
+        assertThatThrownBy(() -> service.scale(req)).hasMessageContaining("IK");
+        assertThat(api.written("PATCH", ES)).isNull();
     }
 }

@@ -12,6 +12,7 @@ import { nodeMetrics } from '@/api/metrics'
 import { useClusterListSelection } from '@/composables/useClusterListSelection'
 import { useQueryFilter } from '@/composables/useQueryFilter'
 import { gpuState } from '@/utils/gpu'
+import { hostForPort } from '@/utils/ipUtil'
 import type { GpuSpec, K8sNode, NodeCurrentMetric } from '@/types'
 import { fmtDate } from '@/utils/format'
 import { humanizeBytes, parseCpuCores, parseMemBytes } from '@/utils/metrics'
@@ -51,11 +52,11 @@ async function load(): Promise<void> {
     nodes.value = list
     specs.value = inventory.specs
     classesKnown.value = inventory.classesKnown !== false
-    // Pod 聚合（按 nodeName）
-    // 当前用量：instance = <internalIp>:9100
+    // 批量查询和行内取值共用实例名，确保 IPv6 节点也能按同一个键匹配当前用量。
     const instances: string[] = []
     for (const n of list) {
-      if (n.internalIp) instances.push(n.internalIp + ':9100')
+      const instance = instanceOf(n)
+      if (instance) instances.push(instance)
     }
     currents.value = new Map()
     if (instances.length) {
@@ -78,7 +79,7 @@ watch(clusterId, () => {
 
 // ---- 展示辅助 ----
 function instanceOf(n: K8sNode): string | null {
-  return n.internalIp ? n.internalIp + ':9100' : null
+  return n.internalIp ? hostForPort(n.internalIp) + ':9100' : null
 }
 
 

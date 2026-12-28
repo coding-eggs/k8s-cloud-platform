@@ -2,8 +2,10 @@ package com.coding.platformapi.services;
 
 import com.coding.common.models.k8s.dto.GpuSchedulingPreview;
 import com.coding.common.models.k8s.dto.GpuWorkloadOptions;
+import com.coding.common.models.k8s.dto.PodSpecDTO;
 import com.coding.common.models.k8s.dto.WorkloadDTO;
 import com.coding.platformapi.k8s.K8sComponentClient;
+import com.coding.platformapi.services.validation.ProjectedVolumeValidator;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -30,6 +32,11 @@ public class WorkloadGpuService {
      * @return 节点匹配统计和调度提示
      */
     public GpuSchedulingPreview preview(WorkloadDTO body) {
+        PodSpecDTO spec = body.getPodTemplate() == null ? null : body.getPodTemplate().getSpec();
+        if (spec != null && spec.getVolumes() != null) {
+            // 预览也会构建完整 Pod 模板，在转换前拦截非法投影，其他未填完的表单字段仍可预览。
+            spec.getVolumes().forEach(ProjectedVolumeValidator::validate);
+        }
         return client.workloadGpuPreview(body);
     }
 }

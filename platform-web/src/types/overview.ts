@@ -1,6 +1,6 @@
 /**
  * 平台总览 / 各维度概览计数卡的类型（与 platform-api 的 PlatformOverviewView / ScopeSummaryView 同名同形）。
- * null 语义：计数块 null = 无读权限（不渲染该卡）；capacity null = 无可用集群；quota null = 无 ns 配了 hard。
+ * 平台总览中缺失的计数块显示「—」。各维度概览还会通过 null 隐藏无读取权限的卡片。
  */
 
 /** 数量卡：总数 + 按状态拆分（键序固定，值为 0 的键也保留） */
@@ -53,8 +53,16 @@ export interface OverviewQuota {
 
 export interface PlatformOverview {
   services: ServiceHealth
-  clusters: { connected: number; unavailable: number; unavailableNames: string[]; unavailableIds?: string[]; serverVersions?: Record<string, string> }
-  /** 以下 k8s / 计数块：没有任何可用集群（或中间件实时状态读不到）→ null，显示「—」 */
+  clusters: {
+    connected: number
+    unavailable: number
+    unavailableNames: string[]
+    unavailableIds?: string[]
+    serverVersions?: Record<string, string>
+    /** 已连接但未计入中间件总数和明细的集群，兼容旧接口未返回该字段。 */
+    middlewareUnavailableNames?: string[]
+  }
+  /** 无可用集群时均为空。单项查询失败仅留空该项，中间件仅汇总状态完整的集群。 */
   alertsFiring: AlertBreakdown | null
   applications: CountBreakdown | null
   middleware: CountBreakdown | null

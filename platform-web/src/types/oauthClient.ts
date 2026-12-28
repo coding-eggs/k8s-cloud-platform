@@ -44,8 +44,9 @@ export interface OAuthClientRequest {
   postLogoutRedirectUris: string[]
   requireProofKey: boolean
   requireAuthorizationConsent: boolean
-  accessTokenTimeToLive: number
-  refreshTokenTimeToLive: number
+  /** 外部客户端编辑时只提交改过的时长，省略则保留库内原值。 */
+  accessTokenTimeToLive?: number
+  refreshTokenTimeToLive?: number
   jwtType: 'JWS' | 'JWE'
   jwsSigAlg: string
   jweKeyAlg?: string | null

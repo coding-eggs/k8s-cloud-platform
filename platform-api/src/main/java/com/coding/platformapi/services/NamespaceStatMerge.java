@@ -9,9 +9,11 @@ import com.coding.common.models.k8s.dto.UnhealthyWorkloadDTO;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 由 ns 切片合并出「合计 + 两个名单」（纯函数，集群概览与租户概览共用同一份口径）。
@@ -34,6 +36,28 @@ public final class NamespaceStatMerge {
     public static final int UNHEALTHY_WORKLOAD_CAP = 200;
 
     private NamespaceStatMerge() {
+    }
+
+    /**
+     * 平台和集群概览均要求索引中的每个空间恰好返回一行。允许乱序和零值行，拒绝重复、遗漏或错名。
+     *
+     * @param names 本次集群快照的命名空间名单
+     * @param rows 对应的命名空间统计行
+     * @throws IllegalStateException 名单或统计行不完整
+     */
+    public static void requireComplete(List<String> names, List<NamespaceSnapshotDTO> rows) {
+        if (names == null || rows == null || names.size() != rows.size()) {
+            throw new IllegalStateException("命名空间统计不完整");
+        }
+        Set<String> remaining = new HashSet<>(names);
+        for (NamespaceSnapshotDTO row : rows) {
+            NamespaceStatDTO stat = row == null ? null : row.getStat();
+            String name = stat == null ? null : stat.getNamespace();
+            // 数量一致时，只有逐个移除成功才能排除同名行重复占用了其他空间的位置。
+            if (name == null || name.isBlank() || !remaining.remove(name)) {
+                throw new IllegalStateException("命名空间统计与集群名单不符");
+            }
+        }
     }
 
     /**

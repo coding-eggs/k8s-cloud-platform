@@ -4,6 +4,7 @@ import com.coding.common.audit.AuditAspect;
 import com.coding.common.audit.AuditRecorder;
 import com.coding.common.audit.AuditTargetResolver;
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.models.objectstorage.ObjectCredentialDTO;
 import com.coding.common.models.objectstorage.ObjectListResultDTO;
 import com.coding.common.security.AuthContext;
 import com.coding.data.mapper.system.PlatformObjectBucketMapper;
@@ -11,6 +12,7 @@ import com.coding.data.mapper.system.PlatformObjectCredentialMapper;
 import com.coding.data.mapper.system.PlatformObjectQuotaMapper;
 import com.coding.data.models.system.PlatformObjectBucket;
 import com.coding.data.models.system.PlatformAuditLog;
+import com.coding.data.models.system.PlatformObjectCredential;
 import com.coding.data.models.system.PlatformObjectQuota;
 import com.coding.platformapi.components.ComponentRecipeCatalog;
 import com.coding.platformapi.configs.ObjectStorageProperties;
@@ -28,6 +30,8 @@ import com.coding.platformapi.models.ObjectStorageQuery;
 import com.coding.platformapi.models.ObjectStorageQuotaView;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.aop.aspectj.annotation.AspectJProxyFactory;
@@ -77,6 +81,63 @@ class ObjectStorageServiceTest {
         when(clusters.objectStorageUrl("c1")).thenReturn(null);
         properties = new ObjectStorageProperties();
         service = new ObjectStorageService(buckets, credentials, quotas, s3, components, clusters, properties);
+    }
+
+    /** 远端已签发但无法交付时，只撤销刚创建的身份，不删除原桶或其他凭据。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"read", "missing", "wrong", "insert", "zero", "commit"})
+    void failedDeliveryRevokesOnlyTheNewIdentity(String failure) {
+        when(buckets.selectById("obk1")).thenReturn(row("obk1", "t_acme", "t-aaaa-logs"));
+        when(s3.createCredential(eq("c1"), anyString(), anyString(), anyString(), any()))
+                .thenReturn("issued-key");
+        when(s3.getCredential(eq("c1"), anyString())).thenAnswer(call -> switch (failure) {
+            case "read" -> throw new IllegalStateException("read");
+            case "missing" -> null;
+            case "wrong" -> new ObjectCredentialDTO("wrong", "unused");
+            default -> new ObjectCredentialDTO("issued-key", "fixture");
+        });
+        when(credentials.insert(any())).thenAnswer(call -> {
+            PlatformObjectCredential record = call.getArgument(0);
+            if ("commit".equals(failure)) {
+                Mockito.doReturn(record).when(credentials).selectById(record.getId());
+                throw new IllegalStateException("commit");
+            }
+            if ("insert".equals(failure)) {
+                throw new IllegalStateException("insert");
+            }
+            return "zero".equals(failure) ? 0 : 1;
+        });
+
+        assertThatThrownBy(() -> service.issueCredential(new ObjectStorageBucketRef(null, null, "obk1"), "admin"))
+                .isInstanceOf(RuntimeException.class).hasMessageNotContaining("issued-key").hasMessageNotContaining("fixture");
+
+        ArgumentCaptor<String> identity = ArgumentCaptor.captor();
+        ArgumentCaptor<String> secret = ArgumentCaptor.captor();
+        verify(s3).createCredential(eq("c1"), anyString(), identity.capture(), secret.capture(), any());
+        verify(s3).revokeCredential(eq("c1"), anyString(), eq(identity.getValue()), eq(secret.getValue()));
+        verify(s3, never()).deleteBucket(anyString(), anyString(), anyString());
+        if ("commit".equals(failure)) {
+            ArgumentCaptor<PlatformObjectCredential> inserted = ArgumentCaptor.captor();
+            verify(credentials).insert(inserted.capture());
+            verify(credentials).revoke(eq(inserted.getValue().getId()), any());
+        } else {
+            verify(credentials, never()).revoke(anyString(), any());
+        }
+    }
+
+    /** 完整凭据交付后只能由使用方决定轮换时机。 */
+    @Test
+    void issuedCredentialMatchesTheStoredIdentity() {
+        when(buckets.selectById("obk1")).thenReturn(row("obk1", "t_acme", "t-aaaa-logs"));
+        when(s3.createCredential(eq("c1"), anyString(), anyString(), anyString(), any())).thenReturn("issued-key");
+        when(s3.getCredential(eq("c1"), anyString())).thenReturn(new ObjectCredentialDTO("issued-key", "fixture"));
+        when(credentials.insert(any())).thenReturn(1);
+
+        ObjectCredentialDTO issued = service.issueCredential(new ObjectStorageBucketRef(null, null, "obk1"), "admin");
+
+        assertThat(issued.getSecretKey()).isEqualTo("fixture");
+        verify(credentials).insert(Mockito.argThat(record -> issued.getAccessKey().equals(record.getAccessKey())));
+        verify(s3, never()).revokeCredential(anyString(), anyString(), anyString(), anyString());
     }
 
     @Test

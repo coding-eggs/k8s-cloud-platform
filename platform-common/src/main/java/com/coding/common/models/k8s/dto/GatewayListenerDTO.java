@@ -29,9 +29,7 @@ public class GatewayListenerDTO {
     /**
      * listener 的 hostname（可空 = 该端口上接受任意 Host）。
      *
-     * <p>同一端口放多条 HTTPS listener 时**必须**各自写 hostname：Gateway API 要求
-     * (port, hostname) 唯一，Envoy 也靠 SNI 选 listener 与证书。Harbor 与 S3 都要占 443，
-     * 就靠它区分。
+     * <p>同一端口上的 HTTPS 和 TLS 监听按域名区分。TCP 和 UDP 不使用域名。
      */
     @Schema(description = "listener 的 hostname（可空 = 该端口上接受任意 Host）")
     private String hostname;

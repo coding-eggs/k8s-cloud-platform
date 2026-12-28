@@ -1,6 +1,7 @@
 package com.coding.k8sserver.services;
 
 import com.coding.common.components.jwt.PermissionClosureService;
+import com.coding.common.models.k8s.SnapshotRunMessages;
 import com.coding.common.models.k8s.SnapshotSchedule;
 import com.coding.data.mapper.auth.*;
 import com.coding.data.mapper.k8s.SnapshotAutomationMapper;
@@ -10,6 +11,7 @@ import com.coding.data.models.k8s.SnapshotPlan;
 import com.coding.data.models.k8s.SnapshotRun;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8score.operations.snapshot.SnapshotAutomationOperations;
+import com.coding.k8score.operations.snapshot.SnapshotAutomationOperations.SnapshotProgress;
 import io.fabric8.kubernetes.api.model.Namespace;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.KubernetesClient;
@@ -64,7 +66,7 @@ public class SnapshotAutomationWorker {
         try {
             tx.executeWithoutResult(ignored -> step.run());
         } catch (RuntimeException error) {
-            log.warn("快照任务本轮事务失败，下一轮重新读取状态",error);
+            log.warn("快照任务本轮事务失败，下一轮重新读取状态", SnapshotRunMessages.forLog(error));
         }
     }
 
@@ -93,76 +95,88 @@ public class SnapshotAutomationWorker {
     }
 
     /** 依据已记录的快照任务阶段推进创建、验证或清理。 */
-    void advance(String id,long now) {
-        SnapshotRun run=records.lockRun(id);
-        if (run==null || (!"PENDING".equals(run.getState()) && !run.isCleanupPending())) {
+    void advance(String id, long now) {
+        // 先锁定运行记录，再锁定原空间分配和可选的快照计划。
+        SnapshotRun run = records.lockRun(id);
+        if (run == null || (!"PENDING".equals(run.getState()) && !run.isCleanupPending())) {
             return;
         }
-        PlatformTenantNamespace allocation=allocations.lock(run.getAllocationId());
-        SnapshotPlan plan=run.getPlanId()==null ? null : records.lockPlan(run.getPlanId());
+        PlatformTenantNamespace allocation = allocations.lock(run.getAllocationId());
+        SnapshotPlan plan = run.getPlanId() == null ? null : records.lockPlan(run.getPlanId());
         try {
-            boolean verifying="VERIFY".equals(run.getKind());
+            boolean verifying = "VERIFY".equals(run.getKind());
             if (verifying && run.isCleanupPending()) {
-                cleanupVerification(run,allocation);
+                // 补偿清理独立校验原命名空间和临时资源身份，不能重新创建资源。
+                cleanupVerification(run, allocation);
                 records.progress(run);
                 return;
             }
-            requireScope(allocation,run,verifying,now);
-            if (!verifying && (!"SNAPSHOT".equals(run.getKind()) || plan==null
-                    || plan.getAllocationId()==null || !plan.getAllocationId().equals(run.getAllocationId()))) {
-                throw new IllegalStateException("快照计划不存在或空间分配已变更");
+            // 手动验证需复查创建人的权限，计划任务仍按原空间分配执行。
+            requireScope(allocation, run, verifying, now);
+            if (!verifying && (!"SNAPSHOT".equals(run.getKind()) || plan == null
+                    || plan.getAllocationId() == null || !plan.getAllocationId().equals(run.getAllocationId()))) {
+                throw new IllegalStateException(SnapshotRunMessages.PLAN_CHANGED);
             }
-            KubernetesClient admin=clients.getAdminClient(allocation.getClusterId());
-            String observed=namespaceUid(admin,allocation);
-            if (observed==null || (allocation.getNamespaceUid()!=null && !allocation.getNamespaceUid().equals(observed))
-                    || (run.getNamespaceUid()!=null && !run.getNamespaceUid().equals(observed))) {
-                throw new IllegalStateException("命名空间身份已改变或正在删除");
+            // 观察端核对空间 UID，同名重建后不能沿用旧任务。
+            KubernetesClient admin = clients.getAdminClient(allocation.getClusterId());
+            String observed = namespaceUid(admin, allocation);
+            if (observed == null || (allocation.getNamespaceUid() != null && !allocation.getNamespaceUid().equals(observed))
+                    || (run.getNamespaceUid() != null && !run.getNamespaceUid().equals(observed))) {
+                throw new IllegalStateException(SnapshotRunMessages.NAMESPACE_CHANGED);
             }
-            if (run.getNamespaceUid()==null) {
-                // Commit the original namespace UID before issuing any create, including on legacy allocations.
+            if (run.getNamespaceUid() == null) {
+                // 首次观察先提交空间 UID，下一轮才能发起资源创建。
                 run.setNamespaceUid(observed);
                 records.progress(run);
                 return;
             }
-            KubernetesClient tenant=clients.getTenantClient(allocation.getClusterId(),allocation.getTenantId());
-            SnapshotAutomationOperations ops=new SnapshotAutomationOperations(tenant,admin,allocation.getNamespace());
+            // 创建资源仍使用当前分配对应的租户凭据。
+            KubernetesClient tenant = clients.getTenantClient(allocation.getClusterId(), allocation.getTenantId());
+            SnapshotAutomationOperations ops = new SnapshotAutomationOperations(tenant, admin, allocation.getNamespace());
             if (run.isCleanupPending()) {
-                boolean done=rotate(plan,ops);
-                run.setCleanupPending(!done);
+                // 验证任务的清理已经单独处理，这里仅轮转计划快照。
+                run.setCleanupPending(!rotate(plan, ops));
             } else {
-                boolean elapsed=expired(run,now);
-                SnapshotAutomationOperations.SnapshotProgress result=verifying
-                        ? (ops.verify(run,readerImage,elapsed) ? SnapshotAutomationOperations.SnapshotProgress.READY
-                                                      : SnapshotAutomationOperations.SnapshotProgress.WAITING)
-                        : ops.snapshot(run,plan,elapsed);
-                if (result==SnapshotAutomationOperations.SnapshotProgress.SKIPPED) {
-                    finish(run,"SKIPPED","计划暂停期间跳过",now);
-                }
-                if (result==SnapshotAutomationOperations.SnapshotProgress.WAITING && elapsed) {
-                    fail(run,plan,abbreviate("等待集群结果超时 "+Objects.toString(run.getMessage(),"")),now);
-                }
-                if (result==SnapshotAutomationOperations.SnapshotProgress.READY) {
-                    finish(run,"SUCCEEDED",verifying ? "验证容器已只读挂载并读取目录" : "快照已就绪",now);
-                    run.setCleanupPending(true);
-                }
+                // 超时后仍检查已创建资源的最终结果，不再创建验证卷或读取 Pod。
+                boolean elapsed = expired(run, now);
+                SnapshotProgress result = verifying
+                        ? (ops.verify(run, readerImage, elapsed) ? SnapshotProgress.READY : SnapshotProgress.WAITING)
+                        : ops.snapshot(run, plan, elapsed);
+                // 尚未完成的任务保留游标和 UID，进入终态后才决定后续清理及通知。
+                applyProgress(run, plan, result, elapsed, now);
             }
         } catch (RuntimeException e) {
-            String reason=shortMessage(e);
+            // 保留异常类型、调用栈和集群状态码，运行记录仅使用可公开的业务提示。
+            String reason = shortMessage(e);
+            log.warn("快照任务处理异常 run={} kind={} snapshot={} cleanup={} status={} reason={}",
+                    id, run.getKind(), run.getSnapshotName(), run.isCleanupPending(),
+                    e instanceof KubernetesClientException k ? k.getCode() : null, reason, SnapshotRunMessages.forLog(e));
             if (run.isCleanupPending()) {
-                boolean operatorReview=e instanceof SnapshotAutomationOperations.UnprovenIdentity || e instanceof InactiveScope;
-                if (operatorReview) {
-                    run.setCleanupPending(false);
-                }
-                String outcome=Objects.toString(run.getMessage(),"").split("\\n清理",2)[0];
-                run.setMessage(abbreviate(outcome+"\n清理"+(operatorReview ? "已转人工核对：" : "待重试：")+reason));
-                log.warn("快照运行 {} 等待安全清理：{}",id,reason);
-            } else if (!expired(run,now) && retryable(e)) {
-                run.setMessage(reason);
+                boolean operatorReview = e instanceof SnapshotAutomationOperations.UnprovenIdentity || e instanceof InactiveScope;
+                run.setCleanupPending(!operatorReview);
+                // 清理异常不覆盖原执行结果，身份无法证明时停止自动删除。
+                run.setMessage(SnapshotRunMessages.withCleanup(run.getMessage(), operatorReview, reason));
+            } else if (!expired(run, now) && retryable(e)) {
+                run.setMessage(SnapshotRunMessages.pending(reason));
             } else {
-                fail(run,plan,reason,now);
+                fail(run, plan, reason, now);
             }
         }
         records.progress(run);
+    }
+
+    /** 最后一轮拿到成功结果仍记成功，只有继续等待的任务才按超时处理。 */
+    private void applyProgress(SnapshotRun run, SnapshotPlan plan, SnapshotProgress result, boolean elapsed, long now) {
+        if (result == SnapshotProgress.SKIPPED) {
+            finish(run, "SKIPPED", SnapshotRunMessages.SKIPPED, now);
+        } else if (result == SnapshotProgress.WAITING && elapsed) {
+            // 只附带受控的等待原因，历史任务可能存有调度器或驱动的异常原文。
+            fail(run, plan, SnapshotRunMessages.timeout(run.getMessage()), now);
+        } else if (result == SnapshotProgress.READY) {
+            String message = "VERIFY".equals(run.getKind()) ? SnapshotRunMessages.VERIFIED : SnapshotRunMessages.READY;
+            finish(run, "SUCCEEDED", message, now);
+            run.setCleanupPending(true);
+        }
     }
 
     private String namespaceUid(KubernetesClient admin,PlatformTenantNamespace row) {
@@ -170,7 +184,7 @@ public class SnapshotAutomationWorker {
         return ns==null || ns.getMetadata().getDeletionTimestamp()!=null ? null : ns.getMetadata().getUid();
     }
 
-    /** Compensating delete has its own narrow authority: no creates, original namespace UID, exact object identity. */
+    /** 仅在原命名空间内按确切身份清理验证资源，创建人失去权限后仍可执行补偿。 */
     void cleanupVerification(SnapshotRun run,PlatformTenantNamespace row) {
         if (run.getNamespaceUid()==null) { run.setCleanupPending(false); return; }
         if (row==null) {
@@ -178,29 +192,30 @@ public class SnapshotAutomationWorker {
         }
         KubernetesClient admin=clients.getAdminClient(row.getClusterId());
         if (!run.getNamespaceUid().equals(namespaceUid(admin,row))) {
-            // The original namespace no longer exists or Kubernetes is already deleting it.
+            // 原命名空间已不存在或正在删除，不能操作后来同名的命名空间。
             run.setCleanupPending(false);
             return;
         }
+        // 清理时只删除该任务能证明归属的资源，先等 Pod 消失再处理 PVC。
         SnapshotAutomationOperations ops=new SnapshotAutomationOperations(admin,admin,row.getNamespace());
         run.setCleanupPending(!ops.cleanup(run));
         if (!run.isCleanupPending()) {
-            run.setMessage(Objects.toString(run.getMessage(),"").split("\\n清理",2)[0]);
+            run.setMessage(SnapshotRunMessages.outcome(run.getMessage()));
         }
     }
 
     private void requireScope(PlatformTenantNamespace row,SnapshotRun run,boolean verifying,long now) {
         if (row==null || !"ACTIVE".equals(row.getLifecycle()) || (row.getExpiresAt()!=null && row.getExpiresAt()<=now)) {
-            throw new InactiveScope("原空间分配已失效");
+            throw new InactiveScope(SnapshotRunMessages.ALLOCATION_EXPIRED);
         }
         PlatformTenant tenant=tenants.selectByPrimaryKey(row.getTenantId());
         if (tenant==null || !Objects.equals(tenant.getStatus(),(byte)1)) {
-            throw new InactiveScope("租户已停用");
+            throw new InactiveScope(SnapshotRunMessages.TENANT_DISABLED);
         }
-        // Scheduled backups belong to an active plan. Manual verification is delegated by its creator.
+        // 验证任务按创建时的租户或平台身份复查，定时备份不依赖创建人仍在原租户。
         if (verifying && !rights.permissions(run.getOwnerName(),run.isPlatformScope() ? null : row.getTenantId())
                 .contains("tenant:volumesnapshot:verify")) {
-            throw new InactiveScope("创建人已失去当前空间的操作权限");
+            throw new InactiveScope(SnapshotRunMessages.ACCESS_REVOKED);
         }
     }
 
@@ -214,10 +229,9 @@ public class SnapshotAutomationWorker {
         boolean done=true;
         int available=0;
         for (SnapshotRun old : retained) {
-            if (available<plan.getRetainCount()) {
-                if (ops.isRetainedReady(old)) {
-                    available++;
-                }
+            if (available < plan.getRetainCount()) {
+                // 仅仍归本计划且就绪的快照计入保留份数。
+                available += ops.isRetainedReady(old) ? 1 : 0;
                 continue;
             }
             if (records.verifying(old)>0 || !ops.prune(old)) {
@@ -236,17 +250,24 @@ public class SnapshotAutomationWorker {
         return !(e instanceof IllegalStateException || e instanceof IllegalArgumentException);
     }
 
-    static String shortMessage(Throwable e) {
-        String message=Objects.toString(e.getMessage(),e.getClass().getSimpleName());
-        return abbreviate(message);
+    /** 仅允许已定义的校验文案进入运行记录，不直接返回下游异常正文。 */
+    static String shortMessage(Throwable error) {
+        if (error instanceof KubernetesClientException cluster) {
+            return cluster.getCode() == 401 || cluster.getCode() == 403
+                    ? SnapshotRunMessages.FORBIDDEN : SnapshotRunMessages.CLUSTER_FAILED;
+        }
+        if (error instanceof SnapshotAutomationOperations.UnprovenIdentity) {
+            return SnapshotRunMessages.UNPROVEN;
+        }
+        return error instanceof IllegalStateException
+                ? SnapshotRunMessages.reason(error.getMessage()) : SnapshotRunMessages.FAILED;
     }
-    static String abbreviate(String message) { return message.substring(0,Math.min(1000,message.length())); }
     static boolean expired(SnapshotRun run,long now) {
         return now-run.getStartedAt()>=("VERIFY".equals(run.getKind()) ? 1_200_000L : 3_600_000L);
     }
     private void fail(SnapshotRun run,SnapshotPlan plan,String reason,long now) {
         finish(run,"FAILED",reason,now);
-        // Even if the create response was lost, recovery checks the per-run token before cleaning up.
+        // 创建响应丢失时仍可能存在临时资源，下一轮核对任务归属后再删除。
         run.setCleanupPending("VERIFY".equals(run.getKind()) && run.getNamespaceUid()!=null);
         if (plan!=null && plan.getChannel()!=null) {
             run.setNoticeState("PENDING");

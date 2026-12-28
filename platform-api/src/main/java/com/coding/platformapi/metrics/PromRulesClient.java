@@ -152,6 +152,20 @@ public class PromRulesClient {
         } catch (IllegalArgumentException invalid) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "Prometheus 地址无效");
         }
+        // 恢复核对和通知正文都需要完整的同名规则集合，避免把部分结果当作唯一来源。
+        Map<String, List<JsonNode>> byName = completeRules(uri);
+        Map<String, AlertRuleSnapshot> snapshots = new HashMap<>();
+        byName.forEach((name, rules) -> {
+            AlertRuleSnapshot snapshot = snapshotForName(name, rules, now);
+            if (snapshot != null) {
+                snapshots.put(name, snapshot);
+            }
+        });
+        return Map.copyOf(snapshots);
+    }
+
+    /** 校验规则查询完整性。警告、分页或无法识别的同名候选都会影响调用方判断。 */
+    private Map<String, List<JsonNode>> completeRules(URI uri) {
         JsonNode root = get(uri, JsonNode.class);
         if (root == null || !"success".equals(root.path("status").asString(""))
                 || root.hasNonNull("error") || root.hasNonNull("errorType")) {
@@ -174,25 +188,22 @@ public class PromRulesClient {
                 throw new CloudPlatformException(EnumResponseType.ERROR, "Prometheus 规则组缺少规则");
             }
             for (JsonNode rule : rules) {
-                if ("recording".equals(rule.path("type").asString(""))) {
-                    continue;
-                }
-                JsonNode name = rule.path("name");
-                // 无法确定这条规则是否与其他规则同名，不能仅跳过这一条。
-                if (!name.isString() || name.asString().isBlank()) {
-                    throw new CloudPlatformException(EnumResponseType.ERROR, "Prometheus 告警规则缺少名称");
-                }
-                byName.computeIfAbsent(name.asString(), ignored -> new ArrayList<>()).add(rule);
+                addRule(byName, rule);
             }
         }
-        Map<String, AlertRuleSnapshot> snapshots = new HashMap<>();
-        byName.forEach((name, rules) -> {
-            AlertRuleSnapshot snapshot = snapshotForName(name, rules, now);
-            if (snapshot != null) {
-                snapshots.put(name, snapshot);
-            }
-        });
-        return Map.copyOf(snapshots);
+        return byName;
+    }
+
+    private static void addRule(Map<String, List<JsonNode>> byName, JsonNode rule) {
+        if ("recording".equals(rule.path("type").asString(""))) {
+            return;
+        }
+        JsonNode name = rule.path("name");
+        // 无法确定这条规则是否与其他规则同名，不能仅跳过这一条。
+        if (!name.isString() || name.asString().isBlank()) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, "Prometheus 告警规则缺少名称");
+        }
+        byName.computeIfAbsent(name.asString(), ignored -> new ArrayList<>()).add(rule);
     }
 
     /** 按规则名称整理当前状态快照。 */
@@ -260,35 +271,41 @@ public class PromRulesClient {
     }
 
     /**
-     * alertname → PromQL 表达式。
+     * 保留来源信息，调用方可区分同一集群中同名的告警。
      *
-     * <p>用途：**通知正文**要写清「这条告警是什么表达式跑出来的」，而 Alertmanager 的 webhook
-     * payload 里没有表达式字段，只能回 Prometheus 的 {@code /api/v1/rules} 取。
-     * 同一 alertname 在多处定义时取第一条（告警名重复本身就不是好实践）。
-     *
-     * <p>失败抛 {@link CloudPlatformException}，由调用方降级成「不写表达式行」。
+     * @param namespace 告警规则的 namespace 标签，集群级规则可以为空
+     * @param ruleName 平台写入的 platform_rule 注解，非平台规则可以为空
+     * @param alertName Prometheus 告警名称
+     * @param query 该规则的 PromQL 表达式
      */
-    public Map<String, String> alertExpressions(String baseUrl) {
-        RulesResp resp = get(URI.create(baseUrl + "/api/v1/rules"), RulesResp.class);
-        if (!"success".equals(resp.status)) {
-            throw new CloudPlatformException(EnumResponseType.ERROR, "Prometheus 查询失败: " + resp.error);
-        }
-        Map<String, String> out = new HashMap<>();
-        if (resp.data == null || resp.data.groups == null) {
-            return out;
-        }
-        for (RulesResp.GroupJson g : resp.data.groups) {
-            if (g.rules == null) {
-                continue;
-            }
-            for (RulesResp.RuleJson r : g.rules) {
-                if (!"alerting".equals(r.type) || r.name == null || r.query == null) {
-                    continue;
-                }
-                out.putIfAbsent(r.name, r.query);
+    public record AlertExpression(String namespace, String ruleName, String alertName, String query) {}
+
+    /**
+     * 一次读取通知使用的所有告警表达式，保留重名项供投递时判定歧义。
+     *
+     * @param baseUrl 当前集群的 Prometheus 地址
+     * @return 告警规则及其来源，不包含 recording 规则
+     * @throws CloudPlatformException 查询或解析失败
+     */
+    public List<AlertExpression> alertExpressions(String baseUrl) {
+        // 同名项要保留至业务层按空间和 CR 过滤，缺少标签时不能猜测文件名前缀。
+        Map<String, List<JsonNode>> byName = completeRules(URI.create(baseUrl + "/api/v1/rules"));
+        List<AlertExpression> out = new ArrayList<>();
+        for (List<JsonNode> rules : byName.values()) {
+            for (JsonNode rule : rules) {
+                out.add(expressionOf(rule));
             }
         }
         return out;
+    }
+
+    private static AlertExpression expressionOf(JsonNode rule) {
+        if (!"alerting".equals(rule.path("type").asString(""))) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, "Prometheus 告警规则类型无效");
+        }
+        String namespace = rule.path("labels").path("namespace").asString(null);
+        String ruleName = rule.path("annotations").path("platform_rule").asString(null);
+        return new AlertExpression(namespace, ruleName, rule.path("name").asString(), rule.path("query").asString(null));
     }
 
     /** GET + 反序列化 Prometheus 标准 envelope（{status,data,error}）。HTTP/解析异常统一转业务异常。 */
@@ -297,8 +314,9 @@ public class PromRulesClient {
         try {
             body = restClient.get().uri(uri).retrieve().body(String.class);
         } catch (Exception e) {
-            log.error("Prometheus rules 请求失败 {}", uri, e);
-            throw new CloudPlatformException(EnumResponseType.ERROR, "查询 Prometheus 失败: " + e.getMessage());
+            // 上游异常可能包含完整 URL 和响应正文，日志只记录请求阶段与异常类型。
+            log.error("Prometheus 规则请求失败，异常类型={}", e.getClass().getSimpleName());
+            throw new CloudPlatformException(EnumResponseType.ERROR, "查询 Prometheus 失败");
         }
         if (body == null || body.isBlank()) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "Prometheus 返回空响应");
@@ -306,7 +324,7 @@ public class PromRulesClient {
         try {
             return jsonMapper.readValue(body, type);
         } catch (Exception e) {
-            log.error("解析 Prometheus rules 响应失败：{}", body, e);
+            log.error("解析 Prometheus 规则响应失败，异常类型={}", e.getClass().getSimpleName());
             throw new CloudPlatformException(EnumResponseType.ERROR, "Prometheus 响应解析失败");
         }
     }

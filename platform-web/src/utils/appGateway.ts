@@ -1,4 +1,5 @@
 import type { AppServiceDesired, AppServiceIngress } from '../types'
+import { hostForPort } from './ipUtil.ts'
 
 export function isGatewayExpose(value: unknown): boolean {
   return value === 'gateway-http' || value === 'gateway-https' || value === 'gateway-tcp'
@@ -39,7 +40,7 @@ export function gatewayAddress(ing: AppServiceIngress | null | undefined, nodeHo
   const https = ing.protocol === 'HTTPS'
   const host = https ? ing.hostname : nodeHost
   if (!host) return ''
-  const endpoint = (host.includes(':') && !host.startsWith('[') ? '[' + host + ']' : host) + ':' + ing.port
+  const endpoint = hostForPort(host) + ':' + ing.port
   if (https) return 'https://' + endpoint + (ing.pathPrefix || '/')
   return ing.protocol === 'HTTP' ? 'http://' + endpoint : endpoint
 }

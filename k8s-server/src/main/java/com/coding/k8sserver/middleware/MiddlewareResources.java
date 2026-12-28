@@ -68,7 +68,7 @@ final class MiddlewareResources {
         }
     }
 
-    /** 继续沿用原清理语义。主资源删除也使用该路径，失败后仍继续的风险见 R01-F09。 */
+    /** 仅用于创建补偿和附属资源清理。删除实例的主资源时必须向调用方报告失败。 */
     static void deleteQuietly(KubernetesClient client, CustomResourceDefinitionContext crd,
                                       String namespace, String name) {
         try {

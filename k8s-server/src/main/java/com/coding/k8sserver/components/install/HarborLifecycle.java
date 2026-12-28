@@ -2,6 +2,7 @@ package com.coding.k8sserver.components.install;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.k8s.dto.ComponentInstallRequestDTO;
 import com.coding.common.models.k8s.dto.HarborExternalSecretsRequestDTO;
 import com.coding.common.models.k8s.dto.HarborSecretsRequestDTO;
 import com.coding.common.models.k8s.dto.TlsSecretRequestDTO;
@@ -27,6 +28,12 @@ import static com.coding.k8sserver.components.install.InstallSecrets.isBlank;
 public final class HarborLifecycle implements ComponentLifecycle {
 
     private final KubernetesClientFactory clientFactory;
+
+    @Override
+    public void preflight(ComponentInstallRequestDTO request) {
+        // Harbor 不发布 Istio Service，只能根据集群当前的 443 映射判断入口是否可用。
+        ExternalGatewayReconciler.preflight(clientFactory, request, true);
+    }
 
     /** 已初始化的仓库缺失凭据时必须人工恢复，不能用新的随机口令覆盖。 */
     public void harborSecrets(HarborSecretsRequestDTO request) {

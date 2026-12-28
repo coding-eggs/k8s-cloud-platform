@@ -2,6 +2,7 @@ package com.coding.k8score.operations.core;
 
 import com.coding.common.models.k8s.dto.AbnormalPodDTO;
 import com.coding.common.models.k8s.dto.ClusterAggregateDTO;
+import com.coding.common.models.k8s.dto.NamespaceSnapshotDTO;
 import com.coding.common.models.k8s.dto.NamespaceStatDTO;
 import com.coding.common.models.k8s.dto.NodeHealthDTO;
 import com.coding.common.models.k8s.dto.UnhealthyWorkloadDTO;
@@ -11,6 +12,10 @@ import io.fabric8.kubernetes.api.model.ContainerStatus;
 import io.fabric8.kubernetes.api.model.ContainerStatusBuilder;
 import io.fabric8.kubernetes.api.model.HasMetadata;
 import io.fabric8.kubernetes.api.model.KubernetesResourceList;
+import io.fabric8.kubernetes.api.model.Namespace;
+import io.fabric8.kubernetes.api.model.NamespaceBuilder;
+import io.fabric8.kubernetes.api.model.NamespaceList;
+import io.fabric8.kubernetes.api.model.NamespaceListBuilder;
 import io.fabric8.kubernetes.api.model.Node;
 import io.fabric8.kubernetes.api.model.NodeBuilder;
 import io.fabric8.kubernetes.api.model.NodeList;
@@ -66,6 +71,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
@@ -80,7 +86,7 @@ import static org.mockito.Mockito.when;
  *   <li><b>聚合正确性</b> —— 喂对象列表，断言总量/per-ns 计数、requests·limits 求和、存储与配额。</li>
  *   <li><b>异常 Pod 判定</b>（口径 §1）—— 尤其是边界：<b>Running 但容器 CrashLoopBackOff 也要算异常</b>、
  *       Succeeded + Completed 不算、一个 pod 命中多个时取最严重的。</li>
- *   <li><b>性能承诺</b> —— {@code aggregate()} 固定 9 次 {@code inAnyNamespace().list()}，
+ *   <li><b>性能承诺</b> —— {@code aggregate()} 固定 7 次跨命名空间和 3 次集群级列表查询，
  *       <b>绝不按命名空间 list</b>（大集群上是 O(ns) 次 round trip）。</li>
  * </ol>
  * 纯聚合方法用 mock client 只为满足构造器；不 mock 任何链（见 {@code ops(objects)}）。
@@ -442,19 +448,88 @@ class ClusterAggregationOperationsTest {
 
     // ==================== 3) 性能承诺 ====================
 
+    /** 空间分布按真实名单计数。补零不能覆盖已有资源、为配额造上限或改变明细顺序。 */
+    @Test
+    void realNamespaceListIncludesEmptyNamespacesWithoutReplacingResourceRows() {
+        ClusterObjects objects = new ClusterObjects(
+                List.of(pod("busy", "p", "Running", "100m", "64Mi", null, null)),
+                List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
+        Fixture fixture = Fixture.of(objects).namespaces(List.of("idle", "busy", "empty")).wire();
+
+        ClusterAggregateDTO result = fixture.ops().aggregate();
+
+        assertThat(result.getTotal().getNamespaceCount()).isEqualTo(3);
+        assertThat(result.getTotal().getPodCount()).isOne();
+        assertThat(result.getNamespaces()).extracting(NamespaceStatDTO::getNamespace)
+                .containsExactly("busy", "empty", "idle");
+        assertThat(result.getNamespaceSnapshots()).extracting(s -> s.getStat().getNamespace())
+                .containsExactly("busy", "empty", "idle");
+        NamespaceSnapshotDTO empty = result.getNamespaceSnapshots().get(1);
+        assertThat(empty.getStat().getPodCount()).isZero();
+        assertThat(empty.getStat().getQuotaCpuHard()).isNull();
+        assertThat(empty.getStat().getQuotaMemHard()).isNull();
+        assertThat(empty.getAbnormalPods()).isEmpty();
+        assertThat(empty.getUnhealthyWorkloads()).isEmpty();
+        assertThat(empty.getAbnormalPodReasonCounts()).isEmpty();
+        assertThat(empty.getSampledAt()).isPositive()
+                .isEqualTo(result.getNamespaceSnapshots().getFirst().getSampledAt());
+        fixture.assertFixedListCount();
+    }
+
+    /** 两次列表查询之间可能发生变更，已采到的资源和名单中新出现的空间都要保留。 */
+    @Test
+    void namespaceListDoesNotEraseAlreadyObservedResources() {
+        ClusterObjects objects = new ClusterObjects(
+                List.of(pod("old", "p", "Running", "100m", "64Mi", null, null)),
+                List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
+        Fixture fixture = Fixture.of(objects).namespaces(List.of("new")).wire();
+
+        ClusterAggregateDTO aggregate = fixture.ops().aggregate();
+
+        assertThat(aggregate.getNamespaces()).extracting(NamespaceStatDTO::getNamespace)
+                .containsExactly("new", "old");
+        assertThat(aggregate.getTotal().getPodCount()).isOne();
+        fixture.assertFixedListCount();
+    }
+
+    /** 集群完全没有业务对象时，真实存在的空空间仍有统计行。 */
+    @Test
+    void clusterWithOnlyEmptyNamespacesStillReturnsResourceRows() {
+        Fixture fixture = Fixture.of(new ClusterObjects(List.of(), List.of(), List.of(), List.of(), List.of(),
+                List.of(), List.of(), List.of(), List.of())).namespaces(List.of("empty")).wire();
+        ClusterAggregateDTO result = fixture.ops().aggregate();
+        assertThat(result.getTotal().getNamespaceCount()).isOne();
+        assertThat(result.getTotal().getPodCount()).isZero();
+        assertThat(result.getNamespaceSnapshots()).singleElement()
+                .satisfies(row -> assertThat(row.getStat().getNamespace()).isEqualTo("empty"));
+        fixture.assertFixedListCount();
+    }
+
+    /** 无法取得空间清单时沿用整次聚合失败的约定，不能把局部结果当成全量。 */
+    @Test
+    void namespaceListFailurePropagatesToTheSnapshotCaller() {
+        Fixture fixture = Fixture.of(new ClusterObjects(List.of(), List.of(), List.of(), List.of(), List.of(),
+                List.of(), List.of(), List.of(), List.of())).wire();
+        IllegalStateException failure = new IllegalStateException("namespace list unavailable");
+        when(fixture.namespaces.list()).thenThrow(failure);
+        assertThatThrownBy(fixture.ops()::aggregate).isSameAs(failure);
+    }
+
     @Test
     void aggregate_lists_each_family_once_and_never_per_namespace() {
-        // 100 个命名空间：list 次数必须与 1 个命名空间时完全相同（固定 9 次）
+        // 100 个命名空间与单个命名空间的列表请求次数相同。
         List<Pod> pods = new ArrayList<>();
         List<Deployment> deployments = new ArrayList<>();
+        List<String> names = new ArrayList<>();
         for (int i = 0; i < 100; i++) {
+            names.add("ns-" + i);
             pods.add(pod("ns-" + i, "p" + i, "Running", "100m", "64Mi", null, null));
             deployments.add(deployment("ns-" + i, "d" + i));
         }
         ClusterObjects objects = new ClusterObjects(pods, deployments, List.of(), List.of(), List.of(),
                 List.of(), List.of(), List.of(), List.of());
 
-        Fixture f = Fixture.of(objects).wire();
+        Fixture f = Fixture.of(objects).namespaces(names).wire();
 
         ClusterAggregateDTO agg = f.ops().aggregate();
 
@@ -691,8 +766,7 @@ class ClusterAggregationOperationsTest {
     }
 
     /**
-     * aggregate() 的 client 侧 fixture：为九条 fluent 链各挂一次
-     * {@code inAnyNamespace().list()}（cluster-scoped 的两条是裸 {@code list()}）。
+     * 聚合入口的客户端夹具。七类资源跨空间查询，PV、节点和命名空间各做一次集群级查询。
      * <p>刻意不用 {@code RETURNS_DEEP_STUBS}：{@code inAnyNamespace()} 的返回类型带泛型变量，
      * deep stubs 解不出来会返回 null（同类 fluent 链踩过的坑）。
      */
@@ -701,7 +775,8 @@ class ClusterAggregationOperationsTest {
         private final KubernetesClient client = mock(KubernetesClient.class);
         /** inAnyNamespace().list() 的那 7 条链 */
         private final List<MixedOperation<?, ?, ?>> namespacedChains = new ArrayList<>();
-        /** cluster-scoped 的 2 条链（PV / Node，裸 list()） */
+        private final NonNamespaceOperation<Namespace, NamespaceList, Resource<Namespace>> namespaces = mock();
+        /** 三类集群资源均直接调用 list()。 */
         private final List<NonNamespaceOperation<?, ?, ?>> clusterChains = new ArrayList<>();
 
         private ClusterAggregationOperations ops;
@@ -753,6 +828,15 @@ class ClusterAggregationOperationsTest {
             NonNamespaceOperation<Node, NodeList, Resource<Node>> nodes = mock(NonNamespaceOperation.class);
             when(client.nodes()).thenReturn(nodes);
             wireClusterScoped(nodes, new NodeListBuilder().withItems(objects.nodes()).build());
+            when(client.namespaces()).thenReturn(namespaces);
+            wireClusterScoped(namespaces, new NamespaceListBuilder().build());
+        }
+
+        Fixture namespaces(List<String> names) {
+            List<Namespace> items = names.stream().map(name -> new NamespaceBuilder()
+                    .withNewMetadata().withName(name).endMetadata().build()).toList();
+            when(namespaces.list()).thenReturn(new NamespaceListBuilder().withItems(items).build());
+            return this;
         }
 
         @SuppressWarnings({"unchecked", "rawtypes"})
@@ -791,7 +875,7 @@ class ClusterAggregationOperationsTest {
                 verify(chain, times(1)).inAnyNamespace();
                 verify(chain, never()).inNamespace(anyString());
             }
-            assertThat(clusterChains).hasSize(2); // PV + Node（cluster-scoped，无 ns 维度）
+            assertThat(clusterChains).hasSize(3);
             for (NonNamespaceOperation<?, ?, ?> chain : clusterChains) {
                 verify(chain, times(1)).list();
             }

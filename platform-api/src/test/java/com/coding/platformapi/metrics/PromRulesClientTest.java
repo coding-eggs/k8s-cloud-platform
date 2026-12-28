@@ -1,6 +1,15 @@
 package com.coding.platformapi.metrics;
 
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.data.mapper.auth.PlatformTenantMapper;
+import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
+import com.coding.data.mapper.k8s.K8sClusterMapper;
+import com.coding.data.models.auth.PlatformTenantNamespace;
+import com.coding.data.models.k8s.K8sCluster;
+import com.coding.data.models.k8s.PlatformAlertEvent;
+import com.coding.platformapi.metrics.PromRulesClient.AlertExpression;
+import com.coding.platformapi.notify.AlertNotifyContextService;
+import com.coding.platformapi.notify.NotifyContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -12,11 +21,14 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
 import java.time.Instant;
+import java.util.Date;
 import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
@@ -265,7 +277,7 @@ class PromRulesClientTest {
         assertThat(client.groups(BASE)).isEmpty();
     }
 
-    /** 通知正文要的 alertname → query 索引；recording 规则不进（它不产生告警）。 */
+    /** 集群级告警没有空间标签，仍可读取表达式。recording 规则不产生告警。 */
     @Test
     void alert_expressions_are_indexed_by_alertname() {
         server.expect(requestTo(BASE + "/api/v1/rules")).andRespond(withSuccess("""
@@ -277,9 +289,97 @@ class PromRulesClientTest {
                 ]}}
                 """, MediaType.APPLICATION_JSON));
 
-        Map<String, String> m = client.alertExpressions(BASE);
+        List<AlertExpression> expressions = client.alertExpressions(BASE);
 
-        assertThat(m).containsEntry("HighCPU", "rate(x[5m]) > 1");
-        assertThat(m).doesNotContainKey("job:rate5m");
+        assertThat(expressions).containsExactly(new AlertExpression(null, null, "HighCPU", "rate(x[5m]) > 1"));
+    }
+
+    /** 两个租户的同名告警以及同一空间的两个 CR 必须分别匹配，不能用第一条表达式覆盖整批。 */
+    @Test
+    void mailExpressionsRequireMatchingNamespaceAndRule() {
+        server.expect(requestTo(BASE + "/api/v1/rules")).andRespond(withSuccess("""
+                {"status":"success","data":{"groups":[{"rules":[
+                  {"name":"CPU","type":"alerting","query":"metric_a","labels":{"namespace":"a"},
+                   "annotations":{"platform_rule":"same"}},
+                  {"name":"CPU","type":"alerting","query":"metric_b","labels":{"namespace":"b"},
+                   "annotations":{"platform_rule":"same"}},
+                  {"name":"CPU","type":"alerting","query":"metric_other","labels":{"namespace":"b"},
+                   "annotations":{"platform_rule":"other"}},
+                  {"name":"CPU","type":"recording","query":"not_an_alert","labels":{"namespace":"b"}}
+                ]}]}}
+                """, MediaType.APPLICATION_JSON));
+
+        NotifyContext context = notificationContext(List.of(
+                alert(1, "a", "same"), alert(2, "b", "same"), alert(3, "b", "other"),
+                alert(4, "b", null), alert(5, "b", "gone"), alert(6, null, null)));
+
+        assertThat(context.tenantId(1L)).isEqualTo("tenant-a");
+        assertThat(context.tenantId(2L)).isEqualTo("tenant-b");
+        assertThat(context.expressions()).containsExactlyInAnyOrderEntriesOf(
+                Map.of(1L, "metric_a", 2L, "metric_b", 3L, "metric_other"));
+        server.verify();
+    }
+
+    /** 同一个 CR 内也可能重名，缺少来源时不能猜测。集群级无空间规则仍可独立匹配。 */
+    @Test
+    void ambiguousOrMissingSourcesCannotSupplyAnotherScopesExpression() {
+        server.expect(requestTo(BASE + "/api/v1/rules")).andRespond(withSuccess("""
+                {"status":"success","data":{"groups":[{"rules":[
+                  {"name":"CPU","type":"alerting","query":"x","labels":{"namespace":"a"},
+                   "annotations":{"platform_rule":"dup"}},
+                  {"name":"CPU","type":"alerting","query":"y","labels":{"namespace":"a"},
+                   "annotations":{"platform_rule":"dup"}},
+                  {"name":"CPU","type":"alerting","query":"cluster"}
+                ]}]}}
+                """, MediaType.APPLICATION_JSON));
+        NotifyContext context = notificationContext(List.of(
+                alert(1, "a", "dup"), alert(2, "b", null), alert(3, null, null)));
+        assertThat(context.expressions()).containsExactlyEntriesOf(Map.of(3L, "cluster"));
+        server.verify();
+    }
+
+    /** 有下一页或上游明确提示查询不完整时，第一条命中不能证明表达式唯一。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"\"warnings\":[\"partial\"],\"data\":{", "\"data\":{\"groupNextToken\":\"more\","})
+    void partialPrometheusReplyDoesNotProveUniqueness(String partial) {
+        String payload = """
+                {"status":"success",%s"groups":[{"rules":[
+                 {"name":"CPU","type":"alerting","query":"partial","labels":{"namespace":"a"}}]}]}}
+                """.formatted(partial);
+        server.expect(requestTo(BASE + "/api/v1/rules")).andRespond(withSuccess(payload, MediaType.APPLICATION_JSON));
+        NotifyContext context = notificationContext(List.of(alert(1, "a", null)));
+        assertThat(context.tenantId(1L)).isEqualTo("tenant-a");
+        assertThat(context.expressions()).isEmpty();
+        server.verify();
+    }
+
+    private NotifyContext notificationContext(List<PlatformAlertEvent> events) {
+        K8sClusterMapper clusters = mock(K8sClusterMapper.class);
+        K8sCluster cluster = new K8sCluster();
+        cluster.setPrometheusUrl(BASE);
+        when(clusters.selectByPrimaryKey("c")).thenReturn(cluster);
+        PlatformTenantNamespaceMapper allocations = mock(PlatformTenantNamespaceMapper.class);
+        when(allocations.listActiveByCluster("c")).thenReturn(List.of(owner("a"), owner("b")));
+        AlertNotifyContextService context = new AlertNotifyContextService(clusters,
+                mock(PlatformTenantMapper.class), allocations, client);
+        return context.build("c", events);
+    }
+
+    private static PlatformTenantNamespace owner(String namespace) {
+        PlatformTenantNamespace owner = new PlatformTenantNamespace();
+        owner.setNamespace(namespace);
+        owner.setTenantId("tenant-" + namespace);
+        owner.setCreateTime(new Date(100));
+        return owner;
+    }
+
+    private static PlatformAlertEvent alert(long id, String namespace, String rule) {
+        PlatformAlertEvent event = new PlatformAlertEvent();
+        event.setId(id);
+        event.setNamespace(namespace);
+        event.setStartsAt(new Date(200));
+        event.setAlertname("CPU");
+        event.setAnnotations(rule == null ? "{}" : "{\"platform_rule\":\"" + rule + "\"}");
+        return event;
     }
 }

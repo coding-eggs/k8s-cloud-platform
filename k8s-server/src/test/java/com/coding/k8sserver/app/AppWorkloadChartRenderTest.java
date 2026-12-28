@@ -1,11 +1,16 @@
 package com.coding.k8sserver.app;
 
+import com.coding.common.models.app.AppInjectDTO;
 import com.coding.common.models.app.AppNodeDTO;
 import com.coding.common.models.k8s.dto.GpuNamespaceQuota;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8sserver.components.ResourceAccessResolver;
 import com.coding.k8sserver.components.TenantSchedulingGuard;
+import com.coding.k8sserver.kube.ManifestApplier;
+import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.dataformat.yaml.YAMLMapper;
 
 import java.nio.charset.StandardCharsets;
@@ -113,6 +118,41 @@ class AppWorkloadChartRenderTest {
         });
         assertThat(at(workload, "spec", "template", "metadata", "annotations"))
                 .containsKey("platform.coding/config-hash");
+    }
+
+    /** 使用下发时的 YAML 解析器检查两种工作负载，防止环境变量名和引用键被解析成布尔、空值或数字。 */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    @SuppressWarnings("unchecked")
+    void environmentNamesAndKeysSurviveManifestParsing(boolean stateful) throws Exception {
+        assumeTrue(HelmProbe.available(), "本机没有 helm，跳过");
+        AppNodeDTO service = node(Map.of("image", "demo:v1", "port", 8080, "persistenceEnabled", stateful,
+                "extraEnv", List.of(Map.of("name", "OFF", "value", "no"))));
+        AppInjectDTO inline = AppInjectDTO.value("YES", "cost=$$$(_REF_0) / $(HOST)");
+        inline.setInline(true);
+        List<AppInjectDTO> inject = List.of(AppInjectDTO.value("ON", "false"), AppInjectDTO.value("NULL", "001"),
+                AppInjectDTO.secret("TRUE", "no", "001"), AppInjectDTO.secret("_REF_0", "db", "null"), inline);
+
+        // 经由实际的 values 序列化、Helm 和清单解析路径验证，避免只检查模板源码中是否出现引号。
+        String manifest = renderYaml(AppWorkloadValues.build("app_1", "shop", 1, service, inject));
+        List<GenericKubernetesResource> objects = ManifestApplier.parse(manifest);
+        String kind = stateful ? "StatefulSet" : "Deployment";
+        GenericKubernetesResource controller = objects.stream().filter(o -> kind.equals(o.getKind()))
+                .findFirst().orElseThrow();
+        Map<String, Object> pod = at(controller.getAdditionalProperties(), "spec", "template", "spec");
+        List<Map<String, Object>> containers = (List<Map<String, Object>>) pod.get("containers");
+        List<Map<String, Object>> env = (List<Map<String, Object>>) containers.getFirst().get("env");
+        assertThat(env).containsExactly(
+                Map.of("name", "ON", "valueFrom", Map.of("configMapKeyRef", Map.of("name", "shop-api-env", "key", "ON"))),
+                Map.of("name", "NULL", "valueFrom", Map.of("configMapKeyRef", Map.of("name", "shop-api-env", "key", "NULL"))),
+                Map.of("name", "TRUE", "valueFrom", Map.of("secretKeyRef", Map.of("name", "no", "key", "001"))),
+                Map.of("name", "_REF_0", "valueFrom", Map.of("secretKeyRef", Map.of("name", "db", "key", "null"))),
+                Map.of("name", "YES", "value", inline.getValue()), Map.of("name", "OFF", "value", "no"));
+
+        // 只有普通值进入 ConfigMap，隐藏的凭据引用必须排在使用它的拼接变量之前。
+        GenericKubernetesResource config = objects.stream().filter(o -> "ConfigMap".equals(o.getKind()))
+                .filter(o -> "shop-api-env".equals(o.getMetadata().getName())).findFirst().orElseThrow();
+        assertThat(config.getAdditionalProperties().get("data")).isEqualTo(Map.of("ON", "false", "NULL", "001"));
     }
 
     @Test
@@ -358,7 +398,7 @@ class AppWorkloadChartRenderTest {
         return m;
     }
 
-    /** 没有注入参数的服务渲染结果必须与引入注入前逐字相同（否则存量服务升级后会滚动）。基线由改模板前的 chart 生成。 */
+    /** 未启用可观测和网格注入时逐字核对清单。环境变量及引用键使用字符串引号，配置哈希保持原值。 */
     @Test
     void noInjectionRendersUnchanged() throws Exception {
         assumeTrue(HelmProbe.available(), "本机没有 helm，跳过");
@@ -644,6 +684,26 @@ class AppWorkloadChartRenderTest {
     }
 
     // ---------- 调度与挂载（2026-11-09） ----------
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void projectedSelectorAndModeSurviveHelmRendering(boolean persistent) throws Exception {
+        assumeTrue(HelmProbe.available(), "本机没有 helm，跳过");
+        List<Map<String, Object>> sources = List.of(
+                Map.of("clusterTrustBundle", Map.of("signerName", "test.example/ca", "path", "all",
+                        "labelSelector", Map.of())),
+                Map.of("clusterTrustBundle", Map.of("signerName", "test.example/ca", "path", "none")),
+                Map.of("downwardAPI", Map.of()),
+                Map.of("configMap", Map.of("name", "cfg", "optional", false)));
+        Map<String, Object> volume = Map.of("name", "bundle", "projected", Map.of("defaultMode", 0, "sources", sources));
+
+        // 使用两份实际模板检查 toYaml 输出，核对空选择器、缺省选择器、空文件来源和零权限。
+        List<Map<String, Object>> docs = render(Map.of("image", "nginx", "port", 80,
+                "persistenceEnabled", persistent, "podVolumes", List.of(volume)));
+        String kind = persistent ? "StatefulSet" : "Deployment";
+        Map<String, Object> spec = at(find(docs, kind, "shop-api"), "spec", "template", "spec");
+        assertThat(spec.get("volumes")).isEqualTo(List.of(volume));
+    }
 
     private static Map<String, Object> schedulingParams() {
         Map<String, Object> p = new LinkedHashMap<>();

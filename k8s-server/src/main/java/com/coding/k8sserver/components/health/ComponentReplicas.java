@@ -55,15 +55,20 @@ record ComponentReplicas(Integer ready, Integer desired, String pending) {
                 if (s == null || s.getDesiredNumberScheduled() == null) {
                     yield new ComponentReplicas(null, null, null);
                 }
-                DaemonSetUpdateStrategy strategy = ds.getSpec() == null ? null : ds.getSpec().getUpdateStrategy();
                 int desired = s.getDesiredNumberScheduled();
-                int target = strategy != null && "OnDelete".equals(strategy.getType()) ? 0 : desired;
+                int target = isOnDelete(ds) ? 0 : desired;
                 // 节点服务按应调度节点数核对可用性，手动删除策略不等待自动替换。
                 yield counts(s.getNumberReady(), desired, s.getNumberAvailable(),
                         updating(ds, s.getObservedGeneration(), s.getUpdatedNumberScheduled(), target));
             }
             default -> throw new IllegalArgumentException("不支持的工作负载类型");
         };
+    }
+
+    /** 安装验收和运行期诊断共用手动删除策略判断，未指定策略时按滚动更新处理。 */
+    static boolean isOnDelete(DaemonSet ds) {
+        DaemonSetUpdateStrategy strategy = ds.getSpec() == null ? null : ds.getSpec().getUpdateStrategy();
+        return strategy != null && "OnDelete".equals(strategy.getType());
     }
 
     private static ComponentReplicas counts(Integer ready, int desired, Integer available, String pending) {

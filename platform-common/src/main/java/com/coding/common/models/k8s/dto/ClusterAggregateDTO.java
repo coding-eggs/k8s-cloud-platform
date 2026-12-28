@@ -8,9 +8,8 @@ import java.util.Map;
 
 /**
  * 集群聚合快照（k8s-core {@code ClusterAggregationOperations.aggregate()} 的唯一输出）。
- * <p><b>为什么是这一个 DTO 而不是几个端点</b>：一次 {@code .inAnyNamespace().list()} pass 已经把所有对象
- * 读到手了（pods / workloads / services / quotas / PVC / PV / nodes），per-ns 行与总量行都是同一份内存
- * 数据的不同切面 —— 分成多个端点就要么重复 list、要么逐命名空间循环 list（大集群 O(ns) 次 API 调用）。
+ * <p>集群级列表查询同时取得资源与命名空间名单，明细和总量共用这批数据。
+ * 未采到资源的命名空间也有一行零值统计，无需逐个查询。
  * <p>两跳分工：k8s-server 只把本 DTO 原样回给 platform-api（零业务逻辑），
  * 展示规则（哪些段进 overview、哪些懒加载、降级成「—」）全在 platform-api 的 {@code ClusterService}。
  * <p><b>整体成功或整体失败</b>：本 DTO 由一次方法调用产出，任一次 list 失败即抛错（不静默返回半份数据
@@ -31,18 +30,16 @@ public class ClusterAggregateDTO {
     private ClusterTotalDTO total;
 
     /**
-     * per-namespace 明细行，按 namespace 升序。
-     * <p><b>注意</b>：这些行的异常/不健康计数不在本行里 —— 那是 {@link #namespaceSnapshots} 的职责。
-     * 本字段为冻结 B4 既有读法（{@code ClusterService} 的历史 overview 断言 / 既有 24 例）而保留，
-     * 与 {@code namespaceSnapshots} 是<b>有意的 wire 冗余</b>。
+     * 命名空间明细行按名称升序排列，包含空空间。
+     * 平台侧将这里的名称与总数和 {@link #namespaceSnapshots} 核对后再建立缓存索引。
      */
-    @Schema(description = "per-namespace 明细行，按 namespace 升序")
+    @Schema(description = "按名称升序排列的命名空间明细，包含没有资源的命名空间")
     private List<NamespaceStatDTO> namespaces;
 
     /**
      * <b>per-ns 的真值来源</b>：一个命名空间一份切片，含该 ns 的行 + 异常 Pod（全量计数 + reason 分组 +
      * 各自封顶的名单）+ 不健康工作负载（全量计数 + 各自封顶的名单）。
-     * <p>平台侧据此写 {@code ns:} 键、并据其命名空间名建集群键的索引。为什么必须携带它而不是让平台侧
+     * <p>平台侧据此写 {@code ns:} 键。为什么必须携带它而不是让平台侧
      * 把全局的 {@link #abnormalPods} 分桶：那两个全局名单是<b>封顶 200</b>的，分桶会让某个大 ns 的计数
      * 被别的 ns 挤掉 —— 而这里的每个切片是<b>各自</b>封顶、计数全量（见 {@code namespaceSnapshots}）。
      */

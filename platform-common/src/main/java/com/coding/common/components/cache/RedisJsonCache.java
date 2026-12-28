@@ -47,6 +47,55 @@ public class RedisJsonCache {
     private final StringRedisTemplate redis;
     private final JsonMapper jsonMapper;
 
+    // 给同一键的并发采样分配递增毫秒数，避免同毫秒请求或多实例时钟偏差造成顺序相同。
+    private static final DefaultRedisScript<Long> START_SAMPLE = new DefaultRedisScript<>("""
+            local last = tonumber(redis.call('get', KEYS[1]) or '0')
+            local stamp = math.max(tonumber(ARGV[1]), last + 1)
+            redis.call('psetex', KEYS[1], ARGV[2], stamp)
+            return stamp
+            """, Long.class);
+    private static final DefaultRedisScript<Long> PUBLISH_SAMPLE = new DefaultRedisScript<>("""
+            if redis.call('get', KEYS[1]) ~= ARGV[1] then return 0 end
+            redis.call('psetex', KEYS[2], ARGV[3], ARGV[2])
+            redis.call('pexpire', KEYS[1], ARGV[3])
+            return 1
+            """, Long.class);
+
+    /**
+     * 采样开始时登记顺序，保留原有可读结果。键中应包含 Redis Cluster 的哈希标签。
+     *
+     * @param key 已包含业务隔离维度的逻辑键
+     * @param earliest 本次允许使用的最早采样时间，单位为毫秒
+     * @param ttl 允许发布本次采样的期限
+     * @return 可用于比较和发布的采样时间，缓存不可用时返回 -1
+     */
+    public long beginSample(String key, long earliest, Duration ttl) {
+        try {
+            Long stamp = redis.execute(START_SAMPLE, List.of(PREFIX + key + ":sample"),
+                    Long.toString(earliest), Long.toString(ttl.toMillis()));
+            return stamp == null ? -1 : stamp;
+        } catch (RuntimeException failure) {
+            log.warn("Redis 登记采样失败，本次仅回源查询（{}）", failure.getClass().getSimpleName());
+            return -1;
+        }
+    }
+
+    /** 仅当前采样仍然有效时原子写入。新采样已开始或登记已过期时丢弃本次写入。 */
+    public boolean publishSample(String key, long stamp, Object value, Duration ttl) {
+        if (value == null || stamp <= 0) {
+            return false;
+        }
+        String fullKey = PREFIX + key;
+        try {
+            Long result = redis.execute(PUBLISH_SAMPLE, List.of(fullKey + ":sample", fullKey),
+                    Long.toString(stamp), jsonMapper.writeValueAsString(value), Long.toString(ttl.toMillis()));
+            return Long.valueOf(1).equals(result);
+        } catch (RuntimeException failure) {
+            log.warn("Redis 发布采样失败，保留本次查询结果（{}）", failure.getClass().getSimpleName());
+            return false;
+        }
+    }
+
     private static final DefaultRedisScript<Long> COMPLETE_LOAD = new DefaultRedisScript<>("""
             if redis.call('get',KEYS[1]) ~= ARGV[1] then return 0 end
             if ARGV[2] == '' then return redis.call('del',KEYS[1]) end

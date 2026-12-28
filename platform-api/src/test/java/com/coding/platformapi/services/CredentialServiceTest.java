@@ -119,6 +119,36 @@ class CredentialServiceTest {
         return c;
     }
 
+    /** 预览和真实运行都能区分匿名连接与仅有地址的预览引用。 */
+    @Test
+    void onlyAnExplicitNoneConnectionIsAnonymous() {
+        PlatformCredential source = anonymousStored("git", "public", "GIT", "https://git.example.org");
+        source.setUsableByPipelines(1);
+        when(mapper.selectById("git")).thenReturn(source);
+        assertThat(svc.endpointOnlyRef("git", "GIT").anonymous()).isTrue();
+        assertThat(svc.resolveForPipeline("git", "GIT").anonymous()).isTrue();
+        source.setUsableByPipelines(0);
+        assertThatThrownBy(() -> svc.resolveForPipeline("git", "GIT"))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("未授权");
+    }
+
+    /** BASIC 密文异常不能伪装成匿名连接。预览无需解密，运行与源码读取必须拒绝。 */
+    @Test
+    void aMissingBasicSecretNeverDowngradesToAnonymous() {
+        PlatformCredential git = stored("git", "source", "GIT", "https://git.example.org", "user", "fixture");
+        git.setUsableByPipelines(1);
+        git.setSecretEncrypted(null);
+        when(mapper.selectById("git")).thenReturn(git);
+
+        assertThat(svc.endpointOnlyRef("git", "GIT").secret()).isNull();
+        assertThat(svc.endpointOnlyRef("git", "GIT").anonymous()).isFalse();
+        assertThatThrownBy(() -> svc.resolveForPipeline("git", "GIT"))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("凭据");
+        git.setSecretEncrypted(cipher.encrypt("{\"username\":\"user\",\"secret\":\"\"}"));
+        assertThatThrownBy(() -> svc.resolveForPipeline("git", "GIT"))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("凭据");
+    }
+
     // ---- 脱敏 ----
 
     @Test

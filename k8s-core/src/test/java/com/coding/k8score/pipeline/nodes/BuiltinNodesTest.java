@@ -6,6 +6,7 @@ import com.coding.k8score.pipeline.*;
 import io.fabric8.kubernetes.api.model.EnvVar;
 import io.fabric8.kubernetes.api.model.Quantity;
 import io.fabric8.kubernetes.api.model.ResourceRequirements;
+import io.fabric8.tekton.v1.TaskResult;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDateTime;
@@ -94,6 +95,8 @@ class BuiltinNodesTest {
         RenderedStep step = new GitCloneNode().render(ctx("git",
                 Map.of("repo", "https://gitlab.example.com/g/r.git", "revision", "main", "dir", "src")));
 
+        // 节点自身提供归档声明，公共渲染器无需知道 Git 的结果名称。
+        assertThat(step.results()).extracting(TaskResult::getName).containsExactly("git-commit");
         assertThat(step.steps()).hasSize(1);
         assertThat(step.steps().get(0).getScript()).contains("git");
         assertThat(step.steps().get(0).getScript()).contains("https://gitlab.example.com/g/r.git");
@@ -287,6 +290,8 @@ class BuiltinNodesTest {
                         "tagSource", "git-sha", "dockerfile", "Dockerfile", "context", "."),
                 "reg-1", "harbor.example.com"));
 
+        // 在生成流水线之前，镜像节点就应提供完整、有序的两项输出。
+        assertThat(step.results()).extracting(TaskResult::getName).containsExactly("image-ref", "image-digest");
         String script = step.steps().get(0).getScript();
         assertThat(step.steps().get(0).getImage()).contains("buildah");
         assertThat(script).contains("buildah");

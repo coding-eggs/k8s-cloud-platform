@@ -11,13 +11,13 @@ import java.util.List;
  * k8s-server 收它。渲染本身在 k8s-server —— platform-api 不碰 fabric8（spec §7 的改定块）。
  *
  * @param canvasJson 待渲染的画布 JSON
- * @param connections **只有创建运行那条路径才带**（预览一律不带，见 {@link PipelineConnectionRef}）
+ * @param connections 已授权的连接引用，预览与保存校验不包含用户名和密钥
  */
 @Schema(description = "流水线画布与渲染所需的连接信息")
 public record PipelineCanvasRequest(
         @Schema(description = "画布 JSON：{nodes:[{id,type,config}], edges:[{from,to}]}")
         String canvasJson,
-        @Schema(description = "创建运行时使用的连接信息，预览时不传") List<PipelineConnectionRef> connections) {
+        @Schema(description = "已授权的连接信息，预览时不传凭据内容") List<PipelineConnectionRef> connections) {
 
     /** 预览与保存校验用：**不带任何凭据**。 */
     public PipelineCanvasRequest(String canvasJson) {

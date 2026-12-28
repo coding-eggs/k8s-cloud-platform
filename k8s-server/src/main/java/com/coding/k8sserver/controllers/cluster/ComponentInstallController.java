@@ -316,11 +316,12 @@ public class ComponentInstallController implements AccessBoundaryAware {
      * 就是 {@code Programmed=False / AddressNotUsable}。组件负责建 CR 并写死
      * {@code spec.addresses = <service>.<ns>.svc.cluster.local}，把这层绑定变成组件的责任。
      *
-     * <p>listeners 来自安装表单的端口表（端口 = targetPort）；Gateway API CRD 缺失返回 false 跳过。
+     * <p>Istio 端口表按 targetPort 生成监听，Harbor 只维护专用 HTTPS 监听。
+     * 清理要求显式空列表和组件归属，Gateway API CRD 缺失时清理幂等成功，普通下发返回 false。
      */
     @PostMapping("/external-gateway")
     @Operation(summary = "下发对外入口 Gateway CR（listeners + Service 绑定）",
-            description = "幂等 SSA；由 platform-api 在 Istio 安装/重放成功后调用；Gateway API CRD 缺失时返回 false")
+            description = "按资源版本更新 Istio 端口表、合并 Harbor HTTPS 或清理所属监听。缺少 CRD 时仅清理返回 true")
     public ResponseData<Boolean> externalGateway(@RequestBody ExternalGatewayRequestDTO request) {
         accessResolver.assertClusterAccess(request.getClusterId());
         // 根据调用方的合并标记保留其他组件的监听。

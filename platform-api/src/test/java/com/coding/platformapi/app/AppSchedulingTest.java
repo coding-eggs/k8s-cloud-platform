@@ -113,6 +113,69 @@ class AppSchedulingTest {
     }
 
     @Test
+    void projectedTrustBundlesRetainExplicitSelectorsWithoutExpandingOmittedOnes() {
+        Map<String, Object> projected = AppSnapshot.parseMap("""
+                {"defaultMode":0,"sources":[
+                  {"clusterTrustBundle":{"signerName":"test.example/ca","path":"all","labelSelector":{}}},
+                  {"clusterTrustBundle":{"signerName":"test.example/ca","path":"also-all",
+                    "labelSelector":{"matchLabels":{},"matchExpressions":[]}}},
+                  {"clusterTrustBundle":{"signerName":"test.example/ca","path":"none","labelSelector":null}},
+                  {"clusterTrustBundle":{"signerName":"test.example/ca","path":"some",
+                    "labelSelector":{"matchLabels":{"env":"prod"}}}},
+                  {"configMap":{"name":"cfg","optional":false,"items":[]},"secret":null}
+                ]}
+                """);
+        Map<String, Object> volume = Map.of("name", "bundle", "type", "projected", "projected", projected);
+
+        // 快照里的空集合仍要清理，签名者下显式设置的空选择器须作为 {} 交给 Helm。
+        List<Map<String, Object>> result = AppScheduling.k8sVolumes(List.of(volume));
+        assertThat(result).containsExactly(AppSnapshot.parseMap("""
+                {"name":"bundle","projected":{"defaultMode":0,"sources":[
+                  {"clusterTrustBundle":{"signerName":"test.example/ca","path":"all","labelSelector":{}}},
+                  {"clusterTrustBundle":{"signerName":"test.example/ca","path":"also-all","labelSelector":{}}},
+                  {"clusterTrustBundle":{"signerName":"test.example/ca","path":"none"}},
+                  {"clusterTrustBundle":{"signerName":"test.example/ca","path":"some",
+                    "labelSelector":{"matchLabels":{"env":"prod"}}}},
+                  {"configMap":{"name":"cfg","optional":false}}
+                ]}}
+                """));
+    }
+
+    @Test
+    void blankAlternativeIsOmittedWhenSwitchingTrustBundleIdentity() {
+        Map<String, Object> projection = AppSnapshot.parseMap("""
+                {"sources":[
+                  {"clusterTrustBundle":{"name":"","signerName":"test.example/ca","labelSelector":{},"path":"all"}},
+                  {"clusterTrustBundle":{"name":"roots","signerName":" ","labelSelector":null,"path":"named"}}
+                ]}
+                """);
+        Map<String, Object> volume = Map.of("name", "bundle", "type", "projected", "projected", projection);
+
+        // 切换选择方式后，清空的另一个文本框不能与选中的字段一起写入 Helm。
+        assertThat(AppScheduling.k8sVolumes(List.of(volume))).containsExactly(AppSnapshot.parseMap("""
+                {"name":"bundle","projected":{"sources":[
+                  {"clusterTrustBundle":{"signerName":"test.example/ca","labelSelector":{},"path":"all"}},
+                  {"clusterTrustBundle":{"name":"roots","path":"named"}}
+                ]}}
+                """));
+    }
+
+    @Test
+    void emptyDownwardProjectionKeepsItsPositionWhenFileListsAreCleaned() {
+        Map<String, Object> projection = AppSnapshot.parseMap("""
+                {"sources":[{"downwardAPI":{}},{"secret":{"name":"files"}},{"downwardAPI":{"items":[]}}]}
+                """);
+        Map<String, Object> volume = Map.of("name", "bundle", "type", "projected", "projected", projection);
+
+        // 不选文件仍是一条 Downward API 来源，省略空 items 时保留来源本身及顺序。
+        assertThat(AppScheduling.k8sVolumes(List.of(volume))).containsExactly(AppSnapshot.parseMap("""
+                {"name":"bundle","projected":{"sources":[
+                  {"downwardAPI":{}},{"secret":{"name":"files"}},{"downwardAPI":{}}
+                ]}}
+                """));
+    }
+
+    @Test
     @SuppressWarnings("unchecked")
     void passthroughVolumesDropNullsAndEmptyCollections() {
         Map<String, Object> projected = new LinkedHashMap<>();

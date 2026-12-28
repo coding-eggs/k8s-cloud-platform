@@ -4,6 +4,8 @@ import { ensureModelList } from './modelList'
 
 /** downwardAPI 文件列表编辑器（fieldRef / resourceFieldRef 二选一）；被 downwardAPI 卷与 projected 的 downwardAPI 来源共用 */
 const model = defineModel<DownwardAPIVolumeFile[] | null>()
+// 投影文件由外层统一校验权限，不能在输入框失焦时把越界值改成边界值。
+defineProps<{ projected?: boolean }>()
 
 const RESOURCES = ['limits.cpu', 'limits.memory', 'requests.cpu', 'requests.memory']
 
@@ -50,7 +52,7 @@ function setDivisor(f: DownwardAPIVolumeFile, raw: string): void {
     <div v-for="(f, i) in model" :key="i" class="dapi-file">
       <div class="kv-row">
         <el-input v-model="f.path" placeholder="文件名（如 name）" style="width: 150px" />
-        <el-input-number v-model="f.mode" :min="0" controls-position="right" placeholder="mode（可选）" style="width: 130px" />
+        <el-input-number v-model="f.mode" :min="projected ? undefined : 0" controls-position="right" placeholder="mode 0–511" style="width: 140px" />
         <el-radio-group :model-value="f.fieldRef ? 'fieldRef' : (f.resourceFieldRef ? 'resourceFieldRef' : '')" @update:model-value="(s: string) => setSource(f, s as 'fieldRef' | 'resourceFieldRef')">
           <el-radio value="fieldRef">fieldRef</el-radio>
           <el-radio value="resourceFieldRef">resourceFieldRef</el-radio>

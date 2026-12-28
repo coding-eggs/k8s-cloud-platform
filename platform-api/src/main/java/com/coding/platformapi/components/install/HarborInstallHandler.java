@@ -2,7 +2,9 @@ package com.coding.platformapi.components.install;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.k8s.GatewayListenerRules;
 import com.coding.common.models.k8s.dto.GatewayListenerDTO;
+import com.coding.common.models.k8s.dto.ReleaseInstallSpecDTO;
 import com.coding.common.models.k8s.dto.PersistentVolumeClaimDTO;
 import com.coding.platformapi.components.ReleaseSpec;
 import com.coding.platformapi.k8s.K8sClient;
@@ -107,7 +109,9 @@ public final class HarborInstallHandler implements ComponentInstallHandler {
             // 路由模式需要 Istio 网关具备承载 Harbor 入口的能力。
             requireHarborRouteDependency(form.request().getClusterId());
         }
-        return new HarborInstall(form.request().getClusterId(), harbor);
+        // 新装直连仓库无需访问 Istio。已有安装即使上一次清理失败，重试也要再次核对实际监听。
+        boolean reconcile = form.history().baseline() != null || !"INSTALL".equals(form.action());
+        return new HarborInstall(form.request().getClusterId(), harbor, harborListeners(harbor), reconcile);
     }
 
     /** 口令和证书只保存在本次安装表单，写入快照时逐项挑选允许回填的字段。 */
@@ -115,6 +119,16 @@ public final class HarborInstallHandler implements ComponentInstallHandler {
     private final class HarborInstall implements Prepared {
         private final String clusterId;
         private final HarborInstallRequest harbor;
+        private final List<GatewayListenerDTO> listeners;
+        private final boolean reconcile;
+
+        @Override
+        public void configureSpec(ReleaseInstallSpecDTO spec) {
+            if ("harbor".equals(spec.getChartCode()) && !listeners.isEmpty()) {
+                // 仅 HTTPS 路由依赖 443 监听，切走时允许先完成 Helm 再清理旧监听。
+                spec.setGatewayListeners(listeners);
+            }
+        }
 
         @Override
         public List<ReleaseSpec> configureReleases(InstallForm form, InstallValues values, List<ReleaseSpec> merged) {
@@ -157,18 +171,19 @@ public final class HarborInstallHandler implements ComponentInstallHandler {
         @Override
         public String afterInstall(InstallTask task) {
             // 路由模式的 HTTPS 监听独立于 Harbor Core，暂停迁移时仍需合并。
-            String gatewayNote = configureHarborGateway(task, harbor);
+            String gatewayNote = reconcile || !listeners.isEmpty() ? configureHarborGateway(task, listeners) : null;
             if (Boolean.TRUE.equals(harbor.getMigrationPaused())) {
                 return gatewayNote;
             }
-            // 公开读设置沿用历史成功记录的入口，失败不阻断租户同步。
-            ensureHarborPlatformPublic(task);
+            // 成功记录尚未保存，公共项目和租户同步都使用本次安装入口。
+            String publicNote = ensureHarborPlatformPublic(task, harbor);
             // 用本次地址同步租户，重新安装时重建机器人账号。
             String tenantNote = syncHarborTenants(task, harbor);
             // 租户同步失败时也要继续尝试刷新升级后的垃圾回收计划。
             String gcNote = refreshHarborGcSchedule(task, harbor);
-            // 展示顺序与调用顺序不同，网关提示在前，接着是垃圾回收和租户同步。
-            return joinNotes(gatewayNote, joinNotes(gcNote, tenantNote));
+            // 保留网关和垃圾回收提示的优先顺序，随后展示两类项目同步结果。
+            String projectNote = joinNotes(publicNote, tenantNote);
+            return joinNotes(gatewayNote, joinNotes(gcNote, projectNote));
         }
     }
 
@@ -222,15 +237,18 @@ public final class HarborInstallHandler implements ComponentInstallHandler {
                 prev.get("httpsNodePort"), DEFAULT_HARBOR_HTTPS_NODE_PORT));
         out.setTlsCert(requested == null ? null : requested.getTlsCert());
         out.setTlsKey(requested == null ? null : requested.getTlsKey());
-        // 出网代理：表单给了就以表单为准（空串 = 显式清掉），没给就沿用上次快照
-        if (requested != null) {
-            out.setHttpProxy(requested.getHttpProxy());
-            out.setHttpsProxy(requested.getHttpsProxy());
-            out.setNoProxy(requested.getNoProxy());
-        } else {
-            out.setHttpProxy(asString(prev.get("httpProxy")));
-            out.setHttpsProxy(asString(prev.get("httpsProxy")));
-            out.setNoProxy(asString(prev.get("noProxy")));
+        // 按字段区分省略和显式清空。单独修改端口不能丢失原先分别设置的两套代理。
+        String http = requested == null ? null : requested.getHttpProxy();
+        String httpsProxy = requested == null ? null : requested.getHttpsProxy();
+        String bypass = requested == null ? null : requested.getNoProxy();
+        out.setHttpProxy(http == null ? asString(prev.get("httpProxy")) : http);
+        out.setHttpsProxy(httpsProxy == null ? asString(prev.get("httpsProxy")) : httpsProxy);
+        out.setNoProxy(bypass == null ? asString(prev.get("noProxy")) : bypass);
+        InstallSupport.requireSafeAddress("Harbor HTTP 代理", out.getHttpProxy());
+        InstallSupport.requireSafeAddress("Harbor HTTPS 代理", out.getHttpsProxy());
+        InstallSupport.requireSafeAddress("Harbor 免代理", out.getNoProxy());
+        if (isBlank(out.getHttpProxy()) && isBlank(out.getHttpsProxy())) {
+            out.setNoProxy("");
         }
         // 先用平台配置补齐缺失的域名和 HTTPS 证书，再校验最终使用的域名。
         applyHarborDefaults(out);
@@ -571,39 +589,50 @@ public final class HarborInstallHandler implements ComponentInstallHandler {
         }
     }
 
-    /** 将 Harbor 的 HTTPS 监听器合入现有网关。下发失败时追加访问提示，保留安装结果。 */
-    private String configureHarborGateway(InstallTask task, HarborInstallRequest harbor) {
+    /** 只有路由模式下的 HTTPS 在 Istio 终止，其他方式不占用共享入口上的保留名称。 */
+    private static List<GatewayListenerDTO> harborListeners(HarborInstallRequest harbor) {
         if (!Boolean.TRUE.equals(harbor.getHttps()) || !"route".equals(harbor.getExposeMode())) {
-            return null;
+            return List.of();
         }
+        GatewayListenerDTO listener = new GatewayListenerDTO();
+        listener.setName(HARBOR_HTTPS_LISTENER);
+        listener.setPort(DEFAULT_HARBOR_HTTPS_PORT);
+        listener.setProtocol("HTTPS");
+        listener.setTlsMode("Terminate");
+        listener.setTlsSecret(HARBOR_TLS_SECRET);
+        listener.setHostname(harbor.getHost());
+        List<GatewayListenerDTO> listeners = List.of(listener);
+        GatewayListenerRules.validate(listeners, true);
+        return listeners;
+    }
+
+    /** 合并或清理 Harbor 的监听。失败只追加固定提示，避免执行面原始响应进入操作记录。 */
+    private String configureHarborGateway(InstallTask task, List<GatewayListenerDTO> listeners) {
         try {
-            GatewayListenerDTO listener = new GatewayListenerDTO();
-            listener.setName(HARBOR_HTTPS_LISTENER);
-            listener.setPort(DEFAULT_HARBOR_HTTPS_PORT);
-            listener.setProtocol("HTTPS");
-            listener.setTlsMode("Terminate");
-            listener.setTlsSecret(HARBOR_TLS_SECRET);
-            listener.setHostname(harbor.getHost());
-            // 合并单条 443 监听器，保留 Istio 端口表中已有的其他监听器。
-            if (!client.ensureExternalGateway(task.clusterId(), "istio-system", "external-gateway",
-                    "external-gateway", List.of(listener), true)) {
-                return "Gateway API CRD 未就绪，443 listener 未下发";
+            // 退出 HTTPS 路由时只回收 Harbor 监听，证书、应用授权和 Istio 端口表仍保留。
+            if (listeners.isEmpty()) {
+                return client.clearExternalGatewayListeners(task.clusterId(), task.componentCode())
+                        ? null : "Harbor 旧监听未清理，请检查 external-gateway 后重试";
             }
-            return null;
-        } catch (Exception e) {
-            String note = "443 listener 下发失败：" + e.getMessage();
-            log.warn("组件 {} 安装成功，但 Harbor 的 443 listener 下发失败: {}", task.id(), e.getMessage());
-            return note;
+            return client.ensureExternalGateway(task.clusterId(), "istio-system", "external-gateway",
+                    "external-gateway", listeners, true) ? null : "Gateway API CRD 未就绪，443 listener 未下发";
+
+        } catch (RuntimeException failure) {
+            log.warn("组件 {} 同步 Harbor 网关失败，异常类型 {}", task.id(), failure.getClass().getSimpleName());
+            return listeners.isEmpty() ? "Harbor 旧监听未清理，请检查 external-gateway 后重试"
+                    : "Harbor 网关写入失败，请检查 443 监听和入口 Service 后重试";
         }
     }
 
     /** 节点匿名拉取需要平台项目公开可读，设置失败时仍继续同步租户项目。 */
-    private void ensureHarborPlatformPublic(InstallTask task) {
+    private String ensureHarborPlatformPublic(InstallTask task, HarborInstallRequest harbor) {
         try {
-            // 这里按最近一次成功记录查找 Harbor 入口，尚无成功记录时跳过公开读设置。
-            harborRegistry.ensurePlatformPublic(task.clusterId());
-        } catch (Exception e) {
-            log.warn("组件 {} 安装成功，但把 platform 项目设为公开读失败: {}", task.id(), e.getMessage());
+            harborRegistry.ensurePlatformPublic(task.clusterId(), HarborValues.harborAuthority(harbor),
+                    Boolean.TRUE.equals(harbor.getHttps()));
+            return null;
+        } catch (RuntimeException failure) {
+            log.warn("组件 {} 设置公共项目匿名拉取失败，异常类型 {}", task.id(), failure.getClass().getSimpleName());
+            return "未能设置公共项目匿名拉取，请核对 Harbor 项目权限";
         }
     }
 

@@ -200,8 +200,8 @@ public class ClusterAdminController implements AccessBoundaryAware {
      */
     @PostMapping("/resource-aggregate")
     @Operation(summary = "集群资源聚合快照",
-            description = "跨命名空间一次 pass（固定 9 次 list，与命名空间数量无关）产出：总量 + per-namespace 明细 + "
-                    + "异常 Pod + 节点健康 + 存储统计。K8s 语义全在 ClusterAggregationOperations，本端点只做边界校验 + 透传")
+            description = "固定执行 10 次列表查询，返回集群总量、命名空间明细、异常 Pod、节点健康和存储统计。"
+                    + "空命名空间按零值返回，查询次数与命名空间数量无关。")
     public ResponseData<ClusterAggregateDTO> resourceAggregate(@RequestBody AdminClusterKeyRequest req) {
         accessResolver.assertClusterAccess(req.getClusterId());
         return new ResponseData<>(operationsFactory.getClusterAggregationOperation(req.getClusterId()).aggregate());

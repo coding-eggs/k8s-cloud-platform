@@ -1,14 +1,18 @@
 package com.coding.platformapi.services;
 
-import com.coding.data.mapper.alert.AlertDeliveryMapper;
 import com.coding.data.mapper.alert.RuleNotifyMapper;
-import com.coding.data.models.alert.AlertDelivery;
 import com.coding.data.models.alert.NotificationChannel;
 import com.coding.data.models.alert.RuleNotify;
+import com.coding.data.models.k8s.AlertSource;
 import com.coding.data.models.k8s.PlatformAlertEvent;
+import com.coding.platformapi.notify.AlertDeliveryService;
+import com.coding.platformapi.notify.AlertDeliveryService.Audience;
 import com.coding.platformapi.notify.AlertNotifyContextService;
-import com.coding.platformapi.notify.NotificationSender;
+import com.coding.platformapi.notify.DeliveryMessages;
 import com.coding.platformapi.notify.NotifyContext;
+import jakarta.mail.internet.AddressException;
+import jakarta.mail.internet.InternetAddress;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
@@ -17,184 +21,184 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import static com.coding.platformapi.services.NotificationChannelService.availableTo;
+
 /**
- * 告警投递引擎：告警落库后决定「用哪个渠道、发给谁、发没发出去」。
+ * 告警入库后，异步选择渠道和收件人，按渠道、租户和收件人集合合并通知。
  *
- * <p>四条不变量，每条都对应一类「错了不会报错、只会静默少发」的事故：
- * <ol>
- *   <li><b>幂等</b>：{@code platform_alert_delivery} 的唯一键是去重键。Alertmanager 的
- *       {@code repeat_interval} 会重推同一条告警，第二次必须什么都不发。</li>
- *   <li><b>不跨租户</b>：规则租户 ≠ 渠道租户（且渠道非全局）时回落默认渠道，绝不把 A 租户的
- *       告警发到 B 租户配置的收件人那里。</li>
- *   <li><b>停用 = 关闭</b>：只有「存在且启用」的渠道算可用（{@code resolveEnabled}）；绑定的渠道
- *       停用后回落默认，默认也停用/未配置就<b>整条不投递、也不写 FAILED</b> —— 这是用户主动
- *       「暂时关闭告警」的形态，不是故障。</li>
- *   <li><b>不静默（在有渠道的前提下）</b>：没有收件人 / 发送失败都落一条 FAILED 记录，
- *       失败原因进 {@code last_error} —— 「以为发了」比「没发」更难查。</li>
- * </ol>
+ * <p>绑定渠道停用或属于其他租户时，优先使用租户默认渠道，再尝试全局默认渠道。
+ * 没有可用渠道时跳过投递，没有有效收件人时记录失败。
  *
- * <p>投递失败**绝不影响** webhook 的 200：它跑在 {@code alertDispatchExecutor} 上。
+ * <p>{@link AlertDeliveryService} 按事件互斥，按事件、渠道和告警状态去重。
+ * 外部发送和重试不占用 webhook 请求线程。
  */
 @Slf4j
 @Service
+@RequiredArgsConstructor
 public class AlertDispatchService {
 
     /**
-     * kube-prometheus-stack 的 dead-man's switch：表达式是 {@code vector(1)}，**恒 firing、永不 resolved**。
-     * 它是给 Alertmanager 用的心跳（停了才说明告警链路坏了），不是给人看的事件 ——
-     * 只留告警记录，**不投递**。
+     * kube-prometheus-stack 的 Watchdog 是持续触发的链路心跳，只保留告警记录。
      */
     static final String WATCHDOG_ALERTNAME = "Watchdog";
-
-    private static final int MAX_ATTEMPTS = 3;
-    private static final long[] BACKOFF_MS = {1_000, 5_000, 30_000};
-    private static final int MAX_ERROR_LEN = 1000;
 
     private final NotificationChannelService channels;
     private final RuleNotifyMapper bindings;
     private final RuleSourceResolver ruleSourceResolver;
-    private final AlertDeliveryMapper deliveries;
     private final NotificationUserService userService;
-    /** 集群名 / 租户 / 表达式 —— 告警 payload 里没有，通知正文与归属都要 */
     private final AlertNotifyContextService notifyContext;
-    private final Map<String, NotificationSender> senders;
+    private final AlertDeliveryService delivery;
     private final JsonMapper json = JsonMapper.builder().build();
 
-    public AlertDispatchService(NotificationChannelService channels,
-                                RuleNotifyMapper bindings,
-                                RuleSourceResolver ruleSourceResolver,
-                                AlertDeliveryMapper deliveries,
-                                NotificationUserService userService,
-                                AlertNotifyContextService notifyContext,
-                                List<NotificationSender> senders) {
-        this.channels = channels;
-        this.bindings = bindings;
-        this.ruleSourceResolver = ruleSourceResolver;
-        this.deliveries = deliveries;
-        this.userService = userService;
-        this.notifyContext = notifyContext;
-        Map<String, NotificationSender> byType = new HashMap<>();
-        for (NotificationSender s : senders) {
-            byType.put(s.type(), s);
-        }
-        this.senders = Map.copyOf(byType);
-    }
-
-    /** 发送前钩子：本轮原样返回。**告警压制挂在这里**（下一轮）。 */
+    /** 在过滤和渠道选择前处理整批事件，当前保留全部输入。 */
     protected List<PlatformAlertEvent> beforeSend(List<PlatformAlertEvent> events) {
         return events;
     }
 
     /**
-     * 按通知规则选择渠道和接收人，处理告警投递及其结果。
+     * 异步投递已落库的告警。渠道、规则和收件人选择互相隔离，投递结果不改变 webhook 的入库响应。
      *
-     * @param clusterId 目标集群标识
+     * @param clusterId 接收告警的集群
+     * @param events 本次已入库的告警会话，允许为空
      */
     @Async("alertDispatchExecutor")
     public void dispatch(String clusterId, List<PlatformAlertEvent> events) {
-        if (events == null || events.isEmpty()) {
-            return;
-        }
-        List<PlatformAlertEvent> toSend = beforeSend(events);
-        if (toSend == null || toSend.isEmpty()) {
-            return;
-        }
-        // 没有 id 的行没法记投递（唯一键要用 event_id）—— 宁可少发一封，也不要写坏一行
-        toSend = toSend.stream().filter(e -> e != null && e.getId() != null).toList();
-        if (toSend.isEmpty()) {
-            log.warn("这一批告警都没有 id，跳过投递");
-            return;
-        }
-        // Watchdog 只落库不通知（见常量注释）；整批都是它就直接结束，连投递记录都不写
-        toSend = toSend.stream()
-                .filter(e -> !WATCHDOG_ALERTNAME.equals(e.getAlertname()))
-                .toList();
-        if (toSend.isEmpty()) {
+        // 过滤未取得主键的事件和只供链路自检的 Watchdog，避免为它们创建投递记录。
+        List<PlatformAlertEvent> candidates = candidates(clusterId, events);
+        if (candidates.isEmpty()) {
             return;
         }
 
-        // 0) 归属与表达式：一次算好，渠道决策、收件人、正文三处共用
-        NotifyContext context = notifyContext.build(clusterId, toSend);
-
-        // 1) 决定每条告警走哪个渠道
-        Map<String, List<PlatformAlertEvent>> byChannel = new LinkedHashMap<>();
-        int noUsableChannel = 0;
-        for (PlatformAlertEvent e : toSend) {
-            String tenantId = context.tenantId(e.getId());
-            // 停用的渠道等于不存在：已绑定的规则也不再走它
-            NotificationChannel c = channels.resolveEnabled(mapValue(e.getLabels(), "platform_notify"));
-            // 跨租户：规则租户与渠道租户不一致（且渠道非全局）→ 不允许，回落默认
-            if (c != null && StringUtils.hasText(c.getTenantId()) && !c.getTenantId().equals(tenantId)) {
-                log.warn("规则绑定了其他租户的通知方式，回落默认（code={} tenant={}）", c.getCode(), tenantId);
-                c = null;
+        // 一次计算租户归属和规则表达式，随后按租户选择渠道和收件人。
+        NotifyContext context = notifyContext.build(clusterId, candidates);
+        // 先选定渠道，真正构建邮件前再复查渠道是否被停用或转给其他租户。
+        Map<String, List<PlatformAlertEvent>> batches = groupByChannel(candidates, context);
+        // 未写入 CR 注解的事件才需要反查，同一租户和空间内的告警共享本批查询结果。
+        Map<Long, String> rules = resolveRules(clusterId, batches, context);
+        for (Map.Entry<String, List<PlatformAlertEvent>> batch : batches.entrySet()) {
+            // 当前渠道的读取或投递异常不能阻断余下渠道。
+            try {
+                NotificationChannel channel = channels.resolveEnabled(batch.getKey());
+                // 按最新渠道归属过滤，再按租户和邮箱列表分组。无可用渠道时不写失败记录。
+                Map<Audience, List<PlatformAlertEvent>> groups = groupByAudience(
+                        channel, batch.getValue(), context, rules);
+                // 每组邮件独立领取、复核状态和重试，只有实际领取成功的事件能进入正文。
+                groups.forEach((audience, rows) -> delivery.sendBatch(clusterId, channel, audience, rows, context));
+            } catch (RuntimeException error) {
+                log.warn("告警渠道处理失败，集群={}，渠道={}，异常类型={}",
+                        clusterId, batch.getKey(), error.getClass().getSimpleName());
             }
-            if (c == null) {
-                c = channels.defaultFor(tenantId);
-            }
-            if (c == null) {
-                // 没有可用的通知方式 = 用户主动关掉了告警通知。**不写 FAILED** ——
-                // 否则告警列表会为每一条告警报一次「未配置通知渠道」，把主动关闭演成故障。
-                noUsableChannel++;
-                continue;
-            }
-            byChannel.computeIfAbsent(c.getCode(), k -> new ArrayList<>()).add(e);
-        }
-        if (noUsableChannel > 0) {
-            log.info("集群 {} 有 {} 条告警没有可用的通知方式（未配置或已全部停用），按「暂时关闭告警」跳过投递",
-                    clusterId, noUsableChannel);
-        }
-
-        // 2) 按渠道合并发送
-        for (Map.Entry<String, List<PlatformAlertEvent>> entry : byChannel.entrySet()) {
-            List<PlatformAlertEvent> batch = entry.getValue();
-            // 本轮内被停用/删除：按「没有可用的通知方式」处理，同样不记投递
-            NotificationChannel channel = channels.resolveEnabled(entry.getKey());
-            if (channel == null) {
-                log.info("通知方式 {} 已不可用，跳过 {} 条告警", entry.getKey(), batch.size());
-                continue;
-            }
-
-            // 按投递记录去重，同一渠道只有租户和收件人均相同的告警才合并发送。
-            Map<RuleScope, List<String>> recipientsByRule = new HashMap<>();
-            Map<Audience, List<Pending>> groups = new LinkedHashMap<>();
-            for (PlatformAlertEvent e : batch) {
-                String tenantId = context.tenantId(e.getId());
-                if (StringUtils.hasText(channel.getTenantId()) && !channel.getTenantId().equals(tenantId)) {
-                    continue;
-                }
-                AlertDelivery d = new AlertDelivery();
-                d.setEventId(e.getId());
-                d.setChannelCode(channel.getCode());
-                d.setAlertStatus(e.getStatus());
-                d.setStatus("PENDING");
-                d.setCreatedAt(new Date());
-                if (deliveries.insertIfAbsent(d) != 1) {
-                    continue;
-                }
-
-                // 异步投递没有用户会话，优先从规则注解获取 CR 名。
-                String ruleName = mapValue(e.getAnnotations(), "platform_rule");
-                if (!StringUtils.hasText(ruleName)) {
-                    ruleName = ruleSourceResolver.crNameOf(clusterId, tenantId, e);
-                }
-                RuleScope rule = new RuleScope(tenantId, e.getNamespace(), ruleName);
-                List<String> recipients = recipientsByRule.computeIfAbsent(rule, key -> recipientsFor(clusterId, key));
-                if (recipients.isEmpty()) {
-                    deliveries.markFailed(d.getId(), "无有效收件人", 0);
-                    continue;
-                }
-                groups.computeIfAbsent(new Audience(tenantId, recipients), key -> new ArrayList<>())
-                        .add(new Pending(e, d));
-            }
-            groups.forEach((audience, pending) -> sendBatch(channel, audience.recipients(), pending, context));
         }
     }
+
+    private List<PlatformAlertEvent> candidates(String clusterId, List<PlatformAlertEvent> events) {
+        if (!StringUtils.hasText(clusterId) || events == null || events.isEmpty()) {
+            return List.of();
+        }
+        List<PlatformAlertEvent> filtered = beforeSend(events);
+        if (filtered == null || filtered.isEmpty()) {
+            return List.of();
+        }
+        // 归属、收件人和投递记录都必须来自入口指定的同一集群。
+        return filtered.stream().filter(e -> e != null && e.getId() != null && clusterId.equals(e.getClusterId()))
+                .filter(e -> !WATCHDOG_ALERTNAME.equals(e.getAlertname())).toList();
+    }
+
+    /** 失效或跨租户的显式绑定回落租户默认、全局默认。主动关闭全部渠道时不计为发送失败。 */
+    private Map<String, List<PlatformAlertEvent>> groupByChannel(List<PlatformAlertEvent> events, NotifyContext context) {
+        Map<String, List<PlatformAlertEvent>> batches = new LinkedHashMap<>();
+        for (PlatformAlertEvent event : events) {
+            // 单条渠道配置读取失败时不能擅自改用另一个渠道。
+            NotificationChannel channel = selectChannel(event, context.tenantId(event.getId()));
+            if (channel != null) {
+                batches.computeIfAbsent(channel.getCode(), key -> new ArrayList<>()).add(event);
+            }
+        }
+        return batches;
+    }
+
+    private NotificationChannel selectChannel(PlatformAlertEvent event, String tenantId) {
+        try {
+            // 显式渠道只有在启用且属于本租户或全局时才生效。
+            NotificationChannel channel = channels.resolveEnabled(NotifyContext.channelCode(event));
+            if (channel != null && !availableTo(channel, tenantId)) {
+                log.warn("告警渠道归属不符，回落默认渠道，事件={}，渠道={}", event.getId(), channel.getCode());
+            }
+            return availableTo(channel, tenantId) ? channel : channels.defaultFor(tenantId);
+        } catch (RuntimeException error) {
+            log.warn("告警渠道查询失败，事件={}，异常类型={}", event.getId(), error.getClass().getSimpleName());
+            return null;
+        }
+    }
+
+    /**
+     * 异步任务没有用户会话。已有注解的事件直接使用 CR 名，其他事件只使用唯一来源。
+     * 无当前租户时沿用平台规则查询，历史告警的用户绑定仍须在收件人查询时过滤。
+     */
+    private Map<Long, String> resolveRules(String clusterId, Map<String, List<PlatformAlertEvent>> batches,
+                                           NotifyContext context) {
+        Map<Long, String> rules = new HashMap<>();
+        Map<SourceScope, List<PlatformAlertEvent>> missing = new LinkedHashMap<>();
+        for (PlatformAlertEvent event : batches.values().stream().flatMap(List::stream).toList()) {
+            String name = NotifyContext.ruleName(event);
+            if (name != null) {
+                rules.put(event.getId(), name);
+                continue;
+            }
+            String tenantId = context.tenantId(event.getId());
+            // 平台查询一次读取整个集群，租户查询严格限制在当前空间。
+            SourceScope scope = new SourceScope(tenantId, tenantId == null ? null : event.getNamespace());
+            missing.computeIfAbsent(scope, key -> new ArrayList<>()).add(event);
+        }
+        for (Map.Entry<SourceScope, List<PlatformAlertEvent>> group : missing.entrySet()) {
+            // 一个空间反查失败时，仅该空间改用管理员兜底。
+            try {
+                Map<String, List<AlertSource>> index = ruleSourceResolver.resolve(
+                        clusterId, group.getKey().tenantId(), group.getValue());
+                group.getValue().forEach(event -> rules.put(event.getId(), RuleSourceResolver.uniqueCr(index, event)));
+            } catch (RuntimeException error) {
+                log.warn("告警规则反查失败，集群={}，异常类型={}", clusterId, error.getClass().getSimpleName());
+            }
+        }
+        return rules;
+    }
+
+    /** 按租户和可用邮箱集合合并。单条绑定查询失败时保留失败记录，其他邮件继续处理。 */
+    private Map<Audience, List<PlatformAlertEvent>> groupByAudience(
+            NotificationChannel channel, List<PlatformAlertEvent> events, NotifyContext context,
+            Map<Long, String> rules) {
+        Map<RuleScope, List<String>> recipients = new HashMap<>();
+        Map<Audience, List<PlatformAlertEvent>> groups = new LinkedHashMap<>();
+        for (PlatformAlertEvent event : events) {
+            String tenantId = context.tenantId(event.getId());
+            if (!availableTo(channel, tenantId)) {
+                continue;
+            }
+            RuleScope rule = new RuleScope(tenantId, event.getNamespace(), rules.get(event.getId()));
+            // 同批同一规则只查一次绑定，读取异常不缓存，避免污染后续事件。
+            try {
+                List<String> emails = recipients.computeIfAbsent(rule, key -> recipientsFor(event.getClusterId(), key));
+                groups.computeIfAbsent(new Audience(tenantId, emails), key -> new ArrayList<>()).add(event);
+            } catch (RuntimeException error) {
+                log.warn("告警收件人查询失败，事件={}，异常类型={}", event.getId(), error.getClass().getSimpleName());
+                delivery.reject(event, channel, DeliveryMessages.RECIPIENT_LOOKUP);
+            }
+        }
+        return groups;
+    }
+
+    /**
+     * 一批来源查询的权限范围。
+     *
+     * @param tenantId 事件发生时的当前租户，无法归属时为空
+     * @param namespace 租户查询的空间，平台批量查询时为空
+     */
+    private record SourceScope(String tenantId, String namespace) {}
 
     /**
      * 按租户、命名空间和规则名定位通知规则。
@@ -204,73 +208,42 @@ public class AlertDispatchService {
      * @param ruleName 告警规则名称
      */
     private record RuleScope(String tenantId, String namespace, String ruleName) {}
-    /**
-     * 当前租户下的接收人集合。
-     *
-     * @param tenantId 租户标识
-     * @param recipients 通知接收者
-     */
-    private record Audience(String tenantId, List<String> recipients) {}
-    /**
-     * 把待通知事件与对应投递记录关联起来。
-     *
-     * @param event 待处理的告警事件
-     * @param delivery 通知投递记录
-     */
-    private record Pending(PlatformAlertEvent event, AlertDelivery delivery) {}
 
-    /** 按本批告警的渠道和接收人执行投递。 */
-    private void sendBatch(NotificationChannel channel, List<String> recipients, List<Pending> pending,
-                           NotifyContext context) {
-        List<PlatformAlertEvent> mailEvents = pending.stream().map(Pending::event).toList();
-        List<AlertDelivery> claimed = pending.stream().map(Pending::delivery).toList();
-        NotificationSender sender = senders.get(channel.getType());
-        if (sender == null) {
-            String reason = "不支持的通知类型: " + channel.getType();
-            claimed.forEach(d -> deliveries.markFailed(d.getId(), reason, 0));
-            return;
-        }
-        int attempts = 0;
-        Exception last = null;
-        for (int i = 0; i < MAX_ATTEMPTS; i++) {
-            attempts++;
-            try {
-                sender.send(channel, recipients, mailEvents, context);
-                last = null;
-                break;
-            } catch (Exception ex) {
-                last = ex;
-                log.warn("告警投递失败（channel={} attempt={}）: {}",
-                        channel.getCode(), attempts, ex.getMessage());
-                if (i < MAX_ATTEMPTS - 1) {
-                    sleep(BACKOFF_MS[i]);
-                }
-            }
-        }
-        if (last == null) {
-            claimed.forEach(d -> deliveries.markSent(d.getId()));
-        } else {
-            String msg = truncate(last.getMessage() == null
-                    ? last.getClass().getSimpleName() : last.getMessage());
-            int n = attempts;
-            claimed.forEach(d -> deliveries.markFailed(d.getId(), msg, n));
-        }
-    }
-
+    /** 绑定的用户仍可能已停用或没有邮箱，每一级都以最终能发送的邮箱为准。 */
     private List<String> recipientsFor(String clusterId, RuleScope rule) {
         RuleNotify binding = rule.ruleName() == null ? null
                 : bindings.selectByRule(clusterId, rule.namespace(), rule.ruleName());
-        List<String> userIds = binding == null ? List.of()
+        // 保存后可能撤销成员资格。当前无归属的历史事件只允许平台管理员。
+        List<String> ids = binding == null ? List.of()
                 : userService.boundRecipientIds(rule.tenantId(), parseIds(binding.getUserIds()));
-        // 租户规则没有有效收件人时先选租户管理员。最终邮箱列表仍为空时才取平台管理员邮箱。
-        if (userIds.isEmpty() && rule.tenantId() != null) {
-            userIds = userService.tenantAdminUserIds(rule.tenantId());
+        List<String> emails = ids.isEmpty() ? List.of() : usableEmails(ids);
+        if (emails.isEmpty() && rule.tenantId() != null) {
+            // 绑定没有可用邮箱时，先查当前租户管理员。
+            emails = usableEmails(userService.tenantAdminUserIds(rule.tenantId()));
         }
-        List<String> emails = userService.emailsOf(userIds);
         if (emails.isEmpty()) {
-            emails = userService.emailsOf(userService.platformAdminUserIds());
+            // 平台管理员是最后一级兜底。仍为空时由投递服务记录无有效收件人。
+            emails = usableEmails(userService.platformAdminUserIds());
         }
         return emails.stream().distinct().sorted().toList();
+    }
+
+    /** 按发送器使用的邮件地址语法过滤，防止一个无效地址使整封通知构建失败。 */
+    private List<String> usableEmails(List<String> ids) {
+        return userService.emailsOf(ids).stream().filter(AlertDispatchService::isSingleMailbox).toList();
+    }
+
+    /** 每个账号只能对应一个邮箱，不能借用地址组或换行扩展收件人。 */
+    private static boolean isSingleMailbox(String address) {
+        if (!StringUtils.hasText(address) || address.indexOf('\r') >= 0 || address.indexOf('\n') >= 0) {
+            return false;
+        }
+        try {
+            return !new InternetAddress(address, true).isGroup();
+        } catch (AddressException invalid) {
+            // 格式错误按没有可用邮箱处理，异常中包含地址原文。
+            return false;
+        }
     }
 
     private List<String> parseIds(String jsonIds) {
@@ -278,40 +251,11 @@ public class AlertDispatchService {
             return List.of();
         }
         try {
-            return json.readValue(jsonIds, new TypeReference<List<String>>() {});
-        } catch (Exception e) {
+            List<String> ids = json.readValue(jsonIds, new TypeReference<List<String>>() {});
+            return ids == null ? List.of() : ids;
+        } catch (RuntimeException invalid) {
+            // 兼容无法解析的历史绑定，按没有指定收件人处理。
             return List.of();
-        }
-    }
-
-    /** 从 labels / annotations 的 JSON 串里取一个键；空串、坏 JSON 一律返回 null。 */
-    private String mapValue(String jsonText, String key) {
-        if (!StringUtils.hasText(jsonText)) {
-            return null;
-        }
-        try {
-            Map<String, String> m = json.readValue(jsonText,
-                    new TypeReference<LinkedHashMap<String, String>>() {});
-            return m == null ? null : m.get(key);
-        } catch (Exception ex) {
-            return null;
-        }
-    }
-
-    private static String truncate(String s) {
-        if (s == null) {
-            return null;
-        }
-        return s.length() <= MAX_ERROR_LEN ? s : s.substring(0, MAX_ERROR_LEN);
-    }
-
-    /** 退避等待。包级可见/可覆写：测试里替换掉，不真等 36 秒。 */
-    protected void sleep(long ms) {
-        try {
-            Thread.sleep(ms);
-        } catch (InterruptedException e) {
-            // 恢复当前线程的中断标记，让外层任务仍能感知取消信号。
-            Thread.currentThread().interrupt();
         }
     }
 }

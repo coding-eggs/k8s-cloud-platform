@@ -16,9 +16,14 @@ import java.util.regex.Pattern;
 public class TenantMetricScope {
     private final AuthContext auth;
     private final PlatformTenantNamespaceMapper allocations;
-    private static final String WAYPOINT = "{__name__=~\"istio_requests_total|istio_tcp_sent_bytes_total\",";
+    private static final String EDGE_SELECTOR = "{__name__=~\"istio_requests_total|istio_tcp_sent_bytes_total\",";
     private static final Pattern TOKEN = Pattern.compile(
             "\"(?:\\\\.|[^\"\\\\])*+\"|'(?:\\\\.|[^'\\\\])*+'|([a-zA-Z_:][a-zA-Z0-9_:]*)?\\{");
+
+    /** 只有租户视角使用分配范围内的流量作为采集依据，平台继续使用集群哨兵。 */
+    boolean tenantView() {
+        return StringUtils.hasText(auth.hatTenantId());
+    }
 
     /** 按租户范围限制指标查询。 */
     public String restrict(String query) {
@@ -44,7 +49,7 @@ public class TenantMetricScope {
     /** 按租户范围限制指标查询。 */
     static String restrict(String query, String scopes) {
         boolean topology = query.contains("source_workload, destination_workload")
-                || query.contains(WAYPOINT) || query.startsWith("count(istio_build{");
+                || query.contains(EDGE_SELECTOR) || query.startsWith("count(istio_build{");
         String match = "platform_scope=~\"" + scopes + "\",";
         // 拓扑模板还要匹配来源分配标签 platform_source_scope，普通指标只匹配 platform_scope。
         if (topology) {
@@ -60,11 +65,12 @@ public class TenantMetricScope {
             }
             String name = m.group(1);
             String selector;
-            if (name == null && query.startsWith(WAYPOINT, m.start())) {
+            if (name == null && query.startsWith(EDGE_SELECTOR, m.start())) {
                 // 原模板为两个指标共用的匿名选择器。
                 selector = "{" + match;
             } else if ("istio_build".equals(name) && topology) {
-                selector = "platform_edge:istio_requests_total{" + match;
+                // 租户看不到集群哨兵。L7 和 L4 任一序列存在即可，且两端都必须属于该租户。
+                selector = EDGE_SELECTOR + match;
             } else if (name != null && (topology ? AllocationMetrics.EDGES : AllocationMetrics.METRICS).contains(name)) {
                 selector = (topology ? "platform_edge:" : "platform_alloc:") + name + "{" + match;
             } else {

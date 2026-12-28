@@ -19,7 +19,7 @@ public interface PlatformMiddlewareOperationMapper {
     int insert(PlatformMiddlewareOperation record);
 
     /**
-     * 按 ID 更新中间件操作记录。
+     * 按 ID 更新仍在等待或执行中的中间件操作，已落定的终态不再覆盖。
      *
      * @param record 中间件操作记录
      * @return 受影响的行数

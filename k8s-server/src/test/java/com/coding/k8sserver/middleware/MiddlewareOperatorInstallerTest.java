@@ -13,10 +13,14 @@ import io.fabric8.kubernetes.api.model.apps.DeploymentBuilder;
 import io.fabric8.kubernetes.api.model.apps.StatefulSetBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.mockito.MockedStatic;
+import org.mockito.Mockito;
 import org.mockito.Answers;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.dataformat.yaml.YAMLMapper;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -45,6 +49,22 @@ class MiddlewareOperatorInstallerTest {
                     return null;   // 预检：CRD 都不存在
                 }
             };
+
+    /** 写入参数失败时还没有调用 Helm，创建方负责移除没有交给安装流程的文件。 */
+    @Test
+    void partialOperatorValuesAreRemovedBeforeDispatch(@TempDir Path directory) throws IOException {
+        Path partial = Files.writeString(directory.resolve("operator.yaml"), "partial");
+        when(charts.chartDir(eq("middleware"), eq("redis"), any())).thenReturn(directory);
+        when(clients.getAdminClient("c1")).thenReturn(mock(KubernetesClient.class, Answers.RETURNS_DEEP_STUBS));
+        try (MockedStatic<Files> files = Mockito.mockStatic(Files.class)) {
+            files.when(() -> Files.createTempFile("mw-operator-", ".yaml")).thenReturn(partial);
+            files.when(() -> Files.writeString(eq(partial), any(CharSequence.class))).thenThrow(new IOException("write"));
+            files.when(() -> Files.deleteIfExists(partial)).thenCallRealMethod();
+            assertThatThrownBy(() -> installer.installHelm("c1", "redis")).hasMessageContaining("临时");
+        }
+        assertThat(partial).doesNotExist();
+        Mockito.verifyNoInteractions(helm);
+    }
 
     @Test
     void installUsesThePinnedReleaseNameAndNamespace() throws Exception {

@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.models.k8s.SnapshotRunMessages;
 import com.coding.data.mapper.k8s.SnapshotAutomationMapper;
 import com.coding.data.models.alert.NotificationChannel;
 import com.coding.data.models.k8s.PlatformAlertEvent;
@@ -32,21 +33,19 @@ public class SnapshotFailureNotifier {
     @Scheduled(fixedDelayString="${platform.snapshot.notify-ms:15000}")
     public void dispatch() {
         for (String id : records.notices()) {
-            // Commit the claim before calling SMTP, which has no idempotency key.
-            // SENDING after process loss denotes unknown delivery; automatic retries could duplicate it.
+            // 投递前先认领任务。发送途中进程退出时，保留 SENDING 避免重复发信。
             if (records.claimNotice(id)!=1) {
                 continue;
             }
             try {
                 SnapshotRun run=records.lockRun(id);
                 SnapshotPlan plan=records.lockPlan(run.getPlanId());
-                // 投递时重新检查渠道。租户专属渠道必须仍归计划所属租户，未绑定租户的渠道可共用。
-                NotificationChannel channel=channels.resolveEnabled(plan.getChannel());
-                if (channel==null || (channel.getTenantId()!=null && !channel.getTenantId().equals(plan.getTenantId()))) {
-                    throw new IllegalStateException("通知渠道已停用或归属已变更");
-                }
-                NotificationSender sender=senders.stream().filter(s -> s.type().equals(channel.getType())).findFirst().orElseThrow();
-                List<String> recipients=users.emailsOf(users.tenantAdminUserIds(plan.getTenantId()));
+                // 渠道配置可能在提交计划后发生变化，发送前再次核对归属。
+                NotificationChannel channel = requireChannel(plan);
+                NotificationSender sender = senders.stream().filter(s -> s.type().equals(channel.getType()))
+                        .findFirst().orElseThrow();
+                // 按计划所属租户查询当前管理员的邮箱，避免沿用创建计划时的人员名单。
+                List<String> recipients = users.emailsOf(users.tenantAdminUserIds(plan.getTenantId()));
                 PlatformAlertEvent event=new PlatformAlertEvent();
                 event.setAlertname("卷快照失败 · "+run.getSnapshotName());
                 event.setSeverity("warning");
@@ -55,15 +54,29 @@ public class SnapshotFailureNotifier {
                 event.setClusterId(plan.getClusterId());
                 event.setNamespace(plan.getNamespace());
                 event.setId(1L);
-                event.setAnnotations(json.writeValueAsString(Map.of("summary",run.getMessage(),"description","源 PVC "+plan.getPvcName())));
+                // 尚未投递的历史快照失败通知也要过滤驱动及集群异常详情。
+                String summary = Objects.requireNonNullElse(SnapshotRunMessages.display(run.getMessage()),
+                        SnapshotRunMessages.FAILED);
+                event.setAnnotations(json.writeValueAsString(Map.of("summary", summary,
+                        "description", "源 PVC " + plan.getPvcName())));
                 sender.send(channel,recipients,List.of(event),new NotifyContext(plan.getClusterId(),
                         Map.of(1L,plan.getTenantId()),Map.of(1L,plan.getTenantId()),Map.of()));
                 records.noticeResult(id,"SENT",null);
             } catch (Exception error) {
-                String reason=Objects.toString(error.getMessage(),"投递失败");
-                records.noticeResult(id,"FAILED",reason.substring(0,Math.min(500,reason.length())));
-                log.warn("快照失败通知投递未完成，run={}",id);
+                // 发送器异常可能包含地址及收件人信息，保留投递状态和受控提示。
+                String reason = SnapshotRunMessages.noticeError(error.getMessage());
+                records.noticeResult(id, "FAILED", Objects.requireNonNullElse(reason, SnapshotRunMessages.DELIVERY_FAILED));
+                log.warn("快照失败通知投递未完成，run={}", id, SnapshotRunMessages.forLog(error));
             }
         }
+    }
+
+    /** 租户专属渠道必须仍归计划所属租户，未绑定租户的渠道可共用。 */
+    private NotificationChannel requireChannel(SnapshotPlan plan) {
+        NotificationChannel channel = channels.resolveEnabled(plan.getChannel());
+        if (channel == null || (channel.getTenantId() != null && !channel.getTenantId().equals(plan.getTenantId()))) {
+            throw new IllegalStateException(SnapshotRunMessages.CHANNEL_UNAVAILABLE);
+        }
+        return channel;
     }
 }

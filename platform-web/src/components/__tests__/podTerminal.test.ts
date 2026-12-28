@@ -8,6 +8,8 @@ import * as vue from 'vue'
 import { compileScript, parse } from 'vue/compiler-sfc'
 import * as codes from '../../apiCodes.ts'
 import * as pages from '../../pageCodes.ts'
+import * as terminalInput from '../../utils/terminalInput.ts'
+import * as terminalHeartbeat from '../../utils/terminalHeartbeat.ts'
 
 const { podExec, platformPodExec } = codes.apiCodes
 
@@ -24,6 +26,8 @@ const component = compile('../PodTerminal.vue')
 
 async function mount(cluster = false) {
   const sockets: Array<{
+    sent: Array<Record<string, unknown>>
+    closed: boolean
     onopen(): void
     onerror?(event: object): void
     onclose(event: { code: number }): void
@@ -33,6 +37,11 @@ async function mount(cluster = false) {
   const userApi = { me: async () => me }
   let start!: () => void
   let dispose!: () => void
+  let input!: (data: string) => void
+  let fit!: () => void
+  let tick!: () => void
+  let now = 1
+  const terminal = { cols: 90, rows: 25, options: { disableStdin: false } }
   const imports: Record<string, unknown> = {
     vue: { ...vue, onMounted: (fn: () => void) => { start = fn }, onBeforeUnmount: (fn: () => void) => { dispose = fn } },
     '@/api': { userApi }, '@/apiCodes': codes, '@/pageCodes': pages,
@@ -40,20 +49,37 @@ async function mount(cluster = false) {
       getAccessToken: () => 'test', getCurrentTenant: () => cluster ? null : { tenantId: 't' },
       onTokenChanged() {}, async renewIfDue() {},
     },
-    '@xterm/xterm': { Terminal: class { open() {} loadAddon() {} onData() {} focus() {} write() {} dispose() {} } },
+    '@xterm/xterm': { Terminal: class {
+      constructor(options: { disableStdin?: boolean }) { Object.assign(terminal.options, options) }
+      get options() { return terminal.options }
+      get cols() { return terminal.cols }
+      get rows() { return terminal.rows }
+      onData(fn: (data: string) => void) { input = fn }
+      open() {} loadAddon() {} focus() {} write() {} dispose() {}
+    } },
     '@xterm/addon-fit': { FitAddon: class { fit() {} } },
-    '@xterm/xterm/css/xterm.css': {}, '@/utils/terminalInput': {}, '@/utils/terminalHeartbeat': {},
+    '@xterm/xterm/css/xterm.css': {}, '@/utils/terminalInput': terminalInput, '@/utils/terminalHeartbeat': terminalHeartbeat,
   }
   function load(script: string) {
     const exports: Record<string, any> = {}
     runInNewContext(script, {
       exports, require: (id: string) => imports[id], URLSearchParams,
       location: { protocol: 'http:', host: 'localhost' },
-      window: { addEventListener() {}, removeEventListener() {} },
-      setInterval: () => 1, clearInterval() {},
+      window: {
+        addEventListener(name: string, listener: () => void) { if (name === 'resize') fit = listener },
+        removeEventListener() {},
+      },
+      Date: { now: () => now },
+      setInterval: (listener: () => void) => { tick = listener; return 1 }, clearInterval() {},
       WebSocket: class {
+        static OPEN = 1
+        readyState = 1
+        closed = false
+        sent: Array<Record<string, unknown>> = []
         constructor() { sockets.push(this) }
-        onopen() {} onclose() {} onmessage() {} close() {} send() {}
+        onopen() {} onclose() {} onmessage() {}
+        close() { this.closed = true; this.readyState = 3 }
+        send(frame: string) { this.sent.push(JSON.parse(frame)) }
       },
     })
     return exports
@@ -70,8 +96,74 @@ async function mount(cluster = false) {
   start()
   await setImmediate()
   assert.equal(sockets.length, 1)
-  return { view, perm, me, userApi, sockets, dispose }
+  return { view, perm, me, userApi, sockets, dispose, terminal, input, fit, advance(ms: number) { now += ms; tick() } }
 }
+
+test('浏览器握手和 pong 不代表容器就绪，ready 后同步最新尺寸并开放输入', async () => {
+  const { view, sockets, input, terminal, fit } = await mount()
+  const socket = sockets[0]
+  socket.onopen()
+  socket.onmessage({ data: '{"type":"pong"}' })
+  socket.onmessage({ data: '{"type":"output","data":"welcome"}' })
+  assert.equal(view.status.value, 'connecting')
+  assert.equal(terminal.options.disableStdin, true)
+  terminal.cols = 109
+  terminal.rows = 33
+  fit()
+  input('early')
+  assert.deepEqual(socket.sent, [])
+  socket.onmessage({ data: '{"type":"ready"}' })
+  socket.onmessage({ data: '{"type":"ready"}' })
+  assert.equal(view.status.value, 'open')
+  assert.equal(terminal.options.disableStdin, false)
+  input('中文😀')
+  assert.deepEqual(socket.sent, [{ type: 'resize', cols: 109, rows: 33 }, { type: 'input', data: '中文😀' }])
+})
+
+test('退出后关闭连接，旧会话的迟到 ready 不能重新开放输入', async () => {
+  const { view, sockets, input, terminal } = await mount()
+  const first = sockets[0]
+  first.onopen()
+  first.onmessage({ data: '{"type":"ready"}' })
+  first.onmessage({ data: '{"type":"exit","code":7}' })
+  first.onmessage({ data: '{"type":"ready"}' })
+  assert.equal(first.closed, true)
+  assert.equal(terminal.options.disableStdin, true)
+  first.onclose({ code: 1000 })
+  assert.equal(view.exitCode.value, 7)
+  await view.reconnect()
+  sockets[1].onopen()
+  first.onmessage({ data: '{"type":"ready"}' })
+  input('stale')
+  assert.equal(view.status.value, 'connecting')
+  assert.deepEqual(sockets[1].sent, [])
+  sockets[1].onmessage({ data: '{"type":"ready"}' })
+  assert.equal(view.status.value, 'open')
+})
+
+test('上游未就绪时持续收到中继心跳也会超时并允许重新连接', async () => {
+  const { view, sockets, advance } = await mount()
+  sockets[0].onopen()
+  advance(30_000)
+  sockets[0].onmessage({ data: '{"type":"pong"}' })
+  advance(31_000)
+  assert.equal(view.status.value, 'closed')
+  assert.equal(sockets[0].closed, true)
+  assert.match(view.errorMsg.value, /超时/)
+  await view.reconnect()
+  assert.equal(sockets.length, 2)
+})
+
+test('握手后收到执行失败的错误帧时保留原提示并停止输入', async () => {
+  const { view, sockets, terminal } = await mount(true)
+  sockets[0].onopen()
+  sockets[0].onmessage({ data: '{"type":"error","message":"终端连接建立失败"}' })
+  sockets[0].onclose({ code: 1011 })
+  assert.equal(view.errorMsg.value, '终端连接建立失败')
+  assert.equal(view.status.value, 'closed')
+  assert.equal(terminal.options.disableStdin, true)
+  assert.equal(sockets[0].closed, true)
+})
 
 test('租户终端撤权后同步隐藏入口，重连不发握手，恢复权限后可手动重连', async () => {
   const { view, perm, me, sockets } = await mount()

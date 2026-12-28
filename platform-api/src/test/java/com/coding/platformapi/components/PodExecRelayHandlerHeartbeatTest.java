@@ -6,6 +6,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
+import org.springframework.web.socket.WebSocketHandler;
 import org.springframework.web.socket.WebSocketSession;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -27,11 +28,15 @@ class PodExecRelayHandlerHeartbeatTest {
     private final WebSocketSession upstream = mock(WebSocketSession.class);
 
     @BeforeEach
-    void wire() {
+    void wire() throws Exception {
         when(browser.getId()).thenReturn("b1");
         when(browser.isOpen()).thenReturn(true);
         when(upstream.isOpen()).thenReturn(true);
-        handler.registerUpstream("b1", upstream);
+        WebSocketHandler listener = handler.registerBrowser(browser);
+        listener.afterConnectionEstablished(upstream);
+        // 后续断言只观察终端就绪之后的心跳和普通消息。
+        listener.handleMessage(upstream, new TextMessage("{\"type\":\"ready\"}"));
+        Mockito.clearInvocations(browser, upstream);
     }
 
     @Test

@@ -1,6 +1,9 @@
 package com.coding.k8sserver.components;
 
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.app.AppGatewayHttps;
+import com.coding.common.models.k8s.GatewayListenerRules;
 import com.coding.common.models.k8s.dto.GatewayListenerDTO;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
@@ -10,7 +13,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
+
+import static com.coding.common.models.k8s.GatewayListenerRules.HARBOR_HTTPS_LISTENER;
+import static com.coding.common.models.k8s.GatewayListenerRules.HARBOR_TLS_SECRET;
 
 /**
  * 对外入口的 Gateway CR（平台安装 Istio 时下发）。
@@ -36,8 +41,9 @@ public final class ExternalGatewayObjects {
 
     public static final String CRD_NAME = "gateways.gateway.networking.k8s.io";
 
-    /** Gateway API listener 支持的协议（Istio 实现） */
-    public static final Set<String> PROTOCOLS = Set.of("HTTP", "HTTPS", "TLS", "TCP", "UDP");
+    public static final String NAMESPACE = "istio-system";
+    public static final String NAME = "external-gateway";
+
 
     private ExternalGatewayObjects() {
     }
@@ -84,57 +90,101 @@ public final class ExternalGatewayObjects {
         return new ArrayList<>(merged.values());
     }
 
-    /** Istio 重放自己的端口表时，保留由 Harbor 独立合入的 443 监听，不能把已移除的普通端口带回来。 */
+    /** 覆盖时保留 Harbor，合并时保留其他所有监听。合并空表只清理已确认归属的 Harbor 监听。 */
     public static List<Map<String, Object>> reconcileListeners(GenericKubernetesResource existing,
                                                                List<Map<String, Object>> incoming, boolean merge) {
-        if (existing == null || !(existing.getAdditionalProperties().get("spec") instanceof Map<?, ?> spec)
-                || !(spec.get("listeners") instanceof List<?> current)) {
-            return incoming;
-        }
+        boolean removeHarbor = merge && incoming.isEmpty();
         List<Map<String, Object>> keep = new ArrayList<>();
-        for (Object item : current) {
-            if (!(item instanceof Map<?, ?> listener)) {
+        for (Map<String, Object> listener : listenersOf(existing)) {
+            // 旧对象碰巧同名但证书或端口不同，不能将它当作平台的 Harbor 监听接管或删除。
+            boolean harbor = isHarbor(listener);
+            if (!merge && !harbor) {
                 continue;
             }
-            if (merge || "harbor-https".equals(listener.get("name")) && "HTTPS".equals(listener.get("protocol"))
-                    && listener.get("port") instanceof Number port && port.intValue() == 443
-                    && listener.get("hostname") instanceof String host && !host.isBlank()) {
-                Map<String, Object> copy = new LinkedHashMap<>();
-                listener.forEach((key, value) -> copy.put(String.valueOf(key), value));
-                keep.add(copy);
+            if (removeHarbor && harbor) {
+                continue;
             }
+            keep.add(listener);
         }
-        return mergeByName(keep, incoming);
+        List<Map<String, Object>> result = mergeByName(keep, incoming);
+        // 两方各自合法仍可能争用同一端口，必须在合并后再检查一次。
+        GatewayListenerRules rules = new GatewayListenerRules();
+        for (Map<String, Object> item : result) {
+            Integer port = item.get("port") instanceof Number number ? number.intValue() : null;
+            rules.add((String) item.get("name"), port, (String) item.get("protocol"), (String) item.get("hostname"));
+        }
+        return result;
     }
 
-    /** 组装网关监听器及其协议配置。 */
-    private static Map<String, Object> listenerSpec(GatewayListenerDTO l) {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("name", l.getName());
-            m.put("port", l.getPort());
-            m.put("protocol", l.getProtocol());
-            m.put("allowedRoutes", Map.of("namespaces", Map.of("from", "All")));
-            if (l.getHostname() != null && !l.getHostname().isBlank()) {
-                m.put("hostname", l.getHostname().trim());
+    /** 从已有网关读取完整监听，保留声明中未建模的路由和 TLS 属性。 */
+    public static List<Map<String, Object>> listenersOf(GenericKubernetesResource existing) {
+        if (existing == null) {
+            return List.of();
+        }
+        if (!(existing.getAdditionalProperties().get("spec") instanceof Map<?, ?> spec)
+                || !(spec.get("listeners") instanceof List<?> current) || current.isEmpty()) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, "无法确认已有 Gateway 的监听配置");
+        }
+        List<Map<String, Object>> listeners = new ArrayList<>();
+        for (Object item : current) {
+            if (!(item instanceof Map<?, ?> listener) || !(listener.get("name") instanceof String)) {
+                throw new CloudPlatformException(EnumResponseType.ERROR, "已有 Gateway 存在无效的监听配置");
             }
-            if ("HTTPS".equals(l.getProtocol()) || "TLS".equals(l.getProtocol())) {
-                String mode = l.getTlsMode();
-                if (mode == null || mode.isBlank()) {
-                    // 未显式指定：HTTPS 默认 Terminate（要有证书），TLS 默认 Passthrough
-                    mode = "HTTPS".equals(l.getProtocol()) ? "Terminate" : "Passthrough";
-                }
-                if ("Passthrough".equals(mode)) {
-                    m.put("tls", Map.of("mode", "Passthrough"));
-                } else {
-                    m.put("tls", Map.of(
-                            "mode", "Terminate",
-                            "certificateRefs", List.of(Map.of(
-                                    "group", "",
-                                    "kind", "Secret",
-                                    "name", l.getTlsSecret()))));
-                }
-            }
-        return m;
+            Map<String, Object> copy = new LinkedHashMap<>();
+            listener.forEach((key, value) -> copy.put(String.valueOf(key), value));
+            listeners.add(copy);
+        }
+        return listeners;
+    }
+
+    /** 只有固定 HTTPS 入口及其同命名空间专用证书才能确认是既有 Harbor 监听。 */
+    public static boolean isHarbor(Map<String, Object> listener) {
+        if (!HARBOR_HTTPS_LISTENER.equals(listener.get("name"))) {
+            return false;
+        }
+        if (!"HTTPS".equals(listener.get("protocol")) || !(listener.get("port") instanceof Number port)
+                || port.intValue() != 443 || !(listener.get("hostname") instanceof String host) || host.isBlank()
+                || !(listener.get("tls") instanceof Map<?, ?> tls) || !"Terminate".equals(tls.get("mode"))
+                || !(tls.get("certificateRefs") instanceof List<?> refs) || refs.size() != 1
+                || !(refs.getFirst() instanceof Map<?, ?> ref) || !harborCertificate(ref)) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, "现有 harbor-https 监听与 Harbor 入口不符，请先核对归属");
+        }
+        return true;
+    }
+
+    private static boolean harborCertificate(Map<?, ?> ref) {
+        return HARBOR_TLS_SECRET.equals(ref.get("name"))
+                && (ref.get("kind") == null || "Secret".equals(ref.get("kind")))
+                && (ref.get("group") == null || "".equals(ref.get("group")))
+                && (ref.get("namespace") == null || NAMESPACE.equals(ref.get("namespace")));
+    }
+
+    /** 保留表单派生的监听属性。直接构造资源时沿用 HTTPS 终止、TLS 透传的默认模式。 */
+    private static Map<String, Object> listenerSpec(GatewayListenerDTO listener) {
+        Map<String, Object> spec = new LinkedHashMap<>();
+        spec.put("name", listener.getName());
+        spec.put("port", listener.getPort());
+        spec.put("protocol", listener.getProtocol());
+        spec.put("allowedRoutes", Map.of("namespaces", Map.of("from", "All")));
+        if (listener.getHostname() != null && !listener.getHostname().isBlank()) {
+            spec.put("hostname", listener.getHostname().trim());
+        }
+        boolean https = "HTTPS".equals(listener.getProtocol());
+        if (!https && !"TLS".equals(listener.getProtocol())) {
+            return spec;
+        }
+        String mode = listener.getTlsMode();
+        if (mode == null || mode.isBlank()) {
+            mode = https ? "Terminate" : "Passthrough";
+        }
+        if ("Passthrough".equals(mode)) {
+            spec.put("tls", Map.of("mode", "Passthrough"));
+        } else {
+            // 证书引用固定在网关命名空间，透传监听不能携带 certificateRefs。
+            spec.put("tls", Map.of("mode", "Terminate", "certificateRefs",
+                    List.of(Map.of("group", "", "kind", "Secret", "name", listener.getTlsSecret()))));
+        }
+        return spec;
     }
 
     /** 现有 Gateway 的 allowedListeners matchLabels（合并路径保留用）；没有返回 null */

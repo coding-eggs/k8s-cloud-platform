@@ -4,7 +4,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** 三条 PromQL 的形状 —— 钉住 2026-10-17 实测出来的那几个坑。 */
+/** 核对六条网格拓扑 PromQL 模板的指标、过滤条件与参数位置。 */
 class MeshTopologyQueryTest {
 
     @Test
@@ -51,36 +51,37 @@ class MeshTopologyQueryTest {
 
     @Test
     void eachTemplateTakesTheSlotsItsCallersFill() {
-        // 三条业务查询各三个 %s：① 集群名 ② 命名空间过滤片段（无过滤时为空串）③ 时间窗（如 300s）。
-        // 多一个少一个都会让 String.format 在运行期炸，所以钉住。
+        // 四条边指标使用集群名、可选的双端命名空间过滤片段和时间窗。
         for (MetricQuery q : new MetricQuery[]{
                 MetricQuery.MESH_TOPOLOGY_EDGES, MetricQuery.MESH_TOPOLOGY_ERRORS,
                 MetricQuery.MESH_TOPOLOGY_LATENCY, MetricQuery.MESH_TOPOLOGY_L4_EDGES}) {
             long slots = q.sql().chars().filter(c -> c == '%').count();
             assertThat(slots).as(q.name()).isEqualTo(3);
         }
-        // 哨兵只要一个：集群名。
+        // 哨兵只按集群查询，waypoint 还使用时间窗，两者都不附加当前命名空间。
         long sentinel = MetricQuery.MESH_TOPOLOGY_SCRAPED.sql().chars().filter(c -> c == '%').count();
         assertThat(sentinel).isEqualTo(1);
+        String waypoints = MetricQuery.MESH_TOPOLOGY_WAYPOINTS.sql();
+        assertThat(waypoints.chars().filter(c -> c == '%').count()).isEqualTo(2);
+        assertThat(waypoints.formatted("prod", "600s"))
+                .contains("cluster_name=\"prod\"", "reporter=\"waypoint\"", "[600s]")
+                .doesNotContain("source_workload_namespace=", "destination_workload_namespace=");
     }
 
     @Test
     void everyQueryIsScopedToOneCluster() {
-        // ⚠️ 实测：Thanos 是全局单端点，istio_* 指标**都带 cluster_name**。
-        // 不按集群过滤会把别的集群的边一起画进来；哨兵不滤则「B 集群没采集、A 集群在采集」
-        // 会被误判成已采集。四条一律带上 `cluster_name="%s"`。
+        // Thanos 是全局端点，六路查询都需要限定集群，避免混入其他集群的边、代理或采集状态。
         for (MetricQuery q : new MetricQuery[]{
                 MetricQuery.MESH_TOPOLOGY_EDGES, MetricQuery.MESH_TOPOLOGY_ERRORS,
                 MetricQuery.MESH_TOPOLOGY_LATENCY, MetricQuery.MESH_TOPOLOGY_L4_EDGES,
-                MetricQuery.MESH_TOPOLOGY_SCRAPED}) {
+                MetricQuery.MESH_TOPOLOGY_SCRAPED, MetricQuery.MESH_TOPOLOGY_WAYPOINTS}) {
             assertThat(q.sql()).as(q.name()).contains("cluster_name=\"%s\"");
         }
     }
 
     @Test
     void theSentinelIsTrafficIndependent() {
-        // ⭐ 判"有没有在采集"**不能**看主查询空不空 —— "没接采集"和"接了但没流量"的主查询**都是空的**。
-        // 哨兵由每个代理产出（istiod / ztunnel / waypoint / 网关），代理活着就有，与流量无关。
+        // 原始模板用代理的构建信息区分未采集与无流量。租户改写后的口径由范围测试另行覆盖。
         assertThat(MetricQuery.MESH_TOPOLOGY_SCRAPED.sql()).isEqualTo("count(istio_build{cluster_name=\"%s\"})");
     }
 }

@@ -9,6 +9,7 @@ import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.mapper.k8s.SnapshotAutomationMapper;
 import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.data.models.k8s.SnapshotPlan;
+import com.coding.data.models.k8s.SnapshotRun;
 import com.coding.data.models.system.TokenUserInfo;
 import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.*;
@@ -16,6 +17,40 @@ import static org.mockito.Mockito.*;
 
 /** 验证快照操作对真实租户归属的核对。 */
 class SnapshotAutomationServiceTest {
+    /** 历史记录可能保存旧版本的异常正文，展示时过滤且不回写。 */
+    @Test void historyHidesLegacyDiagnosticsIncludingNotificationErrors() {
+        SnapshotRun run = new SnapshotRun();
+        run.setState("FAILED");
+        run.setMessage("private endpoint\n清理待重试：private cleanup failure");
+        run.setNoticeState("FAILED");
+        run.setNoticeError("private delivery failure");
+        SnapshotAutomationService.RunView view = SnapshotAutomationService.RunView.from(run);
+        assertThat(view.message()).contains("清理待重试").doesNotContain("private");
+        assertThat(view.noticeError()).contains("通知").doesNotContain("private");
+        assertThat(run.getMessage()).contains("private endpoint");
+        assertThat(run.getNoticeError()).isEqualTo("private delivery failure");
+    }
+
+    /** 旧任务还在轮询时，未知的历史诊断不能被显示成任务已经失败。 */
+    @Test void historyKeepsPendingStateWhenHidingUnknownDiagnostics() {
+        SnapshotRun run = new SnapshotRun();
+        run.setState("PENDING");
+        run.setMessage("private scheduler diagnostic");
+        assertThat(SnapshotAutomationService.RunView.from(run).message()).contains("等待")
+                .doesNotContain("失败", "private");
+        assertThat(run.getMessage()).isEqualTo("private scheduler diagnostic");
+    }
+
+    @Test void historyKeepsKnownResultsAndTheExitCodeOnly() {
+        SnapshotRun run = new SnapshotRun();
+        run.setMessage("验证容器读取失败，退出码 7 private runtime detail");
+        assertThat(SnapshotAutomationService.RunView.from(run).message()).isEqualTo("验证容器读取失败，退出码 7");
+        run.setMessage("验证容器已只读挂载并读取目录");
+        assertThat(SnapshotAutomationService.RunView.from(run).message()).isEqualTo(run.getMessage());
+        run.setMessage(null);
+        assertThat(SnapshotAutomationService.RunView.from(run).message()).isNull();
+    }
+
     final AuthContext auth=mock();
     final PlatformTenantNamespaceMapper allocations=mock();
     final SnapshotAutomationMapper rows=mock();

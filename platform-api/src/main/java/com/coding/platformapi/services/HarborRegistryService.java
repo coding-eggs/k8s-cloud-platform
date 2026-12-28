@@ -155,11 +155,12 @@ public class HarborRegistryService {
      * <p>这是「镜像来源纳管」的拉取侧前提：公开读之后节点不需要 imagePullSecret；
      * 推送仍走 Harbor 复制规则/管理凭据，不受影响。幂等。
      */
-    public void ensurePlatformPublic(String clusterId) {
-        HarborInstallLocator.Access access = harborAccess(clusterId);
-        if (access == null) {
-            return;   // 没装 Harbor / 没有成功记录：没得设，交给调用方决定要不要报错
+    public void ensurePlatformPublic(String clusterId, String host, boolean https) {
+        if (host == null || host.isBlank()) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, "Harbor 访问域名为空，无法设置公共项目");
         }
+        // 首次安装尚无成功记录，升级前的域名或协议也可能已经失效。
+        HarborInstallLocator.Access access = new HarborInstallLocator.Access(host, https);
         Basic auth = adminOf(clusterId);
         String baseUrl = access.baseUrl();
         List<String> projectNames = publicProjectNames();

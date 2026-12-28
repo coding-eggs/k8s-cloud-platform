@@ -56,6 +56,7 @@ import static com.coding.platformapi.components.install.InstallSupport.asString;
 import static com.coding.platformapi.components.install.InstallSupport.firstNonBlank;
 import static com.coding.platformapi.components.install.InstallSupport.joinNotes;
 import static com.coding.platformapi.components.install.InstallSupport.readPath;
+import static com.coding.platformapi.components.install.InstallSupport.requireSafeAddress;
 import static com.coding.platformapi.components.install.InstallSupport.truncate;
 
 /**
@@ -159,14 +160,15 @@ public class ComponentInstallService {
             // Harbor 已按实际 PVC 检查过存储类，其余组件只检查本次需要新建的卷。
             checkNewVolumeStorage(req.getClusterId(), configured, history, values.previous());
         }
-        // OTel 可能创建桶并发放凭据，必须等新卷校验通过后才解析。
+        // 渲染只替换 values，先按主发布校验版本，避免错误版本触发 OTel 建桶。
+        String targetVersion = resolveTargetVersion(configured, req.getTargetVersion());
         prepared = prepared.afterStorage(form);
 
         // 补齐集群名称和跨组件变量，当前组件可在渲染时覆盖配方默认值。
         Map<String, String> variables = templateVariables(form);
         // 渲染后的值用于重试和表单回填，保留发布顺序、主版本和清单下发模式。
         List<ReleaseSpec> releases = prepared.resolveValues(configured, variables);
-        // 编辑 GPU 或 Longhorn 时未指定镜像来源，就沿用历史快照中的选择。
+        // 编辑或重试未显式选择镜像来源时，保留已记录的选择。
         ImageSource imageSource = resolveImageSource(context, history);
         // 根据镜像来源和实际 Chart 解析仓库，卸载和自举时不依赖平台仓库。
         ImageRegistry registry = resolveRegistry(context, releases, imageSource);
@@ -174,8 +176,6 @@ public class ComponentInstallService {
         List<ReleaseSpec> executionReleases = prepared.executionReleases(releases);
         // 校验 Thanos 保留期的格式和下限，避免压缩器因配置无效而无法启动。
         validateThanosRetention(releases);
-        // 用主 release 的 Chart 版本校验目标版本，避免把附带组件的版本写入记录。
-        String targetVersion = resolveTargetVersion(releases, req.getTargetVersion());
         InstallPlan plan = new InstallPlan(releases, executionReleases, imageSource, registry, targetVersion);
         // 插入成功后才允许后台线程更新状态，避免异步任务先于记录提交。
         PlatformComponentOperation operation = savePendingOperation(context, history, prepared, plan);
@@ -244,6 +244,8 @@ public class ComponentInstallService {
         // 所有组件都能引用远程写入地址，依次选用本次表单、历史快照和集群画像默认值。
         String receiveUrl = firstNonBlank(req.getThanosReceiveUrl(), asString(previous.get("thanosReceiveUrl")),
                 recipe.thanosReceiveDefault());
+        // 远程写入地址同时进入发布参数和表单快照，不能在地址中夹带认证信息。
+        requireSafeAddress("Thanos Receive", receiveUrl);
         // 地址缺省仍登记为空变量，模板引用时沿用原来的空值校验。
         Map<String, String> variables = Map.of(ValueTemplate.THANOS_RECEIVE_URL,
                 receiveUrl == null ? "" : receiveUrl.trim());
@@ -300,13 +302,19 @@ public class ComponentInstallService {
         return variables;
     }
 
-    /** 仅 GPU 和 Longhorn 支持从已有操作记录继承未显式指定的镜像来源。 */
+    /** 优先使用显式输入。自举组件及 Harbor 自身的镜像只能来自官方。 */
     private static ImageSource resolveImageSource(InstallContext context, InstallHistory history) {
         ComponentApplyRequest req = context.request();
-        boolean inheritSource = (context.gpu() || context.isLonghorn()) && history.baseline() != null
-                && (req.getImageSource() == null || req.getImageSource().isBlank());
-        return inheritSource ? ImageSource.saved(history.platformInputs())
-                : ImageSource.of(req.getImageSource());
+        if ("harbor".equals(req.getComponentCode()) || context.recipe().releases().stream()
+                .anyMatch(release -> ImageMirroring.officialOnlyChart(release.chartCode()))) {
+            return ImageSource.OFFICIAL;
+        }
+        boolean recorded = history.platformInputs().get("imageSource") instanceof String;
+        if ((recorded || context.gpu() || context.isLonghorn()) && history.baseline() != null
+                && (req.getImageSource() == null || req.getImageSource().isBlank())) {
+            return ImageSource.saved(history.platformInputs());
+        }
+        return ImageSource.of(req.getImageSource());
     }
 
     /** 镜像来源用于回填，实际使用的仓库还要满足本次发布的限制。 */
@@ -386,7 +394,9 @@ public class ComponentInstallService {
         op.setStartedAt(new Date());
         try {
             // 唯一约束负责拦截并发提交，插入失败时不会投递工作线程。
-            mapper.insert(op);
+            if (mapper.insert(op) != 1 || op.getId() == null) {
+                throw new CloudPlatformException(EnumResponseType.ERROR, "未能确认组件操作记录，未下发安装，请核对操作列表");
+            }
         } catch (DuplicateKeyException e) {
             // 生成列 running_lock 的唯一键兜住了并发：两个请求都过了 countRunning 检查
             throw new CloudPlatformException(EnumResponseType.ERROR,
@@ -442,7 +452,13 @@ public class ComponentInstallService {
             run(authorization, task, prepared, registry);
         };
         // 在虚拟线程中委托发起人的身份，执行结束后由 runAs 恢复线程上下文。
-        executor.submit(() -> K8sServerGateway.runAs(authorization, install));
+        try {
+            executor.submit(() -> K8sServerGateway.runAs(authorization, install));
+        } catch (RuntimeException failure) {
+            // 执行器未接收任务，补写终态后仍把原始异常交给调用方。
+            failBeforeDispatch(id, failure);
+            throw failure;
+        }
         return id;
     }
 
@@ -535,8 +551,11 @@ public class ComponentInstallService {
      * @param registry 下发时使用的镜像仓库
      */
     private void run(String authorization, InstallTask task, Prepared prepared, ImageRegistry registry) {
-        // 先标记任务已开始，写入失败时不下发资源，也不再尝试写入终态。
-        markRunning(task.id());
+        // 管理员可能已中止排队中的任务，只有成功把待执行记录推进到运行中才能继续。
+        if (!markRunning(task.id())) {
+            return;
+        }
+        PlatformComponentOperation done;
         try {
             // Longhorn 的两次权限复核都额外要求平台管理员角色。
             boolean adminOnly = "longhorn".equals(task.componentCode());
@@ -564,30 +583,46 @@ public class ComponentInstallService {
             // 整批成功后才执行联动。由组件区分阻断失败、仅记日志和追加提示。
             String postInstallNote = prepared.afterInstall(task);
             // 汇总执行面消息、后置提示及各 release 的执行明细。
-            PlatformComponentOperation done = executionResult(task.id(), result, postInstallNote);
+            done = executionResult(task.id(), result, postInstallNote);
             // GPU 探测结果追加到已有的执行摘要，探测失败仍保留安装结果。
             prepared.completeResult(done);
-            // 先保存成功状态，后续两次刷新分别处理异常，互不影响。
-            saveCompleted(done);
-            // 重新探测组件运行状态，供组件列表展示。
-            refreshComponentStatus(task);
-            // 刷新集群 API 能力，供网格、监控等功能判断是否可用。
-            refreshClusterCapability(task);
         } catch (ComponentAuthorization.Denied denied) {
             // 两次权限复核均在提交 release 之前，被拒时整批记为未执行。
             markCanceled(task, denied);
+            return;
         } catch (Exception failure) {
             // 准备资源、下发组件或必须成功的联动步骤抛错时记录失败。
             markFailed(task.id(), failure);
+            return;
+        }
+        // 成功后的记账独立于安装异常处理。中止或超时已先写入时不刷新，避免覆盖后续操作。
+        if (saveCompleted(done)) {
+            refreshComponentStatus(task);
+            refreshClusterCapability(task);
         }
     }
 
-    /** 只更新已入库操作的执行状态，保留请求提交时记录的开始时间。 */
-    private void markRunning(Long id) {
+    /** 只有当前任务抢占成功才下发。写入结果未知时尚未接触集群，允许结束本次操作。 */
+    private boolean markRunning(Long id) {
         PlatformComponentOperation running = new PlatformComponentOperation();
         running.setId(id);
         running.setStatus(RUNNING);
-        mapper.updateById(running);
+        try {
+            return mapper.updateById(running) == 1;
+        } catch (RuntimeException failure) {
+            failBeforeDispatch(id, failure);
+            return false;
+        }
+    }
+
+    /** 未下发的启动异常只暴露固定提示，避免数据库或执行器细节进入操作摘要。 */
+    private void failBeforeDispatch(Long id, RuntimeException failure) {
+        log.error("组件操作 {} 启动失败，未下发，异常类型 {}", id, failure.getClass().getSimpleName());
+        PlatformComponentOperation failed = new PlatformComponentOperation();
+        failed.setId(id);
+        failed.setStatus(FAILED);
+        failed.setMessage("组件任务启动失败，未执行安装，请稍后重试");
+        saveCompleted(failed);
     }
 
     /** 保留每条发布的顺序与执行模式，只给目标 Chart 附加专用参数。 */
@@ -602,7 +637,7 @@ public class ComponentInstallService {
             dto.setChartVersion(r.chartVersion());
             // null = 普通 Helm release；SERVER_SIDE_APPLY = 渲染后直接落盘（超大 chart，见 ReleaseSpec）
             dto.setApplyMode(r.applyMode());
-            // Calico 的一次性 HostEndpoint 指令只传给 tigera-operator。
+            // 组件的预检参数和一次性指令单独传递，不能混入 Helm values。
             prepared.configureSpec(dto);
             // Istio 网关先展开应用端口池，再过滤只用于网关监听的字段。
             dto.setValues("istio-gateway".equals(r.chartCode())
@@ -630,10 +665,41 @@ public class ComponentInstallService {
         return done;
     }
 
-    /** 在所有操作消息准备完毕后记录结束时间，随后才允许刷新组件及集群能力。 */
-    private void saveCompleted(PlatformComponentOperation done) {
+    /** 保存终态只重试同一份结果，不重复下发。写入异常可能发生在数据库已经提交之后。 */
+    private boolean saveCompleted(PlatformComponentOperation done) {
         done.setFinishedAt(new Date());
-        mapper.updateById(done);
+        try {
+            return mapper.updateById(done) == 1;
+        } catch (RuntimeException failure) {
+            // 数据库异常可能包含执行摘要和参数，只记录操作标识、目标状态与异常类型。
+            log.warn("组件操作 {} 保存 {} 结果失败，将重试记账，异常类型 {}",
+                    done.getId(), done.getStatus(), failure.getClass().getSimpleName());
+        }
+        try {
+            if (mapper.updateById(done) == 1) {
+                return true;
+            }
+            // 重试未命中时核对第一次是否已经提交，不能把管理员中止当成成功。
+            PlatformComponentOperation current = mapper.selectByPrimaryKey(done.getId());
+            return current != null && done.getStatus().equals(current.getStatus());
+        } catch (RuntimeException failure) {
+            log.error("组件操作 {} 无法确认 {} 的保存结果，异常类型 {}",
+                    done.getId(), done.getStatus(), failure.getClass().getSimpleName());
+        }
+        // 完整结果无法保存时只写简短提示，若终态已提交，条件更新将保留原结果。
+        PlatformComponentOperation unknown = new PlatformComponentOperation();
+        unknown.setId(done.getId());
+        unknown.setStatus(UNKNOWN);
+        unknown.setFinishedAt(done.getFinishedAt());
+        unknown.setMessage(SUCCESS.equals(done.getStatus()) ? "集群执行成功，结果保存异常，请核对集群状态"
+                : "组件操作结果保存异常，请核对集群状态");
+        try {
+            mapper.updateById(unknown);
+        } catch (RuntimeException failure) {
+            log.error("组件操作 {} 无法写入待核对状态，等待超时检查，异常类型 {}",
+                    done.getId(), failure.getClass().getSimpleName());
+        }
+        return false;
     }
 
     /** 组件探测失败只记录警告，不能覆盖成功记录或阻止后续的集群能力刷新。 */
@@ -663,8 +729,7 @@ public class ComponentInstallService {
         // 第二次复核前可能已经写入 Secret，未执行清单仅列出尚未提交的 release。
         canceled.setLogTail(task.releases().stream().map(r -> r.releaseName() + "：未执行")
                 .collect(Collectors.joining("\n")));
-        canceled.setFinishedAt(new Date());
-        mapper.updateById(canceled);
+        saveCompleted(canceled);
     }
 
     /** 执行异常时按操作消息长度限制记录原因，保留原有的失败记录写入方式。 */
@@ -674,8 +739,7 @@ public class ComponentInstallService {
         failed.setId(id);
         failed.setStatus(FAILED);
         failed.setMessage(truncate(e.getMessage(), 1000));
-        failed.setFinishedAt(new Date());
-        mapper.updateById(failed);
+        saveCompleted(failed);
     }
 
     /** 未成功时仅有跳过且没有失败的批次记为取消，其余均按失败处理。 */
@@ -712,6 +776,7 @@ public class ComponentInstallService {
     /** 启动或读取操作列表时，释放长期没有结果的 PENDING / RUNNING 记录占用的锁。 */
     public int markStaleRunning() {
         List<PlatformComponentOperation> stale = mapper.selectStaleRunning(STALE_MINUTES);
+        int marked = 0;
         for (PlatformComponentOperation op : stale) {
             PlatformComponentOperation upd = new PlatformComponentOperation();
             upd.setId(op.getId());
@@ -719,9 +784,10 @@ public class ComponentInstallService {
             upd.setStatus(UNKNOWN);
             upd.setMessage("超过 " + STALE_MINUTES + " 分钟未收到操作结果。请先检查 Helm 发布状态，确认没有进行中的操作后再重试。");
             upd.setFinishedAt(new Date());
-            mapper.updateById(upd);
+            // 扫描到写回之间已结束的任务不计入清理数量。
+            marked += mapper.updateById(upd);
         }
-        return stale.size();
+        return marked;
     }
 
     /** 按主键查询组件操作记录。 */
@@ -769,7 +835,9 @@ public class ComponentInstallService {
         upd.setMessage("管理员中止" + (operator == null || operator.isBlank() ? "" : "（" + operator + "）")
                 + "；仅释放平台侧并发锁。若 helm 被打断、release 停在 pending，下次安装会自动回滚收尾");
         upd.setFinishedAt(new Date());
-        mapper.updateById(upd);
+        if (mapper.updateById(upd) != 1) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, "该操作已结束，请刷新后查看结果");
+        }
     }
 
     /**

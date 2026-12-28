@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { nextTick, reactive, watch } from 'vue'
 import type { ContainerPort, WorkloadDetail } from '../../types/workload.ts'
-import { workloadForSubmit } from '../workloadSubmit.ts'
+import { projectedModeProblem, workloadForEdit, workloadForSubmit } from '../workloadSubmit.ts'
 
 const blank = (): ContainerPort => ({ containerPort: null, protocol: 'TCP', name: '' })
 
@@ -12,6 +12,77 @@ function draft(ports?: ContainerPort[] | null): WorkloadDetail {
     podTemplate: { spec: { containers: [{ name: 'worker', image: 'local', ports }] } },
   })
 }
+
+test('编辑回填再提交时仅保留信任根显式空选择器，未设置的选择器不扩大匹配范围', () => {
+  const form = draft()
+  form.podTemplate!.spec.volumes = [{
+    name: 'bundle', type: 'projected', projected: {
+      defaultMode: 0,
+      sources: [
+        { clusterTrustBundle: { signerName: 'test.example/ca', path: 'all', labelSelector: {} } },
+        { clusterTrustBundle: { signerName: 'test.example/ca', path: 'also-all',
+          labelSelector: { matchLabels: {}, matchExpressions: [] } } },
+        { clusterTrustBundle: { signerName: 'test.example/ca', path: 'none', labelSelector: null } },
+        { clusterTrustBundle: { name: 'named', path: 'by-name' } },
+        { clusterTrustBundle: { signerName: 'test.example/ca', path: 'some',
+          labelSelector: { matchLabels: { env: 'prod' } } } },
+        { configMap: { name: 'cfg', optional: false, items: [] }, secret: {} },
+      ],
+    },
+  }]
+  // 与回填组件走同一个入口，验证最后发出的请求，不单测递归清理的内部实现。
+  const body = workloadForSubmit(workloadForEdit(form), false)
+  assert.deepEqual(body.podTemplate!.spec.volumes?.[0]?.projected, {
+    defaultMode: 0,
+    sources: [
+      { clusterTrustBundle: { signerName: 'test.example/ca', path: 'all', labelSelector: {} } },
+      { clusterTrustBundle: { signerName: 'test.example/ca', path: 'also-all', labelSelector: {} } },
+      { clusterTrustBundle: { signerName: 'test.example/ca', path: 'none', labelSelector: null } },
+      { clusterTrustBundle: { name: 'named', path: 'by-name' } },
+      { clusterTrustBundle: { signerName: 'test.example/ca', path: 'some', labelSelector: { matchLabels: { env: 'prod' } } } },
+      { configMap: { name: 'cfg', optional: false, items: null }, secret: null },
+    ],
+  })
+  assert.deepEqual(form.podTemplate!.spec.volumes[0]?.projected?.sources?.[1]?.clusterTrustBundle?.labelSelector,
+    { matchLabels: {}, matchExpressions: [] })
+})
+
+test('回填保留单独选中的空 Downward API 来源，其他来源旁的空占位仍会清理', () => {
+  const form = draft()
+  form.podTemplate!.spec.volumes = [{
+    name: 'bundle', type: 'projected', projected: {
+      sources: [
+        { downwardAPI: {} },
+        { secret: { name: 'files' }, downwardAPI: {} },
+        { downwardAPI: { items: [] }, secret: null },
+      ],
+    },
+  }]
+  const body = workloadForSubmit(workloadForEdit(form), false)
+  assert.deepEqual(body.podTemplate!.spec.volumes?.[0]?.projected?.sources, [
+    { downwardAPI: {} },
+    { secret: { name: 'files' }, downwardAPI: null },
+    { downwardAPI: {}, secret: null },
+  ])
+})
+
+test('投影卷默认权限和三类文件权限都按十进制整数检查，不能取整或夹到 0777', () => {
+  for (const mode of [-1, 1.5, 512, 644, 4294967296, '420']) {
+    const item = { key: 'cfg', path: 'cfg', mode }
+    for (const projected of [
+      { defaultMode: mode, sources: [{ configMap: { name: 'cfg' } }] },
+      { sources: [{ configMap: { name: 'cfg', items: [item] } }] },
+      { sources: [{ secret: { name: 'files', items: [item] } }] },
+      { sources: [{ downwardAPI: { items: [{ ...item, fieldRef: { fieldPath: 'metadata.name' } }] } }] },
+    ]) {
+      assert.match(projectedModeProblem(projected), /511/)
+      assert.equal(item.mode, mode)
+    }
+  }
+  for (const mode of [null, undefined, 0, 420, 511]) {
+    assert.equal(projectedModeProblem({ defaultMode: mode, sources: [{ secret: { items: [{ key: 'a', path: 'a', mode }] } }] }), '')
+  }
+})
 
 test('empty port rows cannot return before asynchronous request serialization', async () => {
   const form = draft([blank()])

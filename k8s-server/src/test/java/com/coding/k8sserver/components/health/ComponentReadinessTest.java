@@ -33,6 +33,7 @@ class ComponentReadinessTest {
             metadata: {name: exporter, annotations: null}
             """;
     private static final String DS_PATH = "/apis/apps/v1/namespaces/monitor/daemonsets/exporter";
+    private static final String REVISIONS_PATH = "/apis/apps/v1/namespaces/monitor/controllerrevisions";
     private static final String PROM = """
             ---
             apiVersion: monitoring.coreos.com/v1
@@ -48,6 +49,11 @@ class ComponentReadinessTest {
         api.get("/api/v1/nodes", Map.of("kind", "NodeList", "apiVersion", "v1", "items",
                 List.of(node("master", "True"), node("n1", "True"), node("n2", "True"), node("gpu", "Unknown"))));
         api.get(DS_PATH, exporter("exporter"));
+        // 默认夹具中，三个在线副本和离线节点上的副本都属于控制器的当前版本。
+        api.get(REVISIONS_PATH, Map.of("kind", "ControllerRevisionList", "apiVersion", "apps/v1",
+                "items", List.of(Map.of("revision", 5, "metadata", Map.of(
+                        "labels", Map.of("controller-revision-hash", "current"),
+                        "ownerReferences", List.of(Map.of("uid", "ds", "controller", true)))))));
         api.get("/api/v1/namespaces/monitor/pods", Map.of("kind", "PodList", "apiVersion", "v1", "items",
                 List.of(pod("master", true), pod("n1", true), pod("n2", true), pod("gpu", false))));
     }
@@ -72,10 +78,36 @@ class ComponentReadinessTest {
 
     private static Object pod(String node, boolean ready) {
         return Map.of("metadata", Map.of("name", "exporter-" + node,
+                        "labels", Map.of("controller-revision-hash", "current"),
                         "ownerReferences", List.of(Map.of("uid", "ds", "controller", true))),
                 "spec", Map.of("nodeName", node), "status", Map.of("phase", "Running",
                         "conditions", List.of(Map.of("type", "Ready", "status", ready ? "True" : "False"),
                                 Map.of("type", "ContainersReady", "status", "True"))));
+    }
+
+    /** 控制器上报全部更新后仍需核实在线 Pod 的版本，读取被拒不能降级为安装成功。 */
+    @Test
+    void rollingUpdateRequiresRevisionAccessForOfflineExemption() {
+        ComponentReadiness wait = ComponentReadiness.prepare(api.client, "monitor", DS);
+        api.forbid(REVISIONS_PATH);
+        HelmResult denied = wait.await(DS, Duration.ZERO);
+        assertThat(denied.ok()).isFalse();
+        assertThat(denied.output()).isEqualTo("无权读取 DaemonSet/exporter");
+    }
+
+    /** 手动删除策略允许沿用已有副本，不依赖修订记录权限，仍需报告被豁免的节点。 */
+    @Test
+    void onDeleteReportsOfflineNodeWithoutReadingRevisions() {
+        ComponentReadiness wait = ComponentReadiness.prepare(api.client, "monitor", DS);
+        api.forbid(REVISIONS_PATH);
+        api.get(DS_PATH, Map.of("apiVersion", "apps/v1", "kind", "DaemonSet",
+                "metadata", Map.of("name", "exporter", "uid", "ds", "generation", 3),
+                "spec", Map.of("updateStrategy", Map.of("type", "OnDelete")),
+                "status", Map.of("observedGeneration", 3, "desiredNumberScheduled", 4, "currentNumberScheduled", 4,
+                        "numberReady", 3, "numberAvailable", 3, "numberMisscheduled", 0)));
+        HelmResult result = wait.await(DS, Duration.ZERO);
+        assertThat(result.ok()).as(result.output()).isTrue();
+        assertThat(result.output()).contains("gpu", "离线");
     }
 
     @Test

@@ -1,8 +1,13 @@
 /**
- * 轻量 IPv4/IPv6 计算（BigInt）——供「保留 IP」picker 预填 / 越界校验用。
- * <p>只覆盖本平台需要的最小集：IP→BigInt、CIDR→[start,end]、某 IP 是否落在 CIDR 内。
+ * IPv4/IPv6 地址处理，供节点端口拼接和保留 IP 范围校验使用。
+ * 范围计算使用 BigInt，支持 IP 转换、CIDR 起止地址和地址归属判断。
  * 不做子网运算/格式美化（保留段起止 IP 的字符串由后端 blockIps 返回，无需 BigInt→IP 反格式化）。
  */
+
+/** 只在拼接端口时给 IPv6 字面量加方括号，节点展示和 API 数据保留原始 IP。 */
+export function hostForPort(host: string): string {
+  return host.includes(':') && !host.startsWith('[') ? '[' + host + ']' : host
+}
 
 export interface IpCidrRange { start: bigint; end: bigint }
 

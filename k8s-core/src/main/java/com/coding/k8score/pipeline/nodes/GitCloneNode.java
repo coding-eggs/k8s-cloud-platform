@@ -1,20 +1,31 @@
 package com.coding.k8score.pipeline.nodes;
 
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.pipeline.PipelineConnectionRef;
 import com.coding.common.models.pipeline.PipelineGitCommit;
-import com.coding.k8score.pipeline.*;
+import com.coding.k8score.pipeline.NodeContext;
+import com.coding.k8score.pipeline.NodeField;
+import com.coding.k8score.pipeline.NodeSchema;
+import com.coding.k8score.pipeline.PipelineBaseImages;
+import com.coding.k8score.pipeline.PipelineCredentialFile;
+import com.coding.k8score.pipeline.PipelineNode;
+import com.coding.k8score.pipeline.PipelineRenderer;
+import com.coding.k8score.pipeline.ProxyEnv;
+import com.coding.k8score.pipeline.RenderedStep;
+import com.coding.k8score.pipeline.RenderedStep.WorkspaceRef;
 import io.fabric8.kubernetes.api.model.EnvVar;
 import io.fabric8.tekton.v1.Step;
+import io.fabric8.tekton.v1.TaskResult;
+import io.fabric8.tekton.v1.TaskResultBuilder;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * git 克隆。**真特殊**的节点之一：接 S0.2 的 git 连接（凭据由平台渲染时注入成 workspace 或 secret）、
- * 把源码写进**共享 workspace**，下游节点不用做任何事就能看到。
- *
- * <p>⚠️ 凭据注入的落点在组装 {@code PipelineRun} 的那一层（推的是 docker config 与 git 凭据），
- * 本节点只负责「怎么克隆」这件事。
+ * 将源码克隆到共享工作区，声明实际检出提交的归档结果。
+ * 需要连接时声明凭据工作区，具体的 Secret 由运行创建流程绑定。
  */
 @Component
 public class GitCloneNode implements PipelineNode {
@@ -100,13 +111,19 @@ public class GitCloneNode implements PipelineNode {
         String repo = ctx.value("repo");
         String revision = ctx.value("revision");
         String dir = ctx.value("dir").isEmpty() ? "." : ctx.value("dir");
-        boolean useCredentials = ctx.connection(ctx.value("connectionId")) != null;
+        String connectionId = ctx.value("connectionId");
+        PipelineConnectionRef connection = ctx.connection(connectionId);
+        if (!connectionId.isEmpty() && connection == null) {
+            throw new CloudPlatformException(EnumResponseType.PIPELINE_INVALID, "Git 连接不存在或未授权");
+        }
+        // 预览时也只有明确匿名才跳过认证，BASIC 预览不需要读取真实密钥。
+        boolean useCredentials = connection != null && !connection.anonymous();
 
         StringBuilder script = new StringBuilder("set -e\n");
         if (useCredentials) {
             // ⚠️ 凭据**只以文件形式挂进来**（platform-api 解密后交给 k8s-server 建 Secret），
             // 绝不写进脚本：那会让凭据进 PipelineRun 的 spec，而预览页把渲染结果原样给用户看。
-            script.append("cp ").append(CREDS_MOUNT).append("/git-credentials \"$HOME/.netrc\"\n");
+            script.append("cp ").append(PipelineRenderer.CREDS_MOUNT).append("/git-credentials \"$HOME/.netrc\"\n");
             script.append("chmod 600 \"$HOME/.netrc\"\n");
         }
         script.append("git clone --depth 1 ");
@@ -141,9 +158,7 @@ public class GitCloneNode implements PipelineNode {
               .append(" log -1 --encoding=UTF-8 --pretty=format:'%H%n%B' | head -c ")
               .append(PipelineGitCommit.CAPTURE_BYTES)
               .append(" | base64 | tr -d '\\n' > \"$GIT_COMMIT_RESULT\" || true\n");
-        // 把短 sha 落下来给下游拼 tag 用。
-        // ⚠️ shell 的命令替换必须写成 $$(...) —— Tekton 会把未转义的 $(x) 当成**自己的**变量替换，
-        // 解析不到就直接报错（这是 Tekton 脚本最常见的坑）。
+        // 把实际检出的短 SHA 直接写入共享文件，下游镜像节点用它生成标签。
         script.append("git -C ").append(shellQuote(dir))
               .append(" rev-parse --short HEAD > ").append(shellQuote(GIT_SHA_FILE)).append('\n');
 
@@ -157,17 +172,16 @@ public class GitCloneNode implements PipelineNode {
         // 代理（留空 = 直连，一个变量都不加）—— GitHub 的 pack 下载实测会在 10MiB 处卡死，
         // 真出不去时这一步就是"能不能拉代码"的分界线
         List<EnvVar> env = new ArrayList<>(ProxyEnv.of(ctx.value("proxy")));
+        // 由 Tekton 将任务结果的路径传给归档脚本，避免脚本依赖固定的结果目录。
         env.add(new EnvVar("GIT_COMMIT_RESULT", "$(results." + PipelineGitCommit.RESULT_NAME + ".path)", null));
         step.setEnv(env);
-        return useCredentials
-                ? new RenderedStep(List.of(step),
-                        List.of(new RenderedStep.WorkspaceRef(CREDS_WORKSPACE, CREDS_MOUNT)))
-                : new RenderedStep(List.of(step));
-    }
 
-    /** 挂凭据的那个 workspace 的名字与挂载点 —— 与 {@code PipelineRenderer} 里的声明成对。 */
-    static final String CREDS_WORKSPACE = "creds";
-    static final String CREDS_MOUNT = "/creds";
+        List<WorkspaceRef> workspaces = useCredentials
+                ? List.of(PipelineCredentialFile.GIT.workspace(connection)) : List.of();
+        // 无论是否挂载凭据，脚本都通过 GIT_COMMIT_RESULT 写入实际检出的提交。
+        TaskResult commit = new TaskResultBuilder().withName(PipelineGitCommit.RESULT_NAME).withType("string").build();
+        return new RenderedStep(List.of(step), workspaces, List.of(commit));
+    }
 
     /** 克隆出来的短 sha 落在这里，给下游（打镜像节点）拼 tag 用。 */
     static final String GIT_SHA_FILE = WS + "/.git-sha";

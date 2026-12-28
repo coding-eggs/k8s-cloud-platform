@@ -29,7 +29,7 @@ public interface PipelineNode {
      * 将节点配置渲染为 Tekton 步骤，渲染过程不执行 I/O。
      *
      * @param ctx 当前节点的配置、工作区和连接引用等渲染上下文
-     * @return 节点生成的步骤列表和额外需要挂载的工作区
+     * @return 执行步骤、额外挂载的工作区和脚本写入的任务结果声明
      */
     RenderedStep render(NodeContext ctx);
 

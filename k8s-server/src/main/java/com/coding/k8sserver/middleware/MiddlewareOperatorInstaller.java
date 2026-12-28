@@ -12,16 +12,17 @@ import com.coding.k8sserver.components.ChartImageOverlay;
 import com.coding.k8sserver.helm.ChartBundle;
 import com.coding.k8sserver.helm.HelmResult;
 import com.coding.k8sserver.helm.HelmRunner;
+import com.coding.k8sserver.helm.HelmValuesFile;
 import io.fabric8.kubernetes.api.model.apiextensions.v1.CustomResourceDefinition;
 import io.fabric8.kubernetes.api.model.apps.Deployment;
 import io.fabric8.kubernetes.api.model.apps.StatefulSet;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.dataformat.yaml.YAMLMapper;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -41,6 +42,7 @@ import java.util.regex.Pattern;
  * （Strimzi 用 {@code release:}，ECK 甚至是 StatefulSet）。这里改为解析本 release 的
  * {@code helm get manifest}，取出其中的 Deployment / StatefulSet 逐个判就绪 —— chart 无关且可靠。
  */
+@Slf4j
 @Component
 public class MiddlewareOperatorInstaller {
 
@@ -92,11 +94,12 @@ public class MiddlewareOperatorInstaller {
         Path chartDir = charts.chartDir("middleware", entry.code(), entry.chartVersion());
         Path values;
         try {
-            values = Files.createTempFile("mw-operator-", ".yaml");
-            Files.writeString(values, operatorValues(chartDir, entry,
-                    imageRegistryHost, imageRegistryProject));
+            // 镜像改写成功后才创建文件，路径交给安装流程前的写入异常由创建方清理。
+            String content = operatorValues(chartDir, entry, imageRegistryHost, imageRegistryProject);
+            values = HelmValuesFile.write("mw-operator-", content);
         } catch (IOException e) {
-            throw new CloudPlatformException(EnumResponseType.ERROR, "无法创建临时 values：" + e.getMessage());
+            log.warn("中间件 Operator {} 临时参数写入失败，异常类型 {}", code, e.getClass().getSimpleName());
+            throw new CloudPlatformException(EnumResponseType.ERROR, "无法写入临时安装参数");
         }
         // 安装命令结束后清理临时 values 文件，异常退出时也执行。
         try {
@@ -110,11 +113,7 @@ public class MiddlewareOperatorInstaller {
                         "Operator 安装失败：" + tail(r.output()));
             }
         } finally {
-            try {
-                Files.deleteIfExists(values);
-            } catch (IOException ignored) {
-                // 临时文件删不掉不影响结果
-            }
+            HelmValuesFile.delete(values);
         }
     }
 

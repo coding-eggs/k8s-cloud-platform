@@ -17,11 +17,15 @@ import com.coding.platformapi.models.SecretRef;
 import com.coding.platformapi.models.TempoStorageConfig;
 import com.coding.platformapi.services.ObjectStorageService;
 import com.coding.platformapi.services.TenantService;
+import com.coding.platformapi.services.validation.K8sQuantity;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
 
@@ -40,6 +44,10 @@ public final class OtelInstallHandler implements ComponentInstallHandler, Compon
     private static final Pattern QUANTITY =
             Pattern.compile("\\d+(\\.\\d+)?(m|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei)?");
     private static final String DEFAULT_ES_ENDPOINT = "https://es-es-http.default.svc:9200";
+    private static final String INVALID_TEMPO_ENDPOINT =
+            "Tempo 地址必须是主机名或 IP 加端口（如 tempo.monitor.svc:4317），端口范围为 1..65535";
+    private static final String INVALID_ES_ENDPOINT =
+            "ES 地址必须是完整的 http:// 或 https:// 服务地址，可带端口和路径，不能包含凭据、查询参数或片段";
     /** Tempo 用独立桶，不与 Thanos 共用（Thanos 的桶是 thanos） */
     private static final String DEFAULT_MINIO_BUCKET = "tempo";
     private static final String DEFAULT_TEMPO_RETENTION = "168h";
@@ -74,7 +82,7 @@ public final class OtelInstallHandler implements ComponentInstallHandler, Compon
         String clusterId = form.request().getClusterId();
         OtelRecipe recipe = form.recipe().otel();
         if (recipe == null) {
-            return new OtelInstall(clusterId, null, null);
+            return new OtelInstall(clusterId, null, null, null);
         }
         OtelInstallRequest requested = form.request().getOtel();
         OtelInstallRequest req = requested == null ? new OtelInstallRequest() : requested;
@@ -87,7 +95,9 @@ public final class OtelInstallHandler implements ComponentInstallHandler, Compon
         TempoStorageConfig saved = prev == null ? null : prev.getTempoStorage();
         // 单独安装采集器时忽略存储表单。外部存储只校验连接参数和 Secret 引用。
         TempoStorageConfig storage = recipe.tempoInstall() ? resolveTempoStorage(selected, saved) : null;
-        TempoCredentials credentials = null;
+        // 合并历史 ES 配置后再判断是否校验，避免因日志参数错误在建桶或发证后才退出。
+        out.setEs(resolveEs(req.getEs(), prev == null ? null : prev.getEs(), out.getLogsEnabled()));
+        String physicalBucket = storage == null ? null : storage.getBucketName();
         if (storage != null && TempoStorageConfig.SOURCE_PLATFORM.equals(storage.getSource())) {
             // 先确认集群具备 S3 入口，缺失时不能创建桶或发放凭据。
             String endpoint = objectStorage.s3Endpoint(clusterId);
@@ -95,43 +105,36 @@ public final class OtelInstallHandler implements ComponentInstallHandler, Compon
                 throw new CloudPlatformException(EnumResponseType.ERROR,
                         "集群还没有对象存储连接地址：请先在「集群组件」里安装对象存储（或改用外部地址）");
             }
-            // 优先复用当前租户匹配的桶，找不到时才以发起人身份创建。
-            String tenantId = selected != null && !isBlank(selected.getTenantId())
-                    ? selected.getTenantId() : saved == null ? null : saved.getTenantId();
-            ObjectStorageBucketView bucket = resolveTempoBucket(clusterId, form.operator(), tenantId,
-                    storage.getBucketName());
-            ObjectStorageBucketRef ref = new ObjectStorageBucketRef();
-            ref.setBucketId(bucket.getId());
-            // 即使复用已有桶也重新申请访问凭据。原流程在校验 ES 和写入操作记录之前发证。
-            ObjectCredentialDTO credential = objectStorage.issueCredential(ref, form.operator());
-            log.info("Tempo 使用平台对象存储：集群 {} 桶 {}（操作者 {}）",
-                    clusterId, bucket.getBucket(), form.operator());
-            credentials = new TempoCredentials(credential.getAccessKey(), credential.getSecretKey());
-            // 只把连接设置和专用 Secret 引用交给模板及快照，密钥留给异步任务。
+            InstallSupport.requireSafeAddress("Tempo 存储", endpoint);
+            // 原桶必须仍属于同一租户和集群。存在历史绑定时，删除后重建的同名桶也不能接管。
+            ObjectStorageBucketView bucket = resolveTempoBucket(clusterId, form.operator(), storage, saved);
+            storage.setTenantId(bucket.getTenantId());
+            storage.setBucketId(bucket.getId());
+            physicalBucket = bucket.getBucket();
+            // 渲染和快照只需要桶标识、连接设置及专用 Secret 引用。
             storage.setEndpoint(OtelValues.tempoMinioHost(endpoint));
-            storage.setBucket(bucket.getBucket());
             storage.setPlaintext(!endpoint.startsWith("https://"));
             storage.setInsecureSkipVerify(true);
             storage.setCredentialSecret(new SecretRef(OTEL_NAMESPACE, TEMPO_OBJSTORE_SECRET));
         }
         out.setTempoStorage(storage);
-        // 关闭日志采集时仍保留 ES 设置，启用后才校验地址协议和凭据 Secret。
-        out.setEs(resolveEs(req.getEs(), prev == null ? null : prev.getEs(), out.getLogsEnabled()));
-        return new OtelInstall(clusterId, out, credentials);
+        return new OtelInstall(clusterId, out, form.operator(), physicalBucket);
     }
 
-    /** 平台发放的凭据与可保存的表单分开，不能用于模板渲染和快照。 */
+    /** 只携带签发所需的操作者和桶绑定，排队中的任务不持有密钥。 */
     @RequiredArgsConstructor
     private final class OtelInstall implements Prepared {
         private final String clusterId;
         private final OtelInstallRequest otel;
-        private final TempoCredentials credentials;
+        private final String operator;
+        private final String physicalBucket;
 
         @Override
         public List<ReleaseSpec> resolveValues(List<ReleaseSpec> releases, Map<String, String> variables) {
             // 未配置采集表单时沿用通用渲染，避免给首次引导添加自定义对象。
             return otel == null
-                    ? InstallValues.resolve(releases, variables) : OtelValues.resolve(releases, variables, otel);
+                    ? InstallValues.resolve(releases, variables)
+                    : OtelValues.resolve(releases, variables, otel, physicalBucket);
         }
 
         @Override
@@ -144,8 +147,8 @@ public final class OtelInstallHandler implements ComponentInstallHandler, Compon
 
         @Override
         public void beforeInstall(List<ReleaseSpec> releases) {
-            // Tempo 优先使用新发放的凭据，外部存储由执行面读取来源 Secret。
-            prepareTempoSecret(clusterId, otel, credentials);
+            // 操作入库、任务启动和权限复核成功后，才为平台桶签发本次使用的凭据。
+            prepareTempoSecret(clusterId, otel, operator);
             // 只有启用日志采集的 Collector 才需要同步 ES 凭据。
             prepareOtelEsSecret(clusterId, otel);
         }
@@ -160,19 +163,6 @@ public final class OtelInstallHandler implements ComponentInstallHandler, Compon
         }
     }
 
-    /**
-     * 平台为 Tempo 发放的凭据，只在本次操作内传递。
-     *
-     * @param accessKey 访问密钥标识
-     * @param secretKey 本次发放的对象存储访问密钥
-     */
-    private record TempoCredentials(String accessKey, String secretKey) {
-        @Override
-        public String toString() {
-            return "TempoCredentials[已隐藏凭据]";
-        }
-    }
-
     /** 按表单、历史、默认值的顺序解析采集目标、网关资源和传输设置。 */
     private static OtelInstallRequest resolveCollector(OtelInstallRequest req, OtelInstallRequest prev,
                                                        OtelRecipe recipe) {
@@ -183,6 +173,11 @@ public final class OtelInstallHandler implements ComponentInstallHandler, Compon
         if (isBlank(out.getTempoEndpoint())) {
             throw new CloudPlatformException(EnumResponseType.ERROR,
                     "请填写 Tempo 地址（collector 的 traces 导出目标）");
+        }
+        // 用 URI 的主机部分解析裸地址，保留方括号 IPv6。Tempo 的 gRPC 目标必须带端口且不能带路径。
+        URI tempo = collectorEndpoint("//" + out.getTempoEndpoint(), INVALID_TEMPO_ENDPOINT);
+        if (tempo.getPort() < 1 || !tempo.getRawPath().isEmpty()) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, INVALID_TEMPO_ENDPOINT);
         }
         // 采样率按百分比提交，渲染 Instrumentation 时才转换为比例。
         out.setSamplingPercentage(firstNonNull(req.getSamplingPercentage(),
@@ -243,12 +238,25 @@ public final class OtelInstallHandler implements ComponentInstallHandler, Compon
                         "collector 网关的资源写法不合法（CPU 如 200m / 1，内存如 256Mi / 1Gi）：" + value);
             }
         }
+        // 按基础单位比较合并后的值，允许 1000m 与 1、1024Mi 与 1Gi 这样的等量写法。
+        if (K8sQuantity.compare(cpuRequest, cpuLimit) > 0) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, "采集网关的 CPU 请求量不能超过 CPU 上限");
+        }
+        if (K8sQuantity.compare(memoryRequest, memoryLimit) > 0) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, "采集网关的内存请求量不能超过内存上限");
+        }
         return new OtelObjects.GatewayResources(cpuRequest, memoryRequest, cpuLimit, memoryLimit);
     }
 
     /** 平台存储只解析逻辑桶名，外部存储必须提供地址、桶和同命名空间的凭据引用。 */
     private static TempoStorageConfig resolveTempoStorage(TempoStorageConfig requested, TempoStorageConfig prev) {
         TempoStorageConfig out = new TempoStorageConfig();
+        // 回放缺失绑定的快照时不能套用首装默认值，更不能给其他租户的同名桶发证。
+        if (prev != null && (isBlank(prev.getSource()) || isBlank(prev.getBucketName())
+                || TempoStorageConfig.SOURCE_PLATFORM.equals(prev.getSource())
+                && (isBlank(prev.getTenantId()) || isBlank(prev.getBucketId())))) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, "Tempo 存储桶绑定不完整，请核对安装记录");
+        }
         // 优先使用本次选择的存储来源，其次沿用历史配置，缺省时使用平台对象存储。
         String source = firstNonBlank(
                 requested == null ? null : requested.getSource(),
@@ -261,31 +269,28 @@ public final class OtelInstallHandler implements ComponentInstallHandler, Compon
                             + TempoStorageConfig.SOURCE_EXTERNAL + "（收到 " + source + "）");
         }
         out.setSource(source);
-
+        // 切换来源时不沿用另一种存储的地址和凭据引用。
+        TempoStorageConfig sameSource = prev != null && source.equals(prev.getSource()) ? prev : null;
+        String name = firstNonBlank(requested == null ? null : requested.getBucketName(),
+                sameSource == null ? null : sameSource.getBucketName(), DEFAULT_MINIO_BUCKET);
         if (TempoStorageConfig.SOURCE_PLATFORM.equals(source)) {
-            // 优先取逻辑桶名。旧快照只保存真实桶名，需先去掉租户前缀，避免拼出新桶。
-            String name = firstNonBlank(
-                    requested == null ? null : requested.getBucketName(),
-                    logicalTempoBucket(requested == null ? null : requested.getBucket()),
-                    prev == null ? null : firstNonBlank(prev.getBucketName(),
-                            logicalTempoBucket(prev.getBucket())),
-                    DEFAULT_MINIO_BUCKET);
-            out.setBucketName(name.trim().toLowerCase());
+            out.setBucketName(name.trim().toLowerCase(Locale.ROOT));
+            out.setTenantId(firstNonBlank(requested == null ? null : requested.getTenantId(),
+                    sameSource == null ? null : sameSource.getTenantId()));
             return out;
         }
 
         String endpoint = firstNonBlank(
                 requested == null ? null : requested.getEndpoint(),
-                prev == null ? null : prev.getEndpoint());
-        // Tempo 的 s3.endpoint 只接受 host:port：scheme 一律剥掉，传输方式由下面的 plaintext 决定
+                sameSource == null ? null : sameSource.getEndpoint());
+        InstallSupport.requireSafeAddress("Tempo 存储", endpoint);
+        // Tempo 的 s3.endpoint 只接受 host:port，传输方式单独保存。
         out.setEndpoint(OtelValues.tempoMinioHost(endpoint));
-        out.setBucket(firstNonBlank(
-                requested == null ? null : requested.getBucket(),
-                prev == null ? null : prev.getBucket(), DEFAULT_MINIO_BUCKET));
+        out.setBucketName(name);
         // 传输方式：表单显式选择优先；没传（旧调用/旧快照）才按 endpoint 的 scheme 推断
         Boolean plaintext = requested != null ? requested.getPlaintext() : null;
-        if (plaintext == null && prev != null) {
-            plaintext = prev.getPlaintext();
+        if (plaintext == null && sameSource != null) {
+            plaintext = sameSource.getPlaintext();
         }
         if (plaintext == null) {
             plaintext = tempoMinioPlaintext(endpoint);
@@ -293,12 +298,12 @@ public final class OtelInstallHandler implements ComponentInstallHandler, Compon
         out.setPlaintext(plaintext);
         SecretRef secret = requested != null && requested.getCredentialSecret() != null
                 ? requested.getCredentialSecret()
-                : prev == null ? null : prev.getCredentialSecret();
+                : sameSource == null ? null : sameSource.getCredentialSecret();
         out.setCredentialSecret(secret);
         out.setInsecureSkipVerify(requested != null
                 ? requested.isInsecureSkipVerify()
-                : prev == null || prev.isInsecureSkipVerify());
-        if (isBlank(out.getEndpoint()) || isBlank(out.getBucket())
+                : sameSource == null || sameSource.isInsecureSkipVerify());
+        if (isBlank(out.getEndpoint()) || isBlank(out.getBucketName())
                 || secret == null || isBlank(secret.getNamespace()) || isBlank(secret.getName())) {
             throw new CloudPlatformException(EnumResponseType.ERROR,
                     "请填写 MinIO 地址/桶，并选择 Tempo 的凭证 Secret");
@@ -310,39 +315,49 @@ public final class OtelInstallHandler implements ComponentInstallHandler, Compon
         return out;
     }
 
-    /** 按目标集群、租户和逻辑桶名复用或新建 Tempo 的桶。没有指定租户时沿用已有匹配规则。 */
+    /** 首装或显式换桶才允许建桶。绑定后只允许为原桶发证，避免误用其他租户或同名新桶。 */
     private ObjectStorageBucketView resolveTempoBucket(String clusterId, String operator,
-                                                       String tenantId, String name) {
-        // 指定租户时对比完整桶名，未指定时允许匹配带八位租户短码的桶名。
-        String wanted = isBlank(tenantId) ? null : ObjectStorageService.bucketName(tenantId, name);
-        String pattern = "^t-[0-9a-f]{8}-" + Pattern.quote(name) + "$";
-        // 只选取首个完整匹配项，不能仅凭桶名后缀判断。
+                                                       TempoStorageConfig storage, TempoStorageConfig saved) {
+        String tenantId = isBlank(storage.getTenantId()) ? defaultTenantId() : storage.getTenantId();
+        String name = storage.getBucketName();
+        String physical = ObjectStorageService.bucketName(tenantId, name);
+        boolean replay = saved != null && TempoStorageConfig.SOURCE_PLATFORM.equals(saved.getSource())
+                && name.equals(saved.getBucketName()) && tenantId.equals(saved.getTenantId());
+
+        // 只查询目标租户。重放先按桶 ID 查找，再复核名称，避免把新建的同名桶当成原桶。
         ObjectStorageBucketView bucket = objectStorage.listBuckets(clusterId, tenantId).stream()
-                .filter(b -> wanted != null
-                        ? wanted.equals(b.getBucket())
-                        : b.getBucket().matches(pattern))
+                .filter(row -> replay ? saved.getBucketId().equals(row.getId()) : physical.equals(row.getBucket()))
                 .findFirst().orElse(null);
-        if (bucket == null) {
+        if (bucket == null && !replay) {
             ObjectStorageCreateBucket body = new ObjectStorageCreateBucket();
             body.setClusterId(clusterId);
-            // 新桶未指定租户时优先归属 default 租户，找不到时使用列表中的首个租户。
-            body.setTenantId(isBlank(tenantId) ? defaultTenantId() : tenantId);
+            body.setTenantId(tenantId);
             body.setName(name);
             body.setDisplayName("Tempo " + name);
-            // 只有找不到现有桶时才创建，发证使用最终得到的桶标识。
             bucket = objectStorage.createBucket(body, operator);
+        }
+        if (bucket == null || isBlank(bucket.getId()) || !"ACTIVE".equals(bucket.getStatus())
+                || !clusterId.equals(bucket.getClusterId()) || !tenantId.equals(bucket.getTenantId())
+                || !physical.equals(bucket.getBucket())) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, "Tempo 存储桶不存在或归属已变更，请确认存储配置");
         }
         return bucket;
     }
 
-    /** 平台桶必须挂在租户名下：没指定就落到 default 租户，没有 default 再取第一个。 */
+    /** 优先使用 default 租户，只有一个租户时可直接确定归属。多个候选不能按查询顺序选择。 */
     private String defaultTenantId() {
         List<PlatformTenant> tenants = tenantService.list();
+        if (tenants.isEmpty()) {
+            throw new CloudPlatformException(EnumResponseType.ERROR,
+                    "还没有任何租户：平台对象存储的桶必须归属某个租户，请先创建租户");
+        }
+        if (tenants.size() == 1) {
+            return tenants.getFirst().getId();
+        }
         return tenants.stream().filter(t -> "default".equals(t.getName())).findFirst()
-                .or(() -> tenants.stream().findFirst())
                 .map(PlatformTenant::getId)
                 .orElseThrow(() -> new CloudPlatformException(EnumResponseType.ERROR,
-                        "还没有任何租户：平台对象存储的桶必须归属某个租户，请先创建租户"));
+                        "未找到默认租户，请明确指定 Tempo 存储桶的归属租户"));
     }
 
     /** 解析组件所需的 Elasticsearch 配置。 */
@@ -358,20 +373,41 @@ public final class OtelInstallHandler implements ComponentInstallHandler, Compon
         out.setInsecureSkipVerify(requested != null
                 ? requested.isInsecureSkipVerify()
                 : prev == null || prev.isInsecureSkipVerify());
-        if (Boolean.TRUE.equals(logs)) {
-            if (!out.getEndpoint().startsWith("http://") && !out.getEndpoint().startsWith("https://")) {
-                throw new CloudPlatformException(EnumResponseType.ERROR,
-                        "ES 地址必须以 http:// 或 https:// 开头：" + out.getEndpoint());
-            }
-            if (secret == null || isBlank(secret.getNamespace()) || isBlank(secret.getName())) {
-                throw new CloudPlatformException(EnumResponseType.ERROR, "请选择 ES 凭证 Secret");
-            }
-            if (!OTEL_NAMESPACE.equals(secret.getNamespace())) {
-                throw new CloudPlatformException(EnumResponseType.ERROR,
-                        "ES 的凭证 Secret 必须放在 " + OTEL_NAMESPACE + " 命名空间");
-            }
+        // 日志关闭仍要保存地址，先排除敏感内容，完整格式和 Secret 只在日志开启时校验。
+        InstallSupport.requireSafeAddress("ES", out.getEndpoint());
+        if (!Boolean.TRUE.equals(logs)) {
+            return out;
+        }
+        // ES 允许省略默认端口和使用代理路径，认证信息只从 monitor 中的 Secret 读取。
+        URI es = collectorEndpoint(out.getEndpoint(), INVALID_ES_ENDPOINT);
+        if (!"http".equals(es.getScheme()) && !"https".equals(es.getScheme())) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, INVALID_ES_ENDPOINT);
+        }
+        if (secret == null || isBlank(secret.getNamespace()) || isBlank(secret.getName())) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, "请选择 ES 凭证 Secret");
+        }
+        if (!OTEL_NAMESPACE.equals(secret.getNamespace())) {
+            throw new CloudPlatformException(EnumResponseType.ERROR,
+                    "ES 的凭证 Secret 必须放在 " + OTEL_NAMESPACE + " 命名空间");
         }
         return out;
+    }
+
+    /** 只校验导出地址的结构，不解析集群内 DNS。省略端口和显式写空端口需要区分。 */
+    private static URI collectorEndpoint(String address, String error) {
+        URI uri;
+        try {
+            uri = new URI(address);
+        } catch (URISyntaxException invalid) {
+            // 解析异常会包含原始输入，不能把可能含凭据的地址带入响应或日志。
+            throw new CloudPlatformException(EnumResponseType.ERROR, error);
+        }
+        if (uri.getHost() == null || uri.getRawUserInfo() != null || uri.getRawQuery() != null
+                || uri.getRawFragment() != null || uri.getRawAuthority().endsWith(":")
+                || uri.getPort() == 0 || uri.getPort() > 65535) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, error);
+        }
+        return uri;
     }
 
     /** 旧调用兜底：endpoint 带 {@code http://} 前缀视为明文（新表单用 plaintext 字段显式选择） */
@@ -379,27 +415,19 @@ public final class OtelInstallHandler implements ComponentInstallHandler, Compon
         return endpoint != null && endpoint.trim().startsWith("http://");
     }
 
-    /**
-     * 从平台拼出的真实桶名（{@code t-<8 位租户短码>-<逻辑名>}）里剥回逻辑名。
-     *
-     * <p>旧快照只记了真实全名；编辑表单/升级重放会把它当逻辑名再拼一次，得到
-     * {@code t-xxx-t-xxx-tempo} 的新桶。判定规则与建桶时同一条（见
-     * {@link TempoStorageConfig#logicalBucket}）。
-     */
-    private static String logicalTempoBucket(String bucket) {
-        return TempoStorageConfig.logicalBucket(TempoStorageConfig.SOURCE_PLATFORM, null, bucket);
-    }
-
     /** 平台存储使用新发放的密钥，外部存储由执行面读取用户选定的源 Secret。 */
-    private void prepareTempoSecret(String clusterId, OtelInstallRequest otel, TempoCredentials credentials) {
+    private void prepareTempoSecret(String clusterId, OtelInstallRequest otel, String operator) {
         if (otel == null || otel.getTempoStorage() == null) {
             return;
         }
         TempoStorageConfig storage = otel.getTempoStorage();
-        if (credentials != null) {
-            // 直接写入本次发放的密钥，不再读取源 Secret。
+        if (TempoStorageConfig.SOURCE_PLATFORM.equals(storage.getSource())) {
+            // 按已绑定的桶 ID 取证，同名重建的桶不能接管本次安装。
+            ObjectStorageBucketRef ref = new ObjectStorageBucketRef();
+            ref.setBucketId(storage.getBucketId());
+            ObjectCredentialDTO credentials = objectStorage.issueCredential(ref, operator);
             client.applyTempoObjstore(clusterId, null, null, OTEL_NAMESPACE, TEMPO_OBJSTORE_SECRET,
-                    credentials.accessKey(), credentials.secretKey());
+                    credentials.getAccessKey(), credentials.getSecretKey());
             return;
         }
         // 将源 Secret 中的凭据复制到 Tempo 挂载的专用 Secret。

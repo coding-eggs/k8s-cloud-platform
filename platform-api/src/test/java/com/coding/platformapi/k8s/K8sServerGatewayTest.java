@@ -51,6 +51,15 @@ class K8sServerGatewayTest {
         server.stop(0);
     }
 
+    /** 未收到中间件写入回执时必须明确区分结果未知与业务拒绝。 */
+    @Test
+    void missingMiddlewareResponseCannotConfirmRejection() {
+        respondOn("/middleware/redis/instances", 502, "");
+        K8sMiddlewareClient client = new K8sMiddlewareClient(gateway);
+        assertThatThrownBy(() -> client.create("redis", null))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("无法确认");
+    }
+
     private void ping() {
         gateway.exchange(HttpMethod.GET, "/ping", null, null, gateway.responseType(Object.class));
     }

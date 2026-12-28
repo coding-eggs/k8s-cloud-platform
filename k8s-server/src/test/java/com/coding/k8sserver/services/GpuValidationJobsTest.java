@@ -2,29 +2,54 @@ package com.coding.k8sserver.services;
 
 import com.coding.common.models.k8s.dto.GpuValidationJobDTO;
 import com.coding.k8sserver.KubernetesApiFixture;
-import io.fabric8.kubernetes.api.model.*;
-import io.fabric8.kubernetes.api.model.batch.v1.*;
+import com.sun.net.httpserver.HttpServer;
+import io.fabric8.kubernetes.api.model.Container;
+import io.fabric8.kubernetes.api.model.ContainerState;
+import io.fabric8.kubernetes.api.model.ContainerStateTerminated;
+import io.fabric8.kubernetes.api.model.ContainerStateWaitingBuilder;
+import io.fabric8.kubernetes.api.model.ContainerStatus;
+import io.fabric8.kubernetes.api.model.DeleteOptions;
+import io.fabric8.kubernetes.api.model.Event;
+import io.fabric8.kubernetes.api.model.EventBuilder;
+import io.fabric8.kubernetes.api.model.EventListBuilder;
+import io.fabric8.kubernetes.api.model.HasMetadata;
+import io.fabric8.kubernetes.api.model.Node;
+import io.fabric8.kubernetes.api.model.NodeBuilder;
+import io.fabric8.kubernetes.api.model.Pod;
+import io.fabric8.kubernetes.api.model.PodBuilder;
+import io.fabric8.kubernetes.api.model.PodListBuilder;
+import io.fabric8.kubernetes.api.model.PodSecurityContext;
+import io.fabric8.kubernetes.api.model.PodSpec;
+import io.fabric8.kubernetes.api.model.PodStatusBuilder;
+import io.fabric8.kubernetes.api.model.Quantity;
+import io.fabric8.kubernetes.api.model.StatusBuilder;
+import io.fabric8.kubernetes.api.model.Toleration;
+import io.fabric8.kubernetes.api.model.TolerationBuilder;
+import io.fabric8.kubernetes.api.model.batch.v1.Job;
+import io.fabric8.kubernetes.api.model.batch.v1.JobStatusBuilder;
 import io.fabric8.kubernetes.api.model.node.v1.RuntimeClass;
 import io.fabric8.kubernetes.api.model.node.v1.RuntimeClassBuilder;
 import io.fabric8.kubernetes.client.Config;
-import io.fabric8.kubernetes.client.KubernetesClient;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.NullSource;
-import org.junit.jupiter.params.provider.ValueSource;
-import com.sun.net.httpserver.HttpServer;
 import io.fabric8.kubernetes.client.ConfigBuilder;
+import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientBuilder;
 import io.fabric8.kubernetes.client.utils.Serialization;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.util.Map;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
-import static org.assertj.core.api.Assertions.*;
-import static org.mockito.Mockito.*;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 /** 验证 GPU 验收任务状态及结果判断。 */
 class GpuValidationJobsTest {
@@ -135,7 +160,9 @@ class GpuValidationJobsTest {
                 .withApiVersion("batch/v1").withName(job.getMetadata().getName()).withKind("Job")
                 .withUid("uid-a").withController(true).endOwnerReference().endMetadata()
                 .withSpec(job.getSpec().getTemplate().getSpec()).withNewStatus().withPhase("Failed")
-                .addNewContainerStatus().withName("cuda").withNewState().withNewTerminated().withExitCode(128)
+                .addNewContainerStatus().withName("cuda")
+                .withImageID(job.getSpec().getTemplate().getSpec().getContainers().getFirst().getImage())
+                .withNewState().withNewTerminated().withExitCode(128)
                 .withReason("StartError").withMessage(message).endTerminated().endState()
                 .endContainerStatus().endStatus().build();
         pod.getSpec().setNodeName("worker-2");
@@ -143,6 +170,7 @@ class GpuValidationJobsTest {
         assertThat(result.getStatus()).isEqualTo("BLOCKED");
         assertThat(result.getReason()).contains("nvidia-cdi-hook", "Toolkit").doesNotContain("private", "BackoffLimitExceeded");
         ContainerState state = pod.getStatus().getContainerStatuses().getFirst().getState();
+        // 实际镜像与目标节点均已确认时，计算失败优先于同时出现的 CDI 提示。
         state.getTerminated().setExitCode(41);
         assertThat(jobs.evaluate(req, job, pod, null).getStatus()).isEqualTo("FAILED");
         state.getTerminated().setExitCode(128);
@@ -233,6 +261,9 @@ class GpuValidationJobsTest {
         spec.getNodeSelector().put("runtime.node/type","nvidia");
         spec.getTolerations().add(tol);
         spec.setOverhead(Map.of("cpu",new Quantity("40m")));
+        // 说明容器确实已启动，避免将只分配了节点的 Pod 当成运行中。
+        pod.setStatus(new PodStatusBuilder().withPhase("Running").addNewContainerStatus().withName("cuda")
+                .withNewState().withNewRunning().endRunning().endState().endContainerStatus().build());
         assertThat(jobs.evaluate(req,job,pod,runtime).getStatus()).isEqualTo("RUNNING");
         spec.getNodeSelector().remove("trusted-pool");
         assertThat(jobs.evaluate(req,job,pod,runtime).getStatus()).isEqualTo("BLOCKED");

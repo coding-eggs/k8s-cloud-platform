@@ -21,10 +21,18 @@ import com.coding.platformapi.services.NamespaceStatService;
 import org.assertj.core.groups.Tuple;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.InOrder;
 import org.mockito.Mockito;
+import org.springframework.dao.DataAccessResourceFailureException;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
+import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -34,7 +42,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** 验证节点异常信息与所属集群的关联。 */
+/** 验证平台概览的统计范围、资源定位、并发方式与故障降级。 */
 class PlatformOverviewServiceTest {
 
     private final ClusterService clusters = mock(ClusterService.class);
@@ -105,6 +113,242 @@ class PlatformOverviewServiceTest {
         a.setNamespace(ns);
         a.setTenantId("t1");
         return a;
+    }
+
+    /** 两个可用集群中一个中间件探测不完整，它的 Pod 仍要统计，中间件总数和明细都要排除它。 */
+    @Test
+    void mixedUnknownAndReadyUsesTheSameClusterScopeForTotalsAndDrilldown() {
+        when(clusters.snapshot("A")).thenReturn(snap(List.of("same", "other")));
+        when(clusters.snapshot("B")).thenReturn(snap(List.of("same")));
+        when(stats.rows(eq(null), eq("A"), any())).thenReturn(List.of(slice("same", 2, null), slice("other", 0, null)));
+        when(stats.rows(eq(null), eq("B"), any())).thenReturn(List.of(slice("same", 1, null)));
+        when(middleware.liveStatuses("A")).thenReturn(List.of(
+                new MiddlewareService.LiveStatus("same", "a", "READY"),
+                new MiddlewareService.LiveStatus("other", "a", "UNKNOWN")));
+        when(middleware.liveStatuses("B")).thenReturn(List.of(
+                new MiddlewareService.LiveStatus("same", "b", "READY"),
+                new MiddlewareService.LiveStatus("same", "b", "DEGRADED"),
+                new MiddlewareService.LiveStatus("same", "b", "DELETING")));
+
+        PlatformOverviewView view = service.overview();
+
+        assertThat(view.clusters().connected()).isEqualTo(2);
+        assertThat(view.clusters().unavailable()).isZero();
+        assertThat(view.pods().total()).isEqualTo(3);
+        assertThat(view.middleware().total()).isEqualTo(3);
+        assertThat(view.byNamespace()).extracting(PlatformOverviewView.NamespaceCounts::clusterId,
+                PlatformOverviewView.NamespaceCounts::middlewareNormal,
+                PlatformOverviewView.NamespaceCounts::middlewareAbnormal,
+                PlatformOverviewView.NamespaceCounts::middlewareProcessing)
+                .containsExactly(Tuple.tuple("A", 0L, 0L, 0L), Tuple.tuple("B", 1L, 1L, 1L));
+        assertThat(JsonMapper.builder().build().writeValueAsString(view.clusters()))
+                .contains("\"middlewareUnavailableNames\":[\"A\"]");
+        verify(middleware).liveStatuses("A");
+        verify(middleware).liveStatuses("B");
+    }
+
+    /** 全部状态均不可用显示缺数，已查明没有实例才显示零。 */
+    @Test
+    void middlewareUnavailableAndNoInstancesHaveDifferentResults() {
+        when(clusters.snapshot("A")).thenReturn(snap(List.of()));
+        when(clusters.snapshot("B")).thenReturn(snap(List.of()));
+        when(middleware.liveStatuses("A")).thenThrow(new IllegalStateException("status unavailable"));
+        when(middleware.liveStatuses("B")).thenReturn(List.of(
+                new MiddlewareService.LiveStatus("other", "b", "READY"),
+                new MiddlewareService.LiveStatus("busy", "b", "UNKNOWN")), List.of());
+
+        PlatformOverviewView unavailable = service.overview();
+        assertThat(unavailable.middleware()).isNull();
+        assertThat(unavailable.byNamespace()).isEmpty();
+        assertThat(unavailable.clusters().connected()).isEqualTo(2);
+        assertThat(unavailable.clusters().middlewareUnavailableNames()).containsExactly("A", "B");
+        assertThat(service.overview().middleware().total()).isZero();
+    }
+
+    /** 没有 Pod 的真实空间仍能定位中间件，不能遗漏，也不能因两份名单都包含它而重复。 */
+    @Test
+    void namespaceWithOnlyMiddlewareAppearsExactlyOnce() {
+        when(clusters.list()).thenReturn(List.of(cluster("A")));
+        when(clusters.snapshot("A")).thenReturn(snap(List.of("cache")));
+        when(stats.rows(null, "A", List.of("cache"))).thenReturn(List.of(slice("cache", 0, null)));
+        when(middleware.liveStatuses("A")).thenReturn(List.of(new MiddlewareService.LiveStatus("cache", "t", "READY")));
+
+        PlatformOverviewView view = service.overview();
+
+        assertThat(view.middleware().total()).isOne();
+        assertThat(view.clusters().middlewareUnavailableNames()).isEmpty();
+        assertThat(view.byNamespace()).containsExactly(new PlatformOverviewView.NamespaceCounts(
+                "A", "A", "cache", 0, 0, 0, 0, 0, 0, 1, 0, 0));
+    }
+
+    /** 缺少定位信息的实例不能只进卡片。集群未配置名称时沿用标识提示缺数范围。 */
+    @Test
+    void middlewareWithMissingNamespaceCannotCreateAnUnreachableTotal() {
+        K8sCluster unnamed = cluster("id-a");
+        unnamed.setClusterName(null);
+        when(clusters.list()).thenReturn(List.of(unnamed));
+        when(clusters.snapshot("id-a")).thenReturn(snap(List.of()));
+        when(middleware.liveStatuses("id-a")).thenReturn(List.of(new MiddlewareService.LiveStatus(null, "t", "READY")));
+
+        PlatformOverviewView view = service.overview();
+
+        assertThat(view.clusters().connected()).isOne();
+        assertThat(view.clusters().middlewareUnavailableNames()).containsExactly("id-a");
+        assertThat(view.middleware()).isNull();
+        assertThat(view.byNamespace()).isEmpty();
+    }
+
+    /** 统计行的名称可以乱序返回，零值行仍参与命名空间分布，资源卡不显示无资源的明细。 */
+    @Test
+    void completeUnorderedRowsKeepEmptyNamespacesAndMatchClusterCategories() {
+        protection.setProtectedNamespaces(List.of("system"));
+        when(clusters.snapshot("A")).thenReturn(snap(List.of("allocated", "system", "free")));
+        when(allocations.listAll()).thenReturn(List.of(alloc("A", "allocated"), alloc("A", "system")));
+        when(stats.rows(eq(null), eq("A"), any())).thenReturn(List.of(
+                slice("system", 0, null), slice("free", 0, null), slice("allocated", 0, null)));
+
+        PlatformOverviewView view = service.overview();
+
+        assertThat(view.clusters().connected()).isOne();
+        assertThat(view.namespaces()).isEqualTo(new PlatformOverviewView.Namespaces(1, 1, 1));
+        assertThat(view.tenants().allocatedNamespaces()).isEqualTo(2);
+        assertThat(view.byNamespace()).isEmpty();
+        assertThat(view.pods().total()).isZero();
+        assertThat(view.applications().total()).isZero();
+        assertThat(view.alertsFiring().total()).isZero();
+    }
+
+    /** 缺项、重复或错名都不能拼成一份可用快照，即使行数刚好相同。 */
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "nullList", "empty", "missing", "nullRow", "noStat", "duplicate", "foreign", "extra", "error"
+    })
+    void incompleteClusterIsExcludedFromEverythingIncludingDatabaseCounts(String scenario) {
+        when(clusters.snapshot("A")).thenReturn(snap(List.of("one", "two")));
+        when(clusters.snapshot("B")).thenReturn(snap(List.of("one")));
+        when(stats.rows(eq(null), eq("B"), any())).thenReturn(List.of(slice("one", 3, null)));
+        NamespaceSnapshotDTO first = slice("one", 8, BigDecimal.TEN);
+        when(stats.rows(eq(null), eq("A"), any())).thenAnswer(call -> switch (scenario) {
+            case "nullList" -> null;
+            case "empty" -> List.of();
+            case "missing" -> List.of(first);
+            case "nullRow" -> Arrays.asList(first, null);
+            case "noStat" -> List.of(first, new NamespaceSnapshotDTO());
+            case "duplicate" -> List.of(first, first);
+            case "foreign" -> List.of(first, slice("another", 1, null));
+            case "extra" -> List.of(first, slice("two", 1, null), slice("another", 1, null));
+            case "error" -> throw new IllegalStateException("read failed");
+            default -> throw new AssertionError(scenario);
+        });
+
+        PlatformOverviewView view = service.overview();
+
+        assertThat(view.clusters().unavailableIds()).containsExactly("A");
+        assertThat(view.clusters().connected()).isOne();
+        assertThat(view.pods().total()).isEqualTo(3);
+        assertThat(view.nodes().ready()).isEqualTo(2);
+        assertThat(view.capacity().cpuAllocatable()).isEqualByComparingTo("8");
+        assertThat(view.quota()).isNull();
+        assertThat(view.byNamespace()).extracting(PlatformOverviewView.NamespaceCounts::clusterId).containsExactly("B");
+        verify(middleware, never()).liveStatuses("A");
+        verify(apps, never()).countByStatus(eq("A"), any());
+        verify(alerts, never()).countFiringByNamespace(eq("A"), any(), any());
+        verify(apps).countByStatus("B", null);
+        verify(alerts).countFiringByNamespace("B", null, null);
+    }
+
+    /** 已经查到的部分结果不能作为整个平台的总数。未出错的卡片和命名空间定位继续可用。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"apps", "alerts", "both"})
+    void databaseFailureOnlyAffectsItsOwnCard(String failed) {
+        when(clusters.snapshot(any())).thenReturn(snap(List.of("demo")));
+        when(stats.rows(eq(null), any(), any())).thenReturn(List.of(slice("demo", 2, BigDecimal.TEN)));
+        StatusCount ready = new StatusCount();
+        ready.setStatus("READY");
+        ready.setCount(4);
+        when(apps.countByStatus("A", null)).thenReturn(List.of(ready));
+        when(alerts.countFiringByNamespace("A", null, null)).thenReturn(List.of(
+                new PlatformAlertEventMapper.NamespaceSeverityCount("demo", "critical", 2)));
+        if (!"alerts".equals(failed)) {
+            when(apps.countByStatus("B", null)).thenThrow(new DataAccessResourceFailureException("app lookup"));
+        }
+        if (!"apps".equals(failed)) {
+            when(alerts.countFiringByNamespace("B", null, null))
+                    .thenThrow(new DataAccessResourceFailureException("alert lookup"));
+        }
+
+        PlatformOverviewView view = service.overview();
+
+        assertThat(view.clusters().connected()).isEqualTo(2);
+        assertThat(view.pods().running()).isEqualTo(4);
+        assertThat(view.quota().cpuHard()).isEqualByComparingTo("20");
+        if ("apps".equals(failed)) {
+            assertThat(view.alertsFiring().total()).isEqualTo(2);
+            assertThat(view.alertsFiring().byNamespace()).singleElement()
+                    .satisfies(row -> assertThat(row.clusterId()).isEqualTo("A"));
+        } else {
+            assertThat(view.alertsFiring()).isNull();
+        }
+        if ("alerts".equals(failed)) {
+            assertThat(view.applications().total()).isEqualTo(4);
+        } else {
+            assertThat(view.applications()).isNull();
+        }
+    }
+
+    /** 探活与首个集群采样必须重叠。所有依赖调用者身份的采样仍在原线程按集群顺序执行。 */
+    @Test
+    void healthOverlapsSamplingAndClustersStaySequentialOnTheCallerThread() {
+        Thread caller = Thread.currentThread();
+        CountDownLatch probing = new CountDownLatch(1);
+        CountDownLatch sampling = new CountDownLatch(1);
+        when(health.probe()).thenAnswer(call -> {
+            assertThat(Thread.currentThread()).isNotSameAs(caller);
+            probing.countDown();
+            assertThat(sampling.await(5, TimeUnit.SECONDS)).isTrue();
+            return new PlatformHealthProbe.ServiceHealth(1, 2, List.of("auth"));
+        });
+        K8sCluster inactive = cluster("disabled");
+        inactive.setEnabled(0);
+        when(clusters.list()).thenReturn(List.of(cluster("A"), inactive, cluster("B")));
+        when(clusters.snapshot(any())).thenAnswer(call -> {
+            assertThat(Thread.currentThread()).isSameAs(caller);
+            sampling.countDown();
+            assertThat(probing.await(5, TimeUnit.SECONDS)).isTrue();
+            return snap(List.of("one"));
+        });
+        when(stats.rows(eq(null), any(), any())).thenAnswer(call -> {
+            assertThat(Thread.currentThread()).isSameAs(caller);
+            return List.of(slice("one", 1, null));
+        });
+        when(middleware.liveStatuses(any())).thenAnswer(call -> {
+            assertThat(Thread.currentThread()).isSameAs(caller);
+            return List.of();
+        });
+        when(apps.countByStatus(any(), any())).thenAnswer(call -> {
+            assertThat(Thread.currentThread()).isSameAs(caller);
+            return List.of();
+        });
+        when(alerts.countFiringByNamespace(any(), any(), any())).thenAnswer(call -> {
+            assertThat(Thread.currentThread()).isSameAs(caller);
+            return List.of();
+        });
+
+        PlatformOverviewView view = service.overview();
+
+        assertThat(view.services().down()).containsExactly("auth");
+        assertThat(view.clusters().connected()).isEqualTo(2);
+        assertThat(view.clusters().unavailable()).isZero();
+        verify(clusters, never()).snapshot("disabled");
+        InOrder order = Mockito.inOrder(clusters, stats, middleware, apps, alerts);
+        order.verify(clusters).snapshot("A");
+        order.verify(stats).rows(null, "A", List.of("one"));
+        order.verify(middleware).liveStatuses("A");
+        order.verify(clusters).snapshot("B");
+        order.verify(stats).rows(null, "B", List.of("one"));
+        order.verify(middleware).liveStatuses("B");
+        order.verify(apps).countByStatus("A", null);
+        order.verify(alerts).countFiringByNamespace("A", null, null);
     }
 
     @Test
@@ -255,7 +499,8 @@ class PlatformOverviewServiceTest {
 
     @Test
     void byNamespaceCarriesMiddlewareBucketsIncludingNamespacesWithoutPods() {
-        when(clusters.snapshot("A")).thenReturn(snap(List.of("demo", "cache")));
+        // 中间件台账可能比集群资源快照更新，cache 只出现在实时中间件名单中。
+        when(clusters.snapshot("A")).thenReturn(snap(List.of("demo")));
         when(stats.rows(eq(null), eq("A"), any())).thenReturn(List.of(slice("demo", 2, null)));
         when(middleware.liveStatuses("A")).thenReturn(List.of(
                 new MiddlewareService.LiveStatus("demo", "t1", "FAILED"),

@@ -4,6 +4,7 @@ import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.app.AppGatewayHttps;
 import com.coding.common.models.k8s.dto.GatewayListenerDTO;
+import com.coding.common.models.k8s.dto.ReleaseInstallSpecDTO;
 import com.coding.data.models.system.PlatformIngressPort;
 import com.coding.platformapi.components.HboneWindows;
 import com.coding.platformapi.components.IngressPortPool;
@@ -52,6 +53,8 @@ public final class IstioInstallHandler implements ComponentInstallHandler {
     @RequiredArgsConstructor
     private final class IstioInstall implements Prepared {
         private final IstioHttps https;
+        // 每次 prepareInputs 创建独立实例，发布前预检和发布后写入共用这一份渲染结果。
+        private List<GatewayListenerDTO> listeners;
 
         @Override
         public List<ReleaseSpec> configureReleases(InstallForm form, InstallValues values, List<ReleaseSpec> merged) {
@@ -60,6 +63,25 @@ public final class IstioInstallHandler implements ComponentInstallHandler {
             // 再核对网格 HTTP/2 的流窗口、连接窗口和并发流配置。
             validateHboneWindows(merged);
             return merged;
+        }
+
+        @Override
+        public List<ReleaseSpec> resolveValues(List<ReleaseSpec> releases, Map<String, String> variables) {
+            List<ReleaseSpec> resolved = InstallValues.resolve(releases, variables);
+            // 从解析后的端口表生成监听，参数错误在保存操作记录及发布 Helm 之前返回。
+            listeners = GatewayValues.externalGatewayListeners(resolved);
+            if (listeners.isEmpty() && (https.settings() != null || GatewayValues.allowedListenerLabels(resolved) != null)) {
+                throw new CloudPlatformException(EnumResponseType.ERROR,
+                        "应用端口池或应用 HTTPS 依赖 external-gateway，请至少保留一条监听");
+            }
+            return resolved;
+        }
+
+        @Override
+        public void configureSpec(ReleaseInstallSpecDTO spec) {
+            if ("istio-gateway".equals(spec.getChartCode())) {
+                spec.setGatewayListeners(listeners);
+            }
         }
 
         @Override
@@ -80,14 +102,15 @@ public final class IstioInstallHandler implements ComponentInstallHandler {
                 applyCertificate(clusterId, https);
             }
             // 先按端口表配置网关。启用 HTTPS 时写入失败会阻止后续监听和追踪同步。
-            applyGateway(clusterId, task.releases(), https.settings());
+            String gatewayNote = applyGateway(clusterId, listeners, GatewayValues.allowedListenerLabels(task.releases()),
+                    https.settings());
             if (https.changed()) {
                 // 仅域名或 Secret 名改变时同步各命名空间的监听，同名 Secret 换证无需同步。
                 syncHttpsListeners(clusterId);
             }
             // 追踪规则绑定应用网关，采样率取 OTel 最近一次成功配置。
             telemetry.applyIngressTelemetry(task, null);
-            return null;
+            return gatewayNote;
         }
     }
 
@@ -210,27 +233,33 @@ public final class IstioInstallHandler implements ComponentInstallHandler {
     }
 
     /** 将网关绑定到入口服务。缺少 HTTPS 设置时，监听配置失败仍允许继续安装后联动。 */
-    private void applyGateway(String clusterId, List<ReleaseSpec> releases, AppGatewayHttps.Settings settings) {
+    private String applyGateway(String clusterId, List<GatewayListenerDTO> listeners, Map<String, String> labels,
+                                AppGatewayHttps.Settings settings) {
         try {
-            // 从端口表中提取网关监听器，跳过只做 Service 端口映射的行。
-            List<GatewayListenerDTO> listeners = GatewayValues.externalGatewayListeners(releases);
-            // 按端口池限定允许的监听器，已配置 HTTPS 时同时下发证书引用和域名。
-            boolean applied = !listeners.isEmpty() && (settings == null
+            // 表单已确认仅保留 Service，清理 Istio 静态监听时仍须保留 Harbor 的 HTTPS 入口。
+            if (listeners.isEmpty()) {
+                return client.clearExternalGatewayListeners(clusterId, "istio")
+                        ? null : "Istio 旧监听未清理，请检查 external-gateway 后重试";
+            }
+            // 启用应用 HTTPS 时同步写入域名和证书引用，未启用时只下发端口与准入标签。
+            boolean applied = settings == null
                     ? client.ensureExternalGateway(clusterId, "istio-system", "external-gateway", "external-gateway",
-                            listeners, GatewayValues.allowedListenerLabels(releases))
+                            listeners, labels)
                     : client.ensureExternalGateway(clusterId, "istio-system", "external-gateway", "external-gateway",
-                            listeners, GatewayValues.allowedListenerLabels(releases), settings));
-            if (!applied) {
-                throw new IllegalStateException("Gateway API CRD 未就绪或端口表没有可监听的端口");
+                            listeners, labels, settings);
+            if (applied) {
+                return null;
             }
+            log.warn("集群 {} 下发 external-gateway 时 Gateway API CRD 未就绪", clusterId);
         } catch (RuntimeException failure) {
-            // 沿用历史 HTTPS 设置时也要求网关下发成功，未配置 HTTPS 时仅记录警告。
-            if (settings != null) {
-                throw new IllegalStateException("Istio 已安装，但 external-gateway HTTPS 配置下发失败，请核对 Gateway API 和端口表");
-            }
-            log.warn("集群 {} 的 Istio 已安装，但 external-gateway CR 下发失败（不影响操作结果）: {}",
-                    clusterId, failure.getMessage());
+            // 上游错误可能包含完整资源或证书信息，只记录故障类别。
+            log.warn("集群 {} 下发 external-gateway 失败，异常类型 {}", clusterId, failure.getClass().getSimpleName());
         }
+        // 沿用历史 HTTPS 设置时也要求网关下发成功，否则保留 Helm 成功并在操作记录中提示用户。
+        if (settings != null) {
+            throw new IllegalStateException("Istio 已安装，但 external-gateway HTTPS 配置下发失败，请核对 Gateway API 和端口表");
+        }
+        return "Istio 已安装，但 external-gateway 监听未同步，请核对 Gateway API、入口 Service 和端口表后重试";
     }
 
     /** 尝试同步所有使用 HTTPS 的命名空间，最后汇总失败数。 */

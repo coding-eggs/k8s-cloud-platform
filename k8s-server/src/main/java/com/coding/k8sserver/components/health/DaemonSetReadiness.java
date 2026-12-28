@@ -71,11 +71,13 @@ final class DaemonSetReadiness {
     }
 
     /** 副本数矛盾时继续等待，全部可用时直接通过。仅在需要进一步核对离线节点时返回 null。 */
-    private static Result checkReplicas(DaemonSetStatus status, int desired, int available, int updated) {
-        if (updated < available || updated > desired) {
+    private static Result checkReplicas(DaemonSetStatus status, int desired, int available, int updated,
+                                        boolean onDelete) {
+        int requiredUpdates = onDelete ? 0 : available;
+        if (updated < requiredUpdates || updated > desired) {
             return waitFor("等待在线节点更新到当前版本");
         }
-        if (!Objects.equals(status.getNumberReady(), available)
+        if (available > desired || !Objects.equals(status.getNumberReady(), available)
                 || (status.getNumberUnavailable() != null && status.getNumberUnavailable() != desired - available)) {
             return waitFor("等待副本可用，当前 " + available + "/" + desired);
         }
@@ -96,17 +98,20 @@ final class DaemonSetReadiness {
             return waitFor("等待控制器处理最新配置");
         }
         int desired = status.getDesiredNumberScheduled();
-        if (desired == 0) {
-            return new Result(null, List.of());
-        }
+        // 目标节点数降为零时，也要等不再符合调度条件的节点清除旧 Pod。
         if (!Objects.equals(status.getCurrentNumberScheduled(), desired)
                 || !Objects.equals(status.getNumberMisscheduled(), 0)) {
             return waitFor("等待所有目标节点完成调度");
         }
+        if (desired == 0) {
+            return new Result(null, List.of());
+        }
         int available = Objects.requireNonNullElse(status.getNumberAvailable(), 0);
         int updated = Objects.requireNonNullElse(status.getUpdatedNumberScheduled(), 0);
-        // 即使可用数已达到目标，更新数和就绪数也必须匹配。
-        Result counts = checkReplicas(status, desired, available, updated);
+        // 与运行期诊断一致，手动删除策略不等待旧 Pod 自动替换。
+        boolean onDelete = ComponentReplicas.isOnDelete(ds);
+        // 先核对副本计数，仅在仍有不可用副本时继续检查离线豁免。
+        Result counts = checkReplicas(status, desired, available, updated, onDelete);
         if (counts != null) {
             return counts;
         }
@@ -121,9 +126,9 @@ final class DaemonSetReadiness {
         Map<String, String> offline = offlineNodes(current);
         // 未被豁免的 Pod 必须落到明确就绪的节点上。
         Set<String> online = onlineNodeNames(current);
-        // 仅部分更新时才需要额外读取版本。全离线时仍须逐一核对每个副本的归属。
+        // 控制器和 Pod 分开读取，滚动更新即使上报全部更新，豁免离线副本前仍须核对在线 Pod 版本。
         String hash = null;
-        if (available > 0 && updated < desired) {
+        if (available > 0 && !onDelete) {
             // 从本控制器的修订记录识别当前模板，版本不明确时继续等待。
             hash = currentHash(uid, revisions.get());
             if (hash == null || hash.isBlank()) {
@@ -152,7 +157,7 @@ final class DaemonSetReadiness {
             }
             boolean ready = state.getConditions().stream()
                     .anyMatch(c -> "Ready".equals(c.getType()) && "True".equals(c.getStatus()));
-            // 离线节点上的旧 Pod 可能会一直停在 Terminating，在线节点必须完成替换。
+            // 原有离线节点上的 Pod 可能一直停在 Terminating，在线节点不豁免正在删除的 Pod。
             if (!ready && offline.containsKey(node) && offline.get(node).equals(before.get(node))) {
                 ignored.add(node);
                 continue;

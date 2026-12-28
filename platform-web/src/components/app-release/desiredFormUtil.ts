@@ -1,4 +1,5 @@
 import { restrictedVolumeMessage } from '@/utils/businessResources'
+import { projectedModeProblem } from '@/utils/workloadSubmit'
 /**
  * 服务期望配置表单的共用小工具（服务配置页与灰度对话框共用）。
  *
@@ -154,7 +155,9 @@ function volumeProblem(v: VolumeDef, i: number, list: VolumeDef[], isAdmin: bool
       return HOST_PATH_TYPES.includes(v.hostPath?.type ?? '') ? '' : 'hostPath 类型不支持'
     }
     case 'projected':
-      return (v.projected?.sources ?? []).length ? '' : 'projected 至少需要一个投影来源'
+      if (!v.projected?.sources?.length) return 'projected 至少需要一个投影来源'
+      // 应用和工作负载共用编辑器，权限按同一十进制范围检查。
+      return projectedModeProblem(v.projected)
     case 'downwardAPI':
       return (v.downwardAPI?.items ?? []).length ? '' : 'downwardAPI 至少需要一个文件项'
     case 'csi':

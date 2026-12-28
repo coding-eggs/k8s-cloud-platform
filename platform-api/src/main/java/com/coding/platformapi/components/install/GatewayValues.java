@@ -1,5 +1,8 @@
 package com.coding.platformapi.components.install;
 
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.k8s.GatewayListenerRules;
 import com.coding.common.models.k8s.dto.GatewayListenerDTO;
 import com.coding.platformapi.components.IngressPortPool;
 import com.coding.platformapi.components.ReleaseSpec;
@@ -37,46 +40,51 @@ public final class GatewayValues {
         ReleaseSpec gateway = releases.stream()
                 .filter(r -> "external-gateway".equals(r.releaseName()))
                 .findFirst().orElse(null);
-        if (gateway == null) {
-            return List.of();
+        List<Map<String, Object>> rows = gateway == null ? List.of() : portRows(gateway);
+        if (rows.isEmpty()) {
+            // 缺失端口表不能当作用户明确选择全部「仅 Service」，否则可能误清理现有网关。
+            throw new CloudPlatformException(EnumResponseType.ERROR, "Istio 入口至少需要一个 Service 端口");
         }
-        Object service = gateway.contractValues().get("service");
-        if (!(service instanceof Map<?, ?> svc) || !(svc.get("ports") instanceof List<?> rows)) {
-            return List.of();
-        }
-        List<GatewayListenerDTO> out = new ArrayList<>();
-        for (Object o : rows) {
-            if (!(o instanceof Map<?, ?> row)) {
-                continue;
-            }
+        List<GatewayListenerDTO> listeners = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
             Object listener = row.get("listener");
-            String protocol = listener == null ? "" : listener.toString().trim().toUpperCase(Locale.ROOT);
-            if (protocol.isEmpty()) {
+            if (listener == null || listener.toString().isBlank()) {
                 continue;
             }
-            // 网关监听 Service 转发到的目标端口，未指定 targetPort 时才使用 port。
-            Object port = row.get("targetPort") != null ? row.get("targetPort") : row.get("port");
-            if (!(port instanceof Number n) || n.intValue() < 1 || n.intValue() > 65535) {
-                continue;
-            }
-            GatewayListenerDTO dto = new GatewayListenerDTO();
-            Object name = row.get("name");
-            dto.setName(name == null || name.toString().isBlank() ? "port-" + n.intValue() : name.toString());
-            dto.setPort(n.intValue());
-            dto.setProtocol(protocol);
-            // 未指定模式时，HTTPS 默认终止 TLS，TLS 默认透传。透传时无需引用证书。
-            boolean tlsProtocol = "HTTPS".equals(protocol) || "TLS".equals(protocol);
-            Object mode = row.get("tlsMode");
-            String tlsMode = mode == null || mode.toString().isBlank()
-                    ? ("HTTPS".equals(protocol) ? "Terminate" : "Passthrough")
-                    : mode.toString();
-            dto.setTlsMode(tlsProtocol ? tlsMode : null);
-            Object secret = row.get("tlsSecret");
-            dto.setTlsSecret(tlsProtocol && !"Passthrough".equals(tlsMode) && secret != null
-                    ? secret.toString() : null);
-            out.add(dto);
+            // 只为显式监听取数字目标端口。仅 Service 的行仍可使用命名 targetPort。
+            listeners.add(listenerOf(row, listener.toString().trim().toUpperCase(Locale.ROOT)));
         }
-        return out;
+        GatewayListenerRules.validate(listeners, false);
+        return listeners;
+    }
+
+    /** Service 的传输协议决定哪些流量能到达 Envoy，协议和目标端口必须与监听一致。 */
+    private static GatewayListenerDTO listenerOf(Map<String, Object> row, String protocol) {
+        String transport = "UDP".equals(protocol) ? "UDP" : "TCP";
+        Object serviceProtocol = row.get("protocol") == null ? "TCP" : row.get("protocol");
+        if (!transport.equals(serviceProtocol)) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, "Gateway 监听需要使用 " + transport + " Service 端口");
+        }
+        int servicePort = numericPort(row.get("port"), "port");
+        int target = row.get("targetPort") == null ? servicePort : numericPort(row.get("targetPort"), "targetPort");
+        GatewayListenerDTO dto = new GatewayListenerDTO();
+        Object name = row.get("name");
+        dto.setName(name == null || name.toString().isBlank() ? "port-" + target : name.toString());
+        dto.setPort(target);
+        dto.setProtocol(protocol);
+        dto.setTlsMode(row.get("tlsMode") == null ? null : row.get("tlsMode").toString());
+        dto.setTlsSecret(row.get("tlsSecret") == null ? null : row.get("tlsSecret").toString());
+        return dto;
+    }
+
+    /** 拒绝命名端口、小数和溢出值，不能截断后监听到另一个端口。 */
+    private static int numericPort(Object value, String field) {
+        if (!(value instanceof Number number) || number.intValue() < 1 || number.intValue() > 65535
+                || number.doubleValue() != number.intValue()) {
+            throw new CloudPlatformException(EnumResponseType.ERROR,
+                    "启用 Gateway 监听时 " + field + " 必须是 1-65535 的整数");
+        }
+        return number.intValue();
     }
 
     /** 端口池启用时 Gateway 才放行 ListenerSet；停用 = null（k8s-server 去掉 allowedListeners） */
@@ -88,7 +96,7 @@ public final class GatewayValues {
                 .orElse(null);
     }
 
-    /** 提取网关中可用于端口占用检查的映射，跳过历史数据中的非对象行。 */
+    /** 读取已经补齐历史默认值的 Service 端口行，供端口占用检查和监听生成共用。 */
     @SuppressWarnings("unchecked")
     static List<Map<String, Object>> portRows(ReleaseSpec gateway) {
         List<Map<String, Object>> rows = new ArrayList<>();
@@ -97,9 +105,10 @@ public final class GatewayValues {
             return rows;
         }
         for (Object o : list) {
-            if (o instanceof Map<?, ?> m) {
-                rows.add((Map<String, Object>) m);
+            if (!(o instanceof Map<?, ?> m)) {
+                throw new CloudPlatformException(EnumResponseType.ERROR, "Istio 端口行不能为空或非对象");
             }
+            rows.add((Map<String, Object>) m);
         }
         return rows;
     }
@@ -158,7 +167,7 @@ public final class GatewayValues {
         List<Map<String, Object>> enriched = new ArrayList<>();
         for (Object o : rows) {
             if (!(o instanceof Map<?, ?> raw)) {
-                continue;
+                throw new CloudPlatformException(EnumResponseType.ERROR, "Istio 端口行不能为空或非对象");
             }
             Map<String, Object> row = new LinkedHashMap<>((Map<String, Object>) raw);
             if (row.get("listener") == null) {

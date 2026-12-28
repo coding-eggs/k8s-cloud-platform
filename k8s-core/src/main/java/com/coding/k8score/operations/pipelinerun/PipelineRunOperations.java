@@ -6,6 +6,9 @@ import com.coding.common.models.k8s.dto.PipelineRunDTO;
 import com.coding.k8score.converter.impl.pipeline.PipelineRunConverter;
 import com.coding.k8score.operations.NamespacedOperations;
 import com.coding.k8score.pipeline.PipelineCanvasOperations;
+import com.coding.k8score.pipeline.PipelineCredentialFile;
+import io.fabric8.kubernetes.api.model.KeyToPath;
+import io.fabric8.kubernetes.api.model.KeyToPathBuilder;
 import com.coding.k8score.pipeline.PipelineRenderer;
 import io.fabric8.knative.pkg.apis.Condition;
 import io.fabric8.kubernetes.api.model.EmptyDirVolumeSource;
@@ -41,8 +44,9 @@ import com.coding.common.models.pipeline.PipelineCacheStatusDTO;
 import com.coding.common.models.pipeline.PipelineConnectionRef;
 import com.coding.common.models.pipeline.PipelineRunSnapshotDTO;
 import com.coding.common.models.pipeline.PipelineStepRefDTO;
-import io.fabric8.tekton.v1.PipelineSpec;
+import io.fabric8.tekton.v1.PipelineTask;
 import io.fabric8.tekton.v1.PipelineWorkspaceDeclaration;
+import io.fabric8.tekton.v1.WorkspacePipelineTaskBinding;
 import io.fabric8.tekton.v1.WorkspaceBinding;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.util.StringUtils;
@@ -55,6 +59,7 @@ import java.util.Base64;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -411,11 +416,11 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
             throw new CloudPlatformException(EnumResponseType.PIPELINE_INVALID,
                     "创建流水线运行必须带画布");
         }
-        // ① 先把凭据建成 Secret（有连接才建）—— Pod 起来时要读得到它
-        // ⚠️ 两次 K8s 调用都要把**集群的原话**带出来：以前任何失败都塌成 k8s-server 兜底的那句
-        //    「服务端异常」，用户在页面上看不到任何线索（2026-10-15 真环境撞到过）
+        // 先离线校验任务与连接。渲染和凭据投影使用同一份任务绑定，校验失败时不创建集群资源。
+        Map<String, String> encoded = new LinkedHashMap<>();
+        PipelineRun pr = buildRun(dto, null, encoded);
         try {
-            ensureCredsSecret(dto);
+            ensureCredsSecret(dto, encoded);
         } catch (KubernetesClientException e) {
             throw new CloudPlatformException(EnumResponseType.K8S_OPERATION_REJECTED,
                     "创建凭据 Secret 失败：" + apiMessage(e));
@@ -440,12 +445,13 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
         //    确认真用到了缓存 workspace 才去碰集群里那块卷 —— 不用的运行连一次 GET 都不发。
         PipelineRun created;
         try {
-            PipelineRun pr = buildRun(dto, null);
             if (declaresCache(pr)) {
                 // ⚠️ 先看**集群前提**：coschedule 不是 pipelineruns 时，一个 TaskRun 挂不了两块
                 //    PVC workspace（Tekton 会直接判失败）—— 那时只能退化成空目录。
                 //    这个事实由入口（controller）用 admin 凭据探好放进 dto，见 beforeCreate。
-                pr = buildRun(dto, dto.isCacheWorkspaceAllowed() ? ensureCachePvc(dto.getNamespace()) : null);
+                // 只替换缓存卷的来源，不二次渲染任务和凭据，以免时间戳标签随等待时间变化。
+                String cachePvc = dto.isCacheWorkspaceAllowed() ? ensureCachePvc(dto.getNamespace()) : null;
+                bindCache(pr, cachePvc);
             }
             // 同上：一次运行就是一条新对象，重名要先报错而不是把旧运行改掉。
             created = client.resources(PipelineRun.class).inNamespace(dto.getNamespace())
@@ -512,19 +518,20 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
      *                 缓存 workspace 退化成**本次运行自己的空目录**（能跑，只是不跨运行复用）
      */
     PipelineRun buildRun(PipelineRunDTO dto, String cachePvc) {
+        return buildRun(dto, cachePvc, new LinkedHashMap<>());
+    }
+
+    /** 将凭据文件单独交给 Secret 创建流程，运行对象仅携带挂载路径。 */
+    PipelineRun buildRun(PipelineRunDTO dto, String cachePvc, Map<String, String> encoded) {
         if (!StringUtils.hasText(dto.getWorkspacePvc())) {
             throw new CloudPlatformException(EnumResponseType.PIPELINE_INVALID,
                     "创建运行必须带工作区 PVC 名（platform-pipeline-ws-<运行名>）");
         }
         // ⚠️ 带上本次运行的连接：镜像节点要靠连接的 endpoint 拼目标地址，
         //    解析不出连接它就**拒渲染**（宁可不出来，也不产出必然失败的脚本）。
-        Map<String, PipelineConnectionRef> byId = new LinkedHashMap<>();
-        if (dto.getConnections() != null) {
-            for (PipelineConnectionRef c : dto.getConnections()) {
-                byId.put(c.id(), c);
-            }
-        }
+        Map<String, PipelineConnectionRef> byId = runtimeConnections(dto.getConnections());
         PipelineSpec spec = canvasOps.render(dto.getPipelineCanvasJson(), byId, dto.getSourcePins());
+        List<KeyToPath> files = credentialFiles(spec, byId, encoded);
 
         PipelineRun pr = new PipelineRun();
         // ⚠️ tekton-model 不初始化 metadata —— 不先 setMetadata 就 NPE
@@ -535,37 +542,84 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
 
         PipelineRunSpec runSpec = new PipelineRunSpec();
         runSpec.setPipelineSpec(spec);
-        runSpec.setWorkspaces(bindWorkspaces(spec, dto.getName(), dto.getWorkspacePvc(), cachePvc));
+        runSpec.setWorkspaces(bindWorkspaces(spec, dto.getName(), dto.getWorkspacePvc(), cachePvc, files));
         // ⚠️ 有意**不设** spec.timeouts —— 超时由平台判定（spec §4.2）。让 Tekton 自己超时
         // 会删掉 Pod，那批运行的日志必然丢失，与「日志进库」直接冲突。
         pr.setSpec(runSpec);
         return pr;
     }
 
-    /**
-     * 按本次运行引用到的连接建一个 Secret：`config.json`（推送凭据）+ `git-credentials`（.netrc）。
-     *
-     * <p>⚠️ 凭据**只以文件形式进 Pod**（挂成 workspace），绝不写进 step 的 script ——
-     * 后者会让凭据进 PipelineRun 的 spec，而预览页把渲染结果原样给用户看。
-     *
-     * <p>用 `createOrReplace`：重投 / 重建同一次运行时不会因为「已存在」而失败。
-     */
-    private void ensureCredsSecret(PipelineRunDTO dto) {
-        List<PipelineConnectionRef> conns = dto.getConnections();
-        if (conns == null || conns.isEmpty()) {
-            return;                       // 没引用连接就不建，Pod 里也就没有 creds 这个 workspace
+    /** 只有显式匿名才允许没有用户名和密钥。地址预览引用不能直接用于执行。 */
+    private static Map<String, PipelineConnectionRef> runtimeConnections(List<PipelineConnectionRef> connections) {
+        Map<String, PipelineConnectionRef> byId = new LinkedHashMap<>();
+        if (connections == null) {
+            return byId;
         }
-        Map<String, String> data = new HashMap<>();
-        data.put("config.json", dockerConfigJson(conns));
-        String netrc = netrc(conns);
-        if (!netrc.isEmpty()) {
-            data.put("git-credentials", netrc);
+        for (PipelineConnectionRef ref : connections) {
+            if (ref == null || !StringUtils.hasText(ref.id()) || !StringUtils.hasText(ref.host())) {
+                throw new CloudPlatformException(EnumResponseType.PIPELINE_INVALID, "连接信息不完整");
+            }
+            if (!ref.anonymous() && (!StringUtils.hasText(ref.username()) || !StringUtils.hasText(ref.secret()))) {
+                throw new CloudPlatformException(EnumResponseType.PIPELINE_INVALID, "连接凭据不完整，无法运行");
+            }
+            PipelineConnectionRef previous = byId.putIfAbsent(ref.id(), ref);
+            if (previous != null && !previous.equals(ref)) {
+                throw new CloudPlatformException(EnumResponseType.PIPELINE_INVALID, "同一连接出现了冲突的认证信息");
+            }
         }
+        return byId;
+    }
 
-        Map<String, String> encoded = new LinkedHashMap<>();
-        data.forEach((k, v) -> encoded.put(k, Base64.getEncoder()
-                .encodeToString(v.getBytes(StandardCharsets.UTF_8))));
+    /** 从实际任务绑定收集需要的文件。重复使用同一连接只写一次，未使用的连接不进入 Secret。 */
+    private static List<KeyToPath> credentialFiles(PipelineSpec spec, Map<String, PipelineConnectionRef> connections,
+                                                    Map<String, String> encoded) {
+        Set<String> required = new LinkedHashSet<>();
+        collectCredentialPaths(spec.getTasks(), required);
+        collectCredentialPaths(spec.getFinally(), required);
+        List<KeyToPath> items = new ArrayList<>();
+        for (PipelineConnectionRef connection : connections.values()) {
+            for (PipelineCredentialFile file : PipelineCredentialFile.values()) {
+                addCredentialFile(connection, file, required, encoded, items);
+            }
+        }
+        if (!required.isEmpty()) {
+            throw new CloudPlatformException(EnumResponseType.PIPELINE_INVALID, "找不到任务所需的连接凭据");
+        }
+        return items;
+    }
 
+    /** 普通任务和收尾任务都可能需要凭据，不能漏掉任一阶段。 */
+    private static void collectCredentialPaths(List<PipelineTask> tasks, Set<String> required) {
+        if (tasks == null) {
+            return;
+        }
+        tasks.stream().flatMap(task -> task.getWorkspaces().stream())
+                .filter(binding -> PipelineRenderer.CREDS_WORKSPACE.equals(binding.getName()))
+                .map(WorkspacePipelineTaskBinding::getSubPath)
+                .forEach(required::add);
+    }
+
+    /** 以连接 ID 和用途分隔目录，避免同一主机的其他项目账号覆盖当前节点。 */
+    private static void addCredentialFile(PipelineConnectionRef connection, PipelineCredentialFile file,
+                                          Set<String> required, Map<String, String> encoded, List<KeyToPath> items) {
+        String key = file.key(connection);
+        if (!required.remove(key)) {
+            return;
+        }
+        String content = switch (file) {
+            case GIT -> "machine " + connection.host() + " login " + connection.username()
+                    + " password " + connection.secret() + "\n";
+            case REGISTRY -> dockerConfigJson(connection);
+        };
+        encoded.put(key, Base64.getEncoder().encodeToString(content.getBytes(StandardCharsets.UTF_8)));
+        items.add(new KeyToPathBuilder().withKey(key).withPath(file.path(connection)).build());
+    }
+
+    /** 所有任务仍共用本次运行的 Secret 和回收机制，文件挂载范围由任务的 subPath 限制。 */
+    private void ensureCredsSecret(PipelineRunDTO dto, Map<String, String> encoded) {
+        if (encoded.isEmpty()) {
+            return;
+        }
         Secret secret = new SecretBuilder()
                 .withNewMetadata()
                 .withName(credsSecretName(dto.getName()))
@@ -578,31 +632,14 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
         client.secrets().inNamespace(dto.getNamespace()).resource(secret).createOrReplace();
     }
 
-    /** docker 的 config.json：`{"auths":{"<host>":{"auth":"base64(user:pass)"}}}` */
-    private static String dockerConfigJson(List<PipelineConnectionRef> conns) {
-        Map<String, Object> auths = new LinkedHashMap<>();
-        for (PipelineConnectionRef c : conns) {
-            if (c.username() == null || c.secret() == null || c.endpoint() == null) {
-                continue;                 // 匿名连接没有可写的东西
-            }
-            auths.put(hostOf(c.endpoint()), Map.of("auth", Base64.getEncoder().encodeToString(
-                    (c.username() + ":" + c.secret()).getBytes(StandardCharsets.UTF_8))));
+    /** 每个镜像连接只携带该账号的认证项，匿名仓库使用空配置。 */
+    private static String dockerConfigJson(PipelineConnectionRef connection) {
+        if (connection.anonymous()) {
+            return Serialization.asJson(Map.of("auths", Map.of()));
         }
-        return Serialization.asJson(Map.of("auths", auths));
-    }
-
-    /** git 用的 .netrc（每行一个 machine） */
-    private static String netrc(List<PipelineConnectionRef> conns) {
-        StringBuilder out = new StringBuilder();
-        for (PipelineConnectionRef c : conns) {
-            if (c.username() == null || c.secret() == null || c.endpoint() == null) {
-                continue;
-            }
-            out.append("machine ").append(hostOf(c.endpoint()))
-               .append(" login ").append(c.username())
-               .append(" password ").append(c.secret()).append('\n');
-        }
-        return out.toString();
+        String auth = Base64.getEncoder().encodeToString(
+                (connection.username() + ":" + connection.secret()).getBytes(StandardCharsets.UTF_8));
+        return Serialization.asJson(Map.of("auths", Map.of(connection.host(), Map.of("auth", auth))));
     }
 
     /**
@@ -613,6 +650,27 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
         return PipelineConnectionRef.hostOf(endpoint);
     }
 
+    /** 缓存不可用时保留首次绑定的 emptyDir，仅在取得 PVC 后替换来源。 */
+    private static void bindCache(PipelineRun run, String cachePvc) {
+        if (cachePvc == null) {
+            return;
+        }
+        run.getSpec().getWorkspaces().stream()
+                .filter(binding -> PipelineRenderer.CACHE_WORKSPACE.equals(binding.getName()))
+                .forEach(binding -> bindCache(binding, cachePvc));
+    }
+
+    private static void bindCache(WorkspaceBinding binding, String cachePvc) {
+        if (cachePvc == null) {
+            binding.setEmptyDir(new EmptyDirVolumeSource());
+            return;
+        }
+        PersistentVolumeClaimVolumeSource src = new PersistentVolumeClaimVolumeSource();
+        src.setClaimName(cachePvc);
+        binding.setEmptyDir(null);
+        binding.setPersistentVolumeClaim(src);
+    }
+
     /**
      * 给 spec 里声明的每个 workspace 配绑定 —— **一个都不能漏**（缺了 Tekton 直接拒绝）。
      *
@@ -621,7 +679,7 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
      * 缓存那个绑到**长期保留的那块 PVC**（拿不到就退化成空目录）。
      */
     private static List<WorkspaceBinding> bindWorkspaces(PipelineSpec spec, String runName,
-                                                         String workspacePvc, String cachePvc) {
+                                                         String workspacePvc, String cachePvc, List<KeyToPath> files) {
         if (spec.getWorkspaces() == null || spec.getWorkspaces().isEmpty()) {
             return List.of();
         }
@@ -633,22 +691,14 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
             if (PipelineRenderer.CREDS_WORKSPACE.equals(decl.getName())) {
                 SecretVolumeSource secret = new SecretVolumeSource();
                 secret.setSecretName(credsSecretName(runName));
+                secret.setItems(files);
                 b.setSecret(secret);
                 out.add(b);
                 continue;
             }
 
             if (PipelineRenderer.CACHE_WORKSPACE.equals(decl.getName())) {
-                if (cachePvc == null) {
-                    // 退化：这个集群给不了共享卷（或它还没绑上）→ 给本次运行一个自己的空目录。
-                    // 工具照写不误（/cache 存在），只是**不跨运行复用** —— 有意的降级：
-                    // 宁可每次都重下，也不要为了缓存把整条流水线卡住或判失败
-                    b.setEmptyDir(new EmptyDirVolumeSource());
-                } else {
-                    PersistentVolumeClaimVolumeSource src = new PersistentVolumeClaimVolumeSource();
-                    src.setClaimName(cachePvc);
-                    b.setPersistentVolumeClaim(src);
-                }
+                bindCache(b, cachePvc);
                 out.add(b);
                 continue;
             }

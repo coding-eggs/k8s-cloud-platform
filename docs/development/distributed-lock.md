@@ -22,6 +22,14 @@ Harbor 使用 `harbor-project:<clusterId>:<project>`。现有 Redis 键与此前
 
 公共执行器沿用调用方的事务上下文。Harbor 在项目锁入口挂起外层事务，取得锁后重新读取已提交的台账，并在释放锁前完成数据库写入。其他业务如需事务提交后再放锁，可在锁回调内调用自己定义事务边界的服务方法。流水线归档继续按单次运行取得 MySQL 行锁。
 
+## 告警触发、恢复与中断检查
+
+平台 API 以 `alert-delivery:<eventId>` 为锁键。触发与恢复即使使用不同渠道，也按同一个告警事件互斥。发送前会复核数据库中的事件状态，排队期间已经恢复的触发不再外发。不同事件可以并发处理。
+
+一封邮件涉及多个事件时，[投递服务](../../platform-api/src/main/java/com/coding/platformapi/notify/AlertDeliveryService.java)按事件主键升序调用 `acquire`，整组最多等待五分钟，最后按相反顺序关闭句柄。锁由当前线程持有，发送和退避期间由 Redisson 续期，不依赖跨网络调用的数据库事务。未取得锁的事件不领取、不发送，后续同状态推送仍可处理。已领取后失去锁则停止发送。锁无法撤回已经交给 SMTP 的邮件。
+
+[中断检查](../../platform-api/src/main/java/com/coding/platformapi/notify/AlertDeliveryRecovery.java)在启动时及之后每分钟执行，针对超过五分钟的待发记录立即尝试取得同一把锁。锁被占用时跳过，成功后按主键、原状态和截止时间更新为 `UNKNOWN`。该状态保留去重键，运维可核对邮件是否已收到，平台不会自动补发。
+
 ## 复验
 
 在装有 Redis 服务端的环境，从仓库根目录运行以下命令，可验证公共执行器和 Harbor 双客户端并发场景。Windows 可另传 `"-Dredis.test.executable=本机 redis-server.exe 的完整路径"`。用例启动独立的本机 Redis。

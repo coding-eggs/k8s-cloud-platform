@@ -144,4 +144,27 @@ class RuleSourceResolverTest {
 
         assertThat(resolver.crNameOf("c1", "t1", event("mon-app", "Gone"))).isNull();
     }
+
+    /** 调整集群返回顺序不能把同一告警交给另一个规则的收件人。 */
+    @Test
+    void ambiguousCrNeverSelectsTheFirstBinding() {
+        K8sClient k8s = mock(K8sClient.class);
+        RuleSourceResolver resolver = new RuleSourceResolver(k8s);
+        PrometheusRuleDTO first = cr("ns", "a", "one", "CPU");
+        PrometheusRuleDTO second = cr("ns", "b", "two", "CPU");
+        doReturn(List.of(first, second), List.of(second, first)).when(k8s).list(any());
+
+        assertThat(resolver.crNameOf("c1", "t1", event("ns", "CPU"))).isNull();
+        assertThat(resolver.crNameOf("c1", "t1", event("ns", "CPU"))).isNull();
+    }
+
+    /** 绑定保存在 CR 上，同一 CR 中多个组仍能确定唯一收件人配置。 */
+    @Test
+    void multipleGroupsOnOneCrStillIdentifyOneBinding() {
+        K8sClient k8s = mock(K8sClient.class);
+        PrometheusRuleDTO first = cr("ns", "a", "one", "CPU");
+        PrometheusRuleDTO second = cr("ns", "a", "two", "CPU");
+        doReturn(List.of(first, second)).when(k8s).list(any());
+        assertThat(new RuleSourceResolver(k8s).crNameOf("c1", "t1", event("ns", "CPU"))).isEqualTo("a");
+    }
 }

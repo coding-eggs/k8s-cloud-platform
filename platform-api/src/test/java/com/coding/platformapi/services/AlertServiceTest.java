@@ -281,7 +281,7 @@ class AlertServiceTest {
 
     // ---------- 投递状态 ----------
 
-    /** 回填最新一次投递的状态（SQL 已按 id desc，第一条就是最新）。 */
+    /** 旧版保存的 SMTP 诊断正文只留在库中，查询接口不返回主机或邮箱。 */
     @Test
     void delivery_status_is_filled_from_the_latest_delivery_row() {
         asPlatformAdmin();
@@ -291,13 +291,37 @@ class AlertServiceTest {
         AlertDelivery d = new AlertDelivery();
         d.setEventId(7L);
         d.setStatus("FAILED");
-        d.setLastError("smtp down");
+        d.setLastError("550 mailbox@example.invalid via internal.smtp.invalid");
         when(deliveries.selectLatestByEventIds(List.of(7L))).thenReturn(List.of(d));
 
         svc.list(req());
 
         assertThat(e.getDeliveryStatus()).isEqualTo("FAILED");
-        assertThat(e.getDeliveryError()).isEqualTo("smtp down");
+        assertThat(e.getDeliveryError()).isEqualTo("通知发送失败，请检查通知渠道配置");
+    }
+
+    /** 有明确业务原因时保留提示，结果未知的行不能显示为已发送或普通失败。 */
+    @Test
+    void knownDeliveryReasonsRemainVisible() {
+        asPlatformAdmin();
+        PlatformAlertEvent failed = event("mon-app", "CPU");
+        failed.setId(1L);
+        PlatformAlertEvent unknown = event("mon-app", "RAM");
+        unknown.setId(2L);
+        when(mapper.query(any())).thenReturn(List.of(failed, unknown));
+        AlertDelivery noMailbox = new AlertDelivery();
+        noMailbox.setEventId(1L);
+        noMailbox.setStatus("FAILED");
+        noMailbox.setLastError("无有效收件人");
+        AlertDelivery pending = new AlertDelivery();
+        pending.setEventId(2L);
+        pending.setStatus("UNKNOWN");
+        pending.setLastError("old diagnostic");
+        when(deliveries.selectLatestByEventIds(List.of(1L, 2L))).thenReturn(List.of(noMailbox, pending));
+        svc.list(req());
+        assertThat(failed.getDeliveryError()).isEqualTo("无有效收件人");
+        assertThat(unknown.getDeliveryStatus()).isEqualTo("UNKNOWN");
+        assertThat(unknown.getDeliveryError()).isEqualTo("投递结果未知，请核实是否已收到通知");
     }
 
     /** 没有投递记录 → 两个字段保持 null（前端显示「—」）。 */

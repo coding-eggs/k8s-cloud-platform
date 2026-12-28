@@ -51,6 +51,15 @@
       <if test="finishedAt != null">finished_at = #{finishedAt,jdbcType=TIMESTAMP},</if>
     </set>
     where id = #{id,jdbcType=BIGINT}
+    <!-- 抢占只允许从待执行开始。终态先写先得，迟到的结果不得改写状态或摘要。 -->
+    <choose>
+      <when test="status == 'RUNNING'">and `status` = 'PENDING'</when>
+      <when test="status == 'SUCCESS'">and `status` = 'RUNNING'</when>
+      <when test="status == 'FAILED' or status == 'UNKNOWN' or status == 'CANCELED'">
+        and `status` in ('PENDING', 'RUNNING')
+      </when>
+      <otherwise>and 1 = 0</otherwise>
+    </choose>
   </update>
 
   <select id="selectByPrimaryKey" resultMap="BaseResultMap">

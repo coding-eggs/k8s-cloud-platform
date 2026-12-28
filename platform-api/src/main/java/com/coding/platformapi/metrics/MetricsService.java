@@ -29,12 +29,13 @@ import com.coding.platformapi.metrics.labels.DestinationWorkloadLabels;
 import com.coding.platformapi.metrics.labels.NamespaceLabels;
 import com.coding.platformapi.metrics.labels.WaypointPodLabels;
 import com.coding.platformapi.metrics.model.PromResult;
-import lombok.RequiredArgsConstructor;
+import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.security.concurrent.DelegatingSecurityContextExecutor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -45,8 +46,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -59,8 +63,7 @@ import java.util.stream.Collectors;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
-public class MetricsService {
+public class MetricsService implements AutoCloseable {
 
     /** step（秒）：当前默认 30s；要更大时间宽度时调这里 + 前端预设即可，接口不改。 */
     private static final int STEP = 15;
@@ -69,6 +72,32 @@ public class MetricsService {
     private final ThanosQueryClient client;
     /** 通用 k8s-server 资源 client：Deployment 指标需先列出其名下 ReplicaSet（见 {@link #resolveOwner}）。 */
     private final K8sClient resourceClient;
+    private final ThreadPoolExecutor topologyPool;
+    private final Duration topologyTimeout;
+
+    @Autowired
+    public MetricsService(K8sClusterMapper clusterMapper, ThanosQueryClient client, K8sClient resourceClient) {
+        // 每次六路并发，最多同时执行四组，另容纳四组排队。队列等待计入请求时限。
+        this(clusterMapper, client, resourceClient, 24, Duration.ofSeconds(8));
+    }
+
+    MetricsService(K8sClusterMapper clusterMapper, ThanosQueryClient client, K8sClient resourceClient,
+                   int workers, Duration timeout) {
+        this.clusterMapper = clusterMapper;
+        this.client = client;
+        this.resourceClient = resourceClient;
+        this.topologyTimeout = timeout;
+        this.topologyPool = new ThreadPoolExecutor(workers, workers, 30, TimeUnit.SECONDS,
+                new ArrayBlockingQueue<>(workers), Thread.ofPlatform().name("mesh-topology-", 1).daemon().factory(),
+                new ThreadPoolExecutor.AbortPolicy());
+        topologyPool.allowCoreThreadTimeOut(true);
+    }
+
+    @Override
+    @PreDestroy
+    public void close() {
+        topologyPool.shutdownNow();
+    }
 
     // ===== Pod 维度（占位符：cluster, ns, pod[, 方向]）=====
 
@@ -406,7 +435,7 @@ public class MetricsService {
     }
 
     // ===== 服务网格拓扑（S2.4）=====
-    // 三条业务查询 + 一条哨兵并发发出；合并是纯内存活。
+    // 六路指标并发查询，全部返回或按各自规则降级后，在当前线程构建拓扑。
 
     /** 默认时间窗（秒）：与前端默认的 5m 一致。 */
     private static final int DEFAULT_TOPOLOGY_WINDOW = 300;
@@ -434,153 +463,197 @@ public class MetricsService {
      */
     public MeshTopologyResponse meshTopology(MeshTopologyRequest request) {
         Integer window = request.getWindowSeconds();
+        // 缺省时间窗按五分钟查询，非正数由拓扑入口统一处理。
         return meshTopology(request.getClusterId(), request.getNamespace(),
                 window == null ? DEFAULT_TOPOLOGY_WINDOW : window);
     }
 
     /**
-     * 服务网格拓扑：节点 = 工作负载（由边两端推出），边 = 谁调谁。
+     * 六路拓扑查询完成后的原始样本，允许降级的查询失败时对应列表为空。
      *
-     * <p>⚠️ {@code meshMetricsAvailable} 用**哨兵** {@code count(istio_build)} 判，不看边数 ——
-     * 「没接采集」和「接了但这段时间没调用」的主查询都是空的，只有哨兵能把它们分开。
-     * <p>⚠️ 延迟那条失败不算整体失败（只让 {@code p95Ms = null}）—— 少一个数不该让整张图打不开。
+     * @param edges 按调用双方分组的 L7 每秒请求数
+     * @param errors 按调用双方分组的每秒 5xx 请求数
+     * @param latency 调用双方的 P95 延迟，单位为毫秒
+     * @param sentinel 当前身份范围内用于判断采集状态的序列计数
+     * @param l4Edges 按连接双方分组的 L4 每秒发送字节数
+     * @param waypoints 时间窗内以 waypoint 身份上报指标的 Pod
+     */
+    private record TopologyQueries(
+            List<PromResult<MeshEdgeLabels>> edges,
+            List<PromResult<MeshErrorLabels>> errors,
+            List<PromResult<MeshLatencyLabels>> latency,
+            List<PromResult<MetricLabels>> sentinel,
+            List<PromResult<MeshEdgeLabels>> l4Edges,
+            List<PromResult<WaypointPodLabels>> waypoints) { }
+
+    /**
+     * 按调用方向聚合服务网格流量，返回参与调用的工作负载和连接。
+     *
+     * @param clusterId 目标集群标识
+     * @param namespace 非空白时仅保留源和目标都属于该命名空间的边
+     * @param windowSeconds 统计窗口秒数，非正数使用默认的五分钟
+     * @return 当前身份可见的节点、边、统计窗口和采集状态
+     * @throws CloudPlatformException 集群不存在或已删除
+     * @throws CompletionException 请求总量、5xx 或采集状态查询异步执行失败
      */
     public MeshTopologyResponse meshTopology(String clusterId, String namespace, int windowSeconds) {
-        String cluster = clusterName(clusterId);   // 同时校验集群存在/未删
+        // 先排除不存在或已删除的集群，查询指标时使用集群名称。
+        String cluster = clusterName(clusterId);
         int window = windowSeconds > 0 ? windowSeconds : DEFAULT_TOPOLOGY_WINDOW;
-        // 过滤片段拼在花括号内部，故有值时以 `,` 开头；空串 = 不过滤。
-        // 命名空间**两端都滤**：只滤一端会漏掉"从别处进来"的边。
-        String filters = StringUtils.hasText(namespace)
-                ? ",source_workload_namespace=\"" + AppMonitorQueries.literal(namespace) + "\",destination_workload_namespace=\"" + AppMonitorQueries.literal(namespace) + "\""
-                : "";
-        String span = window + "s";
-        DelegatingSecurityContextExecutor scopedExecutor = new DelegatingSecurityContextExecutor(
-                ForkJoinPool.commonPool());
+        // 携带当前身份并发查询六组指标，待全部完成后再合并样本。
+        TopologyQueries queries = queryTopology(cluster, namespace, window);
+        // 将代理 Pod 名转换为与边两端一致的工作负载标识，用于标记中转连接和代理节点。
+        Set<String> waypoints = waypointIds(queries.waypoints());
 
-        CompletableFuture<List<PromResult<MeshEdgeLabels>>> edgesF = CompletableFuture.supplyAsync(() ->
-                client.query(String.format(MetricQuery.MESH_TOPOLOGY_EDGES.sql(), cluster, filters, span),
-                        null, MeshEdgeLabels.class), scopedExecutor);
-        CompletableFuture<List<PromResult<MeshErrorLabels>>> errorsF = CompletableFuture.supplyAsync(() ->
-                client.query(String.format(MetricQuery.MESH_TOPOLOGY_ERRORS.sql(), cluster, filters, span),
-                        null, MeshErrorLabels.class), scopedExecutor);
-        CompletableFuture<List<PromResult<MeshLatencyLabels>>> latencyF = CompletableFuture.supplyAsync(() ->
-                        client.query(String.format(MetricQuery.MESH_TOPOLOGY_LATENCY.sql(), cluster, filters, span),
-                                null, MeshLatencyLabels.class), scopedExecutor)
-                .exceptionally(e -> {
-                    log.warn("拓扑延迟查询失败，p95 一律判为无样本", e);
-                    return List.of();
-                });
-        CompletableFuture<List<PromResult<MetricLabels>>> sentinelF = CompletableFuture.supplyAsync(() ->
-                client.query(String.format(MetricQuery.MESH_TOPOLOGY_SCRAPED.sql(), cluster),
-                        null, MetricLabels.class), scopedExecutor);
-        // L4 与 L7 同一个 DTO 收（by 出来的四个标签完全一样）；失败也不算整体失败 —— 少一层信息而已
-        CompletableFuture<List<PromResult<MeshEdgeLabels>>> l4EdgesF = CompletableFuture.supplyAsync(() ->
-                        client.query(String.format(MetricQuery.MESH_TOPOLOGY_L4_EDGES.sql(), cluster, filters, span),
-                                null, MeshEdgeLabels.class), scopedExecutor)
-                .exceptionally(e -> {
-                    log.warn("拓扑 L4 查询失败，图里只会有 L7 边", e);
-                    return List.of();
-                });
-        // waypoint 名单：⚠️ 不按命名空间过滤 —— waypoint 可以在别的命名空间里服务本命名空间。
-        // 失败只是退回"中转边照画"，不算整体失败
-        CompletableFuture<List<PromResult<WaypointPodLabels>>> waypointsF = CompletableFuture.supplyAsync(() ->
-                        client.query(String.format(MetricQuery.MESH_TOPOLOGY_WAYPOINTS.sql(), cluster, span),
-                                null, WaypointPodLabels.class), scopedExecutor)
-                .exceptionally(e -> {
-                    log.warn("拓扑 waypoint 名单查询失败，waypoint 中转边不会被剔除", e);
-                    return List.of();
-                });
+        // 按有向端点累加请求总量，作为计算错误率的分母。
+        Map<Pair, Double> rps = sumByPair(queries.edges());
+        // 5xx 属于请求总量的子集，仅用作错误率的分子。
+        Map<Pair, Double> errors = sumByPair(queries.errors());
+        // 分位数不能相加，同一端点组合保留最后一个有效的 P95。
+        Map<Pair, Double> latency = latencyByPair(queries.latency());
+        // 同方向的 L4 字节速率既可附加到 L7 边，也可单独成边。
+        Map<Pair, Double> l4Bytes = sumByPair(queries.l4Edges());
 
-        CompletableFuture.allOf(edgesF, errorsF, latencyF, sentinelF, l4EdgesF, waypointsF).join();
-        Set<String> waypoints = waypointIds(waypointsF.join());
-
-        Map<Pair, Double> rps = new LinkedHashMap<>();
-        for (PromResult<MeshEdgeLabels> r : edgesF.join()) {
-            Pair p = pairOf(r.getMetric());
-            Double v = instantValue(r);
-            if (p != null && v != null) {
-                rps.merge(p, v, Double::sum);
-            }
-        }
-        Map<Pair, Double> errors = new LinkedHashMap<>();
-        for (PromResult<MeshErrorLabels> r : errorsF.join()) {
-            Pair p = pairOf(r.getMetric());
-            Double v = instantValue(r);
-            if (p != null && v != null) {
-                errors.merge(p, v, Double::sum);
-            }
-        }
-        Map<Pair, Double> latency = new LinkedHashMap<>();
-        for (PromResult<MeshLatencyLabels> r : latencyF.join()) {
-            Pair p = pairOf(r.getMetric());
-            Double v = instantValue(r);
-            if (p != null && v != null) {
-                latency.put(p, v);   // 同一条边只保留一个分位数
-            }
-        }
-        Map<Pair, Double> l4Bytes = new LinkedHashMap<>();
-        for (PromResult<MeshEdgeLabels> r : l4EdgesF.join()) {
-            Pair p = pairOf(r.getMetric());
-            Double v = instantValue(r);
-            if (p != null && v != null) {
-                l4Bytes.merge(p, v, Double::sum);
-            }
-        }
-
-        MeshTopologyResponse resp = new MeshTopologyResponse();
-        resp.setWindowSeconds(window);
-        resp.setMeshMetricsAvailable(hasPositive(sentinelF.join()));
+        MeshTopologyResponse response = new MeshTopologyResponse();
+        response.setWindowSeconds(window);
+        // 租户的瞬时序列可能刚消失，窗口内仍有可见边时保留拓扑。平台只按 istio_build 判断。
+        boolean visibleTraffic = !rps.isEmpty() || !l4Bytes.isEmpty();
+        response.setMeshMetricsAvailable(hasPositive(queries.sentinel()) || (visibleTraffic && client.tenantView()));
 
         Set<String> nodeIds = new LinkedHashSet<>();
-        // ① L7 边：一对端点同时也有 L4 流量时，把字节数**附在同一条边**上（不重复画）
-        for (Map.Entry<Pair, Double> e : rps.entrySet()) {
-            Pair p = e.getKey();
-            double total = e.getValue();
-            double err = errors.getOrDefault(p, 0.0);
+        // 先构建 L7 边，同一方向的 L4 流量合并到这条边上。
+        appendL7Edges(response, nodeIds, rps, errors, latency, l4Bytes);
+        // 只补充未被 L7 覆盖的连接，保留 waypoint 中转边供前端选择显示。
+        appendL4Edges(response, nodeIds, l4Bytes, rps.keySet(), waypoints);
+        // 按端点首次出现的顺序生成节点，并标记网关与 waypoint。
+        appendNodes(response, nodeIds, waypoints);
+        return response;
+    }
+
+    /** 六路查询共用调用方身份，仅延迟、L4 和 waypoint 查询允许各自降级。 */
+    private TopologyQueries queryTopology(String cluster, String namespace, int window) {
+        String filters;
+        if (StringUtils.hasText(namespace)) {
+            // 两端必须同时匹配，避免把跨命名空间调用计入当前空间内部流量。
+            String name = AppMonitorQueries.literal(namespace);
+            filters = ",source_workload_namespace=\"" + name + "\",destination_workload_namespace=\"" + name + "\"";
+        } else {
+            filters = "";
+        }
+        String span = window + "s";
+        // 优先提交不能降级的查询，避免队列紧张时可选结果先占用最后的执行位置。
+        try (TopologyQueryBatch batch = new TopologyQueryBatch(topologyPool, topologyTimeout)) {
+            CompletableFuture<List<PromResult<MeshEdgeLabels>>> edges = batch.required(() -> client.topology(
+                    MetricQuery.MESH_TOPOLOGY_EDGES.sql().formatted(cluster, filters, span), MeshEdgeLabels.class));
+            // 5xx 查询失败不能按零错误率处理。
+            CompletableFuture<List<PromResult<MeshErrorLabels>>> errors = batch.required(() -> client.topology(
+                    MetricQuery.MESH_TOPOLOGY_ERRORS.sql().formatted(cluster, filters, span), MeshErrorLabels.class));
+            // 采集状态按集群查询，租户范围由客户端在发送前补充。
+            CompletableFuture<List<PromResult<MetricLabels>>> sentinel = batch.required(() -> client.topology(
+                    MetricQuery.MESH_TOPOLOGY_SCRAPED.sql().formatted(cluster), MetricLabels.class));
+            // 延迟、L4 与 waypoint 缺失时仍保留可用的调用关系，缺少 P95 时不填零。
+            CompletableFuture<List<PromResult<MeshLatencyLabels>>> latency = batch.optional("P95", () -> client.topology(
+                    MetricQuery.MESH_TOPOLOGY_LATENCY.sql().formatted(cluster, filters, span), MeshLatencyLabels.class));
+            CompletableFuture<List<PromResult<MeshEdgeLabels>>> l4 = batch.optional("L4", () -> client.topology(
+                    MetricQuery.MESH_TOPOLOGY_L4_EDGES.sql().formatted(cluster, filters, span), MeshEdgeLabels.class));
+            // waypoint 可能跨命名空间代理，仍由租户选择器限制两端的归属。
+            CompletableFuture<List<PromResult<WaypointPodLabels>>> waypoints = batch.optional("waypoint",
+                    () -> client.topology(MetricQuery.MESH_TOPOLOGY_WAYPOINTS.sql().formatted(cluster, span),
+                            WaypointPodLabels.class));
+            batch.await(edges, errors, sentinel, latency, l4, waypoints);
+            return new TopologyQueries(edges.join(), errors.join(), latency.join(), sentinel.join(),
+                    l4.join(), waypoints.join());
+        }
+    }
+
+    /** 按源和目标合并请求或字节速率，保留每对端点首次出现的顺序。 */
+    private <T extends MeshEdgeLabels> Map<Pair, Double> sumByPair(List<PromResult<T>> rows) {
+        Map<Pair, Double> totals = new LinkedHashMap<>();
+        for (PromResult<T> row : rows) {
+            // 缺少有效工作负载或数值的样本不参与累加，也不产生新的边。
+            Pair pair = pairOf(row.getMetric());
+            Double value = instantValue(row);
+            if (pair != null && value != null) {
+                totals.merge(pair, value, Double::sum);
+            }
+        }
+        return totals;
+    }
+
+    /** P95 已由 Thanos 计算，无效样本不能覆盖已有的有效分位数。 */
+    private Map<Pair, Double> latencyByPair(List<PromResult<MeshLatencyLabels>> rows) {
+        Map<Pair, Double> latency = new LinkedHashMap<>();
+        for (PromResult<MeshLatencyLabels> row : rows) {
+            Pair pair = pairOf(row.getMetric());
+            // 空闲窗口可能返回 NaN，缺少有效样本时保留空值。
+            Double value = instantValue(row);
+            if (pair != null && value != null) {
+                latency.put(pair, value);
+            }
+        }
+        return latency;
+    }
+
+    /** 每对端点生成一条 L7 边，只有错误或延迟样本时不单独生成边。 */
+    private void appendL7Edges(MeshTopologyResponse response, Set<String> nodeIds, Map<Pair, Double> rps,
+                               Map<Pair, Double> errors, Map<Pair, Double> latency, Map<Pair, Double> l4Bytes) {
+        for (Map.Entry<Pair, Double> entry : rps.entrySet()) {
+            Pair pair = entry.getKey();
+            double total = entry.getValue();
+            double errorRps = errors.getOrDefault(pair, 0.0);
             MeshTopologyResponse.MeshEdge edge = new MeshTopologyResponse.MeshEdge();
-            edge.setSource(p.source());
-            edge.setTarget(p.target());
+            edge.setSource(pair.source());
+            edge.setTarget(pair.target());
             edge.setLevel(L7);
             edge.setRps(total);
-            edge.setErrorRate(total > 0 ? err / total : 0.0);   // 分母是总量；防除零
-            edge.setP95Ms(latency.get(p));
-            edge.setBytesPerSec(l4Bytes.get(p));
-            resp.getEdges().add(edge);
-            nodeIds.add(p.source());
-            nodeIds.add(p.target());
+            // 请求总量已包含 5xx。即使总量为零也保留该边，错误率按零返回。
+            edge.setErrorRate(total > 0 ? errorRps / total : 0.0);
+            edge.setP95Ms(latency.get(pair));
+            edge.setBytesPerSec(l4Bytes.get(pair));
+            response.getEdges().add(edge);
+            nodeIds.add(pair.source());
+            nodeIds.add(pair.target());
         }
-        // ② 只有 L4 的边（对端不在网格里、或还没挂 waypoint）：没有错误率、没有请求延迟
-        for (Map.Entry<Pair, Double> e : l4Bytes.entrySet()) {
-            Pair p = e.getKey();
-            if (rps.containsKey(p)) {
-                continue;   // 已在 ① 里并进 L7 那条边
+    }
+
+    /** 仅有 L4 的连接只有字节速率，请求量和错误率按接口约定填零，延迟为空。 */
+    private void appendL4Edges(MeshTopologyResponse response, Set<String> nodeIds, Map<Pair, Double> l4Bytes,
+                               Set<Pair> l7Pairs, Set<String> waypoints) {
+        for (Map.Entry<Pair, Double> entry : l4Bytes.entrySet()) {
+            Pair pair = entry.getKey();
+            // 同向流量已经合并到 L7 边，反向连接仍需单独判断。
+            if (l7Pairs.contains(pair)) {
+                continue;
             }
             MeshTopologyResponse.MeshEdge edge = new MeshTopologyResponse.MeshEdge();
-            edge.setSource(p.source());
-            edge.setTarget(p.target());
+            edge.setSource(pair.source());
+            edge.setTarget(pair.target());
             edge.setLevel(L4);
-            // ztunnel 记的 waypoint 中转跳（A→waypoint、waypoint→B）：同一次调用的真实两端已由
-            // waypoint 上报的 L7 边画出。照样返回但打标记，前端默认不画（「显示 waypoint」才画）
-            edge.setWaypointHop(waypoints.contains(p.source()) || waypoints.contains(p.target()));
+            // 任一端是 waypoint 时标记为中转连接，由前端按开关决定是否显示。
+            edge.setWaypointHop(waypoints.contains(pair.source()) || waypoints.contains(pair.target()));
             edge.setRps(0);
             edge.setErrorRate(0);
             edge.setP95Ms(null);
-            edge.setBytesPerSec(e.getValue());
-            resp.getEdges().add(edge);
-            nodeIds.add(p.source());
-            nodeIds.add(p.target());
+            edge.setBytesPerSec(entry.getValue());
+            response.getEdges().add(edge);
+            nodeIds.add(pair.source());
+            nodeIds.add(pair.target());
         }
+    }
+
+    /** 只为已生成的边创建节点，以命名空间区分同名工作负载。 */
+    private void appendNodes(MeshTopologyResponse response, Set<String> nodeIds, Set<String> waypoints) {
         for (String id : nodeIds) {
             int slash = id.indexOf('/');
             MeshTopologyResponse.MeshNode node = new MeshTopologyResponse.MeshNode();
             node.setId(id);
             node.setNamespace(id.substring(0, slash));
             node.setWorkload(id.substring(slash + 1));
+            // 沿用入口命名空间判定网关，代理身份独立按 waypoint 名单匹配。
             node.setGateway(INGRESS_NAMESPACE.equals(node.getNamespace()));
             node.setWaypoint(waypoints.contains(id));
-            resp.getNodes().add(node);
+            response.getNodes().add(node);
         }
-        return resp;
     }
 
     /** Deployment 管的 Pod 名 = {@code <工作负载>-<pod-template-hash>-<5 位随机>}；waypoint 都是 Deployment。 */
@@ -628,7 +701,7 @@ public class MetricsService {
         return (Double.isNaN(v) || Double.isInfinite(v)) ? null : v;
     }
 
-    /** 哨兵：任一序列的值 > 0 即「在采集」。 */
+    /** 在当前身份可见的哨兵结果中，任一有效计数大于零即标记为可用。 */
     private boolean hasPositive(List<PromResult<MetricLabels>> rows) {
         if (rows == null) {
             return false;

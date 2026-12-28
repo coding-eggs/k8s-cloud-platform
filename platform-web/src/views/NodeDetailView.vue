@@ -16,6 +16,7 @@ import PodTerminal from '@/components/PodTerminal.vue'
 import { usePermission } from '@/stores/permission'
 import PodLogDialog from '@/components/PodLogDialog.vue'
 import { gpuState } from '@/utils/gpu'
+import { hostForPort } from '@/utils/ipUtil'
 import { fmtAge, fmtDate, podPhaseType } from '@/utils/format'
 import { parseCpuCores, parseMemBytes, humanizeBytes } from '@/utils/metrics'
 import YamlBlock from '@/components/YamlBlock.vue'
@@ -196,7 +197,7 @@ function goPod(podName: string, namespace?: string): void {
 }
 
 // ---- 概览派生（监控配额）----
-const instance = computed(() => (node.value?.internalIp ? node.value.internalIp + ':9100' : ''))
+const instance = computed(() => (node.value?.internalIp ? hostForPort(node.value.internalIp) + ':9100' : ''))
 const cpuLimit = computed(() => parseCpuCores(node.value?.cpuAllocatable))
 const memoryLimit = computed(() => parseMemBytes(node.value?.memoryAllocatable))
 
@@ -241,7 +242,9 @@ function addTaintRow(): void { taintRows.value.push({ key: '', value: '', effect
 function removeTaintRow(i: number): void { taintRows.value.splice(i, 1) }
 
 async function saveLabelsTaints(): Promise<void> {
-  if (!clusterId.value || !name.value) return
+  const cluster = clusterId.value
+  const target = name.value
+  if (!cluster || !target || savingLabels.value || loading.value || loadError.value) return
   const labels: Record<string, string> = {}
   for (const r of labelRows.value) {
     if (r.key.trim()) labels[r.key.trim()] = r.value
@@ -251,9 +254,12 @@ async function saveLabelsTaints(): Promise<void> {
     .map((r) => ({ key: r.key.trim(), value: r.value, effect: r.effect }))
   savingLabels.value = true
   try {
-    node.value = await nodeApi.updateLabelsTaints(name.value, clusterId.value, { labels, taints })
+    await nodeApi.updateLabelsTaints(target, cluster, { labels, taints })
+    // 旧节点的提交完成时，不能重置新节点的表单或触发额外查询。
+    if (cluster !== clusterId.value || target !== name.value) return
     ElMessage.success('已保存')
-    initLabelTaintForm()
+    // 编辑响应只包含节点基础字段，重新读取完整详情和 Pod 统计以保留 GPU、设备切片与遥测。
+    await refresh()
   } catch {
     /* 拦截器提示 */
   } finally {

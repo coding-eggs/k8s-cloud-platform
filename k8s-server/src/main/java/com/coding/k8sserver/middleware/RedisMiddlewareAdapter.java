@@ -88,13 +88,22 @@ public class RedisMiddlewareAdapter implements MiddlewareAdapter {
     /** 每分片从节点数写在注解里：扩容分片数时按它重算从节点总数（Operator 的 follower.replicas 是总数） */
     static final String REPLICAS_PER_SHARD_ANNOTATION = "platform.coding/redis-replicas-per-shard";
 
+    /** 预检和创建共用最小分片数及每个分片的默认从节点数。 */
+    static int clusterShards(MiddlewareCreateRequestDTO req) {
+        return Math.max(3, replicas(req));
+    }
+
+    static int followersPerShard(MiddlewareCreateRequestDTO req) {
+        return req.getReplicasPerShard() == null ? 1 : Math.max(0, req.getReplicasPerShard());
+    }
+
     private List<CrSpec> buildCluster(MiddlewareCreateRequestDTO req) {
         Map<String, Object> spec = baseSpec(req);
-        int shards = Math.max(3, replicas(req));
-        int perShard = req.getReplicasPerShard() == null ? 1 : Math.max(0, req.getReplicasPerShard());
+        int shards = clusterShards(req);
+        int perShard = followersPerShard(req);
         spec.put("clusterSize", shards);
         // RedisCluster 的 redisFollower.replicas 是**从节点总数**（不设时默认等于 clusterSize，即每分片 1 个）
-        spec.put("redisFollower", Map.of("replicas", shards * perShard));
+        spec.put("redisFollower", Map.of("replicas", Math.multiplyExact(shards, perShard)));
         spec.put("clusterVersion", "v7");
         spec.put("persistenceEnabled", hasStorage(req));
         GenericKubernetesResource res = resource(req, "RedisCluster", spec);

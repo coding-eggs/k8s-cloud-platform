@@ -84,6 +84,8 @@ class MiddlewareProductContractTest {
 
     @BeforeEach
     void prepareTenant() {
+        when(instances.insert(any())).thenReturn(1);
+        when(operations.updateById(any())).thenReturn(1);
         when(allocations.selectByTenantClusterNs("t1", "c1", "demo")).thenReturn(new PlatformTenantNamespace());
         when(imageRegistry.resolve("c1")).thenReturn(ImageRegistry.OFFICIAL);
         doAnswer(inv -> {
@@ -245,29 +247,91 @@ class MiddlewareProductContractTest {
         verify(instances, never()).insert(any());
     }
 
-    /** R01-F05 的旧行为。集群返回成功后首次记账失败，仍执行实例软删和失败记账。 */
+    /** R01-F05 执行面明确成功后，只保存成功结果，记账失败不能隐藏集群内的实例。 */
     @Test
-    void failedSuccessWriteStillEntersCompensation() {
+    void failedSuccessWriteOnlyRetriesBookkeeping() {
         MiddlewareCreateRequest req = request("postgresql", "SINGLE");
         when(client.create(eq("postgresql"), any())).thenReturn(true);
-        IllegalStateException failure = new IllegalStateException("write failed");
-        when(operations.updateById(any())).thenThrow(failure).thenReturn(1);
-        assertThatThrownBy(() -> service.create(req, "alice", "t1")).isSameAs(failure);
-
-        InOrder order = inOrder(client, operations, instances);
-        order.verify(client).create(eq("postgresql"), any());
-        order.verify(operations).updateById(any());
-        ArgumentCaptor<PlatformMiddlewareInstance> saved = ArgumentCaptor.forClass(PlatformMiddlewareInstance.class);
-        order.verify(instances).updateById(saved.capture());
-        assertThat(saved.getValue().getDeletedAt()).isNotNull();
-        assertThat(saved.getValue().getStatus()).isEqualTo("FAILED");
-        order.verify(operations).updateById(ArgumentMatchers.argThat(op -> "FAILED".equals(op.getStatus())));
+        when(operations.updateById(any())).thenThrow(new IllegalStateException("write failed")).thenReturn(1);
+        assertThat(service.create(req, "alice", "t1")).isEqualTo(7L);
+        verify(client).create(eq("postgresql"), any());
+        verify(operations, Mockito.times(2)).updateById(ArgumentMatchers.argThat(op -> "SUCCESS".equals(op.getStatus())));
+        verify(instances, never()).updateById(any());
     }
 
-    /** R01-F08 的旧行为。建桶后的准备失败还没有进入补偿，不能误把它当作实例插入失败。 */
+    @Test
+    void lostCommitResponseReadsBackAnAlreadyRecordedSuccess() {
+        MiddlewareCreateRequest req = request("postgresql", "SINGLE");
+        when(client.create(eq("postgresql"), any())).thenReturn(true);
+        when(operations.updateById(any())).thenThrow(new IllegalStateException("commit output lost")).thenReturn(0);
+        PlatformMiddlewareOperation saved = new PlatformMiddlewareOperation();
+        saved.setStatus("SUCCESS");
+        when(operations.selectByPrimaryKey(7L)).thenReturn(saved);
+        assertThat(service.create(req, "alice", "t1")).isEqualTo(7L);
+        verify(client).create(eq("postgresql"), any());
+        verify(operations).selectByPrimaryKey(7L);
+    }
+
+    @Test
+    void persistentBookkeepingFailureDoesNotHideInstanceOrInviteAnotherCreate() {
+        MiddlewareCreateRequest req = request("postgresql", "SINGLE");
+        when(client.create(eq("postgresql"), any())).thenReturn(true);
+        when(operations.updateById(any())).thenThrow(new IllegalStateException("write failed"));
+        assertThatThrownBy(() -> service.create(req, "alice", "t1")).hasMessageContaining("集群已确认创建")
+                .hasMessageNotContaining("write failed");
+        verify(client).create(eq("postgresql"), any());
+        verify(instances, never()).updateById(any());
+        verify(operations, never()).updateById(ArgumentMatchers.argThat(op -> "FAILED".equals(op.getStatus())));
+    }
+
+    @Test
+    void missingLedgerRowPreventsDispatch() {
+        MiddlewareCreateRequest req = request("postgresql", "SINGLE");
+        when(instances.insert(any())).thenReturn(0);
+        assertThatThrownBy(() -> service.create(req, "alice", "t1")).hasMessageContaining("实例记录");
+        verify(operations, never()).insert(any());
+        verify(client, never()).create(eq("postgresql"), any());
+    }
+
+    @Test
+    void missingOperationRowPreventsDispatch() {
+        MiddlewareCreateRequest req = request("postgresql", "SINGLE");
+        Mockito.doReturn(0).when(operations).insert(any());
+        assertThatThrownBy(() -> service.create(req, "alice", "t1")).hasMessageContaining("操作记录");
+        verify(client, never()).create(eq("postgresql"), any());
+        verify(instances).updateById(ArgumentMatchers.argThat(row -> row.getDeletedAt() != null));
+    }
+
+    @Test
+    void timeoutCannotTurnAnUnconfirmedCreateIntoAnInstanceFailure() {
+        PlatformMiddlewareOperation op = new PlatformMiddlewareOperation();
+        op.setAction("CREATE");
+        op.setStatus("PENDING");
+        op.setInstanceId("id");
+        when(operations.selectStaleRunning(30)).thenReturn(List.of(op));
+        PlatformMiddlewareInstance creating = existing("postgresql", "SINGLE");
+        creating.setStatus("CREATING");
+        when(instances.selectByPrimaryKey("id")).thenReturn(creating);
+        service.cleanupStale(30);
+        verify(operations).updateById(ArgumentMatchers.argThat(row -> "UNKNOWN".equals(row.getStatus())));
+        verify(instances, never()).updateById(any());
+    }
+
+    /** 响应丢失时集群内可能已有实例，必须保留台账供后续核对。 */
+    @Test
+    void uncertainCreateDoesNotHideInstance() {
+        MiddlewareCreateRequest req = request("postgresql", "SINGLE");
+        when(client.create(eq("postgresql"), any())).thenReturn(null);
+        assertThatThrownBy(() -> service.create(req, "alice", "t1")).hasMessageContaining("确认");
+        verify(instances).insert(ArgumentMatchers.argThat(row -> row.getDeletedAt() == null));
+        verify(instances, never()).updateById(ArgumentMatchers.argThat(row -> row.getDeletedAt() != null));
+        verify(operations).updateById(ArgumentMatchers.argThat(op -> "UNKNOWN".equals(op.getStatus())));
+    }
+
+    /** R01-F08 在建桶后签发或读取地址失败时，仅回收本次新桶。 */
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
-    void bucketPreparationFailurePrecedesCompensation(boolean failingCredential) {
+    void bucketPreparationFailureReclaimsNewBucket(boolean failingCredential) {
         MiddlewareCreateRequest req = request("milvus", "STANDALONE");
         req.setObjectStorageType("PLATFORM");
         ObjectStorageBucketView bucket = new ObjectStorageBucketView();
@@ -284,12 +348,13 @@ class MiddlewareProductContractTest {
         }
         assertThatThrownBy(() -> service.create(req, "alice", "t1")).isSameAs(failure);
         verify(objectStorage).createBucket(any(), eq("alice"));
-        verify(objectStorage, never()).deleteBucket(any(), any());
+        verify(objectStorage).deleteBucket(ArgumentMatchers.argThat(ref -> "bucket-id".equals(ref.getBucketId())),
+                eq("alice"));
         verifyNoInteractions(operations, instances);
         verify(client, never()).create(any(), any());
     }
 
-    /** R01-F10 的平台侧旧行为。仅请求安装 IK 也会在执行面返回成功后写入台账。 */
+    /** R01-F10 仅请求安装 IK 时，确认执行面成功后再写入台账。 */
     @Test
     void onlyIkStillWritesTheFlag() {
         PlatformMiddlewareInstance row = existing("elasticsearch", "CLUSTER");
@@ -303,6 +368,34 @@ class MiddlewareProductContractTest {
         order.verify(instances).updateById(row);
         order.verify(operations).updateById(any());
         assertThat(JsonMapper.builder().build().readTree(row.getSpecJson()).get("ik").asBoolean()).isTrue();
+    }
+
+    /** 只有明确收到执行面的成功回执才显示 IK 已安装。 */
+    @Test
+    void unconfirmedScaleCannotMarkIkInstalled() {
+        PlatformMiddlewareInstance row = existing("elasticsearch", "CLUSTER");
+        MiddlewareScaleRequest req = new MiddlewareScaleRequest();
+        req.setInstanceId(row.getId());
+        req.setIk(true);
+        when(client.scale(eq("elasticsearch"), any())).thenReturn(false);
+        assertThatThrownBy(() -> service.scale(req, "alice", "t1")).hasMessageContaining("确认");
+        verify(operations).updateById(ArgumentMatchers.argThat(op -> "UNKNOWN".equals(op.getStatus())));
+        verify(instances, never()).updateById(any());
+    }
+
+    /** 执行面未确认删除时，保持实例和数据可见。 */
+    @Test
+    void unconfirmedDeleteKeepsLedgerAndStorage() {
+        PlatformMiddlewareInstance row = existing("milvus", "CLUSTER");
+        MiddlewareDeleteRequest req = new MiddlewareDeleteRequest();
+        req.setInstanceId("id");
+        req.setKeepPvc(false);
+        when(client.delete(eq("milvus"), any())).thenReturn(false);
+        assertThatThrownBy(() -> service.delete(req, "alice", "t1")).hasMessageContaining("确认");
+        verify(operations).updateById(ArgumentMatchers.argThat(op -> "UNKNOWN".equals(op.getStatus())));
+        verifyNoInteractions(expose, objectStorage);
+        verify(instances, never()).updateById(any());
+        assertThat(row.getDeletedAt()).isNull();
     }
 
     /** 实例删除成功后才清除暴露和台账，失败时继续保留可见数据。 */
@@ -373,6 +466,7 @@ class MiddlewareProductContractTest {
         req.setIk(true);
         req.setMetricsEnabled(true);
         req.setKibana(false);
+        when(client.scale(eq("elasticsearch"), any())).thenReturn(true);
         List<String> attempts = new ArrayList<>();
         doAnswer(invocation -> {
             attempts.add(row.getSpecJson());

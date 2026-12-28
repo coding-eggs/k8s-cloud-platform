@@ -405,9 +405,9 @@ public class NodeController implements AccessBoundaryAware {
     /** 标签 + Taint 更新请求体（局部 DTO，不入库）。 */
     @Schema(description = "节点标签与污点更新请求")
     public static class NodeLabelTaintRequest {
-        @Schema(description = "标签键值对")
+        @Schema(description = "节点标签，按字段整体替换。省略或传 null 保持原值，空对象清空标签")
         private Map<String, String> labels;
-        @Schema(description = "节点污点列表")
+        @Schema(description = "节点污点，按字段整体替换。省略或传 null 保持原值，空数组清空污点")
         private List<NodeTaintDTO> taints;
 
         public Map<String, String> getLabels() { return labels; }

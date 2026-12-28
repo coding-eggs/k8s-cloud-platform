@@ -2,14 +2,22 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { oauthClientApi } from '@/api'
-import type { OAuthClient, OAuthClientCreated, OAuthClientRequest, OAuthScope } from '@/types/oauthClient'
+import type { OAuthClient, OAuthClientCreated, OAuthScope } from '@/types/oauthClient'
+import {
+  applyClientType,
+  applyGrantTypes,
+  buildClientRequest,
+  clientFormError,
+  createClientForm,
+  needsJwkUrl,
+  supportsRefreshToken,
+} from './clientForm'
 import {
   ASYM_JWE,
   ASYM_JWS,
   AUTH_METHOD_OPTIONS,
   ENC,
   GRANT_AUTH_CODE,
-  GRANT_DEVICE_CODE,
   GRANT_OPTIONS,
   GRANT_REFRESH,
   HMAC,
@@ -33,28 +41,7 @@ const saving = ref(false)
 const editing = computed(() => props.client !== null)
 const builtin = computed(() => props.client?.builtin === true)
 
-function emptyForm(): OAuthClientRequest {
-  return {
-    clientId: '',
-    clientName: '',
-    type: 'CONFIDENTIAL',
-    grantTypes: [GRANT_AUTH_CODE],
-    clientAuthenticationMethods: ['client_secret_basic'],
-    scopes: ['openid', 'profile'],
-    redirectUris: [],
-    postLogoutRedirectUris: [],
-    requireProofKey: true,
-    requireAuthorizationConsent: true,
-    accessTokenTimeToLive: 3600,
-    refreshTokenTimeToLive: 604800,
-    jwtType: 'JWS',
-    jwsSigAlg: 'RS256',
-    jweKeyAlg: null,
-    jweEncMethod: 'A256GCM',
-    jweJwkUrl: null,
-  }
-}
-const form = reactive<OAuthClientRequest>(emptyForm())
+const form = reactive(createClientForm(null))
 /** 回调地址一行一个 */
 const redirectText = ref('')
 const postLogoutText = ref('')
@@ -62,41 +49,28 @@ const postLogoutText = ref('')
 watch(
   () => props.modelValue,
   (open) => {
-    if (!open) return
-    const c = props.client
-    Object.assign(form, emptyForm())
-    if (c) {
-      Object.assign(form, {
-        id: c.id,
-        clientId: c.clientId,
-        clientName: c.clientName,
-        type: c.type,
-        // 库内的非常规值（旧页面写进去的）原样带回，后端允许保留
-        grantTypes: [...c.grantTypes],
-        clientAuthenticationMethods: [...c.clientAuthenticationMethods],
-        scopes: [...c.scopes],
-        requireProofKey: c.requireProofKey,
-        requireAuthorizationConsent: c.requireAuthorizationConsent,
-        accessTokenTimeToLive: c.accessTokenTimeToLive,
-        refreshTokenTimeToLive: c.refreshTokenTimeToLive ?? 604800,
-        jwtType: c.jwtType,
-        jwsSigAlg: c.jwsSigAlg,
-        jweKeyAlg: c.jweKeyAlg,
-        jweEncMethod: c.jweEncMethod ?? 'A256GCM',
-        jweJwkUrl: c.jweJwkUrl,
-      })
+    if (!open) {
+      return
     }
-    redirectText.value = (c?.redirectUris ?? []).join('\n')
-    postLogoutText.value = (c?.postLogoutRedirectUris ?? []).join('\n')
+    // 每次打开均从当前记录独立回显，保留旧授权项和范围，不沿用上一个客户端的表单状态。
+    Object.assign(form, createClientForm(props.client))
+    redirectText.value = form.redirectUris.join('\n')
+    postLogoutText.value = form.postLogoutRedirectUris.join('\n')
   },
 )
 
 const isPublic = computed(() => form.type === 'PUBLIC')
 const hasAuthCode = computed(() => form.grantTypes.includes(GRANT_AUTH_CODE))
-const asymJwe = computed(() => form.jwtType === 'JWE' && !!form.jweKeyAlg && !SYM_JWE.includes(form.jweKeyAlg))
-const privateKeyJwt = computed(() => form.clientAuthenticationMethods.includes('private_key_jwt'))
-/** 对方 JWK Set 地址：private_key_jwt 认证与非对称 JWE 共用 */
-const needsJwkUrl = computed(() => privateKeyJwt.value || asymJwe.value)
+// 只有用户操作复选框才比较变更前后的授权方式，打开抽屉回显旧记录时不触发联动。
+const selectedGrants = computed({
+  get: () => form.grantTypes,
+  set(selected: string[]) {
+    if (applyGrantTypes(form, selected)) {
+      ElMessage.info('未选择授权码或设备码，已自动取消刷新令牌')
+    }
+  },
+})
+const showJwkUrl = computed(() => needsJwkUrl(form))
 const jwsAlgs = computed(() => (isPublic.value ? ASYM_JWS : [...ASYM_JWS, ...HMAC]))
 /** 列表里没有、但库里已有的值（旧页面写进去的）也要能显示成选项，否则勾不掉也看不见 */
 const grantChoices = computed(() => {
@@ -113,46 +87,30 @@ const needsSymmetricKey = computed(
   () => HMAC.includes(form.jwsSigAlg) || (form.jwtType === 'JWE' && SYM_JWE.includes(form.jweKeyAlg ?? '')),
 )
 
-watch(
-  () => form.type,
-  (t) => {
-    if (builtin.value) return
-    if (t === 'CONFIDENTIAL') {
-      if (!form.clientAuthenticationMethods.some((m) => m !== 'none')) form.clientAuthenticationMethods = ['client_secret_basic']
-      return
-    }
-    form.grantTypes = form.grantTypes.filter((g) => GRANT_OPTIONS.find((o) => o.value === g)?.publicOk)
-    if (form.grantTypes.length === 0) form.grantTypes = [GRANT_AUTH_CODE]
-    form.clientAuthenticationMethods = ['none']
-    form.requireProofKey = true
-    if (HMAC.includes(form.jwsSigAlg)) form.jwsSigAlg = 'RS256'
-    if (SYM_JWE.includes(form.jweKeyAlg ?? '')) form.jweKeyAlg = null
-  },
-)
-
 /** 不可勾选的原因；可勾选返回 null */
 function grantBlocked(g: { value: string; publicOk: boolean }): string | null {
-  if (isPublic.value && !g.publicOk) return '公共客户端不能认证自己，用不了'
-  if (g.value === GRANT_REFRESH && !hasAuthCode.value && !form.grantTypes.includes(GRANT_DEVICE_CODE)) {
+  // 已选的刷新令牌始终允许手动取消，避免旧配置缺少前置授权时无法修正。
+  if (g.value === GRANT_REFRESH && form.grantTypes.includes(GRANT_REFRESH)) {
+    return null
+  }
+  if (isPublic.value && !g.publicOk) {
+    return '公共客户端不能认证自己，用不了'
+  }
+  if (g.value === GRANT_REFRESH && !supportsRefreshToken(form.grantTypes)) {
     return '要先勾选授权码或设备码'
   }
   return null
 }
 
-function lines(text: string): string[] {
-  return text.split('\n').map((s) => s.trim()).filter(Boolean)
-}
-
 async function submit(): Promise<void> {
-  const body: OAuthClientRequest = {
-    ...form,
-    redirectUris: lines(redirectText.value),
-    postLogoutRedirectUris: lines(postLogoutText.value),
-  }
-  if (!builtin.value && !body.clientName.trim()) {
-    ElMessage.warning('请填写名称')
+  // 内置客户端仍只更新回调和有效期，外部客户端额外校验授权、认证方式与公钥地址。
+  const error = builtin.value ? null : clientFormError(form)
+  if (error) {
+    ElMessage.warning(error)
     return
   }
+  // 根据原配置和当前选择决定是否清除不再使用的公钥地址。
+  const body = buildClientRequest(form, props.client, redirectText.value, postLogoutText.value)
   saving.value = true
   try {
     const result = editing.value ? await oauthClientApi.update(body) : await oauthClientApi.create(body)
@@ -196,7 +154,12 @@ async function submit(): Promise<void> {
           </el-form-item>
         </div>
         <el-form-item v-if="!builtin" label="客户端类型">
-          <el-radio-group v-model="form.type" :disabled="editing" class="oauth-tiles">
+          <el-radio-group
+            v-model="form.type"
+            :disabled="editing"
+            class="oauth-tiles"
+            @change="!editing && applyClientType(form)"
+          >
             <el-radio value="CONFIDENTIAL" border class="oauth-tile">
               <span class="oauth-tile-name">机密客户端</span>
               <span class="oauth-tile-desc">有后端、能保管密钥，可以用全部授权方式</span>
@@ -213,7 +176,7 @@ async function submit(): Promise<void> {
       <section v-if="!builtin" class="oauth-form-section">
         <h4 class="oauth-form-title">授权</h4>
         <el-form-item label="授权方式" required>
-          <el-checkbox-group v-model="form.grantTypes" class="oauth-tiles">
+          <el-checkbox-group v-model="selectedGrants" class="oauth-tiles">
             <el-checkbox
               v-for="g in grantChoices"
               :key="g.value"
@@ -341,7 +304,7 @@ async function submit(): Promise<void> {
             </el-select>
           </el-form-item>
         </div>
-        <el-form-item v-if="needsJwkUrl" label="对方公钥地址（JWK Set）" required>
+        <el-form-item v-if="showJwkUrl" label="对方公钥地址（JWK Set）" required>
           <el-input v-model="form.jweJwkUrl" placeholder="https://app.example.com/.well-known/jwks.json" />
           <div class="oauth-form-tip">Private Key JWT 用其中的签名公钥验证对方，非对称 JWE 用其中的加密公钥加密 token</div>
         </el-form-item>

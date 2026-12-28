@@ -25,6 +25,7 @@ import com.coding.data.models.system.PlatformMiddlewareOperation;
 import com.coding.platformapi.images.ImageRegistry;
 import com.coding.platformapi.images.ImageRegistryService;
 import com.coding.platformapi.k8s.K8sMiddlewareClient;
+import com.coding.platformapi.k8s.MiddlewareResultUnknownException;
 import com.coding.platformapi.metrics.MetricsService;
 import com.coding.platformapi.metrics.dto.MetricSeriesResponse;
 import com.coding.platformapi.metrics.dto.MiddlewareMetricsResponse;
@@ -109,6 +110,11 @@ class MiddlewareServiceTest {
 
     @BeforeEach
     void opsGetIds() {
+        when(instances.insert(any())).thenReturn(1);
+        when(operations.updateById(any())).thenReturn(1);
+        // 实例接口只有明确返回 true 才表示执行面已完成操作。
+        when(client.create(anyString(), any())).thenReturn(true);
+        when(client.scale(anyString(), any())).thenReturn(true);
         when(allocations.selectByTenantClusterNs("t1", "c1", "demo")).thenReturn(new PlatformTenantNamespace());
         // 缓存打桩成直通：测试里不关心 Redis
         Mockito.when(cache.get(anyString(), any(), any(), any()))
@@ -1185,8 +1191,7 @@ class MiddlewareServiceTest {
         // 网关把传输层异常也包成 CloudPlatformException：CR 可能已经建成、Pod 正在跑，
         // 这时删桶 = 删掉实例唯一的数据。宁可留一个空桶让运维核对，也不能误删。
         when(client.operatorStatus(any())).thenReturn(List.of(status("milvus", true, true)));
-        when(client.create(anyString(), any())).thenThrow(new CloudPlatformException(
-                EnumResponseType.ERROR, "调用 k8s-server 失败: timeout"));
+        when(client.create(anyString(), any())).thenThrow(new MiddlewareResultUnknownException());
         when(components.seaweedUnavailableReason("c1")).thenReturn(null);
         when(objectStorage.s3Endpoint("c1"))
                 .thenReturn("http://platform-seaweedfs-s3.platform-storage:8333");
@@ -1198,7 +1203,10 @@ class MiddlewareServiceTest {
                 .thenReturn(new ObjectCredentialDTO("AK", "SK"));
 
         assertThatThrownBy(() -> service.create(milvusRequest("PLATFORM"), "admin", "t1"))
-                .hasMessageContaining("timeout");
+                .isInstanceOf(MiddlewareResultUnknownException.class);
+
+        verify(instances, never()).updateById(ArgumentMatchers.argThat(row -> row.getDeletedAt() != null));
+        verify(operations).updateById(ArgumentMatchers.argThat(op -> "UNKNOWN".equals(op.getStatus())));
 
         verify(objectStorage, never()).deleteBucket(any(), anyString());
     }

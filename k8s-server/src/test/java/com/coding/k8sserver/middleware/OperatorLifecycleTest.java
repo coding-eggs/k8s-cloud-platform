@@ -205,10 +205,10 @@ class OperatorLifecycleTest {
         return req;
     }
 
-    /** R01-F09 旧行为。主 CR 删除被拒时，是否继续清理数据仍取决于 keepPvc。 */
+    /** R01-F09 主资源删除被拒时，两种保留策略均不得继续清理。 */
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
-    void rejectedMainDeleteStillUsesExistingRetentionPolicy(boolean keepPvc) {
+    void rejectedMainDeleteStopsCleanup(boolean keepPvc) {
         String main = "/apis/milvus.io/v1beta1/namespaces/demo/milvuses/" + NAME;
         String storage = CORE + "secrets/" + NAME + "-milvus-storage";
         String auth = CORE + "secrets/" + NAME + "-milvus-auth";
@@ -225,14 +225,10 @@ class OperatorLifecycleTest {
         req.setCode("milvus");
         req.setKeepPvc(keepPvc);
 
-        service.delete(req);
-
+        assertThatThrownBy(() -> service.delete(req)).isInstanceOfSatisfying(
+                KubernetesClientException.class, error -> assertThat(error.getCode()).isEqualTo(403));
         assertThat(api.written("DELETE", main)).isNotNull();
-        if (keepPvc) {
-            assertThat(writes).isEmpty();
-        } else {
-            assertThat(writes).containsExactly("delete volumes", "delete storage", "delete auth");
-        }
+        assertThat(writes).isEmpty();
     }
 
     /** 从集群凭据取旧口令。Milvus 拒绝时不改 Secret，成功后才回写。 */

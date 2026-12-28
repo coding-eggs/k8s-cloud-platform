@@ -1,6 +1,7 @@
 package com.coding.platformapi.components;
 
 import com.coding.common.security.NamespaceOwnership;
+
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -29,6 +30,9 @@ public final class OtelObjects {
     public static final String CONTRIB_IMAGE =
             "ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib:0.161.0";
 
+    // 两条管道都先清理上报属性，再按连接与 UID 补齐元数据，最后才允许批处理。
+    private static final List<String> GATEWAY_PROCESSORS =
+            List.of("memory_limiter", "resource", "k8sattributes", "batch");
     private static final String INSTRUMENTATION_ENDPOINT =
             "http://" + GATEWAY_SERVICE + "." + NAMESPACE + ".svc:4318";
 
@@ -49,26 +53,38 @@ public final class OtelObjects {
                 new GatewayResources("200m", "256Mi", "1", "1Gi");
     }
 
-    /** 组装观测组件所需的集群资源。 */
+    /** 使用默认网关资源和旧版 ES 自签证书配置生成第二遍发布的资源。 */
     public static List<Map<String, Object>> build(boolean logsEnabled, int gatewayReplicas,
                                                   String tempoTlsMode) {
-        return build(logsEnabled, gatewayReplicas, tempoTlsMode, GatewayResources.DEFAULT);
+        return build(logsEnabled, gatewayReplicas, tempoTlsMode, GatewayResources.DEFAULT, true);
+    }
+
+    /** 未传入 ES 证书选项的旧调用沿用原有自签证书配置。 */
+    public static List<Map<String, Object>> build(boolean logsEnabled, int gatewayReplicas,
+                                                  String tempoTlsMode, GatewayResources resources) {
+        return build(logsEnabled, gatewayReplicas, tempoTlsMode, resources, true);
     }
 
     /**
-     * @param logsEnabled    是否渲染 logs 管道与 ES exporter（关闭时连 ES 的环境变量都不出现，
-     *                       否则会引用一个不存在的 Secret，Pod 起不来）
-     * @param gatewayReplicas collector Deployment 副本数（表单值）
-     * @param resources      collector Deployment 的 requests/limits（表单值，空用默认）
+     * 组装第二遍 Operator 发布所需的资源，两个导出器分别使用自己的传输设置。
+     *
+     * @param logsEnabled 是否启用日志管道、ES 导出器及其凭据引用
+     * @param gatewayReplicas 网关副本数
+     * @param tempoTlsMode Tempo 传输模式，未指定时使用明文
+     * @param resources 网关请求量和上限，未指定时使用平台默认值
+     * @param esInsecureSkipVerify 是否跳过 ES 证书校验，仅启用日志时生效
+     * @return 三种探针配置、两个采集器和网关读取元数据所需的权限资源
      */
     public static List<Map<String, Object>> build(boolean logsEnabled, int gatewayReplicas,
-                                                  String tempoTlsMode, GatewayResources resources) {
+                                                  String tempoTlsMode, GatewayResources resources,
+                                                  boolean esInsecureSkipVerify) {
+        GatewayResources limits = resources == null ? GatewayResources.DEFAULT : resources;
+        // 三种注入模板常驻，集群日志开关只控制网关的日志管道和 ES 连接。
         List<Map<String, Object>> objects = new ArrayList<>(List.of(
                 instrumentation("platform-instrumentation", true, false),
                 instrumentation("platform-instrumentation-logs", false, true),
                 instrumentation("platform-instrumentation-all", true, true),
-                gateway(logsEnabled, gatewayReplicas, tempoTlsMode,
-                        resources == null ? GatewayResources.DEFAULT : resources),
+                gateway(logsEnabled, gatewayReplicas, tempoTlsMode, limits, esInsecureSkipVerify),
                 sidecar()));
         objects.addAll(gatewayRbac());
         return List.copyOf(objects);
@@ -143,9 +159,8 @@ public final class OtelObjects {
         // 指标不走 OTel（平台指标由 Prometheus/ServiceMonitor 负责）：显式关掉 SDK 的 metric exporter，
         // 否则 agent 会往 gateway 推指标、而 gateway 没有 metrics 管道，白费带宽还刷错误日志
         env.add(Map.of("name", "OTEL_METRICS_EXPORTER", "value", "none"));
-        if (logs) {
-            env.add(Map.of("name", "OTEL_LOGS_EXPORTER", "value", "otlp"));
-        }
+        // Java 探针默认会导出日志。仅追踪时显式关闭，搭配文件日志边车也不会重复上报。
+        env.add(Map.of("name", "OTEL_LOGS_EXPORTER", "value", logs ? "otlp" : "none"));
 
         Map<String, Object> spec = new LinkedHashMap<>();
         // 端点用 4318：Python 注入镜像只带 http/protobuf exporter；Java agent 同样支持
@@ -192,48 +207,25 @@ public final class OtelObjects {
 
     /** 构建遥测网关的部署与采集配置。 */
     private static Map<String, Object> gateway(boolean logsEnabled, int replicas, String tempoTlsMode,
-                                               GatewayResources resources) {
+                                               GatewayResources resources, boolean esInsecureSkipVerify) {
         Map<String, Object> exporters = new LinkedHashMap<>();
-        Map<String, Object> tempoExporter = new LinkedHashMap<>();
-        tempoExporter.put("endpoint", "${env:TEMPO_ENDPOINT}");
-        switch (tempoTlsMode == null ? "plaintext" : tempoTlsMode) {
-            case "tls" -> {
-                // 不写 tls 块 = 默认 TLS + 校验证书（管理员用受信任证书时）
-            }
-            case "tls-skip-verify" -> tempoExporter.put("tls", Map.of("insecure_skip_verify", true));
-            default -> tempoExporter.put("tls", Map.of("insecure", true));
-        }
-        exporters.put("otlp/tempo", tempoExporter);
+        // Tempo 的明文和证书设置只影响链路导出。
+        exporters.put("otlp/tempo", tempoExporter(tempoTlsMode));
         if (logsEnabled) {
-            exporters.put("elasticsearch", Map.of(
-                    "endpoints", List.of("${env:ES_ENDPOINT}"),
-                    "user", "${env:ES_USERNAME}",
-                    "password", "${env:ES_PASSWORD}",
-                    "tls", Map.of("insecure_skip_verify", true),
-                    // logs_index 是**前缀**（固定值）；logstash_format 追加日期 → otel-logs-YYYY.MM.DD（按天分割）
-                    "logs_index", LOG_INDEX_PREFIX,
-                    "logstash_format", Map.of(
-                            "enabled", true,
-                            "prefix_separator", "-",
-                            "date_format", "%Y.%m.%d"),
-                    // ⚠️ 0.161.0 起 mapping.mode 被忽略且默认是 otel —— otel/ecs 模式走 data stream
-                    //     （require_data_stream=true），普通索引会报 resource_not_found。
-                    //     用 allowed_modes 固定为 none：写普通索引，ES 自动创建。
-                    "mapping", Map.of("allowed_modes", List.of("none"))));
+            // ES 只读取日志表单中的证书选项，关闭日志时不创建导出器。
+            exporters.put("elasticsearch", elasticsearchExporter(esInsecureSkipVerify));
         }
 
         Map<String, Object> pipelines = new LinkedHashMap<>();
         pipelines.put("traces", Map.of(
                 "receivers", List.of("otlp"),
-                "processors", List.of("memory_limiter", "resource", "k8sattributes", "batch"),
+                "processors", GATEWAY_PROCESSORS,
                 "exporters", List.of("otlp/tempo")));
-        // 指标不走 OTel：平台的应用指标由 Prometheus + ServiceMonitor 抓（见 README §2.3）。
-        // 之前那条 otlp→prometheus(:8889) 管道没有任何 ServiceMonitor 抓取，指标点收进来就丢，
-        // 已连同 Instrumentation 的 OTEL_METRICS_EXPORTER=none 一起移除（2026-10-30）。
+        // 平台指标由 Prometheus 抓取，网关只接收链路和按需启用的日志。
         if (logsEnabled) {
             pipelines.put("logs", Map.of(
                     "receivers", List.of("otlp"),
-                    "processors", List.of("memory_limiter", "resource", "k8sattributes", "batch"),
+                    "processors", GATEWAY_PROCESSORS,
                     "exporters", List.of("elasticsearch")));
         }
 
@@ -241,31 +233,8 @@ public final class OtelObjects {
         config.put("receivers", Map.of("otlp", Map.of("protocols", Map.of(
                 "grpc", Map.of("endpoint", "0.0.0.0:4317"),
                 "http", Map.of("endpoint", "0.0.0.0:4318")))));
-        config.put("processors", Map.of(
-                "memory_limiter", Map.of(
-                        "check_interval", "1s",
-                        "limit_percentage", 80,
-                        "spike_limit_percentage", 20),
-                // 应用 span 由 Instrumentation 带 cluster.name；网格 span 没有 —— 在 gateway 统一补
-                "resource", Map.of("attributes", List.of(
-                        Map.of("key", "cluster.name", "value", "${cluster.name}", "action", "upsert"),
-                        Map.of("key", "k8s.namespace.name", "action", "delete"),
-                        Map.of("key", "k8s.pod.ip", "action", "delete"),
-                        Map.of("key", "platform.allocation.id", "action", "delete"))),
-                "k8sattributes", Map.of(
-                        "auth_type", "serviceAccount",
-                        "wait_for_metadata", true,
-                        "extract", Map.of("metadata", List.of(
-                                "k8s.namespace.name", "k8s.pod.name", "k8s.pod.uid",
-                                "k8s.deployment.name", "k8s.statefulset.name",
-                                "k8s.daemonset.name", "k8s.job.name", "k8s.node.name"),
-                                "labels", List.of(Map.of("from", "namespace", "tag_name", "platform.allocation.id",
-                                        "key", NamespaceOwnership.LABEL))),
-                        // 同一条规则要求连接来源和 Pod UID 同时匹配，不能回退到业务自报的 IP。
-                        "pod_association", List.of(Map.of("sources", List.of(
-                                Map.of("from", "connection"),
-                                Map.of("from", "resource_attribute", "name", "k8s.pod.uid"))))),
-                "batch", Map.of("timeout", "5s", "send_batch_size", 8192)));
+        // 在两个信号共用的处理器中统一清理和回填可信的 Kubernetes 属性。
+        config.put("processors", gatewayProcessors());
         config.put("exporters", exporters);
         config.put("service", Map.of("pipelines", pipelines));
 
@@ -276,6 +245,7 @@ public final class OtelObjects {
         spec.put("ports", List.of(
                 Map.of("name", "otlp-grpc", "port", 4317, "protocol", "TCP"),
                 Map.of("name", "otlp-http", "port", 4318, "protocol", "TCP")));
+        // 关闭日志时同时省略 ES 地址和 Secret 引用，避免网关等待未创建的 Secret。
         spec.put("env", gatewayEnv(logsEnabled));
         spec.put("resources", Map.of(
                 "requests", Map.of("cpu", resources.cpuRequest(), "memory", resources.memoryRequest()),
@@ -287,6 +257,70 @@ public final class OtelObjects {
                 "kind", "OpenTelemetryCollector",
                 "metadata", Map.of("name", GATEWAY, "namespace", NAMESPACE),
                 "spec", spec);
+    }
+
+    /** Tempo 使用 gRPC，正常校验证书时沿用 Collector 的 TLS 默认值。 */
+    private static Map<String, Object> tempoExporter(String mode) {
+        Map<String, Object> exporter = new LinkedHashMap<>();
+        exporter.put("endpoint", "${env:TEMPO_ENDPOINT}");
+        switch (mode == null ? "plaintext" : mode) {
+            case "tls" -> {
+                // 受信证书无需覆盖默认的 TLS 配置。
+            }
+            case "tls-skip-verify" -> exporter.put("tls", Map.of("insecure_skip_verify", true));
+            default -> exporter.put("tls", Map.of("insecure", true));
+        }
+        return exporter;
+    }
+
+    /** ES 通过网关环境变量读取地址与凭据，证书校验开关按布尔值传给 Collector。 */
+    private static Map<String, Object> elasticsearchExporter(boolean skipVerify) {
+        return Map.of(
+                "endpoints", List.of("${env:ES_ENDPOINT}"),
+                "user", "${env:ES_USERNAME}",
+                "password", "${env:ES_PASSWORD}",
+                "tls", Map.of("insecure_skip_verify", skipVerify),
+                // 日志查询按相同的固定前缀和日期定位普通索引。
+                "logs_index", LOG_INDEX_PREFIX,
+                "logstash_format", Map.of("enabled", true, "prefix_separator", "-", "date_format", "%Y.%m.%d"),
+                // 0.161.0 忽略 mapping.mode，限制 allowed_modes 避免默认写入数据流。
+                "mapping", Map.of("allowed_modes", List.of("none")));
+    }
+
+    /** 链路和日志共用同一套身份匹配与租户归属规则。 */
+    private static Map<String, Object> gatewayProcessors() {
+        return Map.of(
+                "memory_limiter", Map.of(
+                        "check_interval", "1s",
+                        "limit_percentage", 80,
+                        "spike_limit_percentage", 20),
+                // 集群由平台写入。0.161.0 不覆盖非空字段，先清掉应用自报的归属和名称，保留匹配所需的 UID。
+                "resource", Map.of("attributes", List.of(
+                        Map.of("key", "cluster.name", "value", "${cluster.name}", "action", "upsert"),
+                        Map.of("key", "k8s.namespace.name", "action", "delete"),
+                        Map.of("key", "k8s.pod.ip", "action", "delete"),
+                        Map.of("key", "platform.allocation.id", "action", "delete"),
+                        Map.of("key", "k8s.pod.name", "action", "delete"),
+                        Map.of("key", "k8s.deployment.name", "action", "delete"),
+                        Map.of("key", "k8s.statefulset.name", "action", "delete"),
+                        Map.of("key", "k8s.daemonset.name", "action", "delete"),
+                        Map.of("key", "k8s.job.name", "action", "delete"),
+                        Map.of("key", "k8s.node.name", "action", "delete"))),
+                "k8sattributes", Map.of(
+                        "auth_type", "serviceAccount",
+                        "wait_for_metadata", true,
+                        "extract", Map.of("metadata", List.of(
+                                "k8s.namespace.name", "k8s.pod.name", "k8s.pod.uid",
+                                "k8s.deployment.name", "k8s.statefulset.name",
+                                "k8s.daemonset.name", "k8s.job.name", "k8s.node.name"),
+                                // 只从匹配到的命名空间读取租户分配标识。
+                                "labels", List.of(Map.of("from", "namespace", "tag_name", "platform.allocation.id",
+                                        "key", NamespaceOwnership.LABEL))),
+                        // 同一条规则要求连接来源和 Pod UID 同时匹配，不能回退到业务自报的 IP。
+                        "pod_association", List.of(Map.of("sources", List.of(
+                                Map.of("from", "connection"),
+                                Map.of("from", "resource_attribute", "name", "k8s.pod.uid"))))),
+                "batch", Map.of("timeout", "5s", "send_batch_size", 8192));
     }
 
     private static List<Map<String, Object>> gatewayEnv(boolean logsEnabled) {

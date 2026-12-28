@@ -52,6 +52,14 @@ public interface K8sClusterMapper {
     K8sCluster selectConnectionState(@Param("clusterId") String clusterId);
 
     /**
+     * 不加行锁读取当前连接版本和探测快照，供缓存校验使用。
+     *
+     * @param clusterId 集群 ID
+     * @return 已启用且未删除的集群快照，不可用时为 {@code null}
+     */
+    K8sCluster selectProbedVersions(@Param("clusterId") String clusterId);
+
+    /**
      * 锁定集群并读取版本探测结果。
      *
      * @param clusterId 集群 ID

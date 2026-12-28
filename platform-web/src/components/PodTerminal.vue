@@ -3,7 +3,8 @@
  * Pod exec 完整终端（xterm.js）。
  * WS 协议（与 k8s-server PodExecWebSocketHandler 对齐，经 platform-api 中继）：
  *   C→S: {"type":"input","data"} / {"type":"resize","cols","rows"} / {"type":"ping"}
- *   S→C: {"type":"output","data"} / {"type":"exit","code"} / {"type":"error","message"} / {"type":"pong"}
+ *   S→C: {"type":"ready"} / {"type":"output","data"} / {"type":"exit","code"} / {"type":"error","message"} / {"type":"pong"}
+ * 浏览器握手只表示已连上 API。执行面发出 ready 后才开放输入，并同步当前窗口尺寸。
  *
  * 心跳（utils/terminalHeartbeat）：每 10s 检查一次，距上次 ping 满 25s 发 ping（api 中继直接回 pong、
  * 不转发给 k8s-server），让 nginx / 网关 / LB 这几跳都看到流量（常见 LB 空闲上限 60s）。
@@ -75,7 +76,7 @@ function send(obj: Record<string, unknown>): void {
 function doFit(): void {
   try {
     fit?.fit()
-    if (term && term.cols > 0 && term.rows > 0) {
+    if (status.value === 'open' && term && term.cols > 0 && term.rows > 0) {
       send({ type: 'resize', cols: term.cols, rows: term.rows })
     }
   } catch {
@@ -99,7 +100,8 @@ function startHeartbeat(): void {
     const now = Date.now()
     const action = heartbeatAction(now, lastFrameAt, lastPingAt)
     if (action === 'dead') {
-      markClosed('\r\n\x1b[90m[连接已断开（心跳超时）]\x1b[0m\r\n')
+      errorMsg.value = status.value === 'connecting' ? '等待容器终端就绪超时，请重试' : '心跳超时'
+      markClosed(`\r\n\x1b[90m[${errorMsg.value}]\x1b[0m\r\n`)
       ws?.close()
     } else if (action === 'ping') {
       lastPingAt = now
@@ -113,6 +115,7 @@ function markClosed(line: string): void {
   stopHeartbeat()
   if (status.value !== 'closed') {
     status.value = 'closed'
+    if (term) term.options.disableStdin = true
     term?.write(line)
   }
 }
@@ -156,28 +159,36 @@ async function connect(): Promise<void> {
   const current = () => ws === socket
   socket.onopen = () => {
     if (!current() || status.value !== 'connecting') return
-    status.value = 'open'
+    // 等待上游期间维持中继心跳，pong 不能延长等待 ready 的期限。
     startHeartbeat()
-    focusTerm()
-    //连接建立后再同步一次尺寸（首帧 resize）
-    doFit()
   }
   socket.onmessage = (ev) => {
-    if (!current() || !term) return
-    lastFrameAt = Date.now()
+    if (!current() || !term || status.value === 'closed') return
+    if (status.value === 'open') lastFrameAt = Date.now()
     try {
       const msg = JSON.parse(String(ev.data)) as { type: string; data?: string; code?: number; message?: string }
       switch (msg.type) {
+        case 'ready':
+          if (status.value !== 'connecting') return
+          lastFrameAt = Date.now()
+          status.value = 'open'
+          // 等待期间窗口可能已变化，先同步最新尺寸再接收键盘和粘贴输入。
+          doFit()
+          term.options.disableStdin = false
+          focusTerm()
+          break
         case 'output':
           term.write(msg.data ?? '')
           break
         case 'exit':
           exitCode.value = msg.code ?? null
           markClosed(`\r\n\x1b[90m[进程已退出，code=${msg.code ?? '?'}]\x1b[0m\r\n`)
+          socket.close()
           break
         case 'error':
           errorMsg.value = msg.message ?? '未知错误'
           markClosed(`\r\n\x1b[31m[错误] ${errorMsg.value}\x1b[0m\r\n`)
+          socket.close()
           break
       }
     } catch {
@@ -211,6 +222,7 @@ async function reconnect(): Promise<void> {
 onMounted(() => {
   if (!containerEl.value) return
   term = new Terminal({
+    disableStdin: true,
     cursorBlink: true,
     fontSize: 13,
     fontFamily: "Consolas, 'JetBrains Mono', monospace",
@@ -225,7 +237,10 @@ onMounted(() => {
   doFit()
 
   // 大段粘贴切块发：整段一帧会超 api（Tomcat）WS 文本缓冲 8192 字符 → 1009 断开
-  term.onData((data) => chunkTerminalInput(data).forEach((part) => send({ type: 'input', data: part })))
+  term.onData((data) => {
+    if (status.value !== 'open') return
+    chunkTerminalInput(data).forEach((part) => send({ type: 'input', data: part }))
+  })
   window.addEventListener('resize', doFit)
 
   void connect()

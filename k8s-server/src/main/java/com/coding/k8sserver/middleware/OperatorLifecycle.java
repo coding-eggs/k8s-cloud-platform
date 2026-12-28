@@ -100,8 +100,9 @@ record OperatorLifecycle(MiddlewareAdapter adapter) implements MiddlewareLifecyc
     @Override
     public void scale(KubernetesClient client, MiddlewareScaleRequestDTO req) {
         boolean enableMetrics = Boolean.TRUE.equals(req.getMetricsEnabled());
-        // 是否写入规格仍取决于副本数和资源字段，单独提交 IK 的行为保留至 R01-F10。
-        boolean hasScale = hasScaleFields(req);
+        // IK 修改 Elasticsearch 的 Pod 模板，即使副本数和资源都没变，也要提交主资源。
+        boolean installIk = Boolean.TRUE.equals(req.getIk()) && "elasticsearch".equals(adapter.code());
+        boolean hasScale = hasScaleFields(req) || installIk;
 
         boolean found = false;
         for (CustomResourceDefinitionContext crd : adapter.contexts()) {
@@ -118,6 +119,10 @@ record OperatorLifecycle(MiddlewareAdapter adapter) implements MiddlewareLifecyc
                 // 在实时对象上覆盖规格，保留平台未建模的字段。
                 adapter.applyScale(live, crd, req);
                 changed = true;
+            }
+            // 旧模板可能缺少主容器，此时不能把无变化的对象当成 IK 安装成功。
+            if (installIk && !Boolean.TRUE.equals(adapter.ikInstalled(live))) {
+                throw new CloudPlatformException(EnumResponseType.ERROR, "Elasticsearch 模板不完整，无法安装 IK");
             }
             if (enableMetrics) {
                 // 只补采集相关字段（exporter/metricsConfig），不碰规格 —— 避免空值把资源字段冲掉
@@ -162,9 +167,9 @@ record OperatorLifecycle(MiddlewareAdapter adapter) implements MiddlewareLifecyc
 
     @Override
     public void delete(KubernetesClient client, MiddlewareDeleteRequestDTO req) {
-        // 现有清理策略在主 CR 删除失败后仍会继续处理附属资源，见 R01-F09。
+        // 每个主资源都必须已接受删除或已不存在。拒绝和结果未知时禁止回收卷、凭据及附属资源。
         for (CustomResourceDefinitionContext crd : adapter.contexts()) {
-            deleteQuietly(client, crd, req.getNamespace(), req.getName());
+            deletePrimary(client, crd, req);
         }
         for (CustomResourceDefinitionContext crd : adapter.accessoryContexts()) {
             deleteQuietly(client, crd, req.getNamespace(), req.getName());
@@ -191,6 +196,18 @@ record OperatorLifecycle(MiddlewareAdapter adapter) implements MiddlewareLifecyc
             }
         }
         // keepPvc=true 时保留 Secret：数据卷还在，凭据也还给它留着
+    }
+
+    /** 同一实例可能涉及多个主资源，重试时允许已完成的那部分返回 404。 */
+    private static void deletePrimary(KubernetesClient client, CustomResourceDefinitionContext crd,
+                                      MiddlewareDeleteRequestDTO req) {
+        try {
+            client.genericKubernetesResources(crd).inNamespace(req.getNamespace()).withName(req.getName()).delete();
+        } catch (KubernetesClientException failure) {
+            if (failure.getCode() != 404) {
+                throw failure;
+            }
+        }
     }
 
     @Override

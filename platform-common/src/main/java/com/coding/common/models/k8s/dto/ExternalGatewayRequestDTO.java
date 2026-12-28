@@ -1,7 +1,7 @@
 package com.coding.common.models.k8s.dto;
 
-import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.common.models.app.AppGatewayHttps;
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 import java.util.List;
@@ -29,18 +29,17 @@ public class ExternalGatewayRequestDTO {
     private String serviceName;
     @Schema(description = "网关监听器配置")
     private List<GatewayListenerDTO> listeners;
+    /** 仅配合显式空列表清理。合并模式移除 Harbor，覆盖模式清理 Istio 的静态监听。 */
+    @Schema(description = "明确清理当前组件的监听，须传空列表，仅适用于平台 external-gateway")
+    private Boolean clearManagedListeners;
     /** Istio 组件保存的应用入口设置，仅含域名与 Secret 名。 */
     @Schema(description = "Istio 组件保存的应用入口设置，仅含域名与 Secret 名")
     private AppGatewayHttps.Settings istioHttps;
 
     /**
-     * true = 按名字**合并**进集群里已有的 Gateway（只增补/覆盖同名 listener，其余保留）；
-     * false/空 = 整份替换（Istio 安装/重放时的行为，能顺带裁掉端口表里删掉的项）。
-     *
-     * <p>组件（Harbor / S3 这类）只带自己那一条 listener 来，用 merge=true —— 否则它们会把
-     * Istio 的端口表整份覆盖掉。
+     * 平台入口的合并操作仅更新 Harbor HTTPS 监听，覆盖操作由 Istio 更新端口表并保留 Harbor。
      */
-    @Schema(description = "true = 按名字合并进集群里已有的 Gateway（只增补/覆盖同名 listener，其余保留）； false/空 = 整份替换（Istio 安装/重放时的行为，能顺带裁掉端口表里删掉的项）")
+    @Schema(description = "true 合并 Harbor，false 更新 Istio，清理时必填，普通下发时默认 false")
     private Boolean merge;
 
     /**

@@ -14,9 +14,9 @@ import java.util.Map;
  *
  * @param services 平台服务健康情况
  * @param clusters 集群连接情况
- * @param alertsFiring 触发中的告警统计
- * @param applications 应用统计
- * @param middleware 中间件统计
+ * @param alertsFiring 触发中的告警统计，无可用集群或告警查询失败时为空
+ * @param applications 应用统计，无可用集群或应用查询失败时为空
+ * @param middleware 仅汇总状态完整的集群，无可统计集群时为空
  * @param workloads 工作负载统计
  * @param pods Pod 统计
  * @param tenants 租户统计
@@ -31,9 +31,9 @@ import java.util.Map;
 public record PlatformOverviewView(
         @Schema(description = "平台服务健康情况") ServiceHealth services,
         @Schema(description = "集群连接情况") Clusters clusters,
-        @Schema(description = "触发中的告警统计") AlertBreakdown alertsFiring,
-        @Schema(description = "应用统计") CountBreakdown applications,
-        @Schema(description = "中间件统计") CountBreakdown middleware,
+        @Schema(description = "触发中的告警统计，无可用集群或告警查询失败时为空") AlertBreakdown alertsFiring,
+        @Schema(description = "应用统计，无可用集群或应用查询失败时为空") CountBreakdown applications,
+        @Schema(description = "状态完整的集群中间件统计，无可统计集群时为空") CountBreakdown middleware,
         @Schema(description = "工作负载统计") Workloads workloads,
         @Schema(description = "Pod 统计") Pods pods,
         @Schema(description = "租户统计") Tenants tenants,
@@ -45,13 +45,14 @@ public record PlatformOverviewView(
         @Schema(description = "分命名空间统计明细") List<NamespaceCounts> byNamespace) {
 
     /**
-     * 已连接 / 不可用以聚合快照是否取得为准（不是 k8s_cluster.status 字段）。
+     * 已连接要求集群快照和命名空间统计完整。中间件状态缺失仅影响中间件统计。
      *
      * @param connected 已连接集群数
      * @param unavailable 不可用集群数
      * @param unavailableNames 不可用集群名称
      * @param unavailableIds 不可用集群标识
      * @param serverVersions 集群服务端版本信息
+     * @param middlewareUnavailableNames 已连接但未计入中间件总数和明细的集群名称
      */
     @Schema(description = "集群连接情况、不可用集群与服务端版本")
     public record Clusters(
@@ -59,7 +60,9 @@ public record PlatformOverviewView(
             @Schema(description = "不可用集群数") int unavailable,
             @Schema(description = "不可用集群名称") List<String> unavailableNames,
             @Schema(description = "不可用集群标识") List<String> unavailableIds,
-            @Schema(description = "集群服务端版本信息") Map<String, String> serverVersions) {
+            @Schema(description = "集群服务端版本信息") Map<String, String> serverVersions,
+            @Schema(description = "已连接但中间件状态不完整、未计入中间件总数和明细的集群名称")
+            List<String> middlewareUnavailableNames) {
     }
 
     /**

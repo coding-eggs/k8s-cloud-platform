@@ -25,11 +25,14 @@ import com.coding.platformapi.models.ComponentStatusDTO;
 import com.coding.platformapi.models.EditableFieldDTO;
 import com.coding.platformapi.models.TempoStorageConfig;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.data.redis.core.script.RedisScript;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Duration;
@@ -38,13 +41,19 @@ import java.util.Objects;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.ToIntFunction;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -87,12 +96,159 @@ class ClusterComponentServiceTest {
         ClusterComponentService service = new ClusterComponentService(new ClusterComponentCatalog(), capability(DEFAULT_GROUPS),
                 client, cache, profileService(), new ComponentRecipeCatalog(), operationMapper(), ClusterComponentServiceTest::unconfiguredRegistry);
 
+        when(cache.beginSample(anyString(), Mockito.anyLong(), any())).thenReturn(123L);
         service.refresh("c1");
-        verify(cache).setMany(ArgumentMatchers.<Map<String, List<ComponentStatusDTO>>>argThat(
-                entries -> entries.containsKey("cluster:components:v4:c1") && !entries.get("cluster:components:v4:c1").isEmpty()),
-                any(Duration.class));
+        verify(cache).publishSample(eq("cluster:components:v5:{c1}:1"), eq(123L),
+                ArgumentMatchers.<ClusterComponentService.StatusSnapshot>argThat(
+                        sample -> sample.sampledAt() == 123 && !sample.statuses().isEmpty()), eq(Duration.ofSeconds(45)));
         verify(client).probe(eq("c1"), any());
         verifyNoMoreInteractions(client);
+    }
+
+    @Test
+    void unauthorizedRefreshLeavesSharedStatusAndVersionHistoryUntouched() {
+        K8sComponentClient client = mock(K8sComponentClient.class);
+        K8sServerUnauthorizedException denied = new K8sServerUnauthorizedException(4003, "未登录");
+        when(client.probe(eq("c1"), any())).thenThrow(denied);
+        ClusterService clusters = profileService();
+        RedisJsonCache cache = mock(RedisJsonCache.class);
+        ClusterComponentService service = new ClusterComponentService(new ClusterComponentCatalog(),
+                capability(DEFAULT_GROUPS), client, cache, clusters, new ComponentRecipeCatalog(),
+                operationMapper(), ClusterComponentServiceTest::unconfiguredRegistry);
+
+        // 刷新会绕过读缓存。当前请求失去身份时，既不能覆写共享结果，也不能保存版本。
+        Assertions.assertThatThrownBy(() -> service.refresh("c1")).isSameAs(denied);
+        verify(cache, Mockito.never()).publishSample(anyString(), Mockito.anyLong(), any(), any());
+        verify(clusters, Mockito.never()).saveProbedVersions(anyString(), Mockito.anyLong(), Mockito.anyLong(), any());
+    }
+
+    @Test
+    void oneBatchKeepsBothIstioCandidatesAndSeparatesTheGatewayFromTheControlPlane() {
+        K8sComponentClient client = mock(K8sComponentClient.class);
+        when(client.probe(eq("c1"), any())).thenAnswer(inv -> {
+            List<WorkloadProbeTargetDTO> targets = inv.getArgument(1);
+            // 同一命名空间的三个 Deployment 分别为主候选、备用候选和独立的路由依赖。
+            assertThat(targets).filteredOn(t -> "istio-system".equals(t.getNamespace())
+                            && "deployment".equals(t.getKind()))
+                    .extracting(WorkloadProbeTargetDTO::getImageRepo, WorkloadProbeTargetDTO::getName)
+                    .containsExactly(Assertions.tuple("istio.io/release/pilot", "istiod"),
+                            Assertions.tuple("istio/pilot", null), Assertions.tuple(null, "external-gateway"));
+            List<WorkloadProbeResultDTO> results = replicaResults(targets,
+                    p -> "external-gateway".equals(p.name()) ? 0 : 1, 1);
+            results.stream().filter(r -> "istiod".equals(r.getName())).forEach(r -> r.setFound(false));
+            return results;
+        });
+
+        ComponentStatusDTO istio = find(managementWith(client).status("c1"), "istio");
+        assertThat(istio.getState()).isEqualTo(ClusterComponentService.HEALTHY);
+        assertThat(istio.getWorkloadName()).isEqualTo("controller");
+        assertThat(istio.getFeatureBlocks()).containsOnlyKeys(ClusterComponentService.HARBOR_ROUTE);
+        verify(client).probe(eq("c1"), any());
+    }
+
+    @Test
+    void nullEntriesOnlyAffectTheirOwnTargetsAndPreserveTheFirstFeatureFailure() {
+        K8sComponentClient client = mock(K8sComponentClient.class);
+        when(client.probe(eq("c1"), any())).thenAnswer(inv -> {
+            // ztunnel 无返回且 CNI 未就绪。缺失项占用自己的位置，后续覆盖告警仍属于各自组件。
+            List<WorkloadProbeResultDTO> replies = replicaResults(inv.getArgument(1),
+                    p -> "istio-cni-node".equals(p.name()) || "csi-nfs-node".equals(p.name()) ? 0 : 1, 1);
+            return replies.stream().map(r -> switch (r.getName()) {
+                case "metrics-server", "ztunnel", "tigera-operator", "platform-kps-prometheus-node-exporter" -> null;
+                default -> r;
+            }).toList();
+        });
+
+        List<ComponentStatusDTO> rows = managementWith(client).status("c1");
+        assertThat(find(rows, "metrics-server").getState()).isEqualTo(ClusterComponentService.UNKNOWN);
+        ComponentStatusDTO prometheus = find(rows, "prometheus-operator");
+        assertThat(prometheus.getState()).isEqualTo(ClusterComponentService.HEALTHY);
+        assertThat(prometheus.getFeatureWarnings()).isEmpty();
+        assertThat(find(rows, "istio").getFeatureBlocks().get("ambient-mesh")).contains("ztunnel", "暂时无法获取");
+        assertThat(find(rows, "calico").getFeatureWarning()).contains("Tigera Operator状态未知");
+        ComponentStatusDTO nfs = find(rows, "csi-driver-nfs");
+        assertThat(nfs.getFeatureWarnings().get("volume-snapshot")).contains("NFS CSI 节点插件", "0/1");
+        assertThat(nfs.getFeatureBlocks()).isEmpty();
+    }
+
+    @Test
+    void truncatedBatchKeepsCompletedChecksAndAppliesEachMissingResultsOwnPolicy() {
+        K8sComponentClient client = mock(K8sComponentClient.class);
+        when(client.probe(eq("c1"), any())).thenAnswer(inv ->
+                replicaResults(inv.getArgument(1), p -> 1, 1).stream()
+                        .takeWhile(r -> !"seaweedfs-filer".equals(r.getName())).toList());
+
+        // 在功能依赖中途截断，后续功能应阻断，Operator 只提示，节点覆盖缺失不增加告警。
+        List<ComponentStatusDTO> rows = managementWith(client).status("c1");
+        assertThat(find(rows, "istio").getFeatureBlocks()).isEmpty();
+        assertThat(find(rows, "seaweedfs").getFeatureBlocks().get("object-storage"))
+                .contains("Filer", "暂时无法获取");
+        assertThat(find(rows, "harbor").getFeatureBlocks().get("container-registry")).contains("Harbor Registry");
+        assertThat(find(rows, "calico").getFeatureWarning()).contains("Tigera Operator状态未知");
+        assertThat(find(rows, "longhorn").getFeatureWarnings()).isEmpty();
+    }
+
+    @Test
+    void nullAndShortResponsesKeepUnobservedPrimaryWorkloadsUnknown() {
+        K8sComponentClient client = mock(K8sComponentClient.class);
+        when(client.probe(eq("c1"), any())).thenReturn(null)
+                .thenReturn(List.of(probe("kube-system", true, 1, 1, "v1")));
+        List<ComponentStatusDTO> empty = managementWith(client).status("c1");
+        assertThat(find(empty, "metrics-server").getState()).isEqualTo(ClusterComponentService.UNKNOWN);
+        assertThat(find(empty, "istio").getDetail()).contains("探测结果不完整");
+
+        // 使用独立缓存，让第二次请求真正收到只含第一个主体的短列表。
+        List<ComponentStatusDTO> shortBatch = managementWith(client).status("c1");
+        assertThat(find(shortBatch, "metrics-server").getVersion()).isEqualTo("v1");
+        assertThat(find(shortBatch, "prometheus-operator").getState()).isEqualTo(ClusterComponentService.UNKNOWN);
+        assertThat(find(shortBatch, "calico").getState()).isEqualTo(ClusterComponentService.UNKNOWN);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"calico-system,kube-system", "kube-system,calico-system"})
+    void partialMissCannotHideAnUnreadableLocationButARealHitStillWins(String failed, String other) {
+        WorkloadProbeResultDTO error = probe(failed, false, null, null, null, "读取失败");
+        ComponentStatusDTO unknown = find(svc(List.of(error)).status("c1"), "calico");
+        assertThat(unknown.getState()).isEqualTo(ClusterComponentService.UNKNOWN);
+        assertThat(unknown.getDetail()).contains("读取失败");
+        assertThat(ClusterComponentService.reasonOf(unknown, "Calico", "network")).contains("重新探测");
+
+        WorkloadProbeResultDTO hit = probe(other, true, 1, 1, "v3");
+        ComponentStatusDTO installed = find(svc(List.of(error, hit)).status("c1"), "calico");
+        assertThat(installed.getState()).isEqualTo(ClusterComponentService.HEALTHY);
+        assertThat(installed.getNamespace()).isEqualTo(other);
+        assertThat(find(svc(List.of()).status("c1"), "calico").getState())
+                .isEqualTo(ClusterComponentService.NOT_INSTALLED);
+    }
+
+    @Test
+    void shortResponseAfterAnExplicitMissLeavesTheOtherLocationUnknown() {
+        K8sComponentClient client = mock(K8sComponentClient.class);
+        when(client.probe(eq("c1"), any())).thenAnswer(inv -> {
+            List<WorkloadProbeTargetDTO> targets = inv.getArgument(1);
+            // 第一个安装位置明确未命中，备用位置及以后所有结果缺失。
+            return targets.stream().takeWhile(target -> !("kube-system".equals(target.getNamespace())
+                            && "calico-kube-controllers".equals(target.getName())))
+                    .map(target -> probe(target.getNamespace(), false, null, null, null)).toList();
+        });
+        ComponentStatusDTO row = find(svcWith(client, DEFAULT_GROUPS).status("c1"), "calico");
+        assertThat(row.getState()).isEqualTo(ClusterComponentService.UNKNOWN);
+        assertThat(row.getDetail()).contains("探测结果不完整");
+    }
+
+    @Test
+    void longhornManagerWarningPrecedesNodeCoverageWithoutBlockingStorage() {
+        ClusterComponentService service = managementWithReplicas(p -> switch (Objects.toString(p.name(), "")) {
+            case "longhorn-manager" -> 1;
+            case "longhorn-csi-plugin" -> 0;
+            default -> 2;
+        }, 2);
+
+        ComponentStatusDTO row = find(service.status("c1"), "longhorn");
+        assertThat(row.getState()).isEqualTo(ClusterComponentService.HEALTHY);
+        assertThat(row.getFeatureBlocks()).isEmpty();
+        assertThat(row.getFeatureWarnings().get("longhorn-storage"))
+                .containsSubsequence("Longhorn Manager", "1/2", "Longhorn CSI 节点插件", "0/2");
     }
 
     @Test
@@ -493,6 +649,108 @@ class ClusterComponentServiceTest {
         assertThat(s.getVersion()).isEqualTo("v1.6.2");
         assertThat(s.getReady()).isNull();
         assertThat(s.getDesired()).isNull();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true,true", "true,false", "false,true", "false,false"})
+    void lateProbeCannotReplaceANewerResultAcrossInstances(boolean firstRefresh, boolean secondRefresh)
+            throws Exception {
+        Map<String, String> store = new ConcurrentHashMap<>();
+        ClusterService clusters = profileService();
+        K8sComponentClient client = mock(K8sComponentClient.class);
+        ClusterComponentService first = sharedService(client, store, clusters);
+        ClusterComponentService second = sharedService(client, store, clusters);
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicInteger calls = new AtomicInteger();
+        when(client.probe(eq("c1"), any())).thenAnswer(inv -> {
+            boolean slow = calls.incrementAndGet() == 1;
+            if (slow) {
+                started.countDown();
+                assertThat(release.await(10, TimeUnit.SECONDS)).isTrue();
+            }
+            return aligned(List.of(probe("kube-system", true, 1, 1, slow ? "old" : "new")));
+        });
+        // 两个实例只共享缓存。让先发请求在后发请求已完成持久化和发布之后才返回。
+        try (ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            Future<?> older = workers.submit(() -> requestProbe(first, firstRefresh));
+            try {
+                assertThat(started.await(10, TimeUnit.SECONDS)).isTrue();
+                requestProbe(second, secondRefresh);
+            } finally {
+                release.countDown();
+            }
+            older.get(10, TimeUnit.SECONDS);
+        }
+        assertThat(find(first.status("c1"), "metrics-server").getVersion()).isEqualTo("new");
+        verify(client, times(2)).probe(eq("c1"), any());
+        verify(clusters, times((firstRefresh ? 1 : 0) + (secondRefresh ? 1 : 0)))
+                .saveProbedVersions(eq("c1"), Mockito.anyLong(), Mockito.anyLong(), any());
+    }
+
+    @Test
+    void connectionChangeMakesThePreviousCacheEntryUnreachable() {
+        ClusterService clusters = profileService();
+        when(clusters.probeState("c1")).thenReturn(new ClusterService.ProbeState(7, 0));
+        K8sComponentClient client = mock(K8sComponentClient.class);
+        when(client.probe(eq("c1"), any()))
+                .thenReturn(aligned(List.of(probe("kube-system", true, 1, 1, "old"))))
+                .thenReturn(aligned(List.of(probe("kube-system", true, 1, 1, "new"))));
+        ClusterComponentService service = sharedService(client, new HashMap<>(), clusters);
+        assertThat(find(service.status("c1"), "metrics-server").getVersion()).isEqualTo("old");
+        when(clusters.probeState("c1")).thenReturn(new ClusterService.ProbeState(8, 0));
+        assertThat(find(service.status("c1"), "metrics-server").getVersion()).isEqualTo("new");
+        verify(client, times(2)).probe(eq("c1"), any());
+    }
+
+    @Test
+    void newerDatabaseObservationBlocksBothReadingAndPublishingStaleSnapshots() {
+        ClusterService clusters = profileService();
+        Map<String, String> store = new HashMap<>();
+        K8sComponentClient client = mock(K8sComponentClient.class);
+        when(client.probe(eq("c1"), any()))
+                .thenReturn(aligned(List.of(probe("kube-system", true, 1, 1, "old"))))
+                .thenReturn(aligned(List.of(probe("kube-system", true, 1, 1, "new"))));
+        ClusterComponentService service = sharedService(client, store, clusters);
+        service.status("c1");
+        // 另一个实例保存了版本但 Redis 写入失败，旧缓存尚未过期。
+        long next = System.currentTimeMillis() + 60000;
+        when(clusters.probeState("c1")).thenReturn(new ClusterService.ProbeState(1, next))
+                .thenReturn(new ClusterService.ProbeState(1, next + 10));
+        assertThat(find(service.status("c1"), "metrics-server").getVersion()).isEqualTo("new");
+        service.status("c1");
+        service.status("c1");
+        verify(client, times(3)).probe(eq("c1"), any());
+    }
+
+    @Test
+    void failedReservationStillProbesAndSavesVersionsButNeverBlindlyOverwrites() {
+        ClusterService clusters = profileService();
+        RedisJsonCache cache = mock(RedisJsonCache.class);
+        when(cache.beginSample(anyString(), Mockito.anyLong(), any())).thenReturn(-1L);
+        K8sComponentClient client = mock(K8sComponentClient.class);
+        when(client.probe(eq("c1"), any())).thenReturn(aligned(List.of()));
+        ClusterComponentService service = new ClusterComponentService(new ClusterComponentCatalog(),
+                capability(DEFAULT_GROUPS), client, cache, clusters, new ComponentRecipeCatalog(),
+                operationMapper(), ClusterComponentServiceTest::unconfiguredRegistry);
+        service.refresh("c1");
+        verify(clusters).saveProbedVersions(eq("c1"), eq(1L), Mockito.longThat(time -> time > 0), any());
+        verify(cache, Mockito.never()).publishSample(anyString(), Mockito.anyLong(), any(), any());
+    }
+
+    private static void requestProbe(ClusterComponentService service, boolean refresh) {
+        if (refresh) {
+            service.refresh("c1");
+        } else {
+            service.status("c1");
+        }
+    }
+
+    private static ClusterComponentService sharedService(K8sComponentClient client, Map<String, String> store,
+                                                         ClusterService clusters) {
+        return new ClusterComponentService(new ClusterComponentCatalog(), capability(DEFAULT_GROUPS), client,
+                cacheOver(store), clusters, new ComponentRecipeCatalog(), operationMapper(),
+                ClusterComponentServiceTest::unconfiguredRegistry);
     }
 
     @Test
@@ -931,6 +1189,35 @@ class ClusterComponentServiceTest {
         assertThat(result.toString()).doesNotContain("must-not-return");
     }
 
+    /** 失败的证书配置不能显示成正在使用，已安装的普通组件仍应回填用户选择的镜像来源。 */
+    @Test
+    void failedHttpsIsNotCurrentAndMirroredChartsRestoreTheirSource() {
+        PlatformComponentOperation draft = new PlatformComponentOperation();
+        draft.setComponentCode("istio");
+        draft.setStatus("FAILED");
+        draft.setValuesSnapshot("""
+                {"__platform":{"istioHttps":{"hostname":"draft.example.org","secretName":"not-installed"}}}
+                """);
+        PlatformComponentOperation installed = new PlatformComponentOperation();
+        installed.setComponentCode("metrics-server");
+        installed.setStatus("SUCCESS");
+        installed.setValuesSnapshot("""
+                {"__platform":{"imageSource":"OFFICIAL"}}
+                """);
+        PlatformComponentOperationMapper ops = operationMapper();
+        when(ops.selectLatestAttempts("c1")).thenReturn(List.of(draft));
+        when(ops.selectLatestSuccesses("c1")).thenReturn(List.of(installed));
+        K8sComponentClient client = mock(K8sComponentClient.class);
+        when(client.probe(anyString(), any())).thenReturn(aligned(List.of()));
+        ClusterComponentService service = new ClusterComponentService(new ClusterComponentCatalog(),
+                capability(DEFAULT_GROUPS), client, cache(), profileService("BUSINESS"),
+                new ComponentRecipeCatalog(), ops, ClusterComponentServiceTest::unconfiguredRegistry);
+
+        List<ComponentStatusDTO> rows = service.status("c1");
+        assertThat(find(rows, "istio").getIstioHttpsCurrent()).isNull();
+        assertThat(find(rows, "metrics-server").getImageSourceCurrent()).isEqualTo("OFFICIAL");
+    }
+
     @Test
     void aFailedAttemptStillPrefillsTheEditFormButNotTheInstalledVersion() {
         // 装失败（Harbor 装完但同步挂了就是这种）时，操作记录里**有**提交过的参数：
@@ -1194,24 +1481,26 @@ class ClusterComponentServiceTest {
     }
 
     /** 检查遥测组件行中配置开关与当前观测值的对应关系。 */
-    @Test
-    void theOtelRowCarriesItsFlagsAndCurrentValues() {
+    @ParameterizedTest
+    @CsvSource({"true, true", "false, false", ", true"})
+    void theOtelRowCarriesItsFlagsAndCurrentValues(Boolean skipVerify, boolean expected) {
+        // 编辑页和安装回放都应保留显式选择，缺少开关的旧快照沿用原有自签配置。
+        String tlsOption = skipVerify == null ? "" : ",\"insecureSkipVerify\":" + skipVerify;
         PlatformComponentOperation op = new PlatformComponentOperation();
         op.setComponentCode("otel-operator");
         op.setStatus("SUCCESS");
         op.setValuesSnapshot("{\"__platform\":{\"otel\":{"
                 + "\"tempoEndpoint\":\"tempo.example:4317\","
                 + "\"samplingPercentage\":25,\"gatewayReplicas\":2,\"logsEnabled\":true,"
-                // 旧快照没有 source / bucketName：编辑表单要按凭证与桶名形状反推回平台对象存储，
-                // 并把桶回填成逻辑名（tempo），否则再保存会建出一个新桶
+                // 重试时使用已补齐的绑定，表单不需要提交内部桶 ID。
                 + "\"tempoStorage\":{\"endpoint\":\"seaweedfs-s3.platform-storage:8333\","
-                + "\"bucket\":\"t-25c6a969-tempo\","
+                + "\"source\":\"PLATFORM\",\"bucketName\":\"tempo\",\"tenantId\":\"tenant-a\",\"bucketId\":\"obk_tempo\","
                 + "\"credentialSecret\":{\"namespace\":\"monitor\",\"name\":\"platform-tempo-objstore\"},"
                 + "\"insecureSkipVerify\":true,\"plaintext\":true},"
                 + "\"gatewayCpuLimit\":\"2\",\"gatewayMemoryLimit\":\"3Gi\","
                 + "\"es\":{\"endpoint\":\"https://es:9200\","
-                + "\"credentialSecret\":{\"namespace\":\"monitor\",\"name\":\"es-es-elastic-user\"},"
-                + "\"insecureSkipVerify\":true}}}}");
+                + "\"credentialSecret\":{\"namespace\":\"monitor\",\"name\":\"es-es-elastic-user\"}"
+                + tlsOption + "}}}}");
         PlatformComponentOperationMapper ops = mock(PlatformComponentOperationMapper.class);
         when(ops.selectLatestSuccesses("c1")).thenReturn(List.of(op));
 
@@ -1231,15 +1520,14 @@ class ClusterComponentServiceTest {
         assertThat(otel.getDefaultTempoEndpoint()).isEqualTo("platform-tempo.monitor.svc:4317");
         assertThat(otel.getTempoEndpoint()).isEqualTo("tempo.example:4317");
         assertThat(otel.getOtelInstallCurrent().getSamplingPercentage()).isEqualTo(25);
+        assertThat(otel.getOtelInstallCurrent().getEs().isInsecureSkipVerify()).isEqualTo(expected);
         assertThat(otel.getOtelInstallCurrent().getEs().getCredentialSecret().getName())
                 .isEqualTo("es-es-elastic-user");
-        // 编辑表单的存储来源/桶名回填：source 必须是 PLATFORM（否则前端落进「外部地址」），
-        // bucketName 是逻辑名、bucket 保留平台拼出的全名
+        // 只回填平台来源、租户和逻辑桶名，内部桶 ID 由提交时的历史快照决定。
         assertThat(otel.getOtelInstallCurrent().getTempoStorage().getSource())
                 .isEqualTo(TempoStorageConfig.SOURCE_PLATFORM);
         assertThat(otel.getOtelInstallCurrent().getTempoStorage().getBucketName()).isEqualTo("tempo");
-        assertThat(otel.getOtelInstallCurrent().getTempoStorage().getBucket())
-                .isEqualTo("t-25c6a969-tempo");
+        assertThat(otel.getOtelInstallCurrent().getTempoStorage().getTenantId()).isEqualTo("tenant-a");
         // collector 网关的资源也要能回填（表单四个输入框）
         assertThat(otel.getOtelInstallCurrent().getGatewayCpuLimit()).isEqualTo("2");
         assertThat(otel.getOtelInstallCurrent().getGatewayMemoryLimit()).isEqualTo("3Gi");
@@ -1489,6 +1777,7 @@ class ClusterComponentServiceTest {
     private static ClusterService profileService(String profile) {
         ClusterService s = mock(ClusterService.class);
         when(s.requireProfile("c1")).thenReturn(profile);
+        when(s.probeState("c1")).thenReturn(new ClusterService.ProbeState(1, 0));
         return s;
     }
 
@@ -1608,11 +1897,25 @@ class ClusterComponentServiceTest {
         @SuppressWarnings("unchecked")
         ValueOperations<String, String> ops = mock(ValueOperations.class);
         when(redis.opsForValue()).thenReturn(ops);
-        when(ops.get(anyString())).thenAnswer(inv -> store.get(inv.getArgument(0)));
-        doAnswer(inv -> {
-            store.put(inv.getArgument(0), inv.getArgument(1));
-            return null;
-        }).when(ops).set(anyString(), anyString(), any(Duration.class));
+        when(ops.multiGet(ArgumentMatchers.anyList())).thenAnswer(inv ->
+                inv.<List<String>>getArgument(0).stream().map(store::get).toList());
+        // 两次脚本分别模拟采样时分配顺序和完成时的原子比较写入，多个实例共享同一份存储。
+        when(redis.execute(ArgumentMatchers.<RedisScript<Long>>any(), ArgumentMatchers.anyList(),
+                anyString(), anyString())).thenAnswer(inv -> {
+            String marker = inv.<List<String>>getArgument(1).getFirst();
+            long lowerBound = Long.parseLong(inv.getArgument(2, String.class));
+            return Long.parseLong(store.compute(marker, (key, last) ->
+                    Long.toString(last == null ? lowerBound : Math.max(lowerBound, Long.parseLong(last) + 1))));
+        });
+        when(redis.execute(ArgumentMatchers.<RedisScript<Long>>any(), ArgumentMatchers.anyList(),
+                anyString(), anyString(), anyString())).thenAnswer(inv -> {
+            List<String> keys = inv.getArgument(1);
+            if (!Objects.equals(store.get(keys.getFirst()), inv.getArgument(2))) {
+                return 0L;
+            }
+            store.put(keys.getLast(), inv.getArgument(3));
+            return 1L;
+        });
         return new RedisJsonCache(redis, JsonMapper.builder().build());
     }
 }

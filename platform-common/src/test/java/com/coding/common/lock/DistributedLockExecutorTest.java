@@ -20,6 +20,24 @@ class DistributedLockExecutorTest {
     private final RLock lock = mock();
     private final DistributedLockExecutor executor = new DistributedLockExecutor(redis);
 
+    /** 多个资源同时受保护时，每个句柄只释放对应的锁。 */
+    @Test
+    void closesEachAcquiredResourceAfterTheSharedAction() throws Exception {
+        RLock second = mock(RLock.class);
+        when(redis.getLock("platform:lock:" + KEY)).thenReturn(lock);
+        when(redis.getLock("platform:lock:second")).thenReturn(second);
+        when(lock.tryLock(0, MILLISECONDS)).thenReturn(true);
+        when(second.tryLock(0, MILLISECONDS)).thenReturn(true);
+        try (DistributedLockExecutor.HeldLock firstLock = executor.acquire(KEY, Duration.ZERO);
+             DistributedLockExecutor.HeldLock secondLock = executor.acquire("second", Duration.ZERO)) {
+            verify(lock, never()).unlock();
+            verify(second, never()).unlock();
+        }
+        InOrder order = inOrder(lock, second);
+        order.verify(second).unlock();
+        order.verify(lock).unlock();
+    }
+
     @Test void returnsResultAndUnlocksOnTheCallingThread() throws Exception {
         when(redis.getLock("platform:lock:" + KEY)).thenReturn(lock);
         when(lock.tryLock(1_250, MILLISECONDS)).thenReturn(true);

@@ -4,10 +4,13 @@ import com.coding.common.exception.CloudPlatformException;
 import org.assertj.core.api.AbstractThrowableAssert;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -98,6 +101,36 @@ class AppServiceDesiredTest {
             rejects(d).hasMessageContaining("环境变量名不合法");
         }
     }
+
+    /** 手工添加和晋级补入变量都在保存之前拦截隐藏变量保留前缀。 */
+    @Test
+    void rejectsReservedNamesForValuesReferencesAndExplicitSecrets() {
+        for (String kind : List.of("LITERAL", "REF", "SECRET")) {
+            Map<String, Object> desired = base();
+            desired.put("env", List.of(Map.of("name", " _REF_any ", "kind", kind,
+                    "value", "${db.host}", "secretName", "demo", "secretKey", "password")));
+            rejects(desired).hasMessageContaining("_REF_any").hasMessageContaining("保留前缀");
+        }
+        Map<String, Object> permitted = base();
+        permitted.put("env", List.of(Map.of("name", "_ref_0", "value", "plain"),
+                Map.of("name", "MY_REF_1", "value", "${db.host}")));
+        assertThat(AppServiceDesired.envRows(AppServiceDesired.normalize(permitted)))
+                .extracting(AppEnvResolver.AppEnvRow::kind).containsExactly("LITERAL", "REF");
+    }
+
+    /** 允许源文本中保留原生变量和美元符号，保存时不提前写入隐藏变量或改变快照。 */
+    @Test
+    void normalizedEnvironmentKeepsOriginalTextAndSecretKeySpelling() {
+        String text = "$(USER)/$${db.password}";
+        Map<String, Object> initial = base();
+        initial.put("env", List.of(Map.of("name", "ENDPOINT", "value", text),
+                Map.of("name", "ON", "kind", "secret", "secretName", "no", "secretKey", "001")));
+        Map<String, Object> normalized = AppServiceDesired.normalize(initial);
+        assertThat(normalized.get("env")).isEqualTo(List.of(Map.of("name", "ENDPOINT", "kind", "REF", "value", text),
+                Map.of("name", "ON", "kind", "SECRET", "secretName", "no", "secretKey", "001")));
+        assertThat(AppServiceDesired.normalize(normalized)).isEqualTo(normalized);
+    }
+
     // ---------------------------------------------------------------- 配置文件
 
     @Test
@@ -519,6 +552,45 @@ class AppServiceDesiredTest {
         assertThat(mounts.get(1)).containsEntry("readOnly", true).containsEntry("subPath", "a/b");
         assertThat(AppServiceDesired.usesRestrictedVolume(out)).isTrue();
         assertThat(AppServiceDesired.usesRestrictedVolume(base())).isFalse();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"configMap,name", "secret,secretName", "persistentVolumeClaim,claimName"})
+    void volumeReferencesOnlyAcceptPreviouslyRetainedCopySlots(String type, String field) {
+        Map<String, Object> desired = base();
+        String slot = "@copy-data";
+        Map<String, Object> volume = Map.of("name", "data", "type", type, type, Map.of(field, slot));
+        desired.put("volumes", List.of(volume));
+
+        // 同一占位符在新建时非法，编辑时允许保留原配置中已有的值。
+        rejects(desired).hasMessageContaining("不合法").hasMessageContaining(slot);
+        assertThat(AppServiceDesired.normalize(desired, Set.of(slot))).containsEntry("volumes", List.of(volume));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"projected,sources,投影来源", "downwardAPI,items,文件项"})
+    void volumeEntriesRequireANonEmptyListAndKeepNumericDefaultMode(String type, String field, String label) {
+        Map<String, Object> desired = base();
+        Map<String, Object> source = new LinkedHashMap<>();
+        desired.put("volumes", List.of(Map.of("name", "data", "type", type, type, source)));
+        source.put(field, List.of());
+        rejects(desired).hasMessage("卷 data 的 " + type + " 至少需要一个" + label);
+
+        // projected 的每行声明一种投影来源，独立 downwardAPI 卷仍沿用原文件列表。
+        List<?> entries = "projected".equals(type)
+                ? List.of(Map.of("configMap", Map.of("name", "cfg"))) : List.of(Map.of("path", "metadata"));
+        source.put(field, entries);
+        source.put("defaultMode", 420L);
+        assertThat(AppServiceDesired.normalize(desired)).containsEntry("volumes", List.of(
+                Map.of("name", "data", "type", type, type, Map.of("defaultMode", 420, field, entries))));
+        source.put("defaultMode", "420");
+        if ("projected".equals(type)) {
+            rejects(desired).hasMessageContaining("defaultMode");
+            return;
+        }
+        // 只有投影卷收紧权限输入，独立 downwardAPI 卷继续省略非数值权限。
+        assertThat(AppServiceDesired.normalize(desired)).containsEntry("volumes", List.of(
+                Map.of("name", "data", "type", type, type, Map.of(field, entries))));
     }
 
     @Test

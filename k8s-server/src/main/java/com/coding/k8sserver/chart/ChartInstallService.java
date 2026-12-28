@@ -6,10 +6,10 @@ import com.coding.common.models.k8s.dto.*;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8sserver.helm.HelmResult;
 import com.coding.k8sserver.helm.HelmRunner;
+import com.coding.k8sserver.helm.HelmValuesFile;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -55,9 +55,10 @@ public class ChartInstallService {
     public ChartPreviewResultDTO preview(ChartPreviewRequestDTO req) {
         String kubeconfig = clients.adminKubeconfig(req.getClusterId());
         ChartFetcher.FetchedChart chart = fetcher.fetch(toRef(req.getChart()));
-        Path values = writeValues(req.getValues());
-        // 本次操作持有下载的 Chart 文件，即使安装或预览失败也要释放。
+        Path values = null;
+        // 下载成功后就持有 Chart 文件，写 values 失败时也要回收下载文件。
         try {
+            values = writeValues(req.getValues());
             HelmResult rendered = helm.render(kubeconfig, chart.tgz(), values, req.getNamespace());
             if (!rendered.ok()) {
                 throw new CloudPlatformException(EnumResponseType.ERROR, "渲染失败：" + rendered.output());
@@ -70,7 +71,7 @@ public class ChartInstallService {
             out.setObjects(ChartObjects.scan(rendered.output()));
             return out;
         } finally {
-            deleteQuietly(values);
+            HelmValuesFile.delete(values);
             deleteQuietly(chart.tgz());
         }
     }
@@ -79,9 +80,10 @@ public class ChartInstallService {
     public ChartApplyResultDTO apply(ChartApplyRequestDTO req) {
         String kubeconfig = clients.adminKubeconfig(req.getClusterId());
         ChartFetcher.FetchedChart chart = fetcher.fetch(toRef(req.getChart()));
-        Path values = writeValues(req.getValues());
-        // 本次操作持有下载的 Chart 文件，即使安装或预览失败也要释放。
+        Path values = null;
+        // 下载成功后就持有 Chart 文件，写 values 失败时也要回收下载文件。
         try {
+            values = writeValues(req.getValues());
             HelmResult rendered = helm.render(kubeconfig, chart.tgz(), values, req.getNamespace(),
                     req.isUpgrade());
             if (!rendered.ok()) {
@@ -115,7 +117,7 @@ public class ChartInstallService {
             }
             return out;
         } finally {
-            deleteQuietly(values);
+            HelmValuesFile.delete(values);
             deleteQuietly(chart.tgz());
         }
     }
@@ -136,10 +138,7 @@ public class ChartInstallService {
 
     private static Path writeValues(String values) {
         try {
-            Path file = Files.createTempFile("values-", ".yaml");
-            Files.writeString(file, values == null || values.isBlank() ? "{}\n" : values,
-                    StandardCharsets.UTF_8);
-            return file;
+            return HelmValuesFile.write("values-", values == null || values.isBlank() ? "{}\n" : values);
         } catch (IOException e) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "写入 values 失败：" + e.getMessage());
         }

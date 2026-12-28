@@ -4,6 +4,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.SnapshotSchedule;
+import com.coding.common.models.k8s.SnapshotRunMessages;
 import com.coding.common.models.k8s.dto.PersistentVolumeClaimDTO;
 import com.coding.common.models.k8s.dto.VolumeSnapshotDTO;
 import com.coding.common.security.AuthContext;
@@ -130,8 +131,12 @@ public class SnapshotAutomationService {
             @Schema(description = "通知状态") String noticeState,
             @Schema(description = "通知错误信息") String noticeError) {
         static RunView from(SnapshotRun r) {
-            return new RunView(r.getId(),r.getKind(),r.getPlanId(),r.getSnapshotName(),r.getState(),r.getDueAt(),
-                    r.getFinishedAt(),r.getMessage(),r.isCleanupPending(),r.getNoticeState(),r.getNoticeError());
+            // 存量运行记录可能包含集群或通知渠道的诊断原文，展示时过滤，不回写历史数据。
+            String message = "PENDING".equals(r.getState())
+                    ? SnapshotRunMessages.pending(r.getMessage()) : SnapshotRunMessages.display(r.getMessage());
+            return new RunView(r.getId(), r.getKind(), r.getPlanId(), r.getSnapshotName(), r.getState(), r.getDueAt(),
+                    r.getFinishedAt(), message, r.isCleanupPending(),
+                    r.getNoticeState(), SnapshotRunMessages.noticeError(r.getNoticeError()));
         }
     }
     /**

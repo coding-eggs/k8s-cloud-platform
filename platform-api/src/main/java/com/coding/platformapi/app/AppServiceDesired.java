@@ -6,12 +6,14 @@ import com.coding.common.models.app.AppGatewayHttps;
 import com.coding.common.models.app.AppGpuRequest;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.platformapi.app.AppEnvResolver.AppEnvRow;
+import com.coding.platformapi.services.validation.ProjectedVolumeValidator;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -78,8 +80,8 @@ public final class AppServiceDesired {
     static final int NODE_PORT_MIN = BusinessResourcePolicy.NODE_PORT_MIN;
     static final int NODE_PORT_MAX = BusinessResourcePolicy.NODE_PORT_MAX;
 
-    /** 配置文件内容可引用的字段：都解析成普通值。username / password 是 Secret 位置，进不了 ConfigMap。 */
-    public static final List<String> FILE_REF_FIELDS = List.of("host", "port", "address", "url");
+    /** 配置文件可引用的地址类字段。内置用户名即使不来自 Secret，也只允许通过环境变量提供。 */
+    public static final List<String> FILE_REF_FIELDS = AppEnvResolver.FILE_REF_FIELDS;
 
     /** 一个路径段：不含空白、引号、反斜杠等，避免挂载路径被 shell / YAML 误读。 */
     private static final Pattern PATH_SEGMENT = Pattern.compile("^[A-Za-z0-9._@+=,-]+$");
@@ -87,8 +89,6 @@ public final class AppServiceDesired {
     /** 配置文件总大小上限：ConfigMap 硬上限 1MiB，快照与清单里还要各存一份 */
     private static final int FILES_TOTAL_BYTES_MAX = 512 * 1024;
 
-    /** K8s 1.34 之前的规则（之后放宽到除 = 外的可打印 ASCII）：取它，新老集群都收；允许 spring.datasource.url 这类带点的名字 */
-    private static final Pattern ENV_NAME = Pattern.compile("^[-._A-Za-z][-._A-Za-z0-9]*$");
     private static final Set<String> SENSITIVE_LAST = Set.of("PASSWORD", "PWD", "PASSWD", "SECRET", "TOKEN", "APIKEY");
 
     private AppServiceDesired() {
@@ -364,7 +364,7 @@ public final class AppServiceDesired {
                 && desired.get("nodePort") instanceof Number n ? n.intValue() : null;
     }
 
-    /** 校验并整理应用环境变量配置。 */
+    /** 保存和晋级补入使用同一校验顺序，名称通过后才允许解析内容。 */
     static List<Map<String, Object>> normalizeEnv(Object raw) {
         List<Map<String, Object>> out = new ArrayList<>();
         if (raw == null) {
@@ -374,47 +374,45 @@ public final class AppServiceDesired {
             throw bad("环境变量必须是列表");
         }
         Set<String> names = new LinkedHashSet<>();
-        for (Object o : list) {
-            if (!(o instanceof Map<?, ?> m)) {
+        for (Object item : list) {
+            if (!(item instanceof Map<?, ?> entry)) {
                 throw bad("环境变量行格式错误");
             }
-            String name = text(m.get("name"));
-            if (!ENV_NAME.matcher(name).matches()) {
-                throw bad("环境变量名不合法：" + name);
+            // 只整理标识字段，保留模板中的空格和美元符号。
+            AppEnvRow row = envRow(entry);
+            // 与发布前复核共用变量名和保留前缀规则，保存仍沿用原来的重名提示。
+            String issue = AppEnvResolver.nameProblem(row.name());
+            if (issue != null) {
+                throw bad(issue);
             }
-            if (!names.add(name)) {
-                throw bad("环境变量重复：" + name);
+            if (!names.add(row.name())) {
+                throw bad("环境变量重复：" + row.name());
             }
-            String kind = text(m.get("kind")).isEmpty() ? "LITERAL" : text(m.get("kind")).toUpperCase();
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("name", name);
-            switch (kind) {
-                case "SECRET" -> {
-                    String secretName = text(m.get("secretName"));
-                    String secretKey = text(m.get("secretKey"));
-                    if (secretName.isEmpty() || secretKey.isEmpty()) {
-                        throw bad("环境变量 " + name + " 引用 Secret 时必须填 Secret 名和键");
-                    }
-                    row.put("kind", "SECRET");
-                    row.put("secretName", secretName);
-                    row.put("secretKey", secretKey);
-                }
-                case "LITERAL", "REF" -> {
-                    String value = m.get("value") == null ? "" : String.valueOf(m.get("value"));
-                    // 含 "${" 却没有一个合法引用、或去掉合法引用后还残留 "${"：写错了，不能悄悄当字面值或引用存下去
-                    if (value.contains("${")
-                            && (!AppEnvResolver.hasReference(value)
-                            || AppEnvResolver.stripReferences(value).contains("${"))) {
-                        throw bad("环境变量 " + name + " 的引用格式不正确，应为 ${依赖.字段}");
-                    }
-                    row.put("kind", AppEnvResolver.hasReference(value) ? "REF" : "LITERAL");
-                    row.put("value", value);
-                }
-                default -> throw bad("环境变量 " + name + " 的类型不支持：" + kind);
-            }
-            out.add(row);
+            // 只保存原始模板或 Secret 位置，不在草稿中生成运行期隐藏变量。
+            out.add(normalizeEnvRow(row));
         }
         return out;
+    }
+
+    /** Secret 行只保存引用位置，其他行按原始文本中是否包含依赖引用确定类型。 */
+    private static Map<String, Object> normalizeEnvRow(AppEnvRow row) {
+        // 拒绝不完整的 Secret 和残缺引用，文本类型继续按实际内容判定。
+        String issue = AppEnvResolver.valueProblem(row);
+        if (issue != null) {
+            throw bad(issue);
+        }
+        Map<String, Object> normalized = new LinkedHashMap<>();
+        normalized.put("name", row.name());
+        if ("SECRET".equals(row.kind())) {
+            normalized.put("kind", "SECRET");
+            normalized.put("secretName", row.secretName());
+            normalized.put("secretKey", row.secretKey());
+            return normalized;
+        }
+        String value = row.value() == null ? "" : row.value();
+        normalized.put("kind", AppEnvResolver.hasReference(value) ? "REF" : "LITERAL");
+        normalized.put("value", value);
+        return normalized;
     }
 
     /** 持久化数据卷的挂载点；只有「有端口 + 开持久化」才会建 StatefulSet 数据卷，其余返回 null。 */
@@ -505,17 +503,10 @@ public final class AppServiceDesired {
     }
 
     private static void assertFileContent(String path, String content) {
-        if (!content.contains("${")) {
-            return;
-        }
-        if (AppEnvResolver.stripReferences(content).contains("${")) {
-            throw bad("配置文件 " + path + " 的引用格式不正确，应为 ${依赖.字段}");
-        }
-        for (String[] ref : AppEnvResolver.referenceParts(content)) {
-            if (!FILE_REF_FIELDS.contains(ref[1])) {
-                throw bad("配置文件 " + path + " 引用了 ${" + ref[0] + "." + ref[1] + "}：配置文件内容会明文写进 ConfigMap，"
-                        + "只能引用 " + String.join("、", FILE_REF_FIELDS) + "；用户名、密码等凭据请用环境变量引用");
-            }
+        // 配置文件会写入 ConfigMap，保存和发布都只允许引用地址字段。
+        String problem = AppEnvResolver.fileContentProblem(path, content);
+        if (problem != null) {
+            throw bad(problem);
         }
     }
 
@@ -564,16 +555,22 @@ public final class AppServiceDesired {
         return desired.get("port") instanceof Number n ? n.intValue() : null;
     }
 
-    /** 将服务环境变量整理为配置行。 */
+    /** 保存和快照读取都保留变量值的首尾空格，只整理标识字段。 */
+    private static AppEnvRow envRow(Map<?, ?> row) {
+        String value = row.get("value") == null ? null : String.valueOf(row.get("value"));
+        return new AppEnvRow(text(row.get("name")), text(row.get("kind")).toUpperCase(Locale.ROOT),
+                value, text(row.get("secretName")), text(row.get("secretKey")));
+    }
+
+    /** 提取可识别的环境变量行供引用分析使用，发布入口会核对列表和行是否完整。 */
     public static List<AppEnvRow> envRows(Map<String, Object> desired) {
         List<AppEnvRow> rows = new ArrayList<>();
-        if (desired != null && desired.get("env") instanceof List<?> list) {
-            for (Object o : list) {
-                if (o instanceof Map<?, ?> m) {
-                    rows.add(new AppEnvRow(text(m.get("name")), text(m.get("kind")),
-                            m.get("value") == null ? null : String.valueOf(m.get("value")),
-                            text(m.get("secretName")), text(m.get("secretKey"))));
-                }
+        if (desired == null || !(desired.get("env") instanceof List<?> list)) {
+            return rows;
+        }
+        for (Object item : list) {
+            if (item instanceof Map<?, ?> entry) {
+                rows.add(envRow(entry));
             }
         }
         return rows;
@@ -779,6 +776,11 @@ public final class AppServiceDesired {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("name", name);
             row.put("type", type);
+            if ("projected".equals(type)) {
+                // 在规整权限数值前校验原始来源，避免小数或溢出整数被 intValue() 截断。
+                ProjectedVolumeValidator.validate(name, sub);
+            }
+            // 沿用各类卷的存储格式，投影来源仍按用户提交的顺序保存。
             row.put(type, normalizeVolumeSource(name, type, sub, retainedSlots));
             out.add(row);
         }
@@ -786,7 +788,6 @@ public final class AppServiceDesired {
     }
 
     /** 按类型校验并规整卷来源（与工作负载页的 VolumeDef 同形，空键不存） */
-    @SuppressWarnings("unchecked")
     private static Map<String, Object> normalizeVolumeSource(String name, String type, Map<String, Object> sub, Set<String> retainedSlots) {
         switch (type) {
             case "emptyDir" -> {
@@ -810,7 +811,7 @@ public final class AppServiceDesired {
             case "configMap", "secret" -> {
                 String field = "configMap".equals(type) ? "name" : "secretName";
                 String source = text(sub == null ? null : sub.get(field));
-                if (!retainedSlots.contains(source) && (!DNS_SUBDOMAIN.matcher(source).matches() || source.length() > 253)) {
+                if (!isValidVolumeReference(source, retainedSlots)) {
                     throw bad("卷 " + name + " 引用的 " + field + " 不合法：" + source);
                 }
                 Map<String, Object> out = new LinkedHashMap<>();
@@ -823,7 +824,7 @@ public final class AppServiceDesired {
             }
             case "persistentVolumeClaim" -> {
                 String claim = text(sub == null ? null : sub.get("claimName"));
-                if (!retainedSlots.contains(claim) && (!DNS_SUBDOMAIN.matcher(claim).matches() || claim.length() > 253)) {
+                if (!isValidVolumeReference(claim, retainedSlots)) {
                     throw bad("卷 " + name + " 引用的 PVC 名称不合法：" + claim);
                 }
                 return Map.of("claimName", claim);
@@ -843,26 +844,10 @@ public final class AppServiceDesired {
                 return out;
             }
             case "projected" -> {
-                if (sub == null || !(sub.get("sources") instanceof List<?> sources) || sources.isEmpty()) {
-                    throw bad("卷 " + name + " 的 projected 至少需要一个投影来源");
-                }
-                Map<String, Object> out = new LinkedHashMap<>();
-                if (sub.get("defaultMode") instanceof Number mode) {
-                    out.put("defaultMode", mode.intValue());
-                }
-                out.put("sources", sources);
-                return out;
+                return normalizeVolumeEntries(sub, "sources", "卷 " + name + " 的 projected 至少需要一个投影来源");
             }
             case "downwardAPI" -> {
-                if (sub == null || !(sub.get("items") instanceof List<?> items) || items.isEmpty()) {
-                    throw bad("卷 " + name + " 的 downwardAPI 至少需要一个文件项");
-                }
-                Map<String, Object> out = new LinkedHashMap<>();
-                if (sub.get("defaultMode") instanceof Number mode) {
-                    out.put("defaultMode", mode.intValue());
-                }
-                out.put("items", items);
-                return out;
+                return normalizeVolumeEntries(sub, "items", "卷 " + name + " 的 downwardAPI 至少需要一个文件项");
             }
             case "csi" -> {
                 String driver = text(sub == null ? null : sub.get("driver"));
@@ -896,6 +881,25 @@ public final class AppServiceDesired {
             }
             default -> throw bad("不支持的卷类型：" + type);
         }
+    }
+
+    /** 编辑复制后的应用时，已保存的资源占位符可以保留，其他引用仍须符合资源命名规则。 */
+    private static boolean isValidVolumeReference(String reference, Set<String> retainedSlots) {
+        return retainedSlots.contains(reference)
+                || (DNS_SUBDOMAIN.matcher(reference).matches() && reference.length() <= 253);
+    }
+
+    /** 投影卷已校验原始权限和条目。与独立 Downward API 卷共用列表非空检查和存储格式。 */
+    private static Map<String, Object> normalizeVolumeEntries(Map<String, Object> sub, String field, String emptyMessage) {
+        if (sub == null || !(sub.get(field) instanceof List<?> entries) || entries.isEmpty()) {
+            throw bad(emptyMessage);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (sub.get("defaultMode") instanceof Number mode) {
+            out.put("defaultMode", mode.intValue());
+        }
+        out.put(field, entries);
+        return out;
     }
 
     private static List<Map<String, Object>> normalizeItems(Object raw, String name) {

@@ -19,10 +19,11 @@ import com.coding.data.models.system.PlatformAppService;
 import com.coding.data.models.system.PlatformApplication;
 import com.coding.data.models.system.PlatformIngressPort;
 import com.coding.platformapi.app.AppCanary;
-import com.coding.platformapi.app.AppScheduling;
 import com.coding.platformapi.app.AppEnvResolver;
+import com.coding.platformapi.app.AppEnvResolver.AppEnvRow;
 import com.coding.platformapi.app.AppEnvResolver.ServiceAddr;
 import com.coding.platformapi.app.AppObjectNames;
+import com.coding.platformapi.app.AppScheduling;
 import com.coding.platformapi.app.AppServiceDesired;
 import com.coding.platformapi.app.AppServiceInjection;
 import com.coding.platformapi.app.AppSettings;
@@ -301,9 +302,11 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
     private AppNodeDTO node(PlatformApplication app, String serviceKey, String nodeKey, Map<String, Object> desired,
                             Map<String, Object> effective, Context ctx, Map<String, List<AppInjectDTO>> inject,
                             List<String> problems) {
-        AppEnvResolver.Result r = AppEnvResolver.resolve(AppServiceDesired.envRows(desired), ctx.connections, ctx.addrs);
-        r.problems().forEach(p -> problems.add(serviceKey + "：" + p.getMessage()));
-        inject.put(nodeKey, r.env());
+        // 与预检使用相同的快照校验，稳定版和灰度版分别生成自己的隐藏变量。
+        AppEnvResolver.Result environment = resolveEnvironment(desired, ctx);
+        environment.problems().forEach(problem -> problems.add(serviceKey + "：" + problem.getMessage()));
+        inject.put(nodeKey, environment.env());
+        // 文件只能使用地址字段，发现问题时由外层汇总并阻止整批下发。
         List<Map<String, Object>> files = resolveFiles(serviceKey, desired, ctx, problems);
 
         Map<String, Object> params = new LinkedHashMap<>();
@@ -413,27 +416,43 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
     private List<String> referenceProblems(PlatformApplication app, AppSnapshot snapshot) {
         Context ctx;
         try {
+            // 一个快照共用同一份连接和服务地址，读不到连接时沿用原有的单条错误。
             ctx = context(app, snapshot);
         } catch (CloudPlatformException e) {
             return List.of(e.getMessage());
         }
         List<String> out = new ArrayList<>();
         for (Map.Entry<String, Map<String, Object>> e : snapshot.publishing().entrySet()) {
+            // 先检查稳定版，再检查灰度版，错误列表仍按服务和版本顺序返回。
             AppCanary.Spec canary = AppCanary.of(e.getValue());
             List<Map<String, Object>> versions = canary == null ? List.of(e.getValue())
                     : List.of(e.getValue(), canary.desired());
             for (Map<String, Object> desired : versions) {
-                AppEnvResolver.Result r = AppEnvResolver.resolve(AppServiceDesired.envRows(desired),
-                        ctx.connections, ctx.addrs);
-                for (AppProblemDTO p : r.problems()) {
-                    if ("ERROR".equals(p.getSeverity())) {
-                        out.add(e.getKey() + "：" + p.getMessage());
-                    }
-                }
+                // 预检只拦截错误，不将提示升级为发布失败。
+                AppEnvResolver.Result environment = resolveEnvironment(desired, ctx);
+                environment.problems().stream().filter(problem -> "ERROR".equals(problem.getSeverity()))
+                        .forEach(problem -> out.add(e.getKey() + "：" + problem.getMessage()));
+                // 环境变量有错时仍收集同版本的文件问题。
                 resolveFiles(e.getKey(), desired, ctx, out);
             }
         }
         return out;
+    }
+
+    /** 历史快照直接参与预检和渲染，不能将损坏的变量列表或行当作空配置。 */
+    private static AppEnvResolver.Result resolveEnvironment(Map<String, Object> desired, Context context) {
+        Object raw = desired.get("env");
+        if (raw != null && !(raw instanceof List<?>)) {
+            return new AppEnvResolver.Result(List.of(), List.of(AppProblemDTO.error(null, "环境变量必须是列表")));
+        }
+        // 引用分析会跳过无法读取的行，发布前必须先拒绝这些行，避免静默丢失配置。
+        if (raw instanceof List<?> entries && entries.stream().anyMatch(item -> !(item instanceof Map<?, ?>))) {
+            return new AppEnvResolver.Result(List.of(), List.of(AppProblemDTO.error(null, "环境变量行格式错误")));
+        }
+        // 沿用保存时对标识字段的处理，变量值保留原文。
+        List<AppEnvRow> rows = AppServiceDesired.envRows(desired);
+        // 只使用当前应用已解析的依赖和有端口的服务。
+        return AppEnvResolver.resolve(rows, context.connections(), context.addrs());
     }
 
     /** 同一应用里两个服务填了同一个固定 NodePort：集群只会给第一个，第二个 apply 时才报错，在这里提前拦下 */

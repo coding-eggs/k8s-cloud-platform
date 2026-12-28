@@ -13,6 +13,7 @@ import com.coding.k8sserver.components.IstioMonitors;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.api.model.SecretBuilder;
+import io.fabric8.kubernetes.api.model.ServiceBuilder;
 import io.fabric8.kubernetes.api.model.apiextensions.v1.CustomResourceDefinition;
 import io.fabric8.kubernetes.api.model.apps.Deployment;
 import io.fabric8.kubernetes.api.model.apps.DeploymentList;
@@ -24,6 +25,7 @@ import io.fabric8.kubernetes.client.dsl.ApiextensionsAPIGroupDSL;
 import io.fabric8.kubernetes.client.dsl.MixedOperation;
 import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
 import io.fabric8.kubernetes.client.dsl.Resource;
+import io.fabric8.kubernetes.client.dsl.ServiceResource;
 import io.fabric8.kubernetes.client.dsl.RollableScalableResource;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
 import org.assertj.core.api.Assertions;
@@ -627,11 +629,57 @@ class ComponentInstallControllerTest {
                 mock(ChartImageCatalogService.class), calico, longhorn, prometheus, seaweed, harbor, istio, otel);
     }
 
+    /** 外部网关排在安装批次末尾，443 冲突也必须在第一条发布执行前返回。 */
+    @Test
+    void istioGatewayConflictStopsTheWholeBatchBeforeHelm() throws Exception {
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            api.get("/apis/apiextensions.k8s.io/v1/customresourcedefinitions/" + ExternalGatewayObjects.CRD_NAME,
+                    Map.of("kind", "CustomResourceDefinition", "apiVersion", "apiextensions.k8s.io/v1",
+                            "metadata", Map.of("name", ExternalGatewayObjects.CRD_NAME)));
+            GatewayListenerDTO harbor = new GatewayListenerDTO();
+            harbor.setName("harbor-https");
+            harbor.setHostname("harbor.example.org");
+            harbor.setTlsSecret("harbor-tls");
+            harbor.setProtocol("HTTPS");
+            harbor.setPort(443);
+            GenericKubernetesResource gateway = ExternalGatewayObjects.build("istio-system", "external-gateway",
+                    "external-gateway", List.of(harbor));
+            gateway.getMetadata().setUid("gateway-id");
+            gateway.getMetadata().setResourceVersion("1");
+            api.get("/apis/gateway.networking.k8s.io/v1/namespaces/istio-system/gateways/external-gateway", gateway);
+
+            ComponentInstallRequestDTO batch = request(null, "istio-base");
+            batch.setComponentCode("istio");
+            ReleaseInstallSpecDTO first = batch.getReleases().getFirst();
+            first.setChartCode("istio-base");
+            first.setNamespace("istio-system");
+            ReleaseInstallSpecDTO last = request(null, "external-gateway").getReleases().getFirst();
+            last.setChartCode("istio-gateway");
+            last.setNamespace("istio-system");
+            last.setGatewayListeners(List.of());
+            last.setValues(Map.of("service", Map.of("ports", List.of(Map.of("port", 443, "targetPort", 8443)))));
+            batch.setReleases(List.of(first, last));
+
+            HelmRunner helm = mock(HelmRunner.class);
+            ComponentInstallController endpoint = controller(helm, api.client);
+            Assertions.assertThatThrownBy(() -> endpoint.apply(batch)).hasMessageContaining("Harbor").hasMessageContaining("443");
+            Mockito.verifyNoInteractions(helm);
+        }
+    }
+
     /** 验证 Istio 和 Harbor 的入口更新不会相互覆盖监听器。 */
     @Test
     @SuppressWarnings({"unchecked", "rawtypes"})
     void istioAndHarborPreserveEachOthersListenersAndCertificateSettings() {
         KubernetesClient kube = mock(KubernetesClient.class);
+        MixedOperation services = mock(MixedOperation.class);
+        NonNamespaceOperation scopedServices = mock(NonNamespaceOperation.class);
+        ServiceResource service = mock(ServiceResource.class);
+        when(kube.services()).thenReturn(services);
+        when(services.inNamespace("istio-system")).thenReturn(scopedServices);
+        when(scopedServices.withName("external-gateway")).thenReturn(service);
+        when(service.get())
+                .thenReturn(new ServiceBuilder().withNewSpec().addNewPort().withPort(443).endPort().endSpec().build());
         ApiextensionsAPIGroupDSL ext = mock(ApiextensionsAPIGroupDSL.class);
         V1ApiextensionAPIGroupDSL v1 = mock(V1ApiextensionAPIGroupDSL.class);
         NonNamespaceOperation crds = mock(NonNamespaceOperation.class);
@@ -657,6 +705,8 @@ class ComponentInstallControllerTest {
         GenericKubernetesResource gateway = ExternalGatewayObjects.buildWithSpecs("istio-system", "external-gateway", "external-gateway",
                 ExternalGatewayObjects.listenerSpecs(List.of(http)), labels);
         AppGatewayHttps.Settings settings = new AppGatewayHttps.Settings("old.example.org", "old-tls");
+        gateway.getMetadata().setUid("gateway-id");
+        gateway.getMetadata().setResourceVersion("1");
         ExternalGatewayObjects.setApplicationHttps(gateway, settings);
         when(resource.get()).thenReturn(gateway);
 

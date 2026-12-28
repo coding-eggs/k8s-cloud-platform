@@ -1,14 +1,22 @@
 package com.coding.k8score.operations.core;
 
+import com.coding.common.config.JsonMapperConfig;
 import com.coding.common.models.k8s.dto.NodeAddressDTO;
+import com.coding.common.models.k8s.dto.NodeDTO;
+import com.coding.k8score.converter.impl.core.CoreV1NodeConverter;
 import io.fabric8.kubernetes.api.model.Node;
+import io.fabric8.kubernetes.api.model.NodeAddress;
 import io.fabric8.kubernetes.api.model.NodeAddressBuilder;
 import io.fabric8.kubernetes.api.model.NodeBuilder;
 import io.fabric8.kubernetes.api.model.NodeConditionBuilder;
 import io.fabric8.kubernetes.api.model.NodeStatusBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import tools.jackson.databind.JsonNode;
 
+import java.util.Arrays;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -34,6 +42,67 @@ class CoreV1NodeAddressesTest {
             st.addToConditions(new NodeConditionBuilder().withType("Ready").withStatus(readyStatus).build());
         }
         return new NodeBuilder().withNewMetadata().withName(name).endMetadata().withStatus(st.build()).build();
+    }
+
+    /** 两种视图按地址类型独立选择 IP，双栈优先 IPv4，同一族保持最后一个有效值。 */
+    @Test
+    void fullAndTenantViewsSelectTheSameIpsWithoutLeakingNodeFields() {
+        Node live = node("dual", null, null, "True");
+        live.getMetadata().getLabels().put("nvidia.com/gpu.present", "true");
+        live.getStatus().setAddresses(List.of(
+                address("InternalIP", "10.0.0.1"), address("InternalIP", "10.0.0.2"),
+                address("InternalIP", "fd00::1"), address("ExternalIP", "2001:db8::1"),
+                address("ExternalIP", "192.0.2.10"), address("ExternalIP", " "), address("Hostname", "host")));
+
+        NodeAddressDTO tenant = assertBothIps(live, "10.0.0.2", "192.0.2.10");
+        JsonNode payload = new JsonMapperConfig().jsonMapper().valueToTree(tenant);
+        assertThat(payload.propertyNames()).containsExactlyInAnyOrder("name", "internalIp", "externalIp", "ready");
+    }
+
+    /** 只有 IPv6 时保留原始字面量，不能把主机名、空值或带端口的字符串当成 IP。 */
+    @Test
+    void skipsInvalidAddressesAndNullRowsWithoutCrossFilling() {
+        Node live = node("v6", null, null, null);
+        live.getStatus().setAddresses(Arrays.asList(null, address("InternalIP", "fd00::1"),
+                address("InternalIP", "fd00::2"), address("InternalIP", "999.0.0.1"),
+                address("ExternalIP", null), address("ExternalIP", "host.example"),
+                address("ExternalIP", "[fd00::3]:80"), address("ExternalIP", "fe80::1%eth0")));
+        live.getStatus().setConditions(Arrays.asList(null,
+                new NodeConditionBuilder().withType("Ready").withStatus("True").build(), null));
+
+        assertThat(assertBothIps(live, "fd00::2", null).getReady()).isTrue();
+    }
+
+    /** 详情保留最后一条 Ready 原文，租户布尔标记仍然只认精确的 True。 */
+    @ParameterizedTest
+    @CsvSource({"True,true", "False,false", "Unknown,false", "true,false", ",false"})
+    void lastReadyConditionWinsInBothViews(String status, boolean expected) {
+        Node live = node("ready", null, null, expected ? "False" : "True");
+        live.getStatus().getConditions().add(new NodeConditionBuilder().withType("Ready").withStatus(status).build());
+        assertThat(new CoreV1NodeConverter().revert(live).getStatus()).isEqualTo(status);
+        assertThat(ops.projectAddresses(List.of(live)).getFirst().getReady()).isEqualTo(expected);
+    }
+
+    private NodeAddressDTO assertBothIps(Node live, String internal, String external) {
+        NodeDTO full = new CoreV1NodeConverter().revert(live);
+        NodeAddressDTO tenant = ops.projectAddresses(List.of(live)).getFirst();
+        assertThat(full.getInternalIp()).isEqualTo(internal);
+        assertThat(full.getExternalIp()).isEqualTo(external);
+        assertThat(tenant.getInternalIp()).isEqualTo(internal);
+        assertThat(tenant.getExternalIp()).isEqualTo(external);
+        return tenant;
+    }
+
+    private NodeAddress address(String type, String ip) {
+        return new NodeAddressBuilder().withType(type).withAddress(ip).build();
+    }
+
+    /** 不完整列表里的空项不能阻断其他节点的租户直连。 */
+    @Test
+    void missingRowsDoNotHideOtherNodes() {
+        assertThat(ops.projectAddresses(null)).isEmpty();
+        assertThat(ops.projectAddresses(Arrays.asList(null, node("ok", "10.0.0.1", null, null))))
+                .extracting(NodeAddressDTO::getName).containsExactly("ok");
     }
 
     @Test

@@ -3,9 +3,20 @@ package com.coding.k8score.pipeline.nodes;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.pipeline.PipelineConnectionRef;
-import com.coding.k8score.pipeline.*;
+import com.coding.k8score.pipeline.NodeContext;
+import com.coding.k8score.pipeline.NodeField;
+import com.coding.k8score.pipeline.NodeSchema;
+import com.coding.k8score.pipeline.PipelineBaseImages;
+import com.coding.k8score.pipeline.PipelineCredentialFile;
+import com.coding.k8score.pipeline.PipelineNode;
+import com.coding.k8score.pipeline.PipelineRenderer;
+import com.coding.k8score.pipeline.ProxyEnv;
+import com.coding.k8score.pipeline.RenderedStep;
+import com.coding.k8score.pipeline.RenderedStep.WorkspaceRef;
 import io.fabric8.kubernetes.api.model.EnvVar;
 import io.fabric8.tekton.v1.Step;
+import io.fabric8.tekton.v1.TaskResult;
+import io.fabric8.tekton.v1.TaskResultBuilder;
 import org.springframework.stereotype.Component;
 
 import java.time.format.DateTimeFormatter;
@@ -13,18 +24,18 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 构建并推送镜像。**真特殊**的节点之二：Buildah（per-Pod、不用共享构建服务）、
- * 推送凭据由平台注入、产出 digest。
- *
- * <p>⚠️ tag 由**四选一下拉**决定（git 短 sha / 运行序号 / 时间戳 / 自定义），
- * 不发明 {@code ${...}} 模板语法（spec §2.2）。
- * 真正的拼接在组装 {@code PipelineRun} 时做 —— 那里才知道 git sha 与 run 序号。
+ * 用 Buildah 构建并推送镜像，发布镜像引用和摘要供运行结果归档。
+ * 时间戳标签取本次渲染的统一时间，Git 提交和运行名在执行时解析。
  */
 @Component
 public class ImagePushNode implements PipelineNode {
 
-    /** 见 {@link GitCloneNode#WS} —— 与 Tekton 的默认 workspace 挂载点对齐。 */
+    /** 与共享工作区在任务内显式声明的挂载点一致。 */
     static final String WS = "/workspace";
+
+    /** 脚本的输出路径与任务声明共用结果名称，运行归档按这两个名称读取。 */
+    private static final String IMAGE_REF_RESULT_NAME = "image-ref";
+    private static final String IMAGE_DIGEST_RESULT_NAME = "image-digest";
 
     /**
      * 存储驱动：**不用 overlay**。见 {@link #render} 里那段注释 —— 容器里没有 /dev/fuse，
@@ -179,7 +190,9 @@ public class ImagePushNode implements PipelineNode {
         //    （2026-10-29 实报：StatusCode 400）。用户自己写了项目段就不再加（不重复）。
         String project = registry.missingProjectFor(repo);
         String repository = project == null ? repo : project + "/" + repo;
+        // 用仓库主机和项目路径拼出不带协议的镜像名，作为 shell 中的单个参数。
         String image = GitCloneNode.shellQuote(registry.host() + "/" + repository);
+        // 仅时间戳标签使用画布统一的渲染时刻，其余标签由所选来源决定。
         String tagPrologue = tagPrologue(ctx.value("tagSource"), ctx.value("fixedTag"),
                 TAG_STAMP.format(ctx.renderedAt()));
 
@@ -217,9 +230,10 @@ public class ImagePushNode implements PipelineNode {
         // buildah 认 REGISTRY_AUTH_FILE 这个环境变量
         // ⚠️ 代理是**加进这个列表**，不是替换它：冲掉 REGISTRY_AUTH_FILE = 推送 401
         List<EnvVar> env = new ArrayList<>();
-        env.add(new EnvVar("IMAGE_DIGEST_RESULT", "$(results.image-digest.path)", null));
-        env.add(new EnvVar("IMAGE_REF_RESULT", "$(results.image-ref.path)", null));
-        env.add(new EnvVar("REGISTRY_AUTH_FILE", GitCloneNode.CREDS_MOUNT + "/config.json", null));
+        // 推送命令写入摘要，随后脚本单独写入镜像引用，两个文件分别对应下方的结果声明。
+        env.add(new EnvVar("IMAGE_DIGEST_RESULT", "$(results." + IMAGE_DIGEST_RESULT_NAME + ".path)", null));
+        env.add(new EnvVar("IMAGE_REF_RESULT", "$(results." + IMAGE_REF_RESULT_NAME + ".path)", null));
+        env.add(new EnvVar("REGISTRY_AUTH_FILE", PipelineRenderer.CREDS_MOUNT + "/config.json", null));
         // ⚠️⚠️ 2026-10-16 真跑撞到（"fuse: device not found, try 'modprobe fuse' first"）：
         //    buildah 默认用 overlay 存储驱动，而**容器里根本没有 /dev/fuse** —— k8s 给每个容器的
         //    是最小 /dev，只有 null/zero/full/tty/random/urandom（在真集群里 ls 过）。
@@ -244,10 +258,17 @@ public class ImagePushNode implements PipelineNode {
         //    把集群的隔离打开，不划算。
         env.add(new EnvVar("STORAGE_DRIVER", STORAGE_DRIVER, null));
         env.add(new EnvVar("BUILDAH_ISOLATION", ISOLATION, null));
+        // 在仓库认证和构建参数之后追加代理变量，保留已有的结果路径。
         env.addAll(ProxyEnv.of(ctx.value("proxy")));
         step.setEnv(env);
-        return new RenderedStep(List.of(step), List.of(new RenderedStep.WorkspaceRef(
-                GitCloneNode.CREDS_WORKSPACE, GitCloneNode.CREDS_MOUNT)));
+
+        // 推送脚本通过 REGISTRY_AUTH_FILE 读取运行时挂载的仓库认证配置。
+        WorkspaceRef credentials = PipelineCredentialFile.REGISTRY.workspace(registry);
+        // YAML 中的结果声明顺序保持为镜像引用、镜像摘要。
+        List<TaskResult> results = List.of(
+                new TaskResultBuilder().withName(IMAGE_REF_RESULT_NAME).withType("string").build(),
+                new TaskResultBuilder().withName(IMAGE_DIGEST_RESULT_NAME).withType("string").build());
+        return new RenderedStep(List.of(step), List.of(credentials), results);
     }
 
     /**

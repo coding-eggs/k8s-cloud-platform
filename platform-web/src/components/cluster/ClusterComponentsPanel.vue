@@ -37,6 +37,7 @@ import { canRecordGpuReuse, componentFieldStart, gpuFieldHints, gpuHelmBlock, gp
 import HarborStorageFields from './HarborStorageFields.vue'
 import IstioHttpsFields from './IstioHttpsFields.vue'
 import { takeIstioHttpsOnce } from '@/utils/istioHttps'
+import { LISTENER_PROTOCOLS, validatePortRows, type PortRow } from '@/utils/istioPorts'
 import { calicoForm, calicoRequest, DISABLE_HOST_ENDPOINT_WARNING } from '@/utils/calicoInstall'
 import {
   bytesToMiB, miBToBytes, fieldProblem, crossFieldProblem, groupHint as hboneGroupHint,
@@ -349,21 +350,6 @@ function durationMs(text: string): number | null {
   return total
 }
 
-/** Service 端口表单：一行一个端口（同时描述 Gateway listener） */
-interface PortRow {
-  name: string
-  port: string
-  targetPort: string
-  protocol: string
-  nodePort: string
-  /** Gateway listener 协议：HTTP / HTTPS / TLS / TCP / UDP；空 = 仅 Service，不监听 */
-  listener: string
-  /** HTTPS/TLS 的 TLS 模式：Terminate / Passthrough */
-  tlsMode: string
-  /** Terminate 的证书 Secret；Passthrough 不需要 */
-  tlsSecret: string
-}
-
 const PORT_PROTOCOLS = ['TCP', 'UDP', 'SCTP']
 
 // 应用端口池（Istio 组件）：上限与提示阈值和后端 IngressPortPool.MAX / WARN 一致
@@ -383,7 +369,6 @@ function portRangeSize(key: string): number {
   const r = toPortRange(applyDialog.value.values[`${key}.from`], applyDialog.value.values[`${key}.to`])
   return r.from != null && r.to != null && r.to >= r.from ? r.to - r.from + 1 : 0
 }
-const LISTENER_PROTOCOLS = ['HTTP', 'HTTPS', 'TLS', 'TCP', 'UDP']
 
 function toPortRows(value: unknown): PortRow[] {
   if (!Array.isArray(value)) return []
@@ -424,54 +409,6 @@ function fromPortRows(rows: PortRow[]): Array<Record<string, unknown>> {
     }
     return out
   })
-}
-
-/** 端口表单校验：返回错误文案，null = 通过（名称/端口在 Service 里都要求唯一）
- *  只校验格式与唯一性，不做范围限制 —— nodePort 可用范围由集群的 --service-node-port-range 决定，
- *  前端写死 30000-32767 会误伤自定义范围的集群（2026-10-20 用户要求去掉）。 */
-function validatePortRows(rows: PortRow[]): string | null {
-  if (!rows.length) return '至少保留一个端口'
-  const names = new Set<string>()
-  const keys = new Set<string>()
-  const nodePorts = new Set<string>()
-  for (const r of rows) {
-    const name = r.name.trim()
-    const port = r.port.trim()
-    if (!name) return '端口名称不能为空'
-    if (names.has(name)) return `端口名称重复：${name}`
-    names.add(name)
-    if (!/^\d+$/.test(port)) return `「${name}」的端口需要是数字`
-    const key = `${port}/${r.protocol}`
-    if (keys.has(key)) return `端口重复：${key}`
-    keys.add(key)
-    const target = r.targetPort.trim()
-    if (target && !/^\d+$/.test(target) && !/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(target)) {
-      return `「${name}」的 targetPort 需要是数字或端口名`
-    }
-    const node = r.nodePort.trim()
-    if (node) {
-      if (!/^\d+$/.test(node)) return `「${name}」的 nodePort 需要是数字`
-      if (nodePorts.has(node)) return `nodePort 重复：${node}`
-      nodePorts.add(node)
-    }
-    const listener = r.listener.trim()
-    if (listener && !LISTENER_PROTOCOLS.includes(listener)) {
-      return `「${name}」的监听协议不支持：${listener}`
-    }
-    if (listener === 'HTTPS' || listener === 'TLS') {
-      const mode = r.tlsMode.trim() || (listener === 'HTTPS' ? 'Terminate' : 'Passthrough')
-      if (mode !== 'Terminate' && mode !== 'Passthrough') {
-        return `「${name}」的 TLS 模式不支持：${mode}`
-      }
-      if (listener === 'HTTPS' && mode === 'Passthrough') {
-        return `「${name}」的 HTTPS 只能 Terminate`
-      }
-      if (mode === 'Terminate' && !r.tlsSecret.trim()) {
-        return `「${name}」选 Terminate 时必须填证书 Secret`
-      }
-    }
-  }
-  return null
 }
 
 function toResourceForm(value: unknown): ResourceFormValues {
@@ -578,7 +515,7 @@ function emptyOtel(): OtelForm {
     tempoStorage: {
       // 默认用平台对象存储：地址/凭据由平台给，表单只需要桶名（逻辑名，后端拼 t-<租户>-<名字>）
       source: 'PLATFORM',
-      endpoint: '', bucket: 'tempo',
+      endpoint: '', bucketName: 'tempo',
       credentialSecret: { namespace: 'monitor', name: '' },
       insecureSkipVerify: true, plaintext: true,
     },
@@ -590,15 +527,6 @@ function emptyOtel(): OtelForm {
   }
 }
 
-/**
- * 平台模式快照里的 `bucket` 是后端拼出的真实全名（t-<8 位短码>-<逻辑名>）。
- * 表单只认逻辑名 —— 直接把全名回填再保存，后端会拼出 t-xxx-t-xxx-tempo 的新桶。
- * 与后端 `TempoStorageConfig.logicalBucket` 同一条规则。
- */
-function logicalTempoBucket(bucket?: string | null): string {
-  const m = /^t-[0-9a-fA-F]{8}-(.+)$/.exec((bucket ?? '').trim())
-  return m?.[1] ?? (bucket ?? '')
-}
 
 const applyDialog = ref<ApplyDialog>({
   visible: false, code: '', name: '', action: 'INSTALL',
@@ -775,14 +703,11 @@ function openApply(row: K8sComponentStatus, action: 'INSTALL' | 'UPGRADE' | 'EDI
   if (gpuHelmBlock(row)) return
   const versions = action === 'UPGRADE' ? upgradeTargets(row) : []
   if (action === 'UPGRADE' && !versions.length) return
-  const editing = action === 'EDIT'
-  // 编辑表单预填**当前生效**的地址（上次成功操作的快照）；安装表单预填平台默认值
+  // 状态接口优先返回成功记录，没有成功记录时提供可用于重试的表单。首次安装才使用默认值。
   const alertGateways = row.alertGatewayUrls ?? []
-  const webhookInitial = editing && row.alertWebhookUrl && alertGateways.includes(row.alertWebhookUrl)
+  const webhookInitial = row.alertWebhookUrl && alertGateways.includes(row.alertWebhookUrl)
     ? row.alertWebhookUrl : row.defaultAlertWebhookUrl ?? ''
-  const thanosInitial = (editing
-    ? row.thanosReceiveUrl ?? row.defaultThanosReceiveUrl
-    : row.defaultThanosReceiveUrl) ?? ''
+  const thanosInitial = row.thanosReceiveUrl ?? row.defaultThanosReceiveUrl ?? ''
   const fields = row.editableFields ?? []
   const values: Record<string, any> = {}
   const jsonText: Record<string, string> = {}
@@ -829,28 +754,16 @@ function openApply(row: K8sComponentStatus, action: 'INSTALL' | 'UPGRADE' | 'EDI
       initial[f.key] = JSON.stringify(start)
     }
   }
-  // 编辑时回填当前生效的 Thanos 参数（凭证 Secret / MinIO 地址与桶 / 跳过 HTTPS 校验都能改）
-  const thanos: K8sThanosInstall = editing && row.thanosInstallCurrent
+  // 修改同组的一项时也要保留原有的 Secret 引用及存储地址。
+  const thanos: K8sThanosInstall = row.thanosInstallCurrent
     ? { ...EMPTY_THANOS, ...row.thanosInstallCurrent, namespace: THANOS_NAMESPACE }
     : { ...EMPTY_THANOS }
-  // 编辑时用当前生效的 profile；安装时用后端下发的默认值（all）
-  const tektonProfile = editing
-    ? (row.tektonProfileCurrent ?? row.defaultTektonProfile ?? 'all')
-    : (row.defaultTektonProfile ?? 'all')
-  // OTel：编辑时回填上次成功操作的值；安装时用默认值预填（地址/桶/索引都可改）
+  const tektonProfile = row.tektonProfileCurrent ?? row.defaultTektonProfile ?? 'all'
   const baseOtel = emptyOtel()
-  const otelCurrent = editing ? row.otelInstallCurrent : null
-  // 存储来源要显式兜底：老快照没有 source（后端已按凭证/桶名反推），
-  // 但 JSON 里的 null 会盖掉默认值 —— 否则编辑表单会落进「外部地址」分支（用户实报 2026-10-30）
+  const otelCurrent = row.otelInstallCurrent
   const storageCurrent = otelCurrent?.tempoStorage
-  const storageSource = storageCurrent?.source ?? baseOtel.tempoStorage.source
-  // 平台模式的桶要显示逻辑名（回填真实全名再保存 = 建出一个新桶，历史 trace 全丢）
-  const storageBucket = storageCurrent?.bucketName
-    ?? (storageSource === 'PLATFORM'
-      ? logicalTempoBucket(storageCurrent?.bucket)
-      : storageCurrent?.bucket)
   const otel: OtelForm = {
-    tempoEndpoint: ((editing ? row.tempoEndpoint ?? row.defaultTempoEndpoint : row.defaultTempoEndpoint) ?? ''),
+    tempoEndpoint: row.tempoEndpoint ?? otelCurrent?.tempoEndpoint ?? row.defaultTempoEndpoint ?? '',
     samplingPercentage: otelCurrent?.samplingPercentage ?? baseOtel.samplingPercentage,
     gatewayReplicas: otelCurrent?.gatewayReplicas ?? baseOtel.gatewayReplicas,
     gatewayCpuRequest: otelCurrent?.gatewayCpuRequest ?? baseOtel.gatewayCpuRequest,
@@ -861,18 +774,22 @@ function openApply(row: K8sComponentStatus, action: 'INSTALL' | 'UPGRADE' | 'EDI
     tempoRetention: otelCurrent?.tempoRetention ?? baseOtel.tempoRetention,
     tempoTlsMode: (otelCurrent?.tempoTlsMode as OtelForm['tempoTlsMode']) ?? baseOtel.tempoTlsMode,
     tempoStorage: {
-      ...baseOtel.tempoStorage,
-      ...(storageCurrent ?? {}),
-      source: storageSource,
-      bucket: storageBucket || baseOtel.tempoStorage.bucket,
+      source: storageCurrent?.source ?? baseOtel.tempoStorage.source,
+      tenantId: storageCurrent?.tenantId,
+      bucketName: storageCurrent?.bucketName || baseOtel.tempoStorage.bucketName,
+      endpoint: storageCurrent?.endpoint ?? baseOtel.tempoStorage.endpoint,
+      insecureSkipVerify: storageCurrent?.insecureSkipVerify ?? baseOtel.tempoStorage.insecureSkipVerify,
+      plaintext: storageCurrent?.plaintext ?? baseOtel.tempoStorage.plaintext,
+      credentialSecret: { namespace: OTEL_NAMESPACE, name: storageCurrent?.credentialSecret?.name ?? '' },
     },
-    es: { ...baseOtel.es, ...(otelCurrent?.es ?? {}) },
+    es: {
+      ...baseOtel.es, ...(otelCurrent?.es ?? {}),
+      credentialSecret: { namespace: OTEL_NAMESPACE,
+        name: otelCurrent?.es?.credentialSecret?.name ?? baseOtel.es.credentialSecret.name },
+    },
   }
-  // 凭证 Secret 只能放 monitor（表单不提供命名空间选择）；旧快照里别的命名空间值在这里归一
-  otel.tempoStorage.credentialSecret.namespace = OTEL_NAMESPACE
-  otel.es.credentialSecret.namespace = OTEL_NAMESPACE
-  // 对象存储：编辑时回填上次成功的参数（容量/副本数/管理台可改）；StorageClass 没记录时保持空、必须重选
-  const seaweedMerged: K8sSeaweedInstall = editing && row.seaweedCurrent
+  // 保留已有卷和副本配置，未指定存储类时仍由用户选择。
+  const seaweedMerged: K8sSeaweedInstall = row.seaweedCurrent
     ? { ...EMPTY_SEAWEED, ...row.seaweedCurrent }
     : { ...EMPTY_SEAWEED }
   // 后端快照里缺省字段是 null（不是 undefined），统一收敛成默认值，开关与数字控件才不会显示空
@@ -884,8 +801,8 @@ function openApply(row: K8sComponentStatus, action: 'INSTALL' | 'UPGRADE' | 'EDI
     adminEnabled: seaweedMerged.adminEnabled ?? false,
     s3Endpoint: seaweedMerged.s3Endpoint || EMPTY_SEAWEED.s3Endpoint,
   }
-  // Harbor：编辑时回填上次成功的域名；安装时留空必填
-  const harborMerged: K8sHarborInstall = action !== 'INSTALL' && row.harborCurrent
+  // 重试可以恢复域名、代理和 HTTPS 开关，证书内容始终由本次显式提交。
+  const harborMerged: K8sHarborInstall = row.harborCurrent
     ? { ...EMPTY_HARBOR, ...row.harborCurrent }
     : { ...EMPTY_HARBOR }
   const harbor: K8sHarborInstall = {
@@ -905,10 +822,9 @@ function openApply(row: K8sComponentStatus, action: 'INSTALL' | 'UPGRADE' | 'EDI
     httpsNodePort: harborMerged.httpsNodePort ?? 30443,
     tlsCert: '',   // 回填时永远是空：证书不回显，留空 = 沿用集群里已有的那份
     tlsKey: '',
-    // 出网代理只暴露一个输入框：HTTP_PROXY / HTTPS_PROXY 用同一个地址。
-    // 老快照里可能只有 httpsProxy（或两者不同），回填时优先 httpProxy，否则取 httpsProxy。
+    // 页面只展示一个代理输入框，修改其他字段时仍保留原先独立配置的 HTTPS 代理。
     httpProxy: harborMerged.httpProxy || harborMerged.httpsProxy || '',
-    httpsProxy: '',
+    httpsProxy: harborMerged.httpsProxy ?? '',
     noProxy: harborMerged.noProxy ?? '',
   }
   applyDialog.value = {
@@ -1191,7 +1107,8 @@ function confirmApply(): void {
       editable[f.key] = value
     } else if (f.type === 'ports') {
       const rows = d.portRows[f.key] ?? []
-      const error = validatePortRows(rows)
+      const pool = toPortRange(d.values['platform.ingressPortPool.from'], d.values['platform.ingressPortPool.to'])
+      const error = validatePortRows(rows, pool)
       if (error) {
         ElMessage.error(`「${f.label}」${error}`)
         return
@@ -1315,6 +1232,13 @@ function confirmApply(): void {
     ElMessage.error(https)
     return
   }
+  // 新配置或沿用应用 HTTPS 时，父 Gateway 至少需要一条静态监听。
+  const ports = d.portRows['service.ports']
+  if (d.code === 'istio' && (https || d.istioHttpsCurrent) && ports && !ports.some(p => p.listener.trim())) {
+    ElMessage.error('应用 HTTPS 依赖 external-gateway，请至少保留一条监听')
+    return
+  }
+  const proxyChanged = d.showHarbor && d.harbor.httpProxy !== initialHarbor.value.httpProxy
   d.visible = false
   emit('apply', {
     code: d.code,
@@ -1343,9 +1267,13 @@ function confirmApply(): void {
     // 对象存储：安装时整组下发；编辑时只发改动过的（没改的由后端沿用上次快照）
     seaweed: d.showSeaweed && (d.action === 'INSTALL' || JSON.stringify(d.seaweed) !== d.initialSeaweed)
       ? { ...d.seaweed } : undefined,
-    // Harbor：安装时整组下发；编辑时只发改动过的。出网代理只填一个，HTTPS_PROXY 跟随它
+    // 改动代理时同步替换或清空两种协议。只改端口等配置时，沿用原 HTTP 代理。
     harbor: d.showHarbor && (d.action === 'INSTALL' || JSON.stringify(d.harbor) !== d.initialHarbor)
-      ? { ...d.harbor, host: d.harbor.host.trim(), httpsProxy: d.harbor.httpProxy } : undefined,
+      ? { ...d.harbor, host: d.harbor.host.trim(),
+          httpProxy: proxyChanged ? d.harbor.httpProxy : undefined,
+          httpsProxy: proxyChanged ? d.harbor.httpProxy : d.harbor.httpsProxy,
+          noProxy: d.harbor.httpProxy ? d.harbor.noProxy : '' }
+      : undefined,
     // 镜像来源：harbor 组件永远官方（后端也会强制）；自举类组件（calico）同理，不给改写
     imageSource: d.showHarbor || !d.imageMirroring ? 'OFFICIAL' : d.imageSource,
   })
@@ -1817,7 +1745,8 @@ function copyImage(text: string): void {
               <div class="cc-form-hint">
                 每个端口可选择是否生成 Gateway listener（空 = 仅 Service，如 15021）。
                 HTTP/HTTPS 才能挂 HTTPRoute；HTTPS = 终止 TLS，必须填证书 Secret；TLS = Passthrough（不挂证书）；
-                listener 端口取 targetPort。选 NodePort 时可在对应列固定端口，留空则随机分配
+                启用监听时 targetPort 须为数字，留空取 Service 端口。harbor-https 由 Harbor 维护。
+                使用应用端口池或应用 HTTPS 时至少保留一条监听。选 NodePort 时可固定端口，留空则随机分配。
               </div>
             </div>
             <!-- 应用端口池：起始 / 结束；都留空 = 停用 -->
@@ -2037,7 +1966,7 @@ function copyImage(text: string): void {
           <el-input v-model="applyDialog.harbor.httpProxy" spellcheck="false"
                     placeholder="http://192.168.31.239:7890（留空 = 不走代理）" />
           <div class="cc-form-hint">
-            一个地址同时写进 <code>HTTP_PROXY</code> 和 <code>HTTPS_PROXY</code>。
+            修改地址会同时更新 <code>HTTP_PROXY</code> 和 <code>HTTPS_PROXY</code>。地址中请勿填写账号或口令。
             镜像复制与漏洞扫描是 <b>Harbor 在集群里</b>发起的：节点够不到上游（典型是 docker.io）时，
             填这里让 core / jobservice / trivy 走代理。填了它就没法断网装了 —— 断网场景请先把镜像搬完。
             <br>只影响 <b>Harbor 自己出网</b>，不影响节点/客户端拉取 Harbor 的镜像。
@@ -2422,12 +2351,11 @@ function copyImage(text: string): void {
         <div v-if="applyDialog.otel.tempoStorage.source === 'PLATFORM'" class="cc-form-row">
           <span class="cc-form-label">Bucket</span>
           <div class="cc-form-control">
-            <el-input v-model="applyDialog.otel.tempoStorage.bucket" placeholder="tempo" spellcheck="false" />
+            <el-input v-model="applyDialog.otel.tempoStorage.bucketName" placeholder="tempo" spellcheck="false" />
           </div>
           <div class="cc-form-hint" style="flex-basis: 100%">
-            走<b>平台对象存储</b>：地址取集群的 S3 连接地址，桶按 <code>t-&lt;租户&gt;-&lt;名字&gt;</code>
-            自动查找（没有就现建），凭据由平台发放。这里只填<b>逻辑名</b>（默认 <code>tempo</code>），
-            Tempo 用独立桶，不要与 Thanos 的桶共用
+            这里只填<b>逻辑名</b>（默认 <code>tempo</code>）。首次安装使用默认租户，后续沿用已绑定的桶。
+            修改名称会在原租户下查找或新建桶，不会搬迁历史链路。请勿与 Thanos 共用桶。
           </div>
         </div>
         <template v-if="applyDialog.otel.tempoStorage.source !== 'PLATFORM'">
@@ -2448,7 +2376,7 @@ function copyImage(text: string): void {
         <div class="cc-form-row">
           <span class="cc-form-label">Bucket</span>
           <div class="cc-form-control">
-            <el-input v-model="applyDialog.otel.tempoStorage.bucket" placeholder="tempo" spellcheck="false" />
+            <el-input v-model="applyDialog.otel.tempoStorage.bucketName" placeholder="tempo" spellcheck="false" />
           </div>
           <div class="cc-form-hint" style="flex-basis: 100%">
             Tempo 用<b>独立桶</b>（默认 <code>tempo</code>，需先在 MinIO 建好），不要与 Thanos 的

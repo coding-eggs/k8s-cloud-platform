@@ -12,9 +12,9 @@ import java.util.Map;
 @Schema(description = "节点标签 + Taint 更新请求")
 public class NodeLabelTaintRequest {
 
-    @Schema(description = "节点标签（整体替换；null = 不改）")
+    @Schema(description = "节点标签，按字段整体替换。省略或传 null 保持原值，空对象清空标签")
     private Map<String, String> labels;
 
-    @Schema(description = "节点 Taint（整体替换；null = 不改）")
+    @Schema(description = "节点污点，按字段整体替换。省略或传 null 保持原值，空数组清空污点")
     private List<NodeTaintDTO> taints;
 }

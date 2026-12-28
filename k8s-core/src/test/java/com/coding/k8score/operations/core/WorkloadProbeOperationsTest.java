@@ -237,7 +237,7 @@ class WorkloadProbeOperationsTest {
 
     @Test
     void resultsComeBackInInputOrderEvenWhenChainsInterleave() {
-        // ⭐ 结果表与入参**按位置对齐**是消费方的契约（ClusterComponentService 按下标贴回组件 code）。
+        // 同一资源即使只读取一次，也要为每个候选按请求顺序返回一条结果，供 API 逐项配对。
         //    分组 list 只能影响成本，不能影响顺序 —— 两条同 (ns,kind) 的候选被别的组件隔开时尤其明显。
         MixedOperation<Deployment, DeploymentList, RollableScalableResource<Deployment>> chain =
                 deployChain(List.of(withImage("a", "kube-system", "x/a:v1")));

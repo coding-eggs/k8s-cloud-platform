@@ -1,5 +1,7 @@
 package com.coding.platformapi.app;
 
+import com.coding.platformapi.services.validation.ProjectedVolumeValidator;
+
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -9,7 +11,7 @@ import java.util.Map;
  * desired 里的调度与挂载（形状与工作负载页一致：紧凑 affinity、{@code VolumeDef}、挂载点列表）
  * → K8s 原生字段。chart 直接 {@code toYaml}，k8s-server 不再解释平台语义。
  *
- * <p>纯函数；空的分支一律不产出，保证「没填 = 渲染结果与之前逐字相同」。
+ * <p>省略未填写的分支，保留投影卷中具有匹配语义的空选择器。
  */
 public final class AppScheduling {
 
@@ -169,67 +171,81 @@ public final class AppScheduling {
         for (Map<String, Object> v : volumes) {
             String name = str(v.get("name"));
             String type = str(v.get("type"));
-            if (name.isEmpty() || !(v.get(type) instanceof Map<?, ?> src)) {
+            Map<?, ?> src = v.get(type) instanceof Map<?, ?> config ? config : null;
+            if ("projected".equals(type)) {
+                // 已保存的快照可直接发布，必须在清理空行前检查来源和同卷路径。
+                ProjectedVolumeValidator.validate(name, src);
+            }
+            if (name.isEmpty() || src == null) {
                 continue;
             }
-            Map<String, Object> source = new LinkedHashMap<>();
-            switch (type) {
-                case "emptyDir" -> {
-                    Map<String, Object> empty = new LinkedHashMap<>();
-                    String medium = str(src.get("medium"));
-                    if (!medium.isEmpty()) {
-                        empty.put("medium", medium);
-                    }
-                    if (src.get("sizeLimit") instanceof Number n && n.longValue() > 0) {
-                        empty.put("sizeLimit", quantity(n.longValue()));
-                    }
-                    source.put("emptyDir", empty);
-                }
-                case "configMap" -> {
-                    Map<String, Object> cm = new LinkedHashMap<>();
-                    cm.put("name", str(src.get("name")));
-                    copy("items", src, cm);
-                    source.put("configMap", cm);
-                }
-                case "secret" -> {
-                    Map<String, Object> secret = new LinkedHashMap<>();
-                    secret.put("secretName", str(src.get("secretName")));
-                    copy("items", src, secret);
-                    source.put("secret", secret);
-                }
-                case "persistentVolumeClaim" ->
-                        source.put("persistentVolumeClaim", Map.of("claimName", str(src.get("claimName"))));
-                case "hostPath" -> {
-                    Map<String, Object> host = new LinkedHashMap<>();
-                    host.put("path", str(src.get("path")));
-                    String pathType = str(src.get("type"));
-                    if (!pathType.isEmpty()) {
-                        host.put("type", pathType);
-                    }
-                    source.put("hostPath", host);
-                }
-                case "projected" -> source.put("projected", cleaned(src));
-                case "downwardAPI" -> source.put("downwardAPI", cleaned(src));
-                case "csi" -> source.put("csi", cleaned(src));
-                case "nfs" -> {
-                    Map<String, Object> nfs = new LinkedHashMap<>();
-                    nfs.put("server", str(src.get("server")));
-                    nfs.put("path", str(src.get("path")));
-                    if (Boolean.TRUE.equals(src.get("readOnly"))) {
-                        nfs.put("readOnly", true);
-                    }
-                    source.put("nfs", nfs);
-                }
-                default -> {
-                    continue;
-                }
+            // 移除平台的 type 字段，按原顺序交给 chart，未知卷沿用原有的跳过处理。
+            Map<String, Object> row = volumeRow(name, type, src);
+            if (row != null) {
+                out.add(row);
             }
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("name", name);
-            row.putAll(source);
-            out.add(row);
         }
         return out;
+    }
+
+    /** 组装一条原生卷定义，未知类型没有可写入的来源。 */
+    private static Map<String, Object> volumeRow(String name, String type, Map<?, ?> src) {
+        Map<String, Object> source = new LinkedHashMap<>();
+        source.put("name", name);
+        switch (type) {
+            case "emptyDir" -> {
+                Map<String, Object> empty = new LinkedHashMap<>();
+                String medium = str(src.get("medium"));
+                if (!medium.isEmpty()) {
+                    empty.put("medium", medium);
+                }
+                if (src.get("sizeLimit") instanceof Number n && n.longValue() > 0) {
+                    // 大小上限从字节转换为清单使用的 Quantity。
+                    empty.put("sizeLimit", quantity(n.longValue()));
+                }
+                source.put("emptyDir", empty);
+            }
+            case "configMap" -> {
+                Map<String, Object> cm = new LinkedHashMap<>();
+                cm.put("name", str(src.get("name")));
+                // 未指定键时由 Kubernetes 投影全部键。
+                copy("items", src, cm);
+                source.put("configMap", cm);
+            }
+            case "secret" -> {
+                Map<String, Object> secret = new LinkedHashMap<>();
+                secret.put("secretName", str(src.get("secretName")));
+                // 只传递文件映射，不展开 Secret 内容。
+                copy("items", src, secret);
+                source.put("secret", secret);
+            }
+            case "persistentVolumeClaim" ->
+                    source.put("persistentVolumeClaim", Map.of("claimName", str(src.get("claimName"))));
+            case "hostPath" -> {
+                Map<String, Object> host = new LinkedHashMap<>();
+                host.put("path", str(src.get("path")));
+                String pathType = str(src.get("type"));
+                if (!pathType.isEmpty()) {
+                    host.put("type", pathType);
+                }
+                source.put("hostPath", host);
+            }
+            // 这三类结构直接交给 Helm，清理空字段时保留信任根选择器的匹配语义。
+            case "projected", "downwardAPI", "csi" -> source.put(type, cleaned(src, type));
+            case "nfs" -> {
+                Map<String, Object> nfs = new LinkedHashMap<>();
+                nfs.put("server", str(src.get("server")));
+                nfs.put("path", str(src.get("path")));
+                if (Boolean.TRUE.equals(src.get("readOnly"))) {
+                    nfs.put("readOnly", true);
+                }
+                source.put("nfs", nfs);
+            }
+            default -> {
+                return null;
+            }
+        }
+        return source;
     }
 
     /** 挂载点直接就是 K8s 的 volumeMounts 形状 */
@@ -273,37 +289,48 @@ public final class AppScheduling {
         return String.valueOf(bytes);
     }
 
-    /** 原样透传的子对象：去掉 null 与空集合（YAML 里显式 null 没有意义，还可能被 API 校验拒绝） */
-    private static Map<String, Object> cleaned(Map<?, ?> raw) {
+    /** 清理透传对象中的 null 与空集合，保留有实际含义的投影来源和信任根选择器。 */
+    private static Map<String, Object> cleaned(Map<?, ?> raw, String parent) {
         Map<String, Object> out = new LinkedHashMap<>();
-        raw.forEach((k, v) -> {
-            Object value = clean(v);
+        boolean trustBundle = "clusterTrustBundle".equals(parent);
+        raw.forEach((key, rawValue) -> {
+            String field = String.valueOf(key);
+            // 切换选择方式后，表单清空的另一项按未设置处理，避免同时向集群提交两个字段。
+            if (trustBundle && ("name".equals(field) || "signerName".equals(field))
+                    && rawValue instanceof String text && text.isBlank()) {
+                return;
+            }
+            // 删除空列表后也要保留显式的信任根选择器和不含文件的 Downward API 来源。
+            boolean keepEmpty = trustBundle && "labelSelector".equals(field)
+                    || "sources".equals(parent) && "downwardAPI".equals(field);
+            Object value = clean(rawValue, field);
             if (value != null) {
-                out.put(String.valueOf(k), value);
+                out.put(field, value);
+            } else if (keepEmpty && rawValue instanceof Map<?, ?>) {
+                out.put(field, Map.of());
             }
         });
         return out;
     }
 
-    private static Object clean(Object raw) {
-        if (raw == null) {
-            return null;
-        }
-        if (raw instanceof Map<?, ?> m) {
-            Map<String, Object> out = cleaned(m);
+    private static Object clean(Object raw, String field) {
+        if (raw instanceof Map<?, ?> map) {
+            // 传入父字段名，避免把普通空对象也当作信任根选择器。
+            Map<String, Object> out = cleaned(map, field);
             return out.isEmpty() ? null : out;
         }
-        if (raw instanceof List<?> list) {
-            List<Object> out = new ArrayList<>();
-            for (Object o : list) {
-                Object value = clean(o);
-                if (value != null) {
-                    out.add(value);
-                }
+        if (!(raw instanceof List<?> list)) {
+            return raw;
+        }
+        List<Object> out = new ArrayList<>();
+        for (Object item : list) {
+            // 保留列表中有效元素的相对顺序，空列表沿用原来的省略规则。
+            Object value = clean(item, field);
+            if (value != null) {
+                out.add(value);
             }
-            return out.isEmpty() ? null : out;
         }
-        return raw;
+        return out.isEmpty() ? null : out;
     }
 
     private static void copy(String key, Map<?, ?> from, Map<String, Object> to) {

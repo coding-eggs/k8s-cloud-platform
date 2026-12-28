@@ -119,6 +119,29 @@ class AppPromotionServiceTest {
         verify(executions, times(1)).insert(any());
     }
 
+    /** 未选服务独占的依赖不可用，不应阻塞本次晋级。提交后仍保留它的线上配置和清单范围。 */
+    @Test
+    void previewAndSubmissionOnlyPublishSelectedServices() {
+        PlatformAppRelease online = releases.selectByNo("prod", 11);
+        online.setManifest("previous-manifest");
+        PlatformAppDependency dep = new PlatformAppDependency();
+        dep.setDepKey("offline");
+        dep.setType("EXTERNAL");
+        dep.setExternalJson("{\"host\":\"offline\"}");
+        online.setSnapshotJson(new AppSnapshot(Map.of("api", AppReleaseServiceTest.svc("old"),
+                "side", AppReleaseServiceTest.svc("keep", "DB", "${offline.host}")), List.of(dep)).toJson());
+
+        AppPromotionService.Preview preview = service.preview(request(null), "tenant");
+        assertThat(preview.problems()).isEmpty();
+        assertThat(service.create(request(preview.previewToken()), "tenant", "alice")).isEqualTo(42L);
+        ArgumentCaptor<PlatformAppRelease> created = ArgumentCaptor.forClass(PlatformAppRelease.class);
+        verify(releases).insert(created.capture());
+        AppSnapshot submitted = AppSnapshot.parse(created.getValue().getSnapshotJson());
+        assertThat(submitted.retainedNodes()).containsExactly("side");
+        assertThat(submitted.publishing()).containsOnlyKeys("api");
+        verify(dependencyService, times(2)).notReady(List.of());
+    }
+
     @Test void conflictAfterPromotionPreviewPreservesNodePortCode() {
         AppPromotionService.Preview preview = service.preview(request(null), "tenant");
         when(pipeline.validate(eq(target), any())).thenThrow(new CloudPlatformException(10054, "端口已预留"));

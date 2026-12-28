@@ -1,6 +1,7 @@
 package com.coding.k8score.converter.impl.core;
 
 import com.coding.common.models.k8s.dto.NodeDTO;
+import com.coding.common.models.k8s.gpu.GpuCapacity;
 import io.fabric8.kubernetes.api.model.Node;
 import io.fabric8.kubernetes.api.model.NodeAddressBuilder;
 import io.fabric8.kubernetes.api.model.NodeBuilder;
@@ -12,7 +13,11 @@ import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
 import io.fabric8.kubernetes.api.model.Quantity;
 import io.fabric8.kubernetes.api.model.TaintBuilder;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
@@ -101,6 +106,129 @@ class CoreV1NodeConverterTest {
         n.getMetadata().getLabels().put("nvidia.com/gpu.sharing-strategy", "unrecognized");
         n.getMetadata().getLabels().put("platform.node-restriction.kubernetes.io/gpu-mode", "whole");
         assertThat(c.revert(n).getGpu().getSpecId()).isNull();
+    }
+
+    /** 老节点可能只有单个网段，双栈节点优先采用有内容的多值字段，不能拼出空项或 null 字样。 */
+    @Test
+    void podCidrsPreferOrderedNonblankEntriesAndFallBackToSingular() {
+        Node node = new NodeBuilder().withNewSpec().withPodCIDR("10.1.0.0/24").endSpec().build();
+        assertThat(c.revert(node).getPodCidr()).isEqualTo("10.1.0.0/24");
+
+        node.getSpec().setPodCIDRs(Arrays.asList("fd00::/64", null, " ", "10.2.0.0/24"));
+        assertThat(c.revert(node).getPodCidr()).isEqualTo("fd00::/64,10.2.0.0/24");
+        node.getSpec().setPodCIDRs(Arrays.asList(null, ""));
+        assertThat(c.revert(node).getPodCidr()).isEqualTo("10.1.0.0/24");
+        node.getSpec().setPodCIDRs(null);
+        assertThat(c.revert(node).getPodCidr()).isEqualTo("10.1.0.0/24");
+        node.getSpec().setPodCIDR(" ");
+        assertThat(c.revert(node).getPodCidr()).isNull();
+    }
+
+    /** 上限按完整 Quantity 换算，只有非负整数能表示 Pod 个数。 */
+    @ParameterizedTest
+    @CsvSource({"110.0,110", "110000m,110", "1k,1000", "1e3,1000", "1Ki,1024", "0,0",
+            "9223372036854775807,9223372036854775807"})
+    void podLimitUsesTheWholeQuantity(String quantity, long expected) {
+        Node node = new NodeBuilder().withNewStatus().addToAllocatable("pods", Quantity.parse(quantity))
+                .endStatus().build();
+        assertThat(c.revert(node).getPodsLimit()).isEqualTo(expected);
+    }
+
+    /** 单个异常上限不能中断列表转换，也不能把未知上限显示成 0 或改变 GPU 供给。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"0.5", "999m", "-1", "9223372036854775808", "bad"})
+    void invalidPodLimitDoesNotHideOtherResources(String quantity) {
+        Node node = new NodeBuilder().withNewMetadata().withName("gpu-node")
+                .addToLabels("nvidia.com/gpu.present", "true").endMetadata()
+                .withNewStatus().addToCapacity("nvidia.com/gpu", Quantity.parse("2"))
+                .addToAllocatable("a.example/other", Quantity.parse("1"))
+                .addToAllocatable("nvidia.com/gpu", Quantity.parse("1"))
+                .addToAllocatable("cpu", Quantity.parse("250m")).endStatus().build();
+        node.getStatus().getAllocatable().put("pods",
+                "bad".equals(quantity) ? new Quantity(quantity, "") : Quantity.parse(quantity));
+
+        NodeDTO result = c.revert(node);
+        assertThat(result.getPodsLimit()).isNull();
+        assertThat(result.getCpuAllocatable()).isEqualByComparingTo("0.25");
+        assertThat(result.getExtendedResourceKeys()).containsExactly("a.example/other", "nvidia.com/gpu");
+        assertThat(result.getGpu().getMode()).isEqualTo("UNKNOWN");
+        assertThat(result.getGpu().getSpecId()).isNull();
+    }
+
+    /** 缺标签的节点保留 GPU 待发现状态，未知的 Ready、调度开关和资源上限保持缺失。 */
+    @Test
+    void nullLabelsDoNotRequireGpuOrReadinessEvidence() {
+        Node node = new NodeBuilder().withNewMetadata().withName("joining").endMetadata()
+                .withNewStatus().endStatus().build();
+        node.getMetadata().setLabels(null);
+        NodeDTO result = c.revert(node);
+        assertThat(result.getLabels()).isEmpty();
+        assertThat(result.getRoles()).isEmpty();
+        assertThat(result.getGpu().getDiscovery()).isEqualTo("PENDING");
+        assertThat(result.getStatus()).isNull();
+        assertThat(result.getUnschedulable()).isNull();
+        assertThat(result.getPodsLimit()).isNull();
+    }
+
+    /** 过滤空项仍保留原顺序、污点作用和最后一条 Ready 的原始状态。 */
+    @Test
+    void skipsNullRowsAndRetainsReadyAndTaintSemantics() {
+        Node node = new NodeBuilder().withNewSpec().withUnschedulable(true).endSpec()
+                .withNewStatus().endStatus().build();
+        node.getSpec().setTaints(Arrays.asList(null,
+                new TaintBuilder().withKey("dedicated").withEffect("NoExecute").build()));
+        node.getStatus().setAddresses(Arrays.asList(null,
+                new NodeAddressBuilder().withType("ExternalIP").withAddress("2001:db8::5").build()));
+        node.getStatus().setConditions(Arrays.asList(
+                new NodeConditionBuilder().withType("Ready").withStatus("True").build(), null,
+                new NodeConditionBuilder().withType("Ready").withStatus("Unknown").withReason("stale")
+                        .withMessage("waiting").withLastHeartbeatTime("hb").withLastTransitionTime("ts").build(),
+                new NodeConditionBuilder().withType("DiskPressure").withStatus("False").build()));
+
+        NodeDTO result = c.revert(node);
+        assertThat(result.getUnschedulable()).isTrue();
+        assertThat(result.getTaints()).singleElement().extracting("key", "effect")
+                .containsExactly("dedicated", "NoExecute");
+        assertThat(result.getExternalIp()).isEqualTo("2001:db8::5");
+        assertThat(result.getStatus()).isEqualTo("Unknown");
+        assertThat(result.getConditions()).extracting("type").containsExactly("Ready", "Ready", "DiskPressure");
+        assertThat(result.getConditions()).extracting("reason").containsExactly(null, "stale", null);
+        assertThat(result.getConditions()).extracting("lastHeartbeatTime").containsExactly(null, "hb", null);
+        assertThat(result.getConditions()).extracting("lastTransitionTime").containsExactly(null, "ts", null);
+    }
+
+    /** 非空标签仍然优先于 nodeInfo，只有空标签才回退到节点报告的系统。 */
+    @Test
+    void osUsesReportedSystemOnlyWhenLabelIsMissingOrBlank() {
+        Node node = new NodeBuilder().withNewMetadata().addToLabels("kubernetes.io/os", " ")
+                .endMetadata().withNewStatus().withNewNodeInfo().withOperatingSystem("linux")
+                .endNodeInfo().endStatus().build();
+        assertThat(c.revert(node).getOs()).isEqualTo("linux");
+        node.getMetadata().getLabels().put("kubernetes.io/os", "windows");
+        assertThat(c.revert(node).getOs()).isEqualTo("windows");
+        node.getMetadata().getLabels().clear();
+        assertThat(c.revert(node).getOs()).isEqualTo("linux");
+    }
+
+    /** 资源提示只用于发现，运行环境、Ready 和封锁开关仍由共享供给条件逐项判定。 */
+    @ParameterizedTest
+    @CsvSource({"linux,containerd://2,True,false,true", "linux,cri-o://1,True,false,true",
+            "linux,containerd://2,Unknown,false,false", "linux,crio://1,False,false,false",
+            "linux,containerd://2,True,true,false", "windows,containerd://2,True,false,false",
+            "linux,docker://1,True,false,false"})
+    void gpuEligibilityStillUsesRuntimeReadyAndCordon(String os, String runtime, String ready,
+                                                       boolean cordoned, boolean eligible) {
+        Node node = new NodeBuilder().withNewMetadata().addToLabels("kubernetes.io/os", os)
+                .addToLabels("nvidia.com/gpu.present", "true").endMetadata()
+                .withNewSpec().withUnschedulable(cordoned).endSpec()
+                .withNewStatus().withNewNodeInfo().withContainerRuntimeVersion(runtime).endNodeInfo()
+                .addNewCondition().withType("Ready").withStatus(ready).endCondition()
+                .addToAllocatable("nvidia.com/gpu", Quantity.parse("4")).endStatus().build();
+
+        NodeDTO result = c.revert(node);
+        assertThat(GpuCapacity.contributes(result)).isEqualTo(eligible);
+        assertThat(result.getGpu().getSpecId()).isNull();
+        assertThat(result.getGpu().getMode()).isEqualTo("UNKNOWN");
     }
 
     @Test

@@ -1,6 +1,10 @@
 package com.coding.k8score.pipeline;
 
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
+import com.coding.k8score.pipeline.PipelineCanvas.CanvasEdge;
+import com.coding.k8score.pipeline.PipelineCanvas.CanvasNode;
+import com.coding.k8score.pipeline.nodes.GitCloneNode;
 import io.fabric8.kubernetes.client.utils.Serialization;
 import io.fabric8.tekton.v1.PipelineSpec;
 import io.fabric8.tekton.v1.PipelineTask;
@@ -9,6 +13,9 @@ import io.fabric8.tekton.v1.WhenExpression;
 import io.fabric8.tekton.v1.WorkspaceDeclaration;
 import io.fabric8.tekton.v1.WorkspacePipelineTaskBinding;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -21,18 +28,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /** 验证从整张画布生成流水线定义。 */
 class PipelineRendererTest {
 
+    // Git 使用真实节点，连同脚本写出的提交结果一起校验。
     private final PipelineNodeRegistry registry =
-            new PipelineNodeRegistry(List.of(new GitNode(), new EchoNode()));
+            new PipelineNodeRegistry(List.of(new GitCloneNode(), new EchoNode()));
     private final PipelineRenderer renderer = new PipelineRenderer(registry);
 
-    /** 两个只为测试存在的节点：git 产出一个 step，echo 产出一个 step */
-    static class GitNode implements PipelineNode {
-        @Override public String type() { return "git"; }
-        @Override public NodeSchema formSchema() { return new NodeSchema(List.of(NodeField.text("repo", "仓库", true))); }
-        @Override public RenderedStep render(NodeContext ctx) {
-            return new RenderedStep(List.of(newStep("clone-" + ctx.nodeName())));
-        }
-    }
     /** 用于检查流水线渲染结果的测试节点。 */
     static class EchoNode implements PipelineNode {
         @Override public String type() { return "echo"; }
@@ -83,17 +83,17 @@ class PipelineRendererTest {
         return s;
     }
 
-    private static PipelineCanvas canvas(List<PipelineCanvas.CanvasNode> nodes, List<PipelineCanvas.CanvasEdge> edges) {
+    private static PipelineCanvas canvas(List<CanvasNode> nodes, List<CanvasEdge> edges) {
         return new PipelineCanvas(nodes, edges);
     }
 
-    private static PipelineCanvas.CanvasNode node(String id, String type) {
-        return new PipelineCanvas.CanvasNode(id, type, null, Map.of("repo", "x", "msg", "y"));
+    private static CanvasNode node(String id, String type) {
+        return new CanvasNode(id, type, null, Map.of("repo", "x", "msg", "y"));
     }
 
     /** 起了显示名的节点（名字只给人看，不进 task 名） */
-    private static PipelineCanvas.CanvasNode named(String id, String type, String name) {
-        return new PipelineCanvas.CanvasNode(id, type, name, Map.of("repo", "x", "msg", "y"));
+    private static CanvasNode named(String id, String type, String name) {
+        return new CanvasNode(id, type, name, Map.of("repo", "x", "msg", "y"));
     }
 
     @Test
@@ -108,10 +108,26 @@ class PipelineRendererTest {
     }
 
     @Test
+    void taskResultsFollowTheRegisteredNodeEvenUnderADifferentType() {
+        // 仅在测试目录中换一个类型编码，克隆脚本仍要写出同一个提交结果。
+        PipelineNode source = new GitCloneNode() {
+            @Override
+            public String type() {
+                return "source";
+            }
+        };
+        PipelineRenderer custom = new PipelineRenderer(new PipelineNodeRegistry(List.of(source)));
+        PipelineSpec spec = custom.render(canvas(List.of(node("checkout", "source")), List.of()), "ws");
+
+        assertThat(task(spec, "checkout").getTaskSpec().getResults()).singleElement()
+                .satisfies(result -> assertThat(result.getName()).isEqualTo("git-commit"));
+    }
+
+    @Test
     void anEdgeBecomesRunAfter() {
         PipelineSpec spec = renderer.render(
                 canvas(List.of(node("n1", "git"), node("n2", "echo")),
-                        List.of(new PipelineCanvas.CanvasEdge("n1", "n2"))), "ws");
+                        List.of(new CanvasEdge("n1", "n2"))), "ws");
 
         PipelineTask second = spec.getTasks().stream()
                 .filter(t -> t.getName().equals("n2")).findFirst().orElseThrow();
@@ -133,13 +149,29 @@ class PipelineRendererTest {
     void forkThenJoinKeepsBothEdges() {
         PipelineSpec spec = renderer.render(
                 canvas(List.of(node("a", "git"), node("b", "echo"), node("c", "echo"), node("d", "echo")),
-                        List.of(new PipelineCanvas.CanvasEdge("a", "b"),
-                                new PipelineCanvas.CanvasEdge("a", "c"),
-                                new PipelineCanvas.CanvasEdge("b", "d"),
-                                new PipelineCanvas.CanvasEdge("c", "d"))), "ws");
+                        List.of(new CanvasEdge("a", "b"),
+                                new CanvasEdge("a", "c"),
+                                new CanvasEdge("b", "d"),
+                                new CanvasEdge("c", "d"))), "ws");
 
         PipelineTask d = spec.getTasks().stream().filter(t -> t.getName().equals("d")).findFirst().orElseThrow();
         assertThat(d.getRunAfter()).containsExactlyInAnyOrder("b", "c");
+    }
+
+    /** 任务名与运行前的裁剪使用同一规则，显示名仍允许中文。 */
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {" ", "UPPER", "a.b", "a_b", "-a", "a-", "a b", "中文",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"})
+    void rejectsInvalidTaskIdsBeforeRendering(String id) {
+        assertInvalid(canvas(List.of(named(id, "echo", "编译")), List.of()), "节点 id");
+    }
+
+    @Test
+    void acceptsBoundaryTaskNamesWithoutChangingTheDisplayName() {
+        String id = "9" + "a".repeat(60) + "-b";
+        PipelineSpec spec = renderer.render(canvas(List.of(named(id, "echo", "编译")), List.of()), "ws");
+        assertThat(task(spec, id).getDisplayName()).isEqualTo("编译");
     }
 
     @Test
@@ -147,8 +179,8 @@ class PipelineRendererTest {
         // ⭐ Review Focus #1：连成 A→B→A。绝不能让一个环走到集群去
         assertThatThrownBy(() -> renderer.render(
                 canvas(List.of(node("a", "git"), node("b", "echo")),
-                        List.of(new PipelineCanvas.CanvasEdge("a", "b"),
-                                new PipelineCanvas.CanvasEdge("b", "a"))), "ws"))
+                        List.of(new CanvasEdge("a", "b"),
+                                new CanvasEdge("b", "a"))), "ws"))
                 .isInstanceOf(CloudPlatformException.class)
                 .hasMessageContaining("环");
     }
@@ -157,7 +189,7 @@ class PipelineRendererTest {
     void selfLoopIsAlsoACycle() {
         assertThatThrownBy(() -> renderer.render(
                 canvas(List.of(node("a", "git")),
-                        List.of(new PipelineCanvas.CanvasEdge("a", "a"))), "ws"))
+                        List.of(new CanvasEdge("a", "a"))), "ws"))
                 .isInstanceOf(CloudPlatformException.class);
     }
 
@@ -165,7 +197,7 @@ class PipelineRendererTest {
     void anEdgePointingAtAnUnknownNodeIsRejected() {
         assertThatThrownBy(() -> renderer.render(
                 canvas(List.of(node("a", "git")),
-                        List.of(new PipelineCanvas.CanvasEdge("a", "ghost"))), "ws"))
+                        List.of(new CanvasEdge("a", "ghost"))), "ws"))
                 .isInstanceOf(CloudPlatformException.class)
                 .hasMessageContaining("ghost");
     }
@@ -174,6 +206,99 @@ class PipelineRendererTest {
     void anEmptyCanvasIsRejected() {
         assertThatThrownBy(() -> renderer.render(canvas(List.of(), List.of()), "ws"))
                 .isInstanceOf(CloudPlatformException.class);
+    }
+
+    @Test
+    void duplicateIdTakesPrecedenceOverBrokenEdgesAndUnsupportedNodeTypes() {
+        PipelineCanvas invalid = canvas(List.of(node("same", "unknown"), node("same", "echo")),
+                List.of(new CanvasEdge("missing", "same")));
+        assertInvalid(invalid, "节点 id 重复：same");
+    }
+
+    @Test
+    void missingSourceIsReportedBeforeMissingDestinationOrNodeConfiguration() {
+        PipelineCanvas invalid = canvas(List.of(withRun("a", "echo", "bad", false, null)),
+                List.of(new CanvasEdge("source", "target")));
+        assertInvalid(invalid, "连线指向了不存在的节点：source");
+    }
+
+    @Test
+    void anOutgoingEdgeFromAFinallyTaskFailsBeforeTheAllFinallyCheck() {
+        // 两端都是收尾节点时，提示起点。校验连线发生在检查普通任务数量之前。
+        CanvasNode cleanup = withRun("cleanup", "echo", null, true, null);
+        CanvasNode notify = withRun("notify", "echo", null, true, null);
+        assertInvalid(canvas(List.of(cleanup, notify), List.of(new CanvasEdge("cleanup", "notify"))),
+                "收尾执行的节点不参与顺序，不能连线：cleanup");
+        assertInvalid(canvas(List.of(cleanup, node("build", "echo")), List.of(new CanvasEdge("cleanup", "build"))),
+                "收尾执行的节点不参与顺序，不能连线：cleanup");
+    }
+
+    @Test
+    void reportsTheCycleWithoutTheLeadingNodeBeforeRendering() {
+        // 环实际在 b 和 c 之间，即使从 a 进入也只能报告闭环的路径。
+        PipelineCanvas invalid = canvas(List.of(node("a", "unknown"), node("b", "echo"), node("c", "echo")),
+                List.of(new CanvasEdge("a", "b"), new CanvasEdge("b", "c"), new CanvasEdge("c", "b")));
+        assertInvalid(invalid, "b → c → b");
+        PipelineCanvas disconnected = canvas(List.of(node("alone", "echo"), node("c", "echo"),
+                node("a", "echo"), node("b", "echo")), invalid.edges());
+        assertInvalid(disconnected, "c → b → c");
+        assertInvalid(canvas(List.of(node("x", "echo")), List.of(new CanvasEdge("x", "x"))), "x → x");
+    }
+
+    /** 很长的前置路径不应消耗方法调用栈，提示仍然只显示实际闭环。 */
+    @Test
+    void longPathBeforeCycleStillReturnsTheCorrectValidationError() {
+        List<CanvasNode> nodes = new ArrayList<>();
+        List<CanvasEdge> edges = new ArrayList<>();
+        String previous = "start";
+        nodes.add(node(previous, "echo"));
+        for (int i = 0; i < 10000; i++) {
+            String id = "n" + i;
+            nodes.add(node(id, "echo"));
+            edges.add(new CanvasEdge(previous, id));
+            previous = id;
+        }
+        edges.add(new CanvasEdge(previous, "n9998"));
+        assertInvalid(canvas(nodes, edges), "n9998 → n9999 → n9998");
+    }
+
+    @Test
+    void dependencyOrderFollowsFirstEdgeAndDoesNotReorderTasks() {
+        // 下游排在画布最前，连线顺序与节点顺序相反，重复连线只生成一条依赖。
+        PipelineCanvas input = canvas(List.of(node("join", "echo"), node("a", "echo"), node("b", "echo")),
+                List.of(new CanvasEdge("b", "join"), new CanvasEdge("a", "join"), new CanvasEdge("b", "join")));
+        PipelineSpec spec = renderer.render(input, "ws");
+
+        assertThat(spec.getTasks()).extracting(PipelineTask::getName).containsExactly("join", "a", "b");
+        assertThat(task(spec, "join").getRunAfter()).containsExactly("b", "a");
+    }
+
+    @Test
+    void ordinaryTasksIgnoreFinallyTimingAndBlankFailurePolicyOnLegacyCanvases() {
+        // 老画布可以没有 edges 和 finallyTask。普通任务不解析收尾时机。
+        CanvasNode build = withRun("build", "echo", "  ", null, "ignored");
+        PipelineSpec spec = renderer.render(canvas(List.of(build), null), "ws", Map.of(), null);
+        PipelineTask task = task(spec, "build");
+        assertThat(task.getOnError()).isNull();
+        assertThat(task.getRunAfter()).isNullOrEmpty();
+        assertThat(task.getWhen()).isNullOrEmpty();
+        assertThat(spec.getFinally()).isNullOrEmpty();
+    }
+
+    @Test
+    void onErrorIsCheckedBeforeFinallyTimingAndBeforeTheNextNode() {
+        CanvasNode cleanup = withRun("cleanup", "echo", "bad", true, "bad-timing");
+        assertInvalid(canvas(List.of(cleanup, node("next", "unknown")), List.of()),
+                "节点 cleanup 的失败处理认不出来：bad");
+    }
+
+    /** 校验阶段决定用户先看到哪一处错误，同时保持原有业务响应码。 */
+    private void assertInvalid(PipelineCanvas canvas, String detail) {
+        assertThatThrownBy(() -> renderer.render(canvas, "ws"))
+                .isInstanceOfSatisfying(CloudPlatformException.class, failure -> {
+                    assertThat(failure.getCode()).isEqualTo(EnumResponseType.PIPELINE_INVALID.getCode());
+                    assertThat(failure.getMsg()).contains(detail);
+                });
     }
 
     @Test
@@ -213,7 +338,7 @@ class PipelineRendererTest {
 
     @Test
     void renderingIsDeterministic() {
-        // 这是「历史运行天然带当时那一版」的前提 —— 同一份画布渲染两次必须字节等价
+        // 此画布没有使用时间戳标签，两次独立渲染应得到相同的任务配置。
         PipelineCanvas c = canvas(List.of(node("n1", "git"), node("n2", "echo")), List.of());
         assertThat(renderer.render(c, "ws")).isEqualTo(renderer.render(c, "ws"));
     }
@@ -234,7 +359,7 @@ class PipelineRendererTest {
     void aNodeThatContinuesOnErrorRendersOnErrorContinue() {
         PipelineSpec spec = renderer.render(
                 canvas(List.of(node("n1", "git"), withRun("n2", "echo", PipelineRenderer.CONTINUE, null, null)),
-                        List.of(new PipelineCanvas.CanvasEdge("n1", "n2"))), "ws");
+                        List.of(new CanvasEdge("n1", "n2"))), "ws");
 
         PipelineTask second = task(spec, "n2");
         assertThat(second.getOnError()).isEqualTo("continue");
@@ -355,7 +480,7 @@ class PipelineRendererTest {
         // 画布上还连着一根线 = 画布在说谎，必须拒掉而不是静默丢掉那根线
         assertThatThrownBy(() -> renderer.render(
                 canvas(List.of(node("n1", "git"), withRun("n9", "echo", null, true, null)),
-                        List.of(new PipelineCanvas.CanvasEdge("n1", "n9"))), "ws"))
+                        List.of(new CanvasEdge("n1", "n9"))), "ws"))
                 .isInstanceOf(CloudPlatformException.class)
                 .hasMessageContaining("收尾")
                 .hasMessageContaining("n9");
@@ -371,9 +496,9 @@ class PipelineRendererTest {
     }
 
     /** 收尾节点（finally）—— 时机见 {@link PipelineRenderer#WHEN_FAILED} 那几个常量 */
-    private static PipelineCanvas.CanvasNode withRun(String id, String type, String onError,
-                                                     Boolean finallyTask, String finallyWhen) {
-        return new PipelineCanvas.CanvasNode(id, type, null, Map.of("repo", "x", "msg", "y"),
+    private static CanvasNode withRun(String id, String type, String onError,
+                                      Boolean finallyTask, String finallyWhen) {
+        return new CanvasNode(id, type, null, Map.of("repo", "x", "msg", "y"),
                 null, onError, finallyTask, finallyWhen);
     }
 

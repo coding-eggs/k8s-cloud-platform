@@ -87,6 +87,7 @@ public class ClientAdminService {
             throw invalid("client_id 已存在：" + clientId);
         }
         ClientSecrets out = new ClientSecrets();
+        // 新建时没有历史配置，组装器按客户端类型补齐默认值，仅收集本次新生成的密钥。
         RegisteredClient client = assembler.assemble(UUID.randomUUID().toString(), clientId, req.getType(), null, req, out);
         repository.save(client);
         return result(client, out);
@@ -96,13 +97,16 @@ public class ClientAdminService {
     public ClientCreated update(ClientAdminRequest req) {
         RegisteredClient existing = load(req.getId());
         if (PlatformClientSettings.isBuiltin(existing)) {
+            // 内置客户端只更新受支持的三个字段，不参与外部客户端的认证方式和密钥处理。
             RegisteredClient saved = updateBuiltin(existing, req);
             repository.save(saved);
             return result(saved, new ClientSecrets());
         }
         ClientSecrets out = new ClientSecrets();
+        // 标识和类型以库内记录为准，普通编辑不能绕过类型限制或重置原有密钥期限。
         RegisteredClient client = assembler.assemble(existing.getId(), existing.getClientId(),
                 ClientViews.typeOf(existing), existing, req, out);
+        // 成功保存后才返回本次生成的明文，复用已有密钥时不回传密钥材料。
         repository.save(client);
         return result(client, out);
     }

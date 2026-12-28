@@ -72,7 +72,9 @@ public class ScopeSummaryService {
      * @param clusterId 目标集群标识
      */
     public ScopeSummaryView cluster(String clusterId) {
+        // 集群索引包含实际存在的空命名空间，资源统计和空间分布共用本轮快照。
         ClusterSnapshotDTO snap = clusters.snapshot(clusterId);
+        // 应用、流水线和告警按指定集群查库，快照不可用时仍保留这些独立数据。
         Blocks b = blocks(Map.of(clusterId, ALL), null);
         if (snap == null) {
             // 集群连不上：中间件实时状态必然读不到，不拿台账值冒充「正常」
@@ -81,28 +83,16 @@ public class ScopeSummaryService {
         Nodes nodes = null;
         Namespaces namespaces = null;
         if (snap != null) {
-            long ready = 0, notReady = 0;
-            for (NodeHealthDTO n : orEmpty(snap.getNodeHealth())) {
-                if (n.isReady()) {
-                    ready++;
-                } else {
-                    notReady++;
-                }
-            }
-            nodes = new Nodes(ready, notReady);
+            List<NodeHealthDTO> health = orEmpty(snap.getNodeHealth());
+            long ready = health.stream().filter(NodeHealthDTO::isReady).count();
+            nodes = new Nodes(ready, health.size() - ready);
+            // 仅使用当前集群的分配关系，其他集群的同名空间不影响分类。
             Set<String> allocated = orEmpty(allocations.listAll()).stream()
                     .filter(a -> clusterId.equals(a.getClusterId()))
                     .map(PlatformTenantNamespace::getNamespace)
                     .collect(Collectors.toSet());
-            long sys = 0, alloc = 0, unalloc = 0;
-            for (String ns : orEmpty(snap.getNamespaceNames())) {
-                switch (NamespaceCategory.of(ns, allocated, protection)) {
-                    case SYSTEM -> sys++;
-                    case ALLOCATED -> alloc++;
-                    case UNALLOCATED -> unalloc++;
-                }
-            }
-            namespaces = new Namespaces(alloc, unalloc, sys);
+            // 保护名单优先于分配记录，与平台概览使用相同规则。
+            namespaces = NamespaceCategory.count(orEmpty(snap.getNamespaceNames()), allocated, protection);
         }
         return new ScopeSummaryView(b.apps, b.mw, b.ci, b.alerts, null, null, null, nodes, namespaces, null, null);
     }

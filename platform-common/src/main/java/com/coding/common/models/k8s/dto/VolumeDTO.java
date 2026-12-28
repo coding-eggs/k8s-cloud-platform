@@ -1,7 +1,9 @@
 package com.coding.common.models.k8s.dto;
 
+import com.coding.common.models.k8s.ProjectedVolumeDeserializer;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
+import tools.jackson.databind.annotation.JsonDeserialize;
 
 /** 卷定义。 */
 @Data
@@ -30,6 +32,7 @@ public class VolumeDTO {
     private HostPathVolumeDTO hostPath;
 
     @Schema(description = "projected 卷配置")
+    @JsonDeserialize(using = ProjectedVolumeDeserializer.class)
     private ProjectedVolumeDTO projected;
 
     @Schema(description = "downwardAPI 卷配置")

@@ -1,5 +1,9 @@
 package com.coding.platformapi.notify;
 
+import com.coding.data.models.k8s.PlatformAlertEvent;
+import org.springframework.util.StringUtils;
+import tools.jackson.databind.json.JsonMapper;
+
 import java.util.Map;
 
 /**
@@ -21,6 +25,30 @@ public record NotifyContext(String clusterName,
 
     public static final NotifyContext EMPTY =
             new NotifyContext(null, Map.of(), Map.of(), Map.of());
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+
+    /** 表达式匹配与收件人查询共用推送中的 CR 名。缺少注解时由调用方按各自规则降级。 */
+    public static String ruleName(PlatformAlertEvent event) {
+        return attribute(event.getAnnotations(), "platform_rule");
+    }
+
+    /** 只从告警标签中读渠道编码，未配置时由投递服务查找默认渠道。 */
+    public static String channelCode(PlatformAlertEvent event) {
+        return attribute(event.getLabels(), "platform_notify");
+    }
+
+    private static String attribute(String source, String key) {
+        if (!StringUtils.hasText(source)) {
+            return null;
+        }
+        try {
+            String value = JSON.readTree(source).path(key).asString(null);
+            return StringUtils.hasText(value) ? value : null;
+        } catch (RuntimeException invalid) {
+            // 历史 JSON 无法解析时视为未指定，避免记录可能包含敏感信息的原文。
+            return null;
+        }
+    }
 
     /** eventId 为 null（没回查到 id 的行）时直接返回 null —— `Map.of()` 不接受 null 键，会 NPE。 */
     public String tenantId(Long eventId) {

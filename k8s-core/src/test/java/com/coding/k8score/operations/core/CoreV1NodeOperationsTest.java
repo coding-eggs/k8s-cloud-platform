@@ -1,11 +1,17 @@
 package com.coding.k8score.operations.core;
 
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.models.k8s.dto.NodeDTO;
 import com.coding.common.models.k8s.dto.NodePodStatDTO;
 import com.coding.k8score.converter.impl.core.CoreV1NodeConverter;
 import io.fabric8.kubernetes.api.model.Container;
 import io.fabric8.kubernetes.api.model.ContainerBuilder;
 import io.fabric8.kubernetes.api.model.ContainerStatusBuilder;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
+import io.fabric8.kubernetes.api.model.ListOptions;
+import io.fabric8.kubernetes.api.model.Node;
+import io.fabric8.kubernetes.api.model.NodeBuilder;
+import io.fabric8.kubernetes.api.model.NodeList;
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.api.model.PodBuilder;
@@ -14,15 +20,23 @@ import io.fabric8.kubernetes.api.model.Quantity;
 import io.fabric8.kubernetes.api.model.ResourceRequirementsBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
-/** 验证节点资源统计中可重启初始化容器的计入规则。 */
+/** 验证节点读取、污点写入边界及 Pod 资源统计。 */
 class CoreV1NodeOperationsTest {
 
     private final CoreV1NodeOperations ops = new CoreV1NodeOperations(mock(KubernetesClient.class), new CoreV1NodeConverter());
@@ -70,6 +84,45 @@ class CoreV1NodeOperationsTest {
                 .withMetadata(new ObjectMetaBuilder().withNamespace(ns).withName(name).build())
                 .withSpec(new PodSpecBuilder().withNodeName(nodeName).withContainers(c).build())
                 .build();
+    }
+
+    /** 节点列表的空项不能让后续 GPU 发现失败，也不应修改其余节点的顺序和供给。 */
+    @Test
+    void missingNodeRowsDoNotInterruptGpuDiscovery() {
+        KubernetesClient client = mock(KubernetesClient.class, RETURNS_DEEP_STUBS);
+        Node first = new NodeBuilder().withNewMetadata().withName("first").endMetadata().build();
+        Node last = new NodeBuilder().withNewMetadata().withName("last")
+                .addToLabels("nvidia.com/gpu.present", "true").endMetadata().build();
+        NodeList nodes = new NodeList();
+        nodes.setItems(Arrays.asList(first, null, last));
+        when(client.nodes().list(any(ListOptions.class))).thenReturn(nodes);
+
+        CoreV1NodeOperations operations = new CoreV1NodeOperations(client, new CoreV1NodeConverter());
+        List<NodeDTO> result = operations.list(null, null);
+        assertThat(result).extracting(NodeDTO::getName).containsExactly("first", "last");
+        assertThat(result.getFirst().getGpu().getDiscovery()).isEqualTo("PENDING");
+        assertThat(result.getLast().getGpu().getSpecId()).isNull();
+    }
+
+    /** 读取时可以跳过空行，整体写入的空行则必须在访问集群前拒绝，避免误删现有污点。 */
+    @Test
+    void rejectsNullTaintBeforeSubmittingAnyReplacement() {
+        assertThatThrownBy(() -> ops.updateLabelsTaints("node", Map.of(), Collections.singletonList(null)))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("污点");
+    }
+
+    /** 请求和限制都按 Quantity 的单位换算字节，保留大整数精度，正数不足一字节向上取整。 */
+    @ParameterizedTest
+    @CsvSource({"1G,1000000000", "512M,512000000", "1Gi,1073741824", "1.5Gi,1610612736",
+            "1e6,1000000", "1000m,1", "400m,1", "9007199254740993,9007199254740993", "0,0"})
+    void memoryRequestsAndLimitsUseExactBytes(String memory, long expected) {
+        Pod pod = pod("ns", "p", "node", "200m", memory);
+        pod.getSpec().getContainers().getFirst().getResources().setLimits(Map.of("memory", Quantity.parse(memory)));
+
+        NodePodStatDTO stat = ops.aggregate(List.of(pod)).getFirst();
+        assertThat(stat.getMemRequestBytes()).isEqualTo(expected);
+        assertThat(stat.getMemLimitBytes()).isEqualTo(expected);
+        assertThat(stat.getCpuRequestMillicores()).isEqualTo(200L);
     }
 
     @Test
