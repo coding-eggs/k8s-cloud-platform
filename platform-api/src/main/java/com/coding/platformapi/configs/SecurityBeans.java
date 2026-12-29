@@ -1,6 +1,7 @@
 package com.coding.platformapi.configs;
 
 import com.coding.common.components.jwt.ComponentAuthorization;
+import com.coding.common.security.AppHostPathAccess;
 import com.coding.common.components.cache.RedisJsonCache;
 import com.coding.common.components.jwt.CachedPermissionClosureResolver;
 import com.coding.common.components.jwt.JwtPermissionResolver;
@@ -13,6 +14,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import tools.jackson.databind.json.JsonMapper;
@@ -23,6 +25,7 @@ import java.time.Duration;
  * platform-api 侧共享安全 bean：BCrypt 与 auth-server 登录校验保持一致（DB 中 hash 均为 $2a$）
  */
 @Configuration(proxyBeanMethods = false)
+@Import(AppHostPathAccess.class)
 public class SecurityBeans {
 
     @Bean

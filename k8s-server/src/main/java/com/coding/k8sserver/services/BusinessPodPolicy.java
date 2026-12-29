@@ -37,7 +37,10 @@ public final class BusinessPodPolicy {
             String field = "volumes[" + volume.getName() + "]";
             if (volume.getCsi() != null && volume.getCsi().getNodePublishSecretRef() != null)
                 throw deny(field + " 普通业务不能向 CSI 驱动传递凭据，请使用已配置的 PVC");
-            if (volume.getHostPath() != null) BusinessResourcePolicy.checkVolume(volume.getName(), "hostPath");
+            if (volume.getHostPath() != null) {
+                // 应用与独立工作负载的宿主机目录权限不同，按已核验的执行上下文区分。
+                checkHostPath(volume.getName(), scope);
+            }
             if (volume.getNfs() != null) BusinessResourcePolicy.checkVolume(volume.getName(), "nfs");
             if (volume.getCsi() != null) BusinessResourcePolicy.checkVolume(volume.getName(), "csi");
             if (volume.getSecret() != null)
@@ -50,6 +53,15 @@ public final class BusinessPodPolicy {
                         scope.require(client, namespace, source.getSecret().getName(), FILE, field + ".projected.secret");
                 }
             }
+        }
+    }
+
+    private static void checkHostPath(String name, BusinessCredentials.Scope scope) {
+        if (scope.applicationScope()) {
+            // 仅应用允许平台管理员切入租户后继续使用宿主机目录。
+            BusinessResourcePolicy.checkAppHostPath(name, scope.adminInTenantView());
+        } else {
+            BusinessResourcePolicy.checkVolume(name, "hostPath");
         }
     }
 

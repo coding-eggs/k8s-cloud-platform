@@ -1,5 +1,6 @@
 package com.coding.k8sserver.services;
 
+import com.coding.common.security.AppHostPathAccess;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
@@ -14,6 +15,7 @@ import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.util.HashMap;
 import java.util.HashSet;
@@ -35,7 +37,8 @@ public class BusinessCredentials {
     private final PlatformAppDependencyMapper dependencies;
     private final ManagedResourceGuard managed;
     private final PlatformTenantNamespaceMapper allocations;
-    private final tools.jackson.databind.json.JsonMapper json;
+    private final JsonMapper json;
+    private final AppHostPathAccess hostPaths;
 
     public enum Use { PULL, FILE, ENV }
 
@@ -80,7 +83,21 @@ public class BusinessCredentials {
         private final Map<String, Boolean> verified = new HashMap<>();
         private Set<Grant> grants;
         private boolean preview;
+        private Boolean tenantAdmin;
         private final Map<Key, Set<String>> available = new HashMap<>();
+
+        /** 仅应用发布和应用初始化任务带有已经过归属校验的执行上下文。 */
+        boolean applicationScope() {
+            return app != null;
+        }
+
+        /** 仅在当前应用清单内复用管理员复核结果。 */
+        boolean adminInTenantView() {
+            if (tenantAdmin == null) {
+                tenantAdmin = app != null && hostPaths.adminInTenantView();
+            }
+            return tenantAdmin;
+        }
 
         public Scope preview() {
             preview = true;

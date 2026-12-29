@@ -2,7 +2,7 @@
 /**
  * 「挂载」页签：卷定义与挂载点分开，直接复用工作负载编辑器的 VolumeEditor / VolumeMountEditor，
  * 支持与工作负载页相同的全部卷类型（emptyDir / ConfigMap / Secret / PVC / hostPath /
- * projected / downwardAPI / CSI / NFS）。宿主机目录、直接 NFS 和 CSI 内联卷仅供平台管理员代管。
+ * projected / downwardAPI / CSI / NFS）。应用宿主机目录单独校验，直接 NFS 和 CSI 内联卷仍限平台视图代管。
  *
  * 候选下拉（ConfigMap / Secret / PVC）来自工作负载编辑器的资源选项单例，按顶栏上下文取数；
  * 服务页在切到本页签时会把命名空间对齐到应用所在命名空间（ApplicationServiceView）。
@@ -56,7 +56,7 @@ function addTlsMount({ volume, mount }: TlsMountChange): void {
         <TlsCertificateMount :context="ctx" :targets="targets" :volumes="form.volumes" :disabled="disabled"
                              :reserved-names="['data', 'config-files', 'platform-otel-logs']" @apply="addTlsMount" />
       </div>
-      <VolumeEditor v-model="form.volumes" />
+      <VolumeEditor v-model="form.volumes" application />
     </div>
     <div class="app-vols__block">
       <div class="app-vols__title">挂载点（volumeMounts）</div>

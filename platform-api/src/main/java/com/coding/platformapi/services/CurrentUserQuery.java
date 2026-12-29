@@ -1,10 +1,12 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.components.jwt.AuthorizationView;
 import com.coding.common.components.jwt.JwtPermissionResolver;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.data.mapper.auth.PlatformTenantMapper;
 import com.coding.data.mapper.auth.PlatformUserMapper;
+import com.coding.data.mapper.auth.PlatformUserRoleMapper;
 import com.coding.data.models.auth.PlatformTenant;
 import com.coding.data.models.auth.PlatformUser;
 import com.coding.data.models.system.TokenUserInfo;
@@ -19,20 +21,35 @@ import java.util.List;
 @RequiredArgsConstructor
 public class CurrentUserQuery {
 
+    private static final String PLATFORM_ADMIN_ROLE = "admin";
+
     private final AuthContext auth;
     private final PlatformUserMapper userMapper;
     private final PlatformTenantMapper tenantMapper;
     private final JwtPermissionResolver permissionResolver;
 
-    private final com.coding.data.mapper.auth.PlatformUserRoleMapper platformRoles;
+    private final PlatformUserRoleMapper platformRoles;
 
+    /**
+     * 读取当前视图的权限和应用挂载表单的展示条件。
+     *
+     * @return 当前用户信息，租户视图仅返回租户权限
+     * @throws CloudPlatformException 缺少登录身份时抛出
+     */
     public TokenUserInfo me() {
         TokenUserInfo t = currentOrThrow();
-        t.setPermissions(permissionResolver.resolve(t.getUsername(), hatTenantId(t)));
+        // 按令牌中的租户范围解析权限，平台视图复用本次解析得到的角色。
+        AuthorizationView view = permissionResolver.view(t.getUsername(), hatTenantId(t));
+        t.setPermissions(view == null ? List.of() : view.permissions());
+        List<String> roles = view == null ? List.of() : view.platformRoles();
         if (t.getTenantInfo() != null) {
-            var user = userMapper.selectByUsername(t.getUsername());
-            t.setCanSwitchToPlatform(user != null && !platformRoles.selectRoleCodesByUser(user.getId()).isEmpty());
+            // 租户视图只用平台角色判断切换入口和应用挂载选项，保留原有租户权限范围。
+            PlatformUser user = userMapper.selectByUsername(t.getUsername());
+            // 复用同一次平台角色查询，避免把任意能切回平台的用户都视为管理员。
+            roles = user == null ? List.of() : platformRoles.selectRoleCodesByUser(user.getId());
+            t.setCanSwitchToPlatform(!roles.isEmpty());
         }
+        t.setCanUseAppHostPath(view != null && roles.contains(PLATFORM_ADMIN_ROLE));
         return t;
     }
 

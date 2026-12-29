@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.security.AppHostPathAccess;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.app.AppRenderResultDTO;
 import com.coding.common.security.AuthContext;
@@ -69,7 +70,7 @@ class AppCanaryServiceTest {
         when(componentFlags.flags(any())).thenReturn(Map.of());
         AppReleasePipeline pipeline = new AppReleasePipeline(apps, releases, dependencies, services,
                 mock(IngressPortService.class), mock(IngressListenerSync.class),
-                new AppControlPlaneGuard(mock(AuthContext.class)), new AppVolumeGuard(), nodePorts);
+                new AppControlPlaneGuard(mock(AuthContext.class)), new AppVolumeGuard(mock(AppHostPathAccess.class)), nodePorts);
         AppReleaseService releaseService = new AppReleaseService(apps, services, depRows, releases, executions,
                 dependencies, pipeline, mock(AppReleaseExecutor.class), new ApplicationDeployCredentials(),
                 new AppExecutionLease("test-instance"), client, mock(AppImageUpdates.class),
