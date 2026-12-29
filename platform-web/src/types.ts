@@ -461,8 +461,10 @@ export interface TokenUserInfo {
   /** 1正常 0禁用 */
   status?: number
   tenantInfo?: UserTenantInfo | null
-  /** 平台域角色 code（如 admin） */
   canSwitchToPlatform?: boolean
+  /** /user/me 返回的应用宿主机目录使用资格，与切换视图的资格独立 */
+  canUseAppHostPath?: boolean
+  /** 平台域角色 code（如 admin） */
   platformRoles?: string[] | null
   /** 当前上下文权限点闭包 */
   permissions?: string[] | null

@@ -39,6 +39,19 @@ public final class BusinessResourcePolicy {
         }
     }
 
+    /**
+     * 应用允许平台管理员切入租户后使用宿主机目录。独立工作负载继续使用原有卷校验。
+     *
+     * @param name 卷名
+     * @param adminInTenantView 服务端对当前租户身份的平台管理员资格复核结果
+     * @throws CloudPlatformException 当前操作者无权挂载宿主机目录
+     */
+    public static void checkAppHostPath(Object name, boolean adminInTenantView) {
+        if (!adminInTenantView && !platformAdmin()) {
+            throw denied("volumes[" + name + "].hostPath 只允许平台管理员使用，请移除该挂载或改用 PVC");
+        }
+    }
+
     /** 核对服务的对外暴露方式。 */
     public static void checkExposure(String type, List<String> externalIps) {
         boolean lb = "LoadBalancer".equals(type);

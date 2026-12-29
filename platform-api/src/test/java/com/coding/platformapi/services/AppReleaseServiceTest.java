@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.security.AppHostPathAccess;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.app.AppNodeDTO;
 import com.coding.common.models.app.AppObjectRefDTO;
@@ -97,6 +98,7 @@ class AppReleaseServiceTest {
     private AppReleaseService service;
     private final ReleaseArtifactLookup artifactLookup = mock(ReleaseArtifactLookup.class);
     private AppReleasePipeline pipeline;
+    private final AppHostPathAccess hostPaths = mock(AppHostPathAccess.class);
     private final NodePortAllocator nodePorts = mock(NodePortAllocator.class);
     private PlatformApplication app;
     private AppImageUpdates imageUpdates;
@@ -125,7 +127,7 @@ class AppReleaseServiceTest {
         when(componentFlags.flags(any())).thenReturn(Map.of());
         pipeline = new AppReleasePipeline(apps, releases, dependencies, services,
                 mock(IngressPortService.class), mock(IngressListenerSync.class),
-                new AppControlPlaneGuard(mock(AuthContext.class)), new AppVolumeGuard(), nodePorts);
+                new AppControlPlaneGuard(mock(AuthContext.class)), new AppVolumeGuard(hostPaths), nodePorts);
         ingressPorts = mock(IngressPortService.class);
         copies = mock(PlatformAppCopyMapper.class);
         copyBindings = new AppCopyBindings(copies, apps, services, depRows,
@@ -496,6 +498,32 @@ class AppReleaseServiceTest {
     }
 
     @Test
+    void automaticDeploymentChecksTheActorBeforeReusingAnExistingHostPath() {
+        Batch batch = fiveServices();
+        PlatformAppService server = batch.rows().getFirst();
+        Map<String, Object> desired = AppSnapshot.parseMap(server.getDesiredJson());
+        // 线上和草稿均有同一挂载。本次构建只更新镜像。
+        desired.put("volumes", List.of(Map.of("name", "movie-data", "type", "hostPath",
+                "hostPath", Map.of("path", "/movie", "type", "Directory"))));
+        server.setDesiredJson(JSON.writeValueAsString(desired));
+        live(3, Map.of("svc-1", desired));
+        when(services.selectByApp("app1")).thenReturn(List.of(server));
+        List<BuildArtifact> targets = List.of(batch.targets().getFirst());
+        AppReleaseService.AutomaticRelease automatic = new AppReleaseService.AutomaticRelease(3, null, id -> {});
+        Runnable publish = () -> K8sServerGateway.runAs("Bearer delegated",
+                () -> service.createAutomatic("app1", "alice", "t1", targets, automatic));
+
+        // 普通触发者不能继承原发布人的权限，拒绝时不能落执行记录。
+        assertThatThrownBy(publish::run).hasMessageContaining("volumes[movie-data].hostPath");
+        verify(executions, never()).insert(any());
+        // 管理员切入租户后可以沿用挂载，快照中的路径须保持不变。
+        when(hostPaths.adminInTenantView()).thenReturn(true);
+        publish.run();
+        AppSnapshot next = AppSnapshot.parse(createdSnapshot());
+        assertThat(next.services().get("svc-1")).containsEntry("volumes", desired.get("volumes"));
+    }
+
+    @Test
     void automaticDeploymentRechecksSchedulingEvenWhenOnlyTheImageChanges() {
         Batch batch = fiveServices();
         LinkedHashMap<String, Map<String, Object>> online = new LinkedHashMap<String, Map<String, Object>>();
@@ -785,6 +813,26 @@ class AppReleaseServiceTest {
         assertThat(output.getAll()).doesNotContain("private-");
         verify(client).render(any());
         verify(releases, never()).insert(any());
+    }
+
+    @Test
+    void adminInTenantViewCanPreviewAndPublishAHostPathImageChange() {
+        Map<String, Object> server = svc("v1");
+        server.put("volumes", List.of(Map.of("name", "movie-data", "type", "hostPath",
+                "hostPath", Map.of("path", "/movie", "type", "Directory"))));
+        live(106, Map.of("server", server));
+        when(services.selectByApp("app1")).thenReturn(List.of(row("server", server, false)));
+        // 手动发布新镜像需要按版本更新服务配置，模拟本次更新成功。
+        when(services.updateWithVersion(any())).thenReturn(1);
+        when(hostPaths.adminInTenantView()).thenReturn(true);
+        List<String> selected = List.of("server");
+        Map<String, String> tags = Map.of("server", "v2");
+        // 预览和发布均需核对当前身份，更新镜像时须保留原挂载。
+        assertThat(service.preview("app1", selected, tags, "t1").problems()).isEmpty();
+        service.create("app1", selected, tags, null, "bob", "t1");
+        AppSnapshot next = AppSnapshot.parse(createdSnapshot());
+        assertThat(next.services().get("server")).containsEntry("imageTag", "v2")
+                .containsEntry("volumes", server.get("volumes"));
     }
 
     @Test

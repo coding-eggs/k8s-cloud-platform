@@ -1,5 +1,6 @@
 package com.coding.k8sserver.services;
 
+import com.coding.common.security.AppHostPathAccess;
 import io.fabric8.kubernetes.client.dsl.ServiceResource;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.models.auth.PlatformTenantNamespace;
@@ -46,8 +47,9 @@ class BusinessPodPolicyTest {
     private final PlatformMiddlewareInstanceMapper instances = mock();
     private final PlatformAppDependencyMapper dependencies = mock();
     private final PlatformTenantNamespaceMapper allocations = mock();
+    private final AppHostPathAccess hostPaths = mock();
     private final BusinessCredentials policy = new BusinessCredentials(clients, issuers, mock(CertificateAccess.class), instances, dependencies,
-            new ManagedResourceGuard("platform-system"), allocations, JsonMapper.builder().build());
+            new ManagedResourceGuard("platform-system"), allocations, JsonMapper.builder().build(), hostPaths);
     private final AppExecutionContext app = new AppExecutionContext("app", "t", "cluster", "ns", "alloc", "uid");
 
     private Secret secret(String name, String type) {
@@ -278,6 +280,26 @@ class BusinessPodPolicyTest {
         live.setData(Map.of("elastic", "eA=="));
         scope.require(client, "ns", "mw-es-es-elastic-user", BusinessCredentials.Use.ENV, "env", "elastic");
         assertThat(policy.namespaceScope("cluster", "other").purpose(live)).isEqualTo("BLOCKED");
+    }
+
+    @Test
+    void appHostPathExceptionEndsWithTheCurrentManifestAndNeverAppliesToStandalonePods() {
+        String volumes = "volumes: [{name: data, hostPath: {path: /movie}}, {name: backup, hostPath: {path: /movie-1}}]";
+        String manifest = "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: demo, namespace: ns}\n"
+                + "spec:\n  template:\n    spec:\n      " + volumes;
+        when(hostPaths.adminInTenantView()).thenReturn(true, false, true);
+        // 独立工作负载不使用应用例外，即使是同一个用户也不能在租户视图提交。
+        assertThatThrownBy(() -> submit(volumes)).hasMessageContaining("hostPath");
+        verifyNoInteractions(hostPaths);
+        // 应用预览时保留两个目录，仍禁止自动挂载 SA 令牌。
+        assertThat(BusinessPodPolicy.manifest(manifest, app, client, policy, true))
+                .contains("/movie", "/movie-1", "automountServiceAccountToken: false");
+        verify(hostPaths).adminInTenantView();
+        // 预览成功后撤权，实际写入必须重新判断。
+        assertThatThrownBy(() -> BusinessPodPolicy.manifest(manifest, app, client, policy))
+                .hasMessageContaining("volumes[data].hostPath").hasMessageNotContaining("平台视图");
+        // 恢复授权后重新下发，仍使用原来的挂载路径。
+        assertThat(BusinessPodPolicy.manifest(manifest, app, client, policy)).contains("/movie-1");
     }
 
     @Test void restrictsDirectVolumesIncludingReplayedTemplatesButNotPvc() {

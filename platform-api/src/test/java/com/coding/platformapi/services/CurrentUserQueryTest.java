@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.components.jwt.AuthorizationView;
 import com.coding.common.components.jwt.JwtPermissionResolver;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
@@ -12,6 +13,8 @@ import com.coding.data.models.system.TokenUserInfo;
 import com.coding.data.models.system.UserTenantInfo;
 import com.coding.common.security.AuthContext;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentMatchers;
 
 import java.util.List;
@@ -41,17 +44,55 @@ class CurrentUserQueryTest {
         hat.setTenantId("t1");
         TokenUserInfo t = TokenUserInfo.builder().username("alice").tenantInfo(hat).build();
         when(auth.current()).thenReturn(t);
-        when(permissionResolver.resolve("alice", "t1")).thenReturn(List.of("tenant:workload:list"));
+        // 当前租户权限只来自解析器，即使缺少用户行也不沿用旧的挂载提示。
+        when(permissionResolver.view("alice", "t1"))
+                .thenReturn(new AuthorizationView(List.of(), List.of("tenant:workload:list")));
 
-        assertThat(svc.me().getPermissions()).containsExactly("tenant:workload:list");
+        TokenUserInfo current = svc.me();
+        assertThat(current.getPermissions()).containsExactly("tenant:workload:list");
+        assertThat(current.getCanUseAppHostPath()).isFalse();
     }
 
-    /** 平台视图（base token 无 tenantInfo）→ 解析器收到 null，只算平台族。 */
-    @Test void me_passes_null_tenant_for_base_token() {
-        when(auth.current()).thenReturn(TokenUserInfo.builder().username("admin").build());
-        when(permissionResolver.resolve("admin", null)).thenReturn(List.of("platform:role:read"));
+    /** 管理员切入租户后可用应用 hostPath，其他平台角色只显示切回入口，普通成员两者都不显示。 */
+    @ParameterizedTest
+    @CsvSource({"admin, true, true", "operator, true, false", ", false, false"})
+    void tenantViewSeparatesAppHostPathFromSwitchingPlatform(String role, boolean canSwitch, boolean canMount) {
+        UserTenantInfo tenant = new UserTenantInfo();
+        tenant.setTenantId("t1");
+        // 切入租户后令牌不携带平台角色，权限码也仅为当前租户的应用写权限。
+        TokenUserInfo token = TokenUserInfo.builder().username("alice").tenantInfo(tenant)
+                .platformRoles(List.of()).build();
+        when(auth.current()).thenReturn(token);
+        when(permissionResolver.view("alice", "t1"))
+                .thenReturn(new AuthorizationView(List.of(), List.of("tenant:application:write")));
+        PlatformUser user = new PlatformUser();
+        user.setId("u1");
+        // 角色变更后使用数据库的当前结果，不能把平台角色写回租户身份。
+        when(userMapper.selectByUsername("alice")).thenReturn(user);
+        when(platformRoles.selectRoleCodesByUser("u1")).thenReturn(role == null ? List.of() : List.of(role));
 
-        assertThat(svc.me().getPermissions()).containsExactly("platform:role:read");
+        TokenUserInfo current = svc.me();
+        assertThat(current.getCanUseAppHostPath()).isEqualTo(canMount);
+        assertThat(current.getCanSwitchToPlatform()).isEqualTo(canSwitch);
+        assertThat(current.getPlatformRoles()).isEmpty();
+        assertThat(current.getPermissions()).containsExactly("tenant:application:write");
+        verify(platformRoles).selectRoleCodesByUser("u1");
+    }
+
+    /** 平台视图以当前授权结果为准，撤回管理员角色后旧令牌不能继续显示应用挂载选项。 */
+    @ParameterizedTest
+    @CsvSource({"admin, true", "operator, false"})
+    void me_passes_null_tenant_for_base_token(String currentRole, boolean canMount) {
+        TokenUserInfo token = TokenUserInfo.builder().username("admin").platformRoles(List.of("admin")).build();
+        when(auth.current()).thenReturn(token);
+        // 解析器收到空租户标识，返回当前平台角色和平台权限。
+        when(permissionResolver.view("admin", null))
+                .thenReturn(new AuthorizationView(List.of(currentRole), List.of("platform:role:read")));
+
+        TokenUserInfo current = svc.me();
+        assertThat(current.getPermissions()).containsExactly("platform:role:read");
+        assertThat(current.getCanUseAppHostPath()).isEqualTo(canMount);
+        verifyNoInteractions(userMapper, platformRoles);
     }
 
     @Test void me_without_claim_is_unlogged_in() {

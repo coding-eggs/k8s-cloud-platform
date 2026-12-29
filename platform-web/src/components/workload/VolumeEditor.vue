@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { restrictedVolumeMessage } from '@/utils/businessResources'
 import { projectedModeProblem } from '@/utils/workloadSubmit'
-import { reactive, watch } from 'vue'
+import { computed, reactive, watch } from 'vue'
 import type { VolumeDef } from '@/types/workload'
 import DownwardAPIFilesEditor from './DownwardAPIFilesEditor.vue'
 import ProjectedSourcesEditor from './ProjectedSourcesEditor.vue'
@@ -21,7 +21,13 @@ const { state } = useResourceContext()
 type VolumeType = VolumeDef['type']
 type ItemSourceType = 'configMap' | 'secret'
 
+const props = defineProps<{ application?: boolean }>()
 const model = defineModel<VolumeDef[]>()
+const canUseHostPath = computed(() => !volumeRestriction('hostPath'))
+
+function volumeRestriction(type: VolumeType): string {
+  return restrictedVolumeMessage(type, perm.canManageRestrictedResources, props.application ? perm.canUseAppHostPath : undefined)
+}
 
 const HOST_PATH_TYPES = ['', 'Directory', 'File', 'Socket', 'CharDevice', 'BlockDevice', 'DirectoryOrCreate', 'FileOrCreate']
 
@@ -201,7 +207,7 @@ function removeItem(v: VolumeDef, t: ItemSourceType, j: number): void {
           <el-radio value="configMap">ConfigMap<FieldHelp :tip="T_CONFIGMAP" /></el-radio>
           <el-radio value="secret">Secret<FieldHelp :tip="T_SECRET" /></el-radio>
           <el-radio value="persistentVolumeClaim">PersistentVolumeClaim<FieldHelp :tip="T_PVC" /></el-radio>
-          <el-radio v-if="perm.canManageRestrictedResources || v.type === 'hostPath'" :disabled="!perm.canManageRestrictedResources" value="hostPath">HostPath<FieldHelp :tip="T_HOSTPATH" /></el-radio>
+          <el-radio v-if="canUseHostPath || v.type === 'hostPath'" :disabled="!canUseHostPath" value="hostPath">HostPath<FieldHelp :tip="T_HOSTPATH" /></el-radio>
           <el-radio value="projected">Projected<FieldHelp :tip="T_PROJECTED" /></el-radio>
           <el-radio value="downwardAPI">DownwardAPI<FieldHelp :tip="T_DOWNWARDAPI" /></el-radio>
           <el-radio v-if="perm.canManageRestrictedResources || v.type === 'csi'" :disabled="!perm.canManageRestrictedResources" value="csi">CSI<FieldHelp :tip="T_CSI" /></el-radio>
@@ -210,8 +216,8 @@ function removeItem(v: VolumeDef, t: ItemSourceType, j: number): void {
         <el-button link type="danger" @click="remove(i)">删除</el-button>
       </div>
 
-      <el-alert v-if="restrictedVolumeMessage(v.type, perm.canManageRestrictedResources)"
-        :title="restrictedVolumeMessage(v.type, perm.canManageRestrictedResources)" type="warning" :closable="false" />
+      <el-alert v-if="volumeRestriction(v.type)"
+        :title="volumeRestriction(v.type)" type="warning" :closable="false" />
       <div v-else-if="v.emptyDir" class="vol-fields">
         <div class="vol-field">
           <span class="vol-label">介质 <FieldHelp :tip="T_MEDIUM" /></span>

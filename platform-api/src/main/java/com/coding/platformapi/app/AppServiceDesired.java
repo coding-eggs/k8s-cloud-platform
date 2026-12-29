@@ -641,7 +641,7 @@ public final class AppServiceDesired {
         }
     }
 
-    /** desired 里是否包含须由平台管理员代管的卷；纯函数，便于单测。 */
+    /** 检查是否含受限卷，复制时由应用卷校验区分宿主机目录和其他受限类型。 */
     public static boolean usesRestrictedVolume(Map<String, Object> desired) {
         if (desired == null || !(desired.get("volumes") instanceof List<?> list)) {
             return false;

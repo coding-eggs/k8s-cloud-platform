@@ -44,6 +44,11 @@ public class TokenUserInfo {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private Boolean canSwitchToPlatform;
 
+    /** 仅由 /user/me 填充，供应用挂载表单展示。 */
+    @Schema(description = "是否在应用表单中允许选择宿主机目录，仅用于界面展示，提交时由服务端复核")
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Boolean canUseAppHostPath;
+
     /** 当前上下文权限点 code 闭包（平台族角色 + 若有租户上下文再并租户族角色）。
      *  ⚠️ 2026-10-09 起**不再写进 token**（太长且有保鲜期）—— token 里该字段为空，
      *  由 /user/me 现算填充（唯一算法见 com.coding.common.components.jwt.PermissionClosureService）。

@@ -2,6 +2,7 @@
 package com.coding.k8sserver.configs;
 
 import com.coding.k8sserver.components.ExecutionIdentity;
+import com.coding.common.security.AppHostPathAccess;
 import com.coding.common.components.jwt.PermissionClosureService;
 import com.coding.data.mapper.auth.*;
 import com.coding.common.components.jwt.ComponentAuthorization;
@@ -19,6 +20,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -48,6 +50,7 @@ import java.util.stream.Stream;
  */
 @EnableWebSecurity
 @Configuration(proxyBeanMethods = false)
+@Import(AppHostPathAccess.class)
 public class ResourceServerConfig {
 
 	/** 安全配置中声明的忽略路径。 */

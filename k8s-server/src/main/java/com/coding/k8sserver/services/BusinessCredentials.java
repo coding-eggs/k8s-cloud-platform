@@ -1,5 +1,6 @@
 package com.coding.k8sserver.services;
 
+import com.coding.common.security.AppHostPathAccess;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
@@ -43,6 +44,7 @@ public class BusinessCredentials {
     private final ManagedResourceGuard managed;
     private final PlatformTenantNamespaceMapper allocations;
     private final JsonMapper json;
+    private final AppHostPathAccess hostPaths;
 
     /** 工作负载引用 Secret 的方式，决定允许使用的凭据类型和数据键。 */
     public enum Use {
@@ -113,7 +115,21 @@ public class BusinessCredentials {
         private final Map<String, Boolean> verified = new HashMap<>();
         private Set<Grant> grants;
         private boolean preview;
+        private Boolean tenantAdmin;
         private final Map<Key, Set<String>> available = new HashMap<>();
+
+        /** 仅应用发布和应用初始化任务带有已经过归属校验的执行上下文。 */
+        boolean applicationScope() {
+            return app != null;
+        }
+
+        /** 仅在当前应用清单内复用管理员复核结果。 */
+        boolean adminInTenantView() {
+            if (tenantAdmin == null) {
+                tenantAdmin = app != null && hostPaths.adminInTenantView();
+            }
+            return tenantAdmin;
+        }
 
         /**
          * 将当前凭据校验范围切换为预览模式。跨命名空间的应用依赖副本尚未创建时，可按授权只读核对源 Secret。

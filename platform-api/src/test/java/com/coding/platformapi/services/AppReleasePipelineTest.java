@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.security.AppHostPathAccess;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.app.AppInjectDTO;
@@ -50,7 +51,8 @@ class AppReleasePipelineTest {
     private final IngressPortService ports = mock(IngressPortService.class);
     private final IngressListenerSync sync = mock(IngressListenerSync.class);
     private final AppReleasePipeline pipeline =
-            new AppReleasePipeline(apps, releases, dependencies, services, ports, sync, mock(AppControlPlaneGuard.class), new AppVolumeGuard(), Mockito.mock(NodePortAllocator.class));
+            new AppReleasePipeline(apps, releases, dependencies, services, ports, sync, mock(AppControlPlaneGuard.class),
+                    new AppVolumeGuard(mock(AppHostPathAccess.class)), Mockito.mock(NodePortAllocator.class));
     private PlatformApplication app;
 
     @BeforeEach

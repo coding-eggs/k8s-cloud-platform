@@ -124,13 +124,18 @@ function itemsProblem(items?: { key?: string | null; path?: string | null }[] | 
   return ''
 }
 
-function volumeProblem(v: VolumeDef, i: number, list: VolumeDef[], isAdmin: boolean, copySlots?: ReadonlySet<string>): string {
+interface AppVolumeAccess {
+  canManageRestrictedResources: boolean
+  canUseAppHostPath: boolean
+}
+
+function volumeProblem(v: VolumeDef, i: number, list: VolumeDef[], access: AppVolumeAccess, copySlots?: ReadonlySet<string>): string {
   const name = (v.name ?? '').trim()
   if (!name) return '请填写卷名'
   if (!DNS_LABEL.test(name) || name.length > 63) return '卷名需为小写字母 / 数字 / 连字符（至多 63 位）'
   if (list.some((o, j) => j !== i && (o.name ?? '').trim() === name)) return '卷名重复'
   if (!VOLUME_TYPES.includes(v.type)) return '请选择卷类型'
-  const restriction = restrictedVolumeMessage(v.type, isAdmin)
+  const restriction = restrictedVolumeMessage(v.type, access.canManageRestrictedResources, access.canUseAppHostPath)
   if (restriction) return restriction
   switch (v.type) {
     case 'emptyDir': {
@@ -170,9 +175,9 @@ function volumeProblem(v: VolumeDef, i: number, list: VolumeDef[], isAdmin: bool
 }
 
 /** 卷定义的每行问题（空串 = 没问题），下标与列表对齐 */
-export function volumeProblems(d: AppServiceDesired, isAdmin: boolean, copySlots?: ReadonlySet<string>): string[] {
+export function volumeProblems(d: AppServiceDesired, access: AppVolumeAccess, copySlots?: ReadonlySet<string>): string[] {
   const list = d.volumes ?? []
-  return list.map((v, i) => volumeProblem(v, i, list, isAdmin, copySlots))
+  return list.map((v, i) => volumeProblem(v, i, list, access, copySlots))
 }
 
 /** 挂载点的每行问题（空串 = 没问题）：引用的卷必须存在，路径不能互相覆盖或遮住持久化卷 / 配置文件 */
