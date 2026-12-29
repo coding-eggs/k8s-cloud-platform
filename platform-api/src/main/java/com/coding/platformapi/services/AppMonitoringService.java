@@ -185,8 +185,10 @@ public class AppMonitoringService {
                 boolean http = "SERVICE".equals(AppServiceDesired.kindOf(spec)) && "HTTP".equals(AppServiceDesired.serviceProtocol(spec));
                 boolean ingress = AppServiceDesired.EXPOSE_GATEWAY_HTTP.equals(spec.get("expose"))
                         || AppServiceDesired.EXPOSE_GATEWAY_HTTPS.equals(spec.get("expose"));
+                // 按发布时的命名规则登记稳定版工作负载，作为监控查询的目标。
                 workloads.add(new Workload(key, AppObjectNames.objectName(app.getSlug(), key), false, http, ingress));
                 if (AppCanary.of(spec) != null) {
+                    // 灰度版本使用独立对象名查询，结果仍关联到同一个服务键。
                     workloads.add(new Workload(key, AppObjectNames.objectName(app.getSlug(), AppCanary.nodeKey(key)), true, http, ingress));
                 }
             });
@@ -208,20 +210,25 @@ public class AppMonitoringService {
         List<String> names = workloads.stream().map(Workload::name).toList();
         if (!names.isEmpty()) {
             if (permissions.has("tenant:workload:get")) {
+                // 按工作负载查询 CPU、内存和副本变化，使用区间模式保留趋势。
                 read(view, AppMonitorQueries.resources(clusterName, ns, names, hours * 3600, false), false, "资源指标");
+                // 重启数按整个时间窗口计算增量，在区间终点查询一次。
                 read(view, AppMonitorQueries.resources(clusterName, ns, names, hours * 3600, true), true, "窗口重启数");
             } else {
                 view.issues().add("当前角色没有工作负载资源指标权限");
             }
             List<String> http = workloads.stream().filter(Workload::http).map(Workload::name).toList();
             if (!http.isEmpty()) {
+                // 只把 HTTP 服务的工作负载名传给内部请求指标查询。
                 read(view, AppMonitorQueries.http(clusterName, ns, http, false), false, "服务 HTTP 指标");
             }
             List<String> ingress = workloads.stream().filter(Workload::ingress).map(Workload::name).toList();
             if (!ingress.isEmpty()) {
+                // 将带 HTTP 或 HTTPS 网关入口的服务单独汇总，使用入口流量的统计维度。
                 read(view, AppMonitorQueries.http(clusterName, ns, ingress, true), false, "应用入口指标");
             }
         }
+        // 依赖指标另行核对实例权限和产品支持情况，不与服务工作负载混查。
         loadDependencies(app, tenantId, clusterName, view);
         return view;
     }
@@ -251,7 +258,8 @@ public class AppMonitoringService {
                 try {
                     row = dependency(app, tenantId, clusterName, dep, queries);
                 } catch (RuntimeException e) {
-                    log.warn("应用 {} 依赖 {} 的指标目标查询失败", app.getId(), dep.getDepKey(), e);
+                    log.warn("应用 {} 依赖 {} 的指标目标查询失败，异常类型={}",
+                            app.getId(), dep.getDepKey(), e.getClass().getSimpleName());
                     row = new Dependency(dep.getDepKey(), "FAILED", null, List.of());
                 }
                 known.put(id, row);
@@ -290,6 +298,7 @@ public class AppMonitoringService {
                     : String.format(def.query(), AppMonitorQueries.literal(clusterName),
                     AppMonitorQueries.literal(instance.getNamespace()), AppMonitorQueries.names(pods));
             definitions.add(new Definition(def.key(), def.label(), esHealth ? "" : def.unit(), def.kind().name(), def.goodWhenNonZero()));
+            // 内层标签标识产品指标，外层标签标识应用依赖，合并查询后按两者还原结果。
             queries.add(AppMonitorQueries.tagged(AppMonitorQueries.tagged(expr, "metric", def.key()), "workload", "dep:" + instance.getId()));
         }
         return new Dependency(dep.getDepKey(), definitions.isEmpty() ? "UNSUPPORTED" : "ENABLED", instance.getId(), definitions);
@@ -325,7 +334,7 @@ public class AppMonitoringService {
                 series.put(labels.metric(), points);
             }
         } catch (RuntimeException e) {
-            log.warn("读取应用监控指标失败：{}", source, e);
+            log.warn("读取应用监控指标失败：{}，异常类型={}", source, e.getClass().getSimpleName());
             view.issues().add(source + "查询失败");
         }
     }

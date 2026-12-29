@@ -65,8 +65,11 @@ public class PostgresqlMiddlewareAdapter implements MiddlewareAdapter {
     public List<CrSpec> buildCreate(MiddlewareCreateRequestDTO req) {
         Map<String, Object> spec = new LinkedHashMap<>();
         spec.put("imageName", Images.resolve(POSTGRES_IMAGE, req));
+        // 初始化时创建应用数据库和同名属主，并通过初始化语句授予该账号超级用户权限。
         spec.put("bootstrap", bootstrap());
+        // 高可用模式至少部署三个实例，其他模式固定为一个实例。
         spec.put("instances", instancesOf(req));
+        // 数据卷未指定容量时使用 10Gi，只有显式配置时才指定存储类。
         spec.put("storage", storageOf(req));
         spec.put("resources", resourcesOf(req));
         // 不写 spec.monitoring.enablePodMonitor：CNPG 0.29 已把它标为 deprecated（"请自己管理 PodMonitor"）。

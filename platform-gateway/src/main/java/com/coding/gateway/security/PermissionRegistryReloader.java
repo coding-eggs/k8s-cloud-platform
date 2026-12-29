@@ -1,6 +1,7 @@
 package com.coding.gateway.security;
 
 import com.coding.common.components.permission.PermissionRegistry;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.data.mapper.auth.PlatformPermissionMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.DisposableBean;
@@ -18,7 +19,7 @@ import java.util.stream.Collectors;
 /**
  * 权限表加载与定时重载（spec §8.4）。
  *
- * <p>platform-api 的权限点管理页改完行只热换 api 自己那份表，够不着网关；网关改为定时重读。
+ * <p>网关收到 platform-api 发出的 Redis 刷新通知后重读权限表，定时重读用于补偿漏收通知或加载失败。
  * <ul>
  *   <li>启动时同步加载一次，失败则启动失败：空表等于全站 403，不能带病起；</li>
  *   <li>之后每 {@code interval} 重读，失败<b>保留旧表</b>并 ERROR（清空同样是全站 403）。</li>
@@ -74,6 +75,7 @@ public class PermissionRegistryReloader implements InitializingBean, DisposableB
     @Override
     public void afterPropertiesSet() {
         try {
+            // 首次加载没有可回退的规则，读表或替换失败时中止网关启动。
             registry.replaceRules(load());
         } catch (RuntimeException e) {
             throw new IllegalStateException("[RBAC] 网关启动时加载权限表失败，拒绝启动（空表 = 全站 403）", e);
@@ -91,11 +93,12 @@ public class PermissionRegistryReloader implements InitializingBean, DisposableB
      */
     public synchronized void reload() {
         try {
+            // 先读出完整规则，查询失败时继续使用上一次成功加载的快照。
             List<PermissionRegistry.Rule> rules = load();
             registry.replaceRules(rules);
             log.debug("[RBAC] 网关权限表已重载：{} 条", rules.size());
         } catch (RuntimeException | LinkageError e) {
-            log.error("[RBAC] 网关权限表重载失败，继续使用上一份（{} 条）", registry.rules().size(), e);
+            log.error("[RBAC] 网关权限表重载失败，继续使用上一份（{} 条）", registry.rules().size(), FailureDiagnostics.diagnostic(e));
         }
     }
 

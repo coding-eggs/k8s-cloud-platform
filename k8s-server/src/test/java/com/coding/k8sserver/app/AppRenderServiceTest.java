@@ -12,12 +12,6 @@ import com.coding.k8sserver.components.TenantSchedulingGuard;
 import com.coding.k8sserver.helm.ChartBundle;
 import com.coding.k8sserver.helm.HelmResult;
 import com.coding.k8sserver.helm.HelmRunner;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
-import org.mockito.Mockito;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.dataformat.yaml.YAMLMapper;
-
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -27,6 +21,14 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
+import org.mockito.Mockito;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.dataformat.yaml.YAMLMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
@@ -123,7 +125,7 @@ class AppRenderServiceTest {
 
         AppRenderResultDTO result = service(tempDir, helm).render(req);
 
-        assertThat(result.getProblems()).containsExactly(AppProblemDTO.error("web", "渲染失败：模板出错"));
+        assertThat(result.getProblems()).containsExactly(AppProblemDTO.error("web", "渲染失败（退出码 1）"));
         assertThat(result.getObjects()).extracting(AppObjectRefDTO::getName).containsExactly("jobs");
         assertThat(files).hasSize(2).doesNotHaveDuplicates().allSatisfy(file -> assertThat(file).doesNotExist());
         assertThat(values.getFirst().at("/app/revision").asInt(-1)).isZero();
@@ -133,7 +135,9 @@ class AppRenderServiceTest {
     }
 
     @Test
-    void thrownFailureStopsNodesButStillInspectsEarlierOutputAndChecksRetention(@TempDir Path tempDir)
+    @ExtendWith(OutputCaptureExtension.class)
+    void thrownFailureStopsNodesButStillInspectsEarlierOutputAndChecksRetention(@TempDir Path tempDir,
+                                                                              CapturedOutput output)
             throws IOException {
         HelmRunner helm = Mockito.mock(HelmRunner.class);
         List<Path> files = new ArrayList<>();
@@ -142,7 +146,7 @@ class AppRenderServiceTest {
             if (files.size() == 1) {
                 return rendered("apiVersion: v1\nkind: Namespace\nmetadata: {name: demo, namespace: demo}");
             }
-            throw new IllegalStateException("执行中断");
+            throw new IllegalStateException("private-render", new IOException("private-config"));
         });
         AppRenderRequestDTO req = request(node("first", "SERVICE"), node("fail", "WORKER"), node("last", "SERVICE"));
         req.setRetainedNodes(Set.of("old"));
@@ -153,9 +157,10 @@ class AppRenderServiceTest {
         assertThat(result.getObjects()).extracting(AppObjectRefDTO::getKind).containsExactly("Namespace");
         // 正式发布使用首个 ERROR，静态检查和保留节点缺失的提示必须排在运行时异常之后。
         assertThat(result.getProblems()).containsExactly(
-                AppProblemDTO.error(null, "执行中断"),
+                AppProblemDTO.error(null, "应用渲染失败，请检查模板和集群配置"),
                 AppProblemDTO.error(null, "Namespace/demo：应用不能创建命名空间"),
                 AppProblemDTO.error(null, "线上清单缺少服务 old，请一并勾选后重新发布"));
+        assertThat(output.getAll()).doesNotContain("private-");
     }
 
     @Test

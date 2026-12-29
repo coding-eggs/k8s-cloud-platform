@@ -142,7 +142,7 @@ public class CoreV1PersistentVolumeClaimOperations implements NamespacedOperatio
         } catch (Exception e) {
             // ⚠️ 读不到就整批留空 → 前端把 null 当"不许扩"。有意的 fail-closed：
             //    宁可少给一个入口，也别让用户对着一个不动的容量猜
-            log.warn("读存储类失败 —— 本次 PVC 列表不带「能不能扩」：{}", e.getMessage());
+            log.warn("读存储类失败 —— 本次 PVC 列表不带「能不能扩」，异常类型={}", e.getClass().getSimpleName());
         }
         return out;
     }

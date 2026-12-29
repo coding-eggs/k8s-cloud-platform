@@ -55,6 +55,7 @@ public final class IstioGatewayCertificate {
         } catch (IllegalArgumentException e) {
             throw invalid(name, "tls.crt 编码无效");
         }
+        // 复用现有 Secret 时检查叶子证书的有效期、用途和域名，私钥仅检查是否存在。
         serverCertificate(settings, TlsSecretObjects.normalize(crt));
     }
 
@@ -73,12 +74,14 @@ public final class IstioGatewayCertificate {
         }
         String crt = TlsSecretObjects.normalize(tlsCert);
         String key = TlsSecretObjects.normalize(tlsKey);
+        // 先确认链首证书可用于当前网关域名，再核对它与待导入的私钥是否匹配。
         checkKeyPair(serverCertificate(settings, crt), key);
         Secret desired = TlsSecretObjects.build(SECRET_NAMESPACE, SECRET_NAME, crt, key);
         Secret existing = read(client, SECRET_NAME);
         if (existing == null) {
             desired.getMetadata().getLabels().put(MANAGED, "true");
         } else {
+            // 只更新平台管理且可写的 TLS Secret，拒绝接管其他控制器管理的同名证书。
             checkOwnership(existing);
             // 保留服务端的 resourceVersion 和其他元数据，不强制覆盖并发修改。
             desired = new SecretBuilder(existing).withData(desired.getData()).build();

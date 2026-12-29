@@ -39,6 +39,7 @@ public final class ChartImageOverlay {
         String prefix = project == null ? "" : project;
         Map<String, Object> overlay = of(chartDir, host, prefix);
         if ("otel-operator".equals(chartCode)) {
+            // OTel 参数显式指定了镜像，需单独改写后再与 Chart 默认镜像配置合并。
             values = merge(values, of(values, host, prefix));
         }
         return overlay.isEmpty() ? values : merge(overlay, values);
@@ -64,6 +65,7 @@ public final class ChartImageOverlay {
             return Map.of();   // 自举类组件（calico）：镜像固定走上游，一个字都不改
         }
         Map<String, Object> out = new LinkedHashMap<>();
+        // 先合并本层镜像配置，再按依赖别名或目录名挂入子 Chart 的改写结果。
         mergeInto(out, ownOverlay(chartDir, host, project));
 
         Path subcharts = chartDir.resolve("charts");
@@ -73,11 +75,13 @@ public final class ChartImageOverlay {
                 for (Path sub : dirs) {
                     String name = chartName(sub);
                     String key = keys.getOrDefault(name, sub.getFileName().toString());
+                    // 递归处理子 Chart，覆盖仅在子 Chart 默认配置中声明的镜像。
                     Map<String, Object> subOverlay = of(sub, host, project);
                     if (subOverlay.isEmpty()) {
                         continue;
                     }
                     Object existing = out.get(key);
+                    // 父级已经配置了该依赖时，合并两层配置以保留未被改写的字段。
                     out.put(key, existing instanceof Map<?, ?> e
                             ? merge(castMap(e), subOverlay) : subOverlay);
                 }

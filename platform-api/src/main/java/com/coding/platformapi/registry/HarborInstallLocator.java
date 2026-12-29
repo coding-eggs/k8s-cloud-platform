@@ -1,5 +1,6 @@
 package com.coding.platformapi.registry;
 
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.data.mapper.system.PlatformComponentOperationMapper;
 import com.coding.data.models.k8s.K8sCluster;
 import com.coding.data.models.system.PlatformComponentOperation;
@@ -89,6 +90,7 @@ public class HarborInstallLocator {
     /** 历史记录只用于定位和清理。同步、浏览和拉取必须检查提供服务的集群。 */
     public Access access(String clusterId) {
         PlatformComponentOperation op = operations.selectLatestSuccess(clusterId, COMPONENT);
+        // 只从最近成功记录的 Harbor 配置块解析入口，不用失败尝试覆盖已有地址。
         return op == null ? null : accessOf(harborBlock(op.getValuesSnapshot()));
     }
 
@@ -125,7 +127,7 @@ public class HarborInstallLocator {
             ComponentFlagDTO flag = components.localRegistryFlag(clusterId);
             return new Gate(ComponentFeatureGuard.unavailableReason(flag), flag == null ? null : flag.warning());
         } catch (RuntimeException e) {
-            log.warn("无法读取集群 {} 的 Harbor 组件状态", clusterId, e);
+            log.warn("无法读取集群 {} 的 Harbor 组件状态", clusterId, FailureDiagnostics.diagnostic(e));
             return new Gate("暂时无法获取 Harbor 状态，请重新探测", null);
         }
     }
@@ -218,7 +220,7 @@ public class HarborInstallLocator {
             }
             return harbor;
         } catch (Exception e) {
-            log.warn("Harbor 安装快照无法解析：{}", e.getMessage());
+            log.warn("Harbor 安装快照无法解析", FailureDiagnostics.diagnostic(e));
             return null;
         }
     }

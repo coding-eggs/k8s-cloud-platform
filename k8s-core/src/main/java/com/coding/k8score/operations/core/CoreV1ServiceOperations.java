@@ -110,7 +110,9 @@ public class CoreV1ServiceOperations implements NamespacedOperations<ServiceDTO>
         if (checkExist(namespace, name)) {
             throw new CloudPlatformException(EnumResponseType.RESOURCE_EXIST);
         }
+        // 执行端不分配端口，创建所需的 NodePort 和健康检查端口必须已经给出。
         ServicePortPolicy.validate(service, null, false);
+        // 以集群创建后返回的对象回填实际分配的网络信息。
         return converter.revert(client.services().inNamespace(namespace)
                 .resource(converter.convert(service)).create());
     }
@@ -128,8 +130,11 @@ public class CoreV1ServiceOperations implements NamespacedOperations<ServiceDTO>
         if (live == null) {
             throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
         }
+        // 只有线上同一端口和协议已经使用的 NodePort 才能按旧端口校验。
         ServicePortPolicy.validate(service, converter.revert(live), false);
+        // 将本次完整端口配置与可沿用的集群 IP、地址族等线上信息合在一起。
         Service next = prepareUpdate(live, converter.convert(service));
+        // 使用读取时的资源版本一次更新，避免覆盖校验期间发生的并发变更。
         return converter.revert(services.resource(next)
                 .lockResourceVersion(live.getMetadata().getResourceVersion()).update());
     }

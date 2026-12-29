@@ -2,6 +2,7 @@ package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.app.AppEventDTO;
 import com.coding.common.models.app.AppEventsRequestDTO;
 import com.coding.common.models.app.AppExecutionContext;
@@ -136,6 +137,7 @@ public class ApplicationService {
      * @param tenantId 租户标识
      */
     public ApplicationView get(String appId, String tenantId) {
+        // 先按生效租户核对应用归属，再将台账记录转换为详情。
         return view(require(appId, tenantId));
     }
 
@@ -232,6 +234,7 @@ public class ApplicationService {
             return;
         }
         if (tenantId == null) {
+            // 未指定租户的删除走直接查表路径，清理前仍须核对应用记录中的命名空间归属。
             AppGuard.checkOwnership(apps,row,null);
         }
         if (appExecutions.selectActiveByApp(req.getAppId()) != null) {
@@ -257,7 +260,7 @@ public class ApplicationService {
         } catch (RuntimeException e) {
             // 应用已删，端口不能永远挂在它名下：照样释放（残留 listener 由该命名空间下次同步摘掉）
             ingressPorts.releaseApp(req.getAppId());
-            log.warn("删除应用 {} 后同步 ListenerSet 失败：{}", req.getAppId(), e.getMessage());
+            log.warn("删除应用 {} 后同步 ListenerSet 失败", req.getAppId(), FailureDiagnostics.diagnostic(e));
         }
         // 依赖：CREATED 实例保留并转交中间件模块（删应用不静默删数据），引用行与依赖行清掉，
         // 否则实例会被一个已删除的应用永远占着、实例页也删不掉

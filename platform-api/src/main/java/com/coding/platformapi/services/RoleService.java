@@ -104,8 +104,11 @@ public class RoleService {
         if (isBuiltIn(r)) {
             throw new CloudPlatformException(EnumResponseType.ROLE_BUILTIN_READONLY);
         }
+        // 删除关联前先确定角色持有人，登记事务提交后要清理的授权缓存。
         invalidation.role(roleId);
+        // 通过内置角色保护后，在当前事务内删除角色记录。
         roleMapper.deleteByPrimaryKey(roleId);
+        // 同一事务清除该角色的权限关联，失败时与角色删除一起回滚。
         rpMapper.deleteByRoleId(roleId);
     }
 

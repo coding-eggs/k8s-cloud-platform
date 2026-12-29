@@ -59,11 +59,13 @@ public class CertificateManagement {
 
     /** 读取证书信息。 */
     public View read(Scope s) {
+        // 先读取当前签发授权，租户列表只保留策略指定的签发者。
         ManagedTlsCertificate.Policy grant = policies.read(s);
         CertificateIssuers.Catalog catalog = issuers.list(s.client(), s.cluster(), s.ns());
         List<ManagedTlsCertificate.Issuer> choices = catalog.issuers().stream()
                 .filter(i -> !s.tenant() || grant != null && i.kind().equals(grant.issuerKind())
                         && i.name().equals(grant.issuerName())).toList();
+        // 租户只能看到归属当前范围的证书，平台视图保留该空间的全部证书。
         List<GenericKubernetesResource> rows = list(s).stream().filter(c -> !s.tenant() || owned(s, c)).toList();
         // 只在服务端检查托管 Secret 的键，不把证书、私钥或整个 Secret 交给接口调用方。
         HashMap<String, Set<String>> keys = new HashMap<String,Set<String>>();
@@ -101,14 +103,17 @@ public class CertificateManagement {
     public Status issue(Scope s, Issue input, boolean update) {
         ManagedTlsCertificate.Issue request = CertificateRules.validate(input);
         if (s.tenant()) {
+            // 租户申请须同时满足当前策略和集群准入检查，创建、更新走同一授权流程。
             policies.authorize(s, request);
         }
+        // 校验签发者已就绪，租户委托签发还要排除自签和未知类型。
         checkIssuer(s, request.issuerKind(), request.issuerName(), s.tenant());
         NonNamespaceOperation<GenericKubernetesResource,
                 GenericKubernetesResourceList, Resource<GenericKubernetesResource>> op =
                 s.client().genericKubernetesResources(CERT).inNamespace(s.ns());
         if (update) {
             GenericKubernetesResource current =
+                    // 使用请求中的资源版本核对线上证书，更新时沿用其目标 Secret。
                     editable(s, new Action(s.cluster(), s.ns(), request.name(), request.resourceVersion()));
             if (!request.secretName().equals(current.get("spec","secretName"))) {
                 throw invalid("更新证书时不可更换目标 Secret");
@@ -127,6 +132,7 @@ public class CertificateManagement {
         if (s.client().secrets().inNamespace(s.ns()).withName(request.secretName()).get() != null) {
             throw invalid("目标 Secret 已存在，请更换名称，平台不会覆盖已有证书");
         }
+        // 创建时写入命名空间 UID，租户证书另记录当次分配标识。
         GenericKubernetesResource created = op.resource(certificate(s, request)).create();
         return status(s, created, Set.of());
     }
@@ -202,6 +208,7 @@ public class CertificateManagement {
     /** 删除指定证书。 */
     public void delete(Scope s, Action action) {
         GenericKubernetesResource cert = editable(s, action);
+        // 使用核对过的证书版本提交删除，防止覆盖并发变更。
         s.client().genericKubernetesResources(CERT).inNamespace(s.ns()).resource(cert).lockResourceVersion().delete();
     }
 
@@ -210,11 +217,14 @@ public class CertificateManagement {
         GenericKubernetesResource cert = editable(s, action);
         ManagedTlsCertificate.Status view = status(s, cert, Set.of());
         if (s.tenant()) {
+            // 续期按证书当前配置还原申请参数，不能沿用签发时的历史授权。
             ManagedTlsCertificate.Issue request = CertificateRules.validate(new Issue(s.cluster(), s.ns(), view.name(), view.secretName(),
                     view.issuerKind(), view.issuerName(), view.dnsNames(), view.ipAddresses(), view.durationDays(),
                     view.renewBeforeDays(), view.rotateKey(), view.resourceVersion()));
+            // 按现行策略检查续期请求，再用试运行确认集群准入保护已生效。
             policies.authorize(s, request);
         }
+        // 在修改签发状态前重新检查当前签发者及租户可用范围。
         checkIssuer(s, view.issuerKind(), view.issuerName(), s.tenant());
         // 与 cmctl renew 一致，保留旧证书和其他 conditions，使用版本前置条件更新 status 子资源。
         Map<String,Object> old = cert.get("status");

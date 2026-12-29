@@ -81,13 +81,17 @@ public class AppCanaryService {
     }
 
     private Ctx ctx(String appId, String serviceKey, String tenantId) {
+        // 从租户可访问的应用取得线上发布号，作为提交时的并发校验依据。
         PlatformApplication app = AppGuard.require(apps, appId, tenantId);
+        // 灰度发布沿用本次请求的执行凭据，缺少凭据时不创建执行。
         String authorization = K8sServerGateway.currentAuthorization();
         if (authorization == null || authorization.isBlank()) {
             throw error("当前请求没有可用的凭据");
         }
+        // 排除已有运行中的发布，后续以此时读取的线上快照规划灰度。
         releases.requireNoRunningExecution(app.getId());
         int plannedLive = app.getLiveReleaseNo() == null ? 0 : app.getLiveReleaseNo();
+        // 只从线上快照查找服务，尚未发布的草稿不能启动灰度。
         AppSnapshot live = releases.liveSnapshot(app);
         Map<String, Object> liveService = serviceKey == null ? null : live.services().get(serviceKey);
         if (liveService == null) {
@@ -104,18 +108,23 @@ public class AppCanaryService {
      * @param tenantId 租户标识
      */
     public Long start(AppCanaryRequest req, String operator, String tenantId) {
+        // 先核对应用归属和当前凭据，取得本次灰度所依据的线上版本及服务配置。
         Ctx c = ctx(req.getAppId(), req.getServiceKey(), tenantId);
         if (AppCanary.of(c.liveService) != null) {
             throw error("服务 " + c.key + " 已在灰度中");
         }
         Map<String, Object> stable = c.liveService;
+        // 灰度分流依据线上应用的七层网格设置，未发布的设置不参与判断。
         boolean l7 = AppSettings.isL7(c.live.app());
+        // 检查稳定版是否为带端口的无状态服务，且存在网格或网关分流入口。
         requireEligible(c.key, stable, l7);
+        // 未提交灰度配置时复制稳定版，显式提交的配置走服务表单校验。
         Map<String, Object> desired = req.getDesired() == null ? new LinkedHashMap<>(stable)
                 : AppServiceDesired.normalize(req.getDesired());
         if (req.getDesired() != null) {
             volumeGuard.assertAllowed(desired);   // 灰度配置与服务保存使用相同的挂载规则
         }
+        // 协议取自稳定版，未指定请求头开关时仅 HTTP 默认启用匹配。
         boolean http = "HTTP".equals(AppServiceDesired.serviceProtocol(stable));
         AppCanary.Header header = null;
         boolean headerOn = req.getHeaderEnabled() == null ? http : req.getHeaderEnabled();
@@ -124,11 +133,14 @@ public class AppCanaryService {
                     blankOr(req.getHeaderName(), AppCanary.DEFAULT_HEADER_NAME),
                     req.getHeaderValue() == null ? AppCanary.DEFAULT_HEADER_VALUE : req.getHeaderValue());
         }
+        // 副本和权重缺省时用灰度默认值，外部流量是否参与还取决于网关和七层网格。
         AppCanary.Spec spec = new AppCanary.Spec(desired,
                 req.getReplicas() == null ? AppCanary.DEFAULT_REPLICAS : req.getReplicas(),
                 req.getWeight() == null ? AppCanary.DEFAULT_WEIGHT : req.getWeight(), header,
                 resolveExternal(req.getExternal(), null, stable, l7));
+        // 对照稳定版校验暴露方式、服务协议以及灰度权重和副本范围。
         validate(c.key, stable, spec);
+        // 将灰度块附到稳定版并创建发布，发起灰度时不改写服务草稿。
         return launch(c, AppCanary.with(stable, spec), TYPE_START,
                 noteOr(req.getNote(), "灰度 " + c.key + "：权重 " + spec.weight() + "%"), operator, () -> { });
     }
@@ -141,12 +153,17 @@ public class AppCanaryService {
      * @param tenantId 租户标识
      */
     public Long update(AppCanaryRequest req, String operator, String tenantId) {
+        // 从当前线上版本重新取得目标服务和执行凭据。
         Ctx c = ctx(req.getAppId(), req.getServiceKey(), tenantId);
+        // 必须已存在灰度配置，未提交的调整项从该配置继承。
         AppCanary.Spec cur = requireInCanary(c);
+        // 从线上服务剥离灰度块，保留稳定版作为本次调整的校验基线。
         Map<String, Object> stable = AppCanary.without(c.liveService);
+        // 未提交新配置时保留现有灰度版本，避免只调权重时重置镜像。
         Map<String, Object> desired = req.getDesired() == null ? cur.desired()
                 : AppServiceDesired.normalize(req.getDesired());
         if (req.getDesired() != null) {
+            // 显式提交的灰度服务配置也必须满足卷挂载权限要求。
             volumeGuard.assertAllowed(desired);
         }
         // 显式关闭请求头匹配优先于同次提交的名称和值。未传开关和匹配字段时沿用当前配置。
@@ -161,11 +178,14 @@ public class AppCanaryService {
                     : header != null ? header.value() : AppCanary.DEFAULT_HEADER_VALUE;
             header = new AppCanary.Header(blankOr(name, AppCanary.DEFAULT_HEADER_NAME), value);
         }
+        // 逐项保留未调整的副本和权重，结合现有外部分流选择重新判断可用入口。
         AppCanary.Spec spec = new AppCanary.Spec(desired,
                 req.getReplicas() == null ? cur.replicas() : req.getReplicas(),
                 req.getWeight() == null ? cur.weight() : req.getWeight(), header,
                 resolveExternal(req.getExternal(), cur.external(), stable, AppSettings.isL7(c.live.app())));
+        // 合并后的灰度参数仍需与稳定版的协议和暴露方式一致。
         validate(c.key, stable, spec);
+        // 替换线上服务中的灰度块并创建调整发布，其他服务仍使用线上配置。
         return launch(c, AppCanary.with(stable, spec), TYPE_UPDATE,
                 noteOr(req.getNote(), "调整灰度 " + c.key + "：权重 " + spec.weight() + "%"), operator, () -> { });
     }
@@ -174,10 +194,15 @@ public class AppCanaryService {
 
     /** 灰度版本成为新的 stable：快照里服务 = canary desired（去掉灰度块），台账写成 canary desired */
     public Long promote(String appId, String serviceKey, String note, String operator, String tenantId) {
+        // 按租户和服务键取得当前线上版本，晋升只针对其中的灰度服务。
         Ctx c = ctx(appId, serviceKey, tenantId);
+        // 确认线上仍处于灰度中，取得将成为稳定版的服务配置。
         AppCanary.Spec cur = requireInCanary(c);
+        // 从灰度配置去掉分流信息，生成新的稳定版配置。
         Map<String, Object> next = AppCanary.without(cur.desired());
+        // 取得待同步的服务草稿及其版本，缺少记录时不发起晋升。
         PlatformAppService row = requireRow(c);
+        // 以灰度版发起全量发布，并在发布事务内同步服务草稿。
         return launch(c, next, TYPE_PROMOTE, noteOr(note, "全量 " + c.key), operator,
                 () -> writeRow(row, next));
     }
@@ -189,11 +214,17 @@ public class AppCanaryService {
      * 就写回 stable，回退后不残留待发布改动。
      */
     public Long abort(String appId, String serviceKey, String note, String operator, String tenantId) {
+        // 根据本次调用身份加载线上配置，回退目标取自当前稳定版。
         Ctx c = ctx(appId, serviceKey, tenantId);
+        // 没有进行中的灰度时拒绝回退，避免提交无效发布。
         requireInCanary(c);
+        // 从线上配置移除灰度块，恢复仅由稳定版承接流量的配置。
         Map<String, Object> stable = AppCanary.without(c.liveService);
+        // 查询当前草稿，确认是否需要同步撤销此前晋升写入的内容。
         PlatformAppService row = services.selectByKey(c.app.getId(), c.key);
+        // 按发布差异规则比较草稿和稳定版，相同或没有草稿时无需写回。
         boolean rewrite = row != null && !AppPending.changedFields(parse(row.getDesiredJson()), stable).isEmpty();
+        // 提交回退发布，只有存在差异的草稿才在事务内恢复为稳定版。
         return launch(c, stable, TYPE_ABORT, noteOr(note, "回退灰度 " + c.key), operator, () -> {
             if (rewrite) {
                 writeRow(row, stable);
@@ -218,16 +249,22 @@ public class AppCanaryService {
             throw error("服务 " + serviceKey + " 不在灰度中");
         }
         String w = WINDOWS.contains(window) ? window : DEFAULT_WINDOW;
+        // 从线上服务确定协议，后续区分 TCP 和 HTTP 的对比指标。
         String protocol = AppServiceDesired.serviceProtocol(liveService);
+        // 用原服务键生成稳定版工作负载名，与线上渲染命名保持一致。
         String stableWl = AppObjectNames.objectName(app.getSlug(), serviceKey);
+        // 灰度版先派生独立节点键，避免混入稳定版的监控样本。
         String canaryWl = AppObjectNames.objectName(app.getSlug(), AppCanary.nodeKey(serviceKey));
         Function<String, AppCanaryMetricsView.Group> group = reporter -> {
+            // 同一来源按相同时间窗口查询两个工作负载，结果分别归到稳定版和灰度版。
             Map<String, Map<String, Double>> m = metrics.canaryCompare(app.getClusterId(), app.getNamespace(),
                     stableWl, canaryWl, w, "TCP".equals(protocol), reporter);
             return new AppCanaryMetricsView.Group(m.getOrDefault("stable", Map.of()), m.getOrDefault("canary", Map.of()));
         };
+        // 只有线上启用七层网格时才查询 waypoint 上报的内部流量。
         AppCanaryMetricsView.Group internal = AppSettings.isL7(live.app())
                 ? group.apply(MetricsService.REPORTER_WAYPOINT) : null;
+        // 只有配有网关入口的服务才查询网关上报的外部流量。
         AppCanaryMetricsView.Group external = AppServiceDesired.gatewayProtocol(liveService) != null
                 ? group.apply(MetricsService.REPORTER_GATEWAY) : null;
         return new AppCanaryMetricsView(w, protocol, internal, external);
@@ -241,10 +278,12 @@ public class AppCanaryService {
         Map<String, Map<String, Object>> services = new TreeMap<>(c.live.services());
         services.put(c.key, service);
         AppSnapshot next = new AppSnapshot(services, c.live.dependencies(), c.live.app());
+        // 用仅替换了目标服务的完整快照执行发布前校验。
         List<String> problems = pipeline.validate(c.app, next);
         if (!problems.isEmpty()) {
             throw error(String.join("；", problems));
         }
+        // 复用发布事务校验线上版本，并执行晋升或回退附带的草稿写入。
         return releases.launch(c.app, c.authorization, c.plannedLive, next.toJson(), type, null, note, operator,
                 writes);
     }

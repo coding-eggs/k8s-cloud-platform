@@ -1,5 +1,8 @@
 package com.coding.k8sserver.components;
 
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.k8s.dto.CalicoHostEndpointStatusDTO;
 import com.coding.common.models.k8s.dto.ReleaseInstallSpecDTO;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
@@ -101,10 +104,10 @@ public final class CalicoHostEndpoints {
             }
             CalicoHostEndpointStatusDTO live = status(client);
             if (!live.editable()) {
-                throw new IllegalStateException(live.reason());
+                throw new CloudPlatformException(EnumResponseType.ERROR, live.reason());
             }
             if (!live.resourceVersion().equals(spec.getCalicoHostEndpointResourceVersion())) {
-                throw new IllegalStateException("HostEndpoint 配置已变化，请刷新后重试");
+                throw new CloudPlatformException(EnumResponseType.ERROR, "HostEndpoint 配置已变化，请刷新后重试");
             }
             if (requested.equals(live.enabled())) {
                 return Optional.empty();
@@ -129,7 +132,7 @@ public final class CalicoHostEndpoints {
         String createDefault = values.path("createDefaultHostEndpoint").asString("");
         if (!("Enabled".equals(autoCreate) || "Disabled".equals(autoCreate))
                 || !("Enabled".equals(createDefault) || "Disabled".equals(createDefault))) {
-            throw new IllegalStateException("Calico HostEndpoint 默认配置无效，请检查 " + file);
+            throw new CloudPlatformException(EnumResponseType.ERROR, "Calico HostEndpoint 默认配置无效，请检查 Chart 默认值");
         }
         return Optional.of(new CalicoHostEndpoints(config,
                 Map.of("autoCreate", "Enabled", "createDefaultHostEndpoint", createDefault), null));
@@ -146,7 +149,8 @@ public final class CalicoHostEndpoints {
                     current = config.waitUntilCondition(Objects::nonNull, 3, TimeUnit.MINUTES);
                 }
                 if (current == null || current.get("spec", "controllers", "node") == null) {
-                    throw new IllegalStateException("KubeControllersConfiguration/default 的 node 控制器未就绪");
+                    throw new CloudPlatformException(EnumResponseType.ERROR,
+                            "KubeControllersConfiguration/default 的 node 控制器未就绪");
                 }
                 if (matches(current)) {
                     return;
@@ -158,16 +162,18 @@ public final class CalicoHostEndpoints {
             GenericKubernetesResource updated =
                     config.patch(PatchContext.of(PatchType.JSON_MERGE), Serialization.asJson(patch));
             if (!matches(updated)) {
-                throw new IllegalStateException("写入后核对 HostEndpoint 配置未通过");
+                throw new CloudPlatformException(EnumResponseType.ERROR, "写入后核对 HostEndpoint 配置未通过");
             }
         } catch (KubernetesClientTimeoutException e) {
-            throw new IllegalStateException("Calico 已安装，但 HostEndpoint 初始化超时，请检查 calico-kube-controllers "
-                    + "和 KubeControllersConfiguration/default", e);
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR,
+                    "Calico 已安装，但 HostEndpoint 初始化超时，请检查 calico-kube-controllers "
+                            + "和 KubeControllersConfiguration/default", e);
         } catch (RuntimeException e) {
-            String cause = e instanceof KubernetesClientException k && k.getCode() == 409
-                    ? "配置已变化，请刷新后重试。" : "";
-            throw new IllegalStateException("Calico 已安装，但 HostEndpoint 配置写入失败，请检查 "
-                    + "KubeControllersConfiguration/default：" + cause + e.getMessage(), e);
+            // 409 表示读取后版本已变化，不能覆盖其他请求刚提交的配置。
+            String reason = e instanceof KubernetesClientException k && k.getCode() == 409
+                    ? "配置已变化，请刷新后重试" : FailureDiagnostics.businessMessage(e, "请检查 KubeControllersConfiguration/default");
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR,
+                    "Calico 已安装，但 HostEndpoint 配置写入失败，" + reason, e);
         }
     }
 

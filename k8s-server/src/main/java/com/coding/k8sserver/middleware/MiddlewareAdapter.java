@@ -221,17 +221,17 @@ public interface MiddlewareAdapter {
      * 实例<b>实际部署</b>的版本（列表 / 详情「版本」列的数据源）。
      *
      * <p>平台只给 ES / Kafka / Milvus 做版本下拉，台账里记的就是它；其余中间件（Redis / MySQL / PG /
-     * RabbitMQ / Nacos）的版本由 Operator 或 chart 决定，台账里没有，只能看线上。默认取第一个 Pod
-     * 首个容器的镜像 tag —— Pod 的 containers 顺序是主容器在前、exporter 之类边车在后。
+     * RabbitMQ / Nacos）的部署版本可从线上 Pod 推断。默认从首个非空容器镜像解析标签。
      *
      * @param pods 该实例的 Pod（调用方已按 statusSelector 列出，可能为空）
      * @return null = 推不出来（还没有 Pod / 镜像没有 tag），调用方保留台账值
      */
     default String deployedVersion(GenericKubernetesResource live, List<Pod> pods) {
+        // 按 Pod 和容器顺序找到首个非空镜像，只从这一条解析标签，缺少标签时返回空值。
         return imageTag(firstImage(pods));
     }
 
-    /** 第一个有容器镜像的 Pod 的首个容器镜像（Pod 的 containers 顺序 = 主容器在前）。 */
+    /** 按 Pod 和容器的现有顺序查找首个非空镜像。 */
     static String firstImage(List<Pod> pods) {
         if (pods == null) {
             return null;

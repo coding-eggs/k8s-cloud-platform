@@ -1,8 +1,13 @@
 package com.coding.platformapi.registry;
 
+import com.coding.common.exception.CloudPlatformException;
+import java.io.IOException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.client.MockRestServiceServer;
@@ -19,6 +24,7 @@ import static org.springframework.http.MediaType.APPLICATION_JSON;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withException;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
@@ -221,5 +227,49 @@ class HarborAdminClientTest {
 
         client.deleteRobotByName(BASE, "admin", "pw", 7L, "robot$t-acme+ci");
         server.verify();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @ExtendWith(OutputCaptureExtension.class)
+    void transportErrorsOmitHarborResponseAndAddress(boolean robotList, CapturedOutput output) {
+        server.expect(request -> { }).andRespond(withException(new IOException("private-harbor")));
+        assertThatThrownBy(() -> {
+            if (robotList) {
+                client.deleteRobotByName(BASE, "admin", "fixture", 7L, "robot");
+            } else {
+                client.findProjectId(BASE, "admin", "fixture", PROJECT);
+            }
+        }).isInstanceOf(CloudPlatformException.class).hasMessageContaining("Harbor")
+                .hasMessageContaining("查询").hasMessageNotContaining("解析")
+                .hasMessageNotContaining("private-harbor").hasMessageNotContaining(BASE);
+        server.verify();
+        assertThat(output.getAll()).doesNotContain("private-harbor");
+    }
+
+    @Test
+    void robotProbeNeverStoresNetworkExceptionInSyncResult() {
+        server.expect(request -> { }).andRespond(withException(new IOException("private-harbor")));
+        assertThat(client.probeRobot(BASE, PROJECT, "fixture", "fixture"))
+                .isNotBlank().doesNotContain("private-harbor", BASE);
+        server.verify();
+    }
+
+    /** 有明确 JSON 解码异常时提示响应格式问题，连接失败单独报告查询阶段。 */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @ExtendWith(OutputCaptureExtension.class)
+    void malformedHarborPayloadIdentifiesParsingWithoutContent(boolean robots, CapturedOutput output) {
+        server.expect(request -> { }).andRespond(withSuccess("private-harbor-json", APPLICATION_JSON));
+        assertThatThrownBy(() -> {
+            if (robots) {
+                client.deleteRobotByName(BASE, "admin", "fixture", 7L, "robot");
+            } else {
+                client.findProjectId(BASE, "admin", "fixture", PROJECT);
+            }
+        }).isInstanceOf(CloudPlatformException.class).hasMessageContaining("解析 Harbor")
+                .hasMessageNotContaining("private-harbor-json");
+        server.verify();
+        assertThat(output.getAll()).doesNotContain("private-harbor-json");
     }
 }

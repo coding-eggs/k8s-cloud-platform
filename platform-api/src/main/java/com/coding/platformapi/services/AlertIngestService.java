@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.mapper.k8s.PlatformAlertEventMapper;
 import com.coding.data.models.k8s.PlatformAlertEvent;
@@ -101,7 +102,7 @@ public class AlertIngestService {
                 }
                 out.add(stored == null ? row : stored);
             } catch (RuntimeException e) {
-                log.error("告警落库或回查失败（cluster={} alertname={}）", clusterId, row.getAlertname(), e);
+                log.error("告警落库或回查失败，集群={}", clusterId, FailureDiagnostics.diagnostic(e));
                 failure = e;
             }
         }
@@ -168,7 +169,8 @@ public class AlertIngestService {
                         clusterId, namespace);
             }
         } catch (Exception e) {
-            log.warn("反查命名空间分配失败（cluster={} namespace={}）: {}", clusterId, namespace, e.getMessage());
+            log.warn("反查命名空间分配失败（cluster={} namespace={}）",
+                    clusterId, namespace, FailureDiagnostics.diagnostic(e));
         }
     }
 
@@ -212,7 +214,7 @@ public class AlertIngestService {
         try {
             return jsonMapper.writeValueAsString(map);
         } catch (Exception e) {
-            log.warn("序列化 labels/annotations 失败: {}", e.getMessage());
+            log.warn("序列化 labels/annotations 失败", FailureDiagnostics.diagnostic(e));
             return null;
         }
     }

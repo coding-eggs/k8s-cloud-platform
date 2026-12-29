@@ -75,7 +75,7 @@ public class CoreV1StorageClassOperations implements ClusterOperations<StorageCl
                     .filter(Objects::nonNull)
                     .collect(Collectors.toSet());
         } catch (Exception e) {
-            log.warn("读 CSIDriver 名单失败 —— 扩容能力一律按「没有执行方」算：{}", e.getMessage());
+            log.warn("读 CSIDriver 名单失败 —— 扩容能力一律按「没有执行方」算，异常类型={}", e.getClass().getSimpleName());
             return Set.of();
         }
     }
@@ -119,6 +119,7 @@ public class CoreV1StorageClassOperations implements ClusterOperations<StorageCl
             throw new CloudPlatformException(EnumResponseType.SEARCH_K8S_REQUIRE_NAME_AND_NAMESPACE);
         }
         StorageClassDTO dto = converter.revert(client.storage().v1().storageClasses().withName(name).get());
+        // 结合存储类扩容开关与已注册 CSI 驱动判断能力，读取不到驱动名单时不标记为 CSI。
         fillExpansion(dto, csiDriverNames(client));
         return dto;
     }

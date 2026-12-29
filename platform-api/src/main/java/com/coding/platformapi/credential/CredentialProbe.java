@@ -32,6 +32,7 @@ public final class CredentialProbe {
      * 这里对称处理。`host:port/...` 这种写法（自建 GitLab / 本地 Harbor 常见）也能一并救回。
      */
     public static String gitProbeUrl(String repoUrl) {
+        // 去掉仓库地址末尾的斜杠，缺少协议时补 HTTPS，再拼接 Git 引用查询路径。
         return withScheme(stripTrailingSlashes(repoUrl)) + "/info/refs?service=git-upload-pack";
     }
 

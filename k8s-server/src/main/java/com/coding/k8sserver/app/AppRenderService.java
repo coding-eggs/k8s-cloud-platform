@@ -1,5 +1,9 @@
 package com.coding.k8sserver.app;
 
+import com.coding.common.exception.BusinessValidationException;
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.app.AppNodeDTO;
 import com.coding.common.models.app.AppGpuRequest;
 import com.coding.common.models.app.AppInjectDTO;
@@ -19,6 +23,7 @@ import com.coding.k8sserver.helm.ChartBundle;
 import com.coding.k8sserver.helm.HelmResult;
 import com.coding.k8sserver.helm.HelmRunner;
 import com.coding.k8sserver.helm.HelmValuesFile;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.dataformat.yaml.YAMLMapper;
@@ -37,6 +42,7 @@ import java.util.Set;
  * <p>为什么合并成单份 manifest：apply 走一次 SSA（fieldManager=platform-app），局部失败时平台台账与
  * 集群状态更容易对齐；prune 的差集计算也只有一处。
  */
+@Slf4j
 @Service
 public class AppRenderService {
 
@@ -83,9 +89,14 @@ public class AppRenderService {
                 // 仅汇总本次渲染的清单，未参与发布的线上对象此时还未合入。
                 gpu.check(req.getClusterId(), req.getContext().tenantId(), context.manifest(), context.quota);
             }
+        } catch (BusinessValidationException invalid) {
+            // 应用表单、调度和 GPU 校验会直接给出需要修改的字段和限制。
+            context.problems.add(AppProblemDTO.error(null, invalid.getMessage()));
         } catch (RuntimeException e) {
             // 运行时异常中止后续节点，但已收集的文档仍需检查，保留服务也要核对。
-            context.problems.add(AppProblemDTO.error(null, e.getMessage()));
+            log.warn("应用渲染中断", FailureDiagnostics.diagnostic(e));
+            String message = FailureDiagnostics.businessMessage(e, "应用渲染失败，请检查模板和集群配置");
+            context.problems.add(AppProblemDTO.error(null, message));
         }
 
         // 静态检查只针对本次发布的资源，问题按发现顺序追加。
@@ -136,7 +147,7 @@ public class AppRenderService {
             HelmValuesFile.delete(values);
         }
         if (!rendered.ok()) {
-            context.problems.add(AppProblemDTO.error(node.getKey(), "渲染失败：" + rendered.output()));
+            context.problems.add(AppProblemDTO.error(node.getKey(), rendered.failureMessage("渲染失败")));
             return List.of();
         }
         // 即使 Helm 正常退出，某个已选节点没有产生资源也必须阻断，避免旧资源被差集清理。
@@ -336,7 +347,8 @@ public class AppRenderService {
         try {
             return HelmValuesFile.write("app-values-", YAML.writeValueAsString(values));
         } catch (Exception e) {
-            throw new IllegalStateException("写临时 values 失败", e);
+            // 文件清理和内部诊断需要原始原因。外层只保存固定业务提示并脱敏记录。
+            throw new CloudPlatformException(EnumResponseType.ERROR.getCode(), "写入应用临时 values 文件失败", e);
         }
     }
 

@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.data.mapper.system.PlatformAppExecutionLogMapper;
 import com.coding.data.models.system.PlatformAppExecution;
 import com.coding.data.models.system.PlatformAppExecutionLog;
@@ -58,7 +59,7 @@ public class AppExecutionJournal {
                 return;
             }
         } catch (RuntimeException ex) {
-            log.warn("读发布日志失败（执行 {}）：{}", e.getId(), ex.getMessage());
+            log.warn("读发布日志失败（执行 {}）", e.getId(), FailureDiagnostics.diagnostic(ex));
             return;
         }
         append(e, stage, INFO, message);
@@ -88,7 +89,7 @@ public class AppExecutionJournal {
             row.setCreatedAt(new Date());
             logs.insert(row);
         } catch (RuntimeException ex) {
-            log.warn("写发布日志失败（执行 {}）：{}", e.getId(), ex.getMessage());
+            log.warn("写发布日志失败（执行 {}）", e.getId(), FailureDiagnostics.diagnostic(ex));
         }
     }
 

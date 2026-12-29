@@ -45,6 +45,7 @@ public class GatewayClassRefsController implements AccessBoundaryAware {
         accessResolver.assertClusterAccess(clusterId);
         ClusterOperations<GatewayClassDTO> ops =
                 operationsFactory.getClusterOperation(ResourceType.GATEWAY_CLASS, clusterId);
+        // 候选列表仅保留名称、控制器和说明，不返回完整 GatewayClass 配置。
         return new ResponseData<>(ops.list(null, null).stream().map(source -> {
             GatewayClassDTO ref = new GatewayClassDTO();
             ref.setName(source.getName());

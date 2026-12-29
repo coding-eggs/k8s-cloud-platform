@@ -54,8 +54,11 @@ public class WorkloadValidator {
             ProjectedVolumeValidator.validate(volume);
         }
 
+        // 先检查探针、生命周期等互斥条件，并清除当前更新策略不适用的字段。
         validateA(spec, kind, dto);   // A 互斥/条件（含忽略类字段就地置 null）
+        // 在整理后的配置上校验探针阈值、滚动更新参数和资源数量等取值。
         validateB(spec, kind, dto);   // B 取值约束（含 B4 严格 quantity）
+        // 最后检查名称唯一性和引用关系，避免配置引用未声明的资源。
         validateC(spec, kind, dto);   // C 唯一性/引用完整性
     }
 
@@ -82,6 +85,7 @@ public class WorkloadValidator {
         // A2/A3 主容器与 restartable init sidecar。
         for (ContainerDTO c : allContainers(spec)) {
             String ctx = "容器「" + c.getName() + "」";
+            // 三类探针分别校验，未配置的探针跳过，已配置的只能选择一种探测方式。
             checkExactlyOneHandler(c.getLivenessProbe(), ctx + " livenessProbe");
             checkExactlyOneHandler(c.getReadinessProbe(), ctx + " readinessProbe");
             checkExactlyOneHandler(c.getStartupProbe(), ctx + " startupProbe");

@@ -12,11 +12,17 @@ import io.fabric8.kubernetes.api.model.apps.ControllerRevision;
 import io.fabric8.kubernetes.api.model.apps.ControllerRevisionBuilder;
 import io.fabric8.kubernetes.api.model.apps.DaemonSet;
 import io.fabric8.kubernetes.api.model.apps.DaemonSetBuilder;
+import io.fabric8.kubernetes.api.model.apps.Deployment;
+import io.fabric8.kubernetes.api.model.apps.DeploymentBuilder;
 import io.fabric8.kubernetes.api.model.apps.ReplicaSet;
 import io.fabric8.kubernetes.api.model.apps.ReplicaSetBuilder;
+import io.fabric8.kubernetes.api.model.apps.StatefulSet;
 import io.fabric8.kubernetes.api.model.apps.StatefulSetBuilder;
 import io.fabric8.kubernetes.client.utils.Serialization;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -84,8 +90,23 @@ class WorkloadOperationsActionsTest {
         ReplicaSet b = rs("web-2", "2", "Deployment", "web", "same:v1");
         b.getMetadata().getAnnotations().remove("kubernetes.io/change-cause");
         b.getSpec().getTemplate().getSpec().getContainers().get(0).setArgs(List.of("private-script"));
-        List<WorkloadRevisionDTO> result = WorkloadOperations.deploymentRevisions(List.of(b, a), "web", "2");
+        List<WorkloadRevisionDTO> result = WorkloadOperations.deploymentRevisions(List.of(b, a), deployment("2"));
         assertThat(result.get(0).getChangeCause()).contains("启动参数").doesNotContain("private-script");
+    }
+
+    private Deployment deployment(String currentRevision) {
+        return new DeploymentBuilder().withNewMetadata().withNamespace("ns").withName("web").withUid("web-uid")
+                .addToAnnotations(WorkloadOperations.REVISION_ANNOTATION, currentRevision).endMetadata().build();
+    }
+
+    private StatefulSet statefulSet(PodTemplateSpec live) {
+        return new StatefulSetBuilder().withNewMetadata().withNamespace("ns").withName("web").withUid("web-uid")
+                .endMetadata().withNewSpec().withTemplate(live).endSpec().build();
+    }
+
+    private DaemonSet daemonSet() {
+        return new DaemonSetBuilder().withNewMetadata().withNamespace("ns").withName("ds").withUid("ds-uid")
+                .endMetadata().build();
     }
 
     private ReplicaSet rs(String name, String revision, String ownerKind, String ownerName, String image) {
@@ -100,7 +121,8 @@ class WorkloadOperationsActionsTest {
                 .endSpec().endTemplate().endSpec();
         if (ownerKind != null) {
             b.editMetadata().addNewOwnerReference()
-                    .withKind(ownerKind).withName(ownerName).withController(true).endOwnerReference().endMetadata();
+                    .withKind(ownerKind).withName(ownerName).withUid(ownerName + "-uid")
+                    .withController(true).endOwnerReference().endMetadata();
         }
         return b.build();
     }
@@ -113,7 +135,7 @@ class WorkloadOperationsActionsTest {
                 rs("other-9", "9", "Deployment", "other", "nginx:9.9"),   // 别的工作负载的
                 rs("stray-3", "3", null, null, "nginx:3.3"));             // 没有 ownerReference 的野 RS
 
-        List<WorkloadRevisionDTO> out = WorkloadOperations.deploymentRevisions(rsList, "web", "1");
+        List<WorkloadRevisionDTO> out = WorkloadOperations.deploymentRevisions(rsList, deployment("1"));
 
         assertThat(out).extracting(WorkloadRevisionDTO::getRevision).containsExactly(2L, 1L);
         assertThat(out.get(0).getImages()).containsExactly("nginx:1.25");
@@ -125,7 +147,7 @@ class WorkloadOperationsActionsTest {
 
     @Test
     void deployment_revisions_of_workload_without_history_is_empty() {
-        assertThat(WorkloadOperations.deploymentRevisions(new ArrayList<>(), "web", "1")).isEmpty();
+        assertThat(WorkloadOperations.deploymentRevisions(new ArrayList<>(), deployment("1"))).isEmpty();
     }
 
     // ==================== 历史版本：ControllerRevision（STS/DS） ====================
@@ -143,7 +165,8 @@ class WorkloadOperationsActionsTest {
         return new ControllerRevisionBuilder()
                 .withNewMetadata().withName(name).withNamespace("ns")
                 .withCreationTimestamp("2026-10-03T00:00:00Z")
-                .addNewOwnerReference().withKind(ownerKind).withName(ownerName).withController(true).endOwnerReference()
+                .addNewOwnerReference().withKind(ownerKind).withName(ownerName).withUid(ownerName + "-uid")
+                .withController(true).endOwnerReference()
                 .endMetadata()
                 .withRevision(revision)
                 .withData(data)
@@ -158,7 +181,7 @@ class WorkloadOperationsActionsTest {
                 cr("web-2", 2, "StatefulSet", "web", live),
                 cr("other-5", 5, "StatefulSet", "other", template("nginx:9.9")));
 
-        List<WorkloadRevisionDTO> out = WorkloadOperations.workloadRevisions(crs, "web", live);
+        List<WorkloadRevisionDTO> out = WorkloadOperations.workloadRevisions(crs, statefulSet(live));
 
         assertThat(out).extracting(WorkloadRevisionDTO::getRevision).containsExactly(2L, 1L);
         assertThat(out).extracting(WorkloadRevisionDTO::getCurrent).containsExactly(true, false);
@@ -167,13 +190,39 @@ class WorkloadOperationsActionsTest {
 
     // ==================== 回滚：定位目标版本的 pod 模板 ====================
 
+    /** 缺失、空白、非数字和溢出的版本注解都应被略过，列表中可见的目标仍能回滚。 */
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"  ", "oops", "9223372036854775808"})
+    void deploymentRollbackSkipsInvalidRevisionsLikeHistory(String invalidRevision) {
+        ReplicaSet invalid = rs("web-invalid", "1", "Deployment", "web", "invalid");
+        Map<String, String> annotations = invalid.getMetadata().getAnnotations();
+        if (invalidRevision == null) {
+            annotations.remove(WorkloadOperations.REVISION_ANNOTATION);
+        } else {
+            annotations.put(WorkloadOperations.REVISION_ANNOTATION, invalidRevision);
+        }
+        ReplicaSet target = rs("web-2", "2", "Deployment", "web", "nginx:1.24");
+        List<ReplicaSet> history = List.of(invalid,
+                rs("other-2", "2", "Deployment", "other", "other-image"),
+                rs("web-3", "3", "Deployment", "web", "nginx:1.25"), target);
+
+        assertThat(WorkloadOperations.deploymentRevisions(history, deployment("3")))
+                .extracting(WorkloadRevisionDTO::getRevision).containsExactly(3L, 2L);
+        PodTemplateSpec selected = WorkloadOperations.deploymentRevisionTemplate(history, deployment("3"), 2L);
+
+        assertThat(selected).isNotSameAs(target.getSpec().getTemplate());
+        assertThat(selected.getSpec().getContainers().getFirst().getImage()).isEqualTo("nginx:1.24");
+        assertThat(WorkloadOperations.deploymentRevisionTemplate(history, deployment("3"), 0L)).isNull();
+    }
+
     @Test
     void deployment_revision_template_finds_target_replicaset() {
         List<ReplicaSet> rsList = List.of(
                 rs("web-1", "1", "Deployment", "web", "nginx:1.24"),
                 rs("web-2", "2", "Deployment", "web", "nginx:1.25"));
 
-        PodTemplateSpec tpl = WorkloadOperations.deploymentRevisionTemplate(rsList, "web", 1L);
+        PodTemplateSpec tpl = WorkloadOperations.deploymentRevisionTemplate(rsList, deployment("3"), 1L);
 
         assertThat(tpl.getSpec().getContainers().get(0).getImage()).isEqualTo("nginx:1.24");
     }
@@ -182,7 +231,7 @@ class WorkloadOperationsActionsTest {
     void deployment_revision_template_is_null_when_revision_gone() {
         List<ReplicaSet> rsList = List.of(rs("web-1", "1", "Deployment", "web", "nginx:1.24"));
 
-        assertThat(WorkloadOperations.deploymentRevisionTemplate(rsList, "web", 7L)).isNull();
+        assertThat(WorkloadOperations.deploymentRevisionTemplate(rsList, deployment("3"), 7L)).isNull();
     }
 
     /**
@@ -192,9 +241,10 @@ class WorkloadOperationsActionsTest {
     @Test
     void deployment_revision_template_strips_pod_template_hash() {
         ReplicaSet withHash = new ReplicaSetBuilder()
-                .withNewMetadata().withName("web-1")
+                .withNewMetadata().withName("web-1").withNamespace("ns")
                 .addToAnnotations("deployment.kubernetes.io/revision", "1")
-                .addNewOwnerReference().withKind("Deployment").withName("web").withController(true).endOwnerReference()
+                .addNewOwnerReference().withKind("Deployment").withName("web").withUid("web-uid")
+                .withController(true).endOwnerReference()
                 .endMetadata()
                 .withNewSpec().withNewTemplate()
                 .withNewMetadata()
@@ -205,7 +255,7 @@ class WorkloadOperationsActionsTest {
                 .endTemplate().endSpec()
                 .build();
 
-        PodTemplateSpec tpl = WorkloadOperations.deploymentRevisionTemplate(List.of(withHash), "web", 1L);
+        PodTemplateSpec tpl = WorkloadOperations.deploymentRevisionTemplate(List.of(withHash), deployment("3"), 1L);
 
         assertThat(tpl.getMetadata().getLabels()).containsEntry("app", "web").doesNotContainKey("pod-template-hash");
     }
@@ -214,7 +264,7 @@ class WorkloadOperationsActionsTest {
     void controller_revision_template_reads_typed_data() {
         List<ControllerRevision> crs = List.of(cr("web-1", 1, "StatefulSet", "web", template("nginx:1.24")));
 
-        PodTemplateSpec tpl = WorkloadOperations.controllerRevisionTemplate(crs, "web", "statefulset", 1L);
+        PodTemplateSpec tpl = WorkloadOperations.controllerRevisionTemplate(crs, statefulSet(null), 1L);
 
         assertThat(tpl.getSpec().getContainers().get(0).getImage()).isEqualTo("nginx:1.24");
     }
@@ -230,13 +280,14 @@ class WorkloadOperationsActionsTest {
         Map<String, Object> raw = Serialization.jsonMapper().readValue(Serialization.asJson(ds), Map.class);
         ControllerRevision cr = new ControllerRevisionBuilder()
                 .withNewMetadata().withName("ds-1").withNamespace("ns")
-                .addNewOwnerReference().withKind("DaemonSet").withName("ds").withController(true).endOwnerReference()
+                .addNewOwnerReference().withKind("DaemonSet").withName("ds").withUid("ds-uid")
+                .withController(true).endOwnerReference()
                 .endMetadata()
                 .withRevision(1L)
                 .withData(raw)
                 .build();
 
-        PodTemplateSpec tpl = WorkloadOperations.controllerRevisionTemplate(List.of(cr), "ds", "daemonset", 1L);
+        PodTemplateSpec tpl = WorkloadOperations.controllerRevisionTemplate(List.of(cr), daemonSet(), 1L);
 
         assertThat(tpl.getSpec().getContainers().get(0).getImage()).isEqualTo("busybox:1.36");
     }
@@ -245,26 +296,41 @@ class WorkloadOperationsActionsTest {
     void controller_revision_template_is_null_when_revision_gone() {
         List<ControllerRevision> crs = List.of(cr("web-1", 1, "StatefulSet", "web", template("nginx:1.24")));
 
-        assertThat(WorkloadOperations.controllerRevisionTemplate(crs, "web", "statefulset", 9L)).isNull();
+        assertThat(WorkloadOperations.controllerRevisionTemplate(crs, statefulSet(null), 9L)).isNull();
     }
 
     /** 变更说明是集群里已有的才回显；平台不写这个注解，故缺失是常态不是异常 */
     @Test
     void change_cause_is_optional() {
         ReplicaSet plain = new ReplicaSetBuilder()
-                .withNewMetadata().withName("web-1")
+                .withNewMetadata().withName("web-1").withNamespace("ns")
                 .addToAnnotations("deployment.kubernetes.io/revision", "1")
-                .addNewOwnerReference().withKind("Deployment").withName("web").withController(true).endOwnerReference()
+                .addNewOwnerReference().withKind("Deployment").withName("web").withUid("web-uid")
+                .withController(true).endOwnerReference()
                 .endMetadata()
                 .withNewSpec().withNewTemplate().withNewSpec().addToContainers(container("app", "nginx:1.24"))
                 .endSpec().endTemplate().endSpec()
                 .build();
 
-        List<WorkloadRevisionDTO> out = WorkloadOperations.deploymentRevisions(List.of(plain), "web", "1");
+        List<WorkloadRevisionDTO> out = WorkloadOperations.deploymentRevisions(List.of(plain), deployment("1"));
 
         assertThat(out).hasSize(1);
         assertThat(out.get(0).getChangeCause()).isNull();
         assertThat(out.get(0).getImages()).containsExactly("nginx:1.24");
+    }
+
+    /** 历史补丁明确声明另一种控制器时，即使属主字段看似正确也不能选用它的模板。 */
+    @Test
+    void explicitControllerPayloadKindMustMatchItsOwner() {
+        ControllerRevision typed = cr("web-1", 1, "StatefulSet", "web", template("web"));
+        typed.setData(new DaemonSetBuilder().withNewSpec().withTemplate(template("agent")).endSpec().build());
+        ControllerRevision raw = cr("ds-2", 2, "DaemonSet", "ds", template("agent"));
+        raw.setData(Map.of("kind", "StatefulSet", "spec", Map.of("template", template("web"))));
+
+        assertThat(WorkloadOperations.controllerRevisionTemplate(List.of(typed), statefulSet(null), 1L)).isNull();
+        assertThat(WorkloadOperations.controllerRevisionTemplate(List.of(raw), daemonSet(), 2L)).isNull();
+        assertThat(WorkloadOperations.workloadRevisions(List.of(typed), statefulSet(null))).isEmpty();
+        assertThat(WorkloadOperations.workloadRevisions(List.of(raw), daemonSet())).isEmpty();
     }
 
     /** StatefulSet/DaemonSet 的 kind 复原（typed data 是 DaemonSet 时不能按 StatefulSet 解） */
@@ -272,13 +338,14 @@ class WorkloadOperationsActionsTest {
     void daemon_set_controller_revision_works_too() {
         ControllerRevision cr = new ControllerRevisionBuilder()
                 .withNewMetadata().withName("ds-2").withNamespace("ns")
-                .addNewOwnerReference().withKind("DaemonSet").withName("ds").withController(true).endOwnerReference()
+                .addNewOwnerReference().withKind("DaemonSet").withName("ds").withUid("ds-uid")
+                .withController(true).endOwnerReference()
                 .endMetadata()
                 .withRevision(2L)
                 .withData(new DaemonSetBuilder().withNewSpec().withTemplate(template("agent:2")).endSpec().build())
                 .build();
 
-        PodTemplateSpec tpl = WorkloadOperations.controllerRevisionTemplate(List.of(cr), "ds", "daemonset", 2L);
+        PodTemplateSpec tpl = WorkloadOperations.controllerRevisionTemplate(List.of(cr), daemonSet(), 2L);
 
         assertThat(tpl.getSpec().getContainers().get(0).getImage()).isEqualTo("agent:2");
     }

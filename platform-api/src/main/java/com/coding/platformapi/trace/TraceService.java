@@ -46,6 +46,7 @@ public class TraceService {
     /** 按集群/服务/时间查 trace 列表。 */
     public List<TraceSummaryDTO> search(TraceSearchRequest req, String forcedTenantId) {
         TraceSearchRequest r = req == null ? new TraceSearchRequest() : req;
+        // 令牌租户优先于请求租户，先解析可访问的分配范围再向 Tempo 发起搜索。
         return tempo.search(r, scopes(StringUtils.hasText(forcedTenantId) ? forcedTenantId : r.getTenantId()));
     }
 
@@ -57,11 +58,13 @@ public class TraceService {
     public List<String> serviceNames(String clusterName, String namespace, Long start, Long end,
                                      String requestedTenantId, String forcedTenantId) {
         String tenant = StringUtils.hasText(forcedTenantId) ? forcedTenantId : requestedTenantId;
+        // 将生效租户的分配范围同时用于服务名查询，不能只按集群和命名空间名称筛选。
         return tempo.serviceNames(clusterName, namespace, start, end, scopes(tenant));
     }
 
     /** 查看一条 trace 的完整调用链（span 列表按开始时间排序）。 */
     public TraceDetailDTO get(String traceId, String forcedTenantId) {
+        // 先解析登录租户的可用分配，租户没有可用范围时在查询 Tempo 前拒绝。
         List<TraceScope> scopes = scopes(forcedTenantId);
         TraceDetailDTO detail = tempo.get(traceId);
         if (detail.getSpans() == null || detail.getSpans().isEmpty()) {
@@ -70,6 +73,7 @@ public class TraceService {
         if (scopes.isEmpty()) {
             return detail;
         }
+        // 逐个核对 span 的集群、命名空间和分配 ID，跨租户链路只保留当前可见的部分。
         List<SpanDTO> visible = detail.getSpans().stream()
                 .filter(span -> inScope(scopes, span))
                 .toList();

@@ -111,6 +111,7 @@ public class MetricsService implements AutoCloseable {
     /** 查询 Pod 的 CPU 指标。 */
     public MetricSeriesResponse podCpu(WorkloadMetricsRequest req) {
         String sql = String.format(MetricQuery.POD_CPU_USED.sql(), clusterName(req.getClusterId()), AppMonitorQueries.literal(req.getNamespace()), AppMonitorQueries.literal(req.getName()));
+        // 汇总各容器在每个采样点前两分钟的平均 CPU 用量，按 Pod 返回一条曲线。
         return new MetricSeriesResponse("核", List.of(toSeries("用量", query(sql, req))));
     }
 
@@ -118,6 +119,7 @@ public class MetricsService implements AutoCloseable {
     public MetricSeriesResponse podMemory(WorkloadMetricsRequest req) {
         String sql = String.format(MetricQuery.POD_MEMORY_USED.sql(),
                 clusterName(req.getClusterId()), AppMonitorQueries.literal(req.getNamespace()), AppMonitorQueries.literal(req.getName()));
+        // 汇总 Pod 内容器的内存工作集，排除名为 POD 的基础容器。
         return new MetricSeriesResponse("字节", List.of(toSeries("用量", query(sql, req))));
     }
 
@@ -150,24 +152,33 @@ public class MetricsService implements AutoCloseable {
      * @throws CloudPlatformException 目标集群不存在或已删除
      */
     public MetricSeriesResponse workloadCpu(WorkloadMetricsRequest req) {
+        // Deployment 需先查找关联的 ReplicaSet，其他工作负载直接使用自己的名称。
         Owner o = resolveOwner(req);
+        // 用 Pod 的直接属主和所属命名空间限定 CPU 聚合范围。
         String sql = workloadSql(MetricQuery.WORKLOAD_CPU_USED, req, o);
+        // 将聚合结果转换为单条用量曲线，CPU 以核为单位。
         return new MetricSeriesResponse("核", List.of(toSeries("用量", query(sql, req))));
     }
 
     /** 查询工作负载内存指标序列。 */
     public MetricSeriesResponse workloadMemory(WorkloadMetricsRequest req) {
+        // 先确定 Pod 的直接属主，避免用 Deployment 名称直接匹配 Pod 控制器。
         Owner o = resolveOwner(req);
+        // 用同一属主的名称表达式汇总工作负载下的内存使用量。
         String sql = workloadSql(MetricQuery.WORKLOAD_MEMORY_USED, req, o);
+        // 将查询结果作为一条按字节计的内存曲线返回。
         return new MetricSeriesResponse("字节", List.of(toSeries("用量", query(sql, req))));
     }
 
     /** 查询工作负载网络指标序列。 */
     public MetricSeriesResponse workloadNetwork(WorkloadMetricsRequest req) {
+        // 一次解析 Pod 归属，接收和发送使用相同的工作负载范围。
         Owner o = resolveOwner(req);
         // 接收与发送查询复用同一组直接属主，避免对同一个 Deployment 重复查询 ReplicaSet。
         String rx = workloadSql(MetricQuery.WORKLOAD_NETWORK_RECEIVE, req, o);
+        // 发送方向使用独立的发送量模板，沿用接收方向的属主条件。
         String tx = workloadSql(MetricQuery.WORKLOAD_NETWORK_TRANSMIT, req, o);
+        // 两次查询分别生成 RX 和 TX 曲线，不合并收发方向的流量。
         return new MetricSeriesResponse("字节/秒", List.of(
                 toSeries("RX", query(rx, req)),
                 toSeries("TX", query(tx, req))));
@@ -175,9 +186,13 @@ public class MetricsService implements AutoCloseable {
 
     /** 查询工作负载磁盘指标序列。 */
     public MetricSeriesResponse workloadDisk(WorkloadMetricsRequest req) {
+        // 先确定参与磁盘统计的 Pod 属主，读写查询共用这次解析结果。
         Owner o = resolveOwner(req);
+        // 按选定属主聚合读取速率。
         String read = workloadSql(MetricQuery.WORKLOAD_DISK_READ, req, o);
+        // 写入速率沿用相同的属主筛选，单独使用写入指标。
         String write = workloadSql(MetricQuery.WORKLOAD_DISK_WRITE, req, o);
+        // 读写结果分别转成字节每秒的曲线，保持先读后写的顺序。
         return new MetricSeriesResponse("字节/秒", List.of(
                 toSeries("读", query(read, req)),
                 toSeries("写", query(write, req))));
@@ -200,6 +215,7 @@ public class MetricsService implements AutoCloseable {
     public MiddlewareMetricsResponse middlewareInstance(
             String clusterId, String namespace, String podRegex, long start, long end) {
         String c = clusterName(clusterId);
+        // 四类基础指标共用实例的 Pod 匹配条件和时间范围，业务指标在外层单独补充。
         return new MiddlewareMetricsResponse(
                 new MetricSeriesResponse("核", List.of(toSeries("用量", queryAt(
                         String.format(MetricQuery.INSTANCE_CPU_USED.sql(), c, namespace, podRegex), start, end)))),
@@ -221,6 +237,7 @@ public class MetricsService implements AutoCloseable {
     public MetricSeriesResponse businessMetric(String clusterId, String namespace, String podRegex,
                                                String query, String unit, long start, long end) {
         String c = clusterName(clusterId);
+        // 将实例的集群名、命名空间和 Pod 表达式代入产品指标模板，单位由产品配置提供。
         return new MetricSeriesResponse(unit, List.of(toSeries("用量",
                 queryAt(String.format(query, c, namespace, podRegex), start, end))));
     }
@@ -230,12 +247,14 @@ public class MetricsService implements AutoCloseable {
     /** 查询节点的 CPU 指标。 */
     public MetricSeriesResponse nodeCpu(NodeMetricsRequest req) {
         String sql = String.format(MetricQuery.NODE_CPU_USED.sql(), req.getInstance());
+        // 查询用五分钟平均空闲率换算出的 CPU 使用率，样本已经是百分数。
         return new MetricSeriesResponse("%", List.of(toSeries("使用率", queryNode(sql, req))));
     }
 
     /** 查询节点内存指标序列。 */
     public MetricSeriesResponse nodeMemory(NodeMetricsRequest req) {
         String i = req.getInstance();
+        // 各内存分项独立查询并保留各自的图例，便于区分已用、缓存、缓冲和空闲内存。
         return new MetricSeriesResponse("字节", List.of(
                 toSeries("Used", queryNode(String.format(MetricQuery.NODE_MEMORY_USED.sql(), i, i), req)),
                 toSeries("Cached", queryNode(String.format(MetricQuery.NODE_MEMORY_CACHED.sql(), i), req)),
@@ -246,6 +265,7 @@ public class MetricsService implements AutoCloseable {
     /** 查询节点网络指标序列。 */
     public MetricSeriesResponse nodeNetwork(NodeMetricsRequest req) {
         String i = req.getInstance();
+        // 使用同一个节点实例分别查询接收和发送速率，返回独立的 RX 和 TX 曲线。
         return new MetricSeriesResponse("字节/秒", List.of(
                 toSeries("RX", queryNode(String.format(MetricQuery.NODE_NETWORK_RECEIVE.sql(), i), req)),
                 toSeries("TX", queryNode(String.format(MetricQuery.NODE_NETWORK_TRANSMIT.sql(), i), req))));
@@ -254,11 +274,15 @@ public class MetricsService implements AutoCloseable {
     /** 磁盘按设备拆线：读/写各一条，图例 = "<device> 读" / "<device> 写"。 */
     public MetricSeriesResponse nodeDisk(NodeMetricsRequest req) {
         String i = req.getInstance();
+        // 磁盘读取查询保留设备标签，后续逐设备构造曲线。
         List<PromResult<DeviceLabels>> read = client.queryRange(
                 String.format(MetricQuery.NODE_DISK_READ.sql(), i), req.getStart(), req.getEnd(), STEP, DeviceLabels.class);
+        // 写入查询使用相同的采样区间和步长，返回的设备集合可能不同。
         List<PromResult<DeviceLabels>> write = client.queryRange(
                 String.format(MetricQuery.NODE_DISK_WRITE.sql(), i), req.getStart(), req.getEnd(), STEP, DeviceLabels.class);
+        // 按设备标签整理读取样本，缺少设备名的归到 unknown。
         Map<String, List<MetricPoint>> readByDev = groupByDevice(read);
+        // 写入样本独立分组，随后按两组设备名的并集补齐缺失方向的空曲线。
         Map<String, List<MetricPoint>> writeByDev = groupByDevice(write);
         Set<String> devices = new LinkedHashSet<>();
         devices.addAll(readByDev.keySet());
@@ -282,14 +306,16 @@ public class MetricsService implements AutoCloseable {
         String cluster = clusterName(clusterId);
         try {
             String labels = "__name__=~\"DCGM_FI_DEV_FB_(TOTAL|USED|FREE)\",cluster_name=" + promString(cluster);
-            // Use bounded monitor queries for the two exporter label formats.
-            // A subquery would replace the original scrape timestamp, so use raw range vectors.
+            // 不同采集器使用的主机标签大小写不同，按顺序尝试，避免累计同一设备的重复读数。
             ArrayList<NodeGpuDTO.DeviceMemory> devices = new ArrayList<NodeGpuDTO.DeviceMemory>();
             long now = Instant.now().getEpochSecond();
             for (String hostLabel : List.of("Hostname", "hostname")) {
+                // 针对两种主机标签分别限定节点名称，读取最近两分钟的原始样本。
                 String sql = "{" + labels + "," + hostLabel + "=" + promString(node) + "}[2m]";
+                // 用即时查询取原始区间向量，保留采集时间供判断样本新旧。
                 List<PromResult<GpuMemorySamples.Labels>> rows =
                         client.monitor(sql, now - 120, now, 15, true, GpuMemorySamples.Labels.class);
+                // 结合容器绑定信息选取设备样本，已有可用结果就不再查询另一种标签。
                 devices.addAll(GpuMemorySamples.latest(rows, gpu.getBoundContainers()));
                 if (!devices.isEmpty()) {
                     break;
@@ -330,18 +356,21 @@ public class MetricsService implements AutoCloseable {
     /** 查询命名空间的 CPU 指标。 */
     public MetricSeriesResponse namespaceCpu(NamespaceMetricsRequest req) {
         String sql = String.format(MetricQuery.NAMESPACE_CPU_USED.sql(), clusterName(req.getClusterId()), AppMonitorQueries.literal(req.getNamespace()));
+        // 汇总命名空间内各 Pod 的 CPU 用量，返回一条曲线，空结果保留图例。
         return new MetricSeriesResponse("核", List.of(toSeries("用量", queryNamespace(sql, req))));
     }
 
     /** 查询命名空间内存指标序列。 */
     public MetricSeriesResponse namespaceMemory(NamespaceMetricsRequest req) {
         String sql = String.format(MetricQuery.NAMESPACE_MEMORY_USED.sql(), clusterName(req.getClusterId()), AppMonitorQueries.literal(req.getNamespace()));
+        // 将空间内的容器工作集合计为一条内存曲线，不再按 Pod 拆分。
         return new MetricSeriesResponse("字节", List.of(toSeries("用量", queryNamespace(sql, req))));
     }
 
     /** 查询命名空间网络指标序列。 */
     public MetricSeriesResponse namespaceNetwork(NamespaceMetricsRequest req) {
         String c = clusterName(req.getClusterId());
+        // 接收和发送各用对应的指标模板，集群、命名空间和查询区间保持一致。
         return new MetricSeriesResponse("字节/秒", List.of(
                 toSeries("RX", queryNamespace(String.format(MetricQuery.NAMESPACE_NETWORK_RECEIVE.sql(), c, AppMonitorQueries.literal(req.getNamespace())), req)),
                 toSeries("TX", queryNamespace(String.format(MetricQuery.NAMESPACE_NETWORK_TRANSMIT.sql(), c, AppMonitorQueries.literal(req.getNamespace())), req))));
@@ -350,6 +379,7 @@ public class MetricsService implements AutoCloseable {
     /** 查询命名空间磁盘指标序列。 */
     public MetricSeriesResponse namespaceDisk(NamespaceMetricsRequest req) {
         String c = clusterName(req.getClusterId());
+        // 将同一命名空间的磁盘读写速率分成两条曲线，分别保留读写方向。
         return new MetricSeriesResponse("字节/秒", List.of(
                 toSeries("读", queryNamespace(String.format(MetricQuery.NAMESPACE_DISK_READ.sql(), c, AppMonitorQueries.literal(req.getNamespace())), req)),
                 toSeries("写", queryNamespace(String.format(MetricQuery.NAMESPACE_DISK_WRITE.sql(), c, AppMonitorQueries.literal(req.getNamespace())), req))));
@@ -368,24 +398,28 @@ public class MetricsService implements AutoCloseable {
      */
     public MetricSeriesResponse clusterCpu(ClusterMetricsRequest req) {
         String sql = String.format(MetricQuery.CLUSTER_CPU_USED.sql(), clusterName(req.getClusterId()));
+        // 按集群汇总容器实际消耗的 CPU，曲线不包含资源申请值。
         return new MetricSeriesResponse("核", List.of(toSeries("用量", queryCluster(sql, req))));
     }
 
     /** 查询集群内存指标序列。 */
     public MetricSeriesResponse clusterMemory(ClusterMetricsRequest req) {
         String sql = String.format(MetricQuery.CLUSTER_MEMORY_USED.sql(), clusterName(req.getClusterId()));
+        // 按集群汇总所有命名空间的容器内存工作集，只返回一条总量曲线。
         return new MetricSeriesResponse("字节", List.of(toSeries("用量", queryCluster(sql, req))));
     }
 
     /** 各命名空间的 CPU 用量：一条序列 = 一个命名空间，图例 = 命名空间名（与明细表行对齐）。 */
     public MetricSeriesResponse clusterCpuByNamespace(ClusterMetricsRequest req) {
         String sql = String.format(MetricQuery.CLUSTER_CPU_USED_BY_NS.sql(), clusterName(req.getClusterId()));
+        // 按命名空间标签拆分 CPU 曲线，缺少标签的结果使用 unknown 图例。
         return new MetricSeriesResponse("核", seriesByNamespace(queryClusterByNs(sql, req)));
     }
 
     /** 各命名空间的内存用量（字节）：同 {@link #clusterCpuByNamespace}。 */
     public MetricSeriesResponse clusterMemoryByNamespace(ClusterMetricsRequest req) {
         String sql = String.format(MetricQuery.CLUSTER_MEMORY_USED_BY_NS.sql(), clusterName(req.getClusterId()));
+        // 保留命名空间维度的内存序列，便于与明细中的命名空间逐一对照。
         return new MetricSeriesResponse("字节", seriesByNamespace(queryClusterByNs(sql, req)));
     }
 
@@ -452,6 +486,7 @@ public class MetricsService implements AutoCloseable {
     /** 集群网络 IO（字节/秒，RX/TX）。与命名空间级同形，只是去掉了 namespace 过滤（netns 在 pod 级）。 */
     public MetricSeriesResponse clusterNetwork(ClusterMetricsRequest req) {
         String c = clusterName(req.getClusterId());
+        // 在同一集群内分别汇总接收和发送速率，避免把两个方向相加。
         return new MetricSeriesResponse("字节/秒", List.of(
                 toSeries("RX", queryCluster(String.format(MetricQuery.CLUSTER_NETWORK_RECEIVE.sql(), c), req)),
                 toSeries("TX", queryCluster(String.format(MetricQuery.CLUSTER_NETWORK_TRANSMIT.sql(), c), req))));
@@ -460,6 +495,7 @@ public class MetricsService implements AutoCloseable {
     /** 集群磁盘 IO（字节/秒，读/写）。与命名空间级同形，设备过滤沿用 `device=~"/dev/dm-.*"`。 */
     public MetricSeriesResponse clusterDisk(ClusterMetricsRequest req) {
         String c = clusterName(req.getClusterId());
+        // 集群磁盘用量保留读写两个方向，分别查询后按读、写顺序展示。
         return new MetricSeriesResponse("字节/秒", List.of(
                 toSeries("读", queryCluster(String.format(MetricQuery.CLUSTER_DISK_READ.sql(), c), req)),
                 toSeries("写", queryCluster(String.format(MetricQuery.CLUSTER_DISK_WRITE.sql(), c), req))));
@@ -841,6 +877,7 @@ public class MetricsService implements AutoCloseable {
 
     /** kube_pod_owner 查询参数：owner_kind + owner_name 正则。 */
     private String workloadSql(MetricQuery query, WorkloadMetricsRequest req, Owner owner) {
+        // 将集群 ID 解析为监控标签中的集群名，再转义命名空间和属主条件填入查询模板。
         return query.sql().formatted(AppMonitorQueries.literal(clusterName(req.getClusterId())),
                 AppMonitorQueries.literal(req.getNamespace()), AppMonitorQueries.literal(owner.kind()),
                 AppMonitorQueries.literal(owner.nameRegex()));
@@ -861,6 +898,7 @@ public class MetricsService implements AutoCloseable {
     private Owner resolveOwner(WorkloadMetricsRequest req) {
         String kind = pascalKind(req.getKind());
         if ("Deployment".equals(kind)) {
+            // Deployment 通过 ReplicaSet 间接控制 Pod，查询条件要使用 ReplicaSet 的类型和名称。
             return new Owner("ReplicaSet", listReplicaSetNames(req));
         }
         return new Owner(kind, req.getName());
@@ -902,6 +940,7 @@ public class MetricsService implements AutoCloseable {
         q.setNamespace(req.getNamespace());
         q.setTenantId(req.getTenantId());
         q.setLabelSelector(labelSelector);
+        // 在原租户、集群和命名空间内按 Deployment 选择器查询 ReplicaSet，合并非空名称。
         String regex = resourceClient.list(q).stream()
                 .map(ReplicaSetDTO::getName)
                 .filter(StringUtils::hasText)

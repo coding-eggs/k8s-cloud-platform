@@ -1,5 +1,6 @@
 package com.coding.common.components.jwt;
 
+import com.coding.common.exception.FailureDiagnostics;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.convert.converter.Converter;
 import org.springframework.security.authentication.AbstractAuthenticationToken;
@@ -51,7 +52,7 @@ public class PlatformJwtAuthenticationConverter implements Converter<Jwt, Abstra
             try {
                 current = permissionResolver.view(username, tenant);
             } catch (RuntimeException e) {
-                log.error("无法确认当前账号权限", e);
+                log.error("无法确认当前账号权限", FailureDiagnostics.diagnostic(e));
                 throw new InvalidBearerTokenException("暂时无法确认权限");
             }
             if (current == null) {

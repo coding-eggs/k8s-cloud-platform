@@ -1,5 +1,6 @@
 package com.coding.k8sserver.pipeline;
 
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.k8s.ResourceType;
 import com.coding.common.models.k8s.dto.PipelineRunDTO;
 import com.coding.data.mapper.k8s.K8sClusterMapper;
@@ -122,7 +123,7 @@ public class PipelineRunOrphanSweeper {
         try {
             clusters = clusterMapper.listAll();
         } catch (Exception e) {
-            log.warn("启动补盯：取集群清单失败（下一拍再试）", e);
+            log.warn("启动补盯：取集群清单失败（下一拍再试）", FailureDiagnostics.diagnostic(e));
             return;
         }
         for (K8sCluster cluster : clusters) {
@@ -148,7 +149,7 @@ public class PipelineRunOrphanSweeper {
                         bootSwept.add(clusterId);
                     } else {
                         // 集群暂时连不上：**不进已扫集合**，下一拍再试
-                        log.warn("启动补盯失败（下一拍再试）：cluster={}", clusterId, e);
+                        log.warn("启动补盯失败（下一拍再试）：cluster={}，异常类型={}", clusterId, e.getClass().getSimpleName());
                     }
                 }
             }
@@ -166,6 +167,7 @@ public class PipelineRunOrphanSweeper {
             }
             log.info("启动补盯：补开 watch cluster={} {}/{}",
                     clusterId, run.getNamespace(), run.getName());
+            // 补开监听时沿用对象的开始时间，缺失或无法解析时才以当前时间起算。
             watch.watch(clusterId, run.getNamespace(), run.getName(), startedAtOf(run));
         }
     }
@@ -178,7 +180,7 @@ public class PipelineRunOrphanSweeper {
             rows = runMapper.listRunning();
         } catch (Exception e) {
             // 查库失败就跳过这一拍 —— 下一拍再来，别把异常抛到调度线程上
-            log.warn("孤儿对账：查 RUNNING 运行失败（跳过这一拍）", e);
+            log.warn("孤儿对账：查 RUNNING 运行失败（跳过这一拍）", FailureDiagnostics.diagnostic(e));
             return;
         }
         for (PlatformPipelineRun row : rows) {
@@ -186,9 +188,11 @@ public class PipelineRunOrphanSweeper {
                 continue;
             }
             try {
+                // 逐条核对集群对象，分别处理对象丢失、已终结未归档和仍在运行但缺少监听的情况。
                 reconcile(row);
             } catch (Exception e) {
-                log.warn("孤儿对账失败：{}/{}", row.getNamespace(), row.getRunName(), e);
+                log.warn("孤儿对账失败：{}/{}，异常类型={}",
+                        row.getNamespace(), row.getRunName(), e.getClass().getSimpleName());
             }
         }
     }
@@ -215,9 +219,9 @@ public class PipelineRunOrphanSweeper {
         if (isTracked(clusterId, namespace, runName)) {
             return;
         }
-        // 还在跑、但台账里没有（watch 开失败 / 台账被清）→ 补开。
-        // startedAt 取对象上的 startTime，不是 now —— 否则超时时钟会被重置
+        // 运行尚未结束且不在监听或待建立集合中，需要恢复监听。
         log.info("对账：运行还在跑但台账里没有，补开 watch {}/{}", namespace, runName);
+        // 用集群记录的启动时间恢复超时计时，避免每次对账都重置等待期限。
         watch.watch(clusterId, namespace, runName, startedAtOf(object));
     }
 
@@ -254,7 +258,8 @@ public class PipelineRunOrphanSweeper {
         try {
             return OffsetDateTime.parse(raw).toInstant();
         } catch (Exception e) {
-            log.debug("运行 {}/{} 的 startTime 无法解析：{}", run.getNamespace(), run.getName(), raw);
+            log.debug("运行 {}/{} 的 startTime 无法解析，按当前时间计时，异常类型={}",
+                    run.getNamespace(), run.getName(), e.getClass().getSimpleName());
             return Instant.now();
         }
     }

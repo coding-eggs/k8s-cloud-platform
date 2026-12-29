@@ -1,25 +1,26 @@
 package com.coding.k8sserver.app;
 
+import com.coding.common.exception.BusinessValidationException;
+import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.app.AppExecutionContext;
 import com.coding.common.models.app.AppNodeDTO;
 import com.coding.common.models.app.AppProblemDTO;
 import com.coding.common.models.app.AppRenderRequestDTO;
 import com.coding.common.models.app.AppRenderResultDTO;
 import com.coding.common.models.app.AppSpecDTO;
-import com.coding.common.models.k8s.dto.GpuNamespaceQuota;
 import com.coding.common.models.k8s.dto.GpuNamespaceQuota.Row;
 import com.coding.common.models.k8s.dto.GpuNamespaceQuota.View;
+import com.coding.common.models.k8s.dto.GpuNamespaceQuota;
 import com.coding.k8sserver.components.TenantSchedulingGuard;
 import com.coding.k8sserver.helm.ChartBundle;
 import com.coding.k8sserver.helm.HelmResult;
 import com.coding.k8sserver.helm.HelmRunner;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -90,7 +91,8 @@ class AppRenderGpuTest {
     @Test
     void schedulingFailureStopsBeforeHelmAndSkipsAggregateCheck() {
         when(gpu.quota("c1", "demo")).thenReturn(APPROVED);
-        doThrow(new IllegalArgumentException("调度被拒绝")).when(scheduling).validateApplication(eq("c1"), anyMap());
+        doThrow(new CloudPlatformException(1005, "调度被拒绝"))
+                .when(scheduling).validateApplication(eq("c1"), anyMap());
         AppRenderResultDTO result = renderer.render(request(node("first", true), node("next", false)));
         assertThat(result.getProblems()).containsExactly(AppProblemDTO.error(null, "调度被拒绝"));
         verify(gpu).quota("c1", "demo");
@@ -108,7 +110,7 @@ class AppRenderGpuTest {
                 """;
         when(helm.renderLocal(eq(CHART), any(), eq("demo")))
                 .thenReturn(new HelmResult(false, 1, "模板错误"), new HelmResult(true, 0, hook));
-        doThrow(new IllegalArgumentException("额度不足")).when(gpu).check("c1", "tenant", hook, APPROVED);
+        doThrow(new BusinessValidationException("额度不足")).when(gpu).check("c1", "tenant", hook, APPROVED);
         AppRenderRequestDTO req = request(node("first", true), node("second", true));
         req.setRetainedNodes(Set.of("old"));
 
@@ -116,7 +118,7 @@ class AppRenderGpuTest {
         AppRenderResultDTO result = renderer.render(req);
         assertThat(result.getManifest()).isEqualTo(hook);
         assertThat(result.getProblems()).containsExactly(
-                AppProblemDTO.error("first", "渲染失败：模板错误"),
+                AppProblemDTO.error("first", "渲染失败（退出码 1）"),
                 AppProblemDTO.error(null, "额度不足"),
                 AppProblemDTO.error(null, "ConfigMap/cfg：租户安装不允许 helm hook 资源"),
                 AppProblemDTO.error(null, "线上清单缺少服务 old，请一并勾选后重新发布"));

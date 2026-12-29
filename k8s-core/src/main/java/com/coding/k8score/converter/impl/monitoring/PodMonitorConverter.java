@@ -162,6 +162,7 @@ public class PodMonitorConverter {
         List<Map<String, Object>> merged = new ArrayList<>();
         for (int i = 0; i < inEps.size(); i++) {
             Map<String, Object> base = i < liveEps.size() ? liveEps.get(i) : new LinkedHashMap<>();
+            // 采集端点按位置与线上配置合并，表单中没有对应项的尾部端点不再保留。
             merged.add(overlayEndpoint(base, inEps.get(i)));
         }
         Map<String, Object> spec = res.getAdditionalProperties() != null
@@ -205,6 +206,7 @@ public class PodMonitorConverter {
                 out.remove(key); // 用户在表单清空该字段 → 从对象移除
             }
         }
+        // 单独合并 TLS 子项，未传 TLS 配置时保留已有的证书和密钥引用。
         overlayTlsConfig(out, base, dto);
         return out;
     }
@@ -272,6 +274,7 @@ public class PodMonitorConverter {
     /** 组装采集端点的资源字段，区分端口名称和端口号。 */
     private Map<String, Object> toEndpointMap(PodMonitorEndpointDTO e) {
         Map<String, Object> m = new LinkedHashMap<>();
+        // 有效数字端口单独写入 portNumber，其他非空输入按端口名写入 port。
         putPort(m, e.getPort());
         putStr(m, "path", e.getPath());
         putStr(m, "interval", e.getInterval());

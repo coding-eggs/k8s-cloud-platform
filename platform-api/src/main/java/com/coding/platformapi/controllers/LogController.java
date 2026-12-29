@@ -40,6 +40,7 @@ public class LogController {
     @Operation(summary = "查询日志（ES 按天索引；search_after 翻页）",
             description = "缺省最近 1 小时；时间范围最多 31 天；limit ≤ 200")
     public ResponseData<List<LogEntryDTO>> search(@RequestBody LogQueryRequest body) {
+        // 请求体为空时使用默认过滤条件，登录身份中的租户限制仍然传给查询服务。
         return new ResponseData<>(logs.search(body == null ? new LogQueryRequest() : body,
                 auth.hatTenantId()));
     }

@@ -111,6 +111,7 @@ public class HarborDialect implements RegistryDialect {
                     rest.set(last, tail.substring(0, colon));
                 }
                 String repo = String.join("/", rest);
+                // 从目标项目下的完整仓库路径读取制品，按标签前缀生成候选引用。
                 List<TagInfo> tags = parseArtifacts(http.get(cred, artifactsUrl(cred, project, repo)));
                 String prefix = tagPrefix.toLowerCase();
                 return tagCandidates(cred, project, repo,
@@ -123,6 +124,7 @@ public class HarborDialect implements RegistryDialect {
             if (term == null || term.isEmpty()) {
                 return List.of();
             }
+            // 仓库名尚未确定时走搜索接口，后续只保留带项目路径的结果。
             List<String> hits = parseSearchHits(http.get(cred, searchUrl(cred, term)));
             // Harbor 的命中形如 proj/repo；投影成用户输入框里的完整串时，把 proj 提出来
             return hits.stream()
@@ -130,7 +132,7 @@ public class HarborDialect implements RegistryDialect {
                     .map(h -> host(cred) + "/" + h)
                     .toList();
         } catch (Exception e) {
-            log.warn("镜像候选查询失败（静默降级为空）prefix={}", imagePrefix, e);
+            log.warn("Harbor 镜像候选查询失败，按空结果处理，异常类型={}", e.getClass().getSimpleName());
             return List.of();
         }
     }
@@ -147,15 +149,18 @@ public class HarborDialect implements RegistryDialect {
             if (cred.project() != null && !cred.project().isBlank()) {
                 return mapProjects(cred, List.of(cred.project()), "租户");
             }
+            // 没有关联固定项目的凭据才查询 Harbor 项目列表。
             return mapProjects(cred, parseProjectNames(http.get(cred, projectsUrl(cred))));
         }
         if (path.size() == 1) {
             String project = path.get(0);
+            // 按当前项目列出仓库，解析时去掉已在路径中出现的项目名前缀。
             List<String> repos = parseRepositoryNames(
                     http.get(cred, repositoriesUrl(cred, project)), project);
             return mapRepositories(cred, path, repos);
         }
         if (path.size() == 2) {
+            // 用项目和仓库路径查询制品，将标签和摘要转换为可浏览的叶子节点。
             return mapArtifacts(cred, path, parseArtifacts(
                     http.get(cred, artifactsUrl(cred, path.get(0), path.get(1)))));
         }
@@ -184,6 +189,7 @@ public class HarborDialect implements RegistryDialect {
         }
         String json = http.get(cred, artifactsNewestUrl(cred, repository.substring(0, slash),
                 repository.substring(slash + 1)));
+        // 将分页是否已满传给版本比较，满页未找到线上版本时仍可能存在更早的记录。
         return Optional.ofNullable(newerTagOf(parsePushed(json), liveTag, pageIsFull(json)));
     }
 
@@ -224,7 +230,7 @@ public class HarborDialect implements RegistryDialect {
             }
             return out;
         } catch (Exception e) {
-            log.warn("解析 Harbor artifacts 响应失败，按空处理", e);
+            log.warn("解析 Harbor artifacts 响应失败，按空处理，异常类型={}", e.getClass().getSimpleName());
             return List.of();
         }
     }
@@ -264,6 +270,7 @@ public class HarborDialect implements RegistryDialect {
         if (latest == null || (live != null && !latest.pushedAt().isAfter(live))) {
             return null;
         }
+        // 从最新制品的多个标签中选一个，连同摘要返回以区分同名标签的不同版本。
         return BrowseFormat.tagReference(pickTag(latest.tags()), latest.digest());
     }
 
@@ -292,7 +299,7 @@ public class HarborDialect implements RegistryDialect {
             HarborProject[] arr = JSON.readValue(json, HarborProject[].class);
             return Arrays.stream(arr).map(p -> p.name).filter(Objects::nonNull).toList();
         } catch (Exception e) {
-            log.warn("解析 Harbor projects 响应失败，按空处理", e);
+            log.warn("解析 Harbor projects 响应失败，按空处理，异常类型={}", e.getClass().getSimpleName());
             return List.of();
         }
     }
@@ -313,7 +320,7 @@ public class HarborDialect implements RegistryDialect {
                     .map(n -> n.startsWith(prefix) ? n.substring(prefix.length()) : n)
                     .toList();
         } catch (Exception e) {
-            log.warn("解析 Harbor repositories 响应失败，按空处理", e);
+            log.warn("解析 Harbor repositories 响应失败，按空处理，异常类型={}", e.getClass().getSimpleName());
             return List.of();
         }
     }
@@ -327,7 +334,7 @@ public class HarborDialect implements RegistryDialect {
             }
             return s.repository.stream().map(r -> r.repository_name).filter(Objects::nonNull).toList();
         } catch (Exception e) {
-            log.warn("解析 Harbor search 响应失败，按空处理", e);
+            log.warn("解析 Harbor search 响应失败，按空处理，异常类型={}", e.getClass().getSimpleName());
             return List.of();
         }
     }
@@ -348,7 +355,7 @@ public class HarborDialect implements RegistryDialect {
             }
             return out;
         } catch (Exception e) {
-            log.warn("解析 Harbor artifacts 响应失败，按空处理", e);
+            log.warn("解析 Harbor artifacts 响应失败，按空处理，异常类型={}", e.getClass().getSimpleName());
             return List.of();
         }
     }

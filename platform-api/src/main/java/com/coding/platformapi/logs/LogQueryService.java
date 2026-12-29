@@ -125,7 +125,9 @@ public class LogQueryService {
         }
         body.put("query", Map.of("bool", bool));
 
+        // 按 UTC 日期生成查询索引并在区间两侧各扩一天，实际日志时间仍由查询条件限定。
         JsonNode response = es.search(String.join(",", indices(start, end)), body);
+        // 从命中记录中提取日志和排序值，供下一页使用 search_after。
         return toRows(response.path("hits").path("hits"));
     }
 
@@ -205,14 +207,17 @@ public class LogQueryService {
             e.setSeverity(text(src.path("SeverityText")));
             e.setSeverityNumber(src.path("SeverityNumber").isNumber()
                     ? src.path("SeverityNumber").asInt() : null);
+            // 字符串正文直接展示，结构化正文保留为 JSON 文本。
             e.setBody(bodyText(src.path("Body")));
             e.setTraceId(text(src.path("TraceId")));
             e.setSpanId(text(src.path("SpanId")));
+            // 从 TraceFlags 最低位判断是否采样，缺少有效标志时保留未知状态。
             e.setSampled(sampled(src.path("TraceFlags")));
             e.setService(text(src.path("Resource.service.name")));
             e.setCluster(text(src.path("Resource.cluster.name")));
             e.setNamespace(text(src.path("Resource.k8s.namespace.name")));
             e.setPod(text(src.path("Resource.k8s.pod.name")));
+            // 依次尝试 Deployment、StatefulSet 和 DaemonSet 名称，取首个有效值作为工作负载。
             e.setWorkload(firstNonBlank(
                     text(src.path("Resource.k8s.deployment.name")),
                     text(src.path("Resource.k8s.statefulset.name")),
@@ -227,6 +232,7 @@ public class LogQueryService {
             }
             e.setAttributes(attrs.isEmpty() ? null : attrs);
             JsonNode sortNode = hit.path("sort");
+            // 保留排序字段的顺序和数值类型，下一页会原样带回这些值。
             if (sortNode.isArray()) {
                 List<Object> sort = new ArrayList<>();
                 for (JsonNode v : sortNode) {

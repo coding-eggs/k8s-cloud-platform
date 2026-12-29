@@ -79,6 +79,7 @@ public class PipelineArchiveService {
      */
     @Transactional
     public void persistLogs(PipelineRunSnapshotDTO snapshot) {
+        // 取消前保存日志和终态归档锁定同一行，取锁后再判断是否仍能写入临时日志。
         PlatformPipelineRun row = runMapper.lockForArchive(snapshot.runName());
         if (row == null) {
             // 同 persist：不是平台发起的运行（或保留清理已经把它删了）—— 没有可挂的行
@@ -104,6 +105,7 @@ public class PipelineArchiveService {
      */
     @Transactional
     public String persist(PipelineRunSnapshotDTO snapshot) {
+        // 以锁定后读到的状态区分首次归档和重复投递，后者沿用已入库的终态。
         PlatformPipelineRun row = runMapper.lockForArchive(snapshot.runName());
         if (row == null) {
             // 不是平台发起的运行（或保留清理已经把它删了）—— 落不了库，但对象该由调用方删
@@ -123,6 +125,7 @@ public class PipelineArchiveService {
 
         List<PipelineRunSnapshotDTO.StepLog> steps =
                 snapshot.steps() == null ? List.of() : snapshot.steps();
+        // 日志与运行终态在同一事务写入，失败时可由终结流程整批重试。
         writeLogs(row.getId(), steps);
 
         row.setStatus(snapshot.status());
@@ -135,6 +138,7 @@ public class PipelineArchiveService {
         row.setStepsJson(stepsJson(steps));
         row.setArtifactsJson(JSON.writeValueAsString(steps.stream()
                 .map(PipelineRunSnapshotDTO.StepLog::artifact).filter(Objects::nonNull).toList()));
+        // 只更新本次检出成功的节点，未执行的节点保留已有的提交记录。
         mergeCommits(row, steps);
         // YAML 是**归档这一刻**才拿得到的东西（对象马上就被删了），所以它跟着这次回写一起进去
         row.setRunYaml(snapshot.runYaml());
@@ -230,6 +234,7 @@ public class PipelineArchiveService {
      */
     @Transactional
     public boolean markLost(String runName) {
+        // 以当前 UTC 时间尝试结案，只有仍处于 RUNNING 的记录才计入本次更新。
         int changed = runMapper.markLost(runName, LOST_REASON, nowStamp());
         if (changed > 0) {
             log.warn("运行对象已不在集群中，按失败结案：{}", runName);

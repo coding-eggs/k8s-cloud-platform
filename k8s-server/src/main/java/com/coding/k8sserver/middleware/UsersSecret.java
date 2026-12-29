@@ -97,6 +97,7 @@ final class UsersSecret {
     static void put(KubernetesClient client, String namespace, String instanceName,
                     String username, String password, String role) {
         Secret current = read(client, namespace, instanceName);
+        // 在刚读到的凭据数据上合并当前账号的口令和角色，再整体写回实例 Secret。
         write(client, namespace, instanceName,
                 merge(current == null ? Map.of() : current.getData(), username, password, role));
     }
@@ -105,11 +106,12 @@ final class UsersSecret {
     static void putPassword(KubernetesClient client, String namespace, String instanceName,
                             String username, String password) {
         Secret current = read(client, namespace, instanceName);
+        // 仅替换指定账号的口令字段，保留原角色和其他账号的数据。
         write(client, namespace, instanceName,
                 mergePassword(current == null ? Map.of() : current.getData(), username, password));
     }
 
-    /** 删除一个账号；Secret 不存在或 key 不存在都静默。 */
+    /** 未找到 Secret 时直接返回，移除账号后没有剩余条目时删除整个 Secret。 */
     static void remove(KubernetesClient client, String namespace, String instanceName, String username) {
         Secret secret = read(client, namespace, instanceName);
         if (secret == null) {

@@ -1,5 +1,7 @@
 package com.coding.k8sserver.controllers.cluster;
 
+import com.coding.common.exception.BusinessValidationException;
+import com.coding.common.exception.FailureDiagnostics;
 import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
@@ -114,6 +116,7 @@ public class NodeController implements AccessBoundaryAware {
     public ResponseData<GpuDeviceClass.Detail> deviceClass(@RequestBody GpuDeviceClass.Query query) {
         accessResolver.assertClusterAccess(query.clusterId());
         KubernetesClient client = clientFactory.getAdminClient(query.clusterId());
+        // 以本次观察到的 GPU 供给为基准，检查指定规格对应的 DeviceClass。
         return new ResponseData<>(GpuDeviceClassOperations.detail(client, GpuQuotaRules.observe(client), query.specId()));
     }
 
@@ -130,8 +133,11 @@ public class NodeController implements AccessBoundaryAware {
         KubernetesClient client = clientFactory.getAdminClient(query.clusterId());
         try {
             return new ResponseData<>(GpuDeviceClassCleanup.check(client, query.specId()));
-        } catch (IllegalArgumentException e) {
+        } catch (BusinessValidationException e) {
             throw new CloudPlatformException(EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION, e.getMessage());
+        } catch (IllegalArgumentException technical) {
+            throw FailureDiagnostics.technical(EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION,
+                    "DeviceClass 检查失败，请刷新设备目录", technical);
         }
     }
 
@@ -148,8 +154,11 @@ public class NodeController implements AccessBoundaryAware {
         KubernetesClient client = clientFactory.getAdminClient(query.clusterId());
         try {
             GpuDeviceClassCleanup.delete(client, query);
-        } catch (IllegalArgumentException e) {
+        } catch (BusinessValidationException e) {
             throw new CloudPlatformException(EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION, e.getMessage());
+        } catch (IllegalArgumentException technical) {
+            throw FailureDiagnostics.technical(EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION,
+                    "DeviceClass 删除失败，请核对设备目录和依赖状态", technical);
         } catch (KubernetesClientException e) {
             // 只对冲突或资源已不存在的情况执行后续处理，其他错误向上传递。
             if (e.getCode() != 409 && e.getCode() != 404) {
@@ -346,6 +355,7 @@ public class NodeController implements AccessBoundaryAware {
     public ResponseData<String> podYaml(@PathVariable String name, @PathVariable String namespace,
                                         @PathVariable String podName, @RequestParam String clusterId) {
         accessResolver.assertClusterAccess(clusterId);
+        // 节点视图按已登记集群使用管理端读取 Pod，实际定位条件是命名空间和 Pod 名。
         NamespacedOperations<PodDTO> podOps = operationsFactory.getAdminNamespacedOperation(ResourceType.POD, clusterId);
         return new ResponseData<>(podOps.yaml(namespace, podName));
     }
@@ -374,6 +384,7 @@ public class NodeController implements AccessBoundaryAware {
                                          @RequestParam(required = false) Integer tailLines,
                                          @RequestParam(required = false) Boolean previous) {
         accessResolver.assertClusterAccess(clusterId);
+        // 节点日志按集群管理身份读取，容器和 Pod 均由请求指定。
         KubernetesClient client = clientFactory.getAdminClient(clusterId);
         // 恒带 timestamps：每行加 RFC3339Nano 前缀，前端据此做增量游标、展示时剥掉前缀还原原始日志。
         // ⚠️ previous=true 时这条链会降级（丢掉 limitBytes）—— 见 PodLogQuery 的类注释。

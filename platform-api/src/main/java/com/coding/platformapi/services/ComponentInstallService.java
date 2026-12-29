@@ -3,6 +3,7 @@ package com.coding.platformapi.services;
 import com.coding.common.components.jwt.ComponentAuthorization;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.image.ImageMirroring;
 import com.coding.common.models.k8s.dto.ComponentInstallResultDTO;
 import com.coding.common.models.k8s.dto.ComponentInstallResultDTO.ReleaseStatusDTO;
@@ -35,8 +36,10 @@ import com.coding.platformapi.k8s.K8sComponentClient;
 import com.coding.platformapi.k8s.K8sServerGateway;
 import com.coding.platformapi.models.ComponentApplyRequest;
 import com.coding.platformapi.models.ComponentStatusDTO;
+import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.json.JsonMapper;
@@ -50,6 +53,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 import static com.coding.platformapi.components.install.InstallSupport.asString;
@@ -107,7 +112,20 @@ public class ComponentInstallService {
     /** 每个配方编码对应一个处理器，单例之间不共享单次安装状态。 */
     private final Map<String, ComponentInstallHandler> installHandlers;
 
-    private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+    private final ExecutorService executor = Executors.newThreadPerTaskExecutor(
+            Thread.ofVirtual().name("component-install-", 0).inheritInheritableThreadLocals(false).factory());
+    private Semaphore installSlots = new Semaphore(4);
+    private boolean stopping;
+    private int preparing;
+
+    /** 配额只约束本实例的后台安装。同一集群同一组件的互斥仍由操作表的唯一键保证。 */
+    @Value("${platform.components.install.max-concurrent:4}")
+    void configureCapacity(int limit) {
+        if (limit < 1) {
+            throw new IllegalArgumentException("组件安装并发上限必须为正数");
+        }
+        installSlots = new Semaphore(limit);
+    }
 
     /**
      * 核对集群与组件配置，建立安装操作记录。返回操作标识不代表安装已经完成。
@@ -146,8 +164,9 @@ public class ComponentInstallService {
         // 只有 Longhorn 可卸载，升级必须存在平台安装或尝试记录。
         validateAction(context, history);
 
-        // 重试时恢复各发布的历史值，无法识别的旧快照按无历史值处理。
+        // 选择可供重放的记录，优先取最近一次成功操作，没有时再取最近尝试。
         PlatformComponentOperation baseline = history.baseline();
+        // 解析选定基线的发布快照，没有历史值时交给后续合并流程使用配方默认值。
         Map<String, Map<String, Object>> previous = InstallHistory.parseSnapshot(
                 baseline == null ? null : baseline.getValuesSnapshot());
         // 组件在合并前检查版本、筛选可重放的策略或清理重试时取消的存储选择。
@@ -162,25 +181,73 @@ public class ComponentInstallService {
         }
         // 渲染只替换 values，先按主发布校验版本，避免错误版本触发 OTel 建桶。
         String targetVersion = resolveTargetVersion(configured, req.getTargetVersion());
-        prepared = prepared.afterStorage(form);
+        // OTel 的 afterStorage 可能创建存储桶，必须在产生外部写入和保存操作记录前取得名额。
+        reserveInstallation();
+        boolean submitted = false;
+        try {
+            // 取得安装名额后才执行存储准备，OTel 创建的桶信息需要参与后续渲染。
+            prepared = prepared.afterStorage(form);
 
-        // 补齐集群名称和跨组件变量，当前组件可在渲染时覆盖配方默认值。
-        Map<String, String> variables = templateVariables(form);
-        // 渲染后的值用于重试和表单回填，保留发布顺序、主版本和清单下发模式。
-        List<ReleaseSpec> releases = prepared.resolveValues(configured, variables);
-        // 编辑或重试未显式选择镜像来源时，保留已记录的选择。
-        ImageSource imageSource = resolveImageSource(context, history);
-        // 根据镜像来源和实际 Chart 解析仓库，卸载和自举时不依赖平台仓库。
-        ImageRegistry registry = resolveRegistry(context, releases, imageSource);
-        // GPU 根据预检生成执行策略，Harbor 迁移暂停只影响实际下发的副本数。
-        List<ReleaseSpec> executionReleases = prepared.executionReleases(releases);
-        // 校验 Thanos 保留期的格式和下限，避免压缩器因配置无效而无法启动。
-        validateThanosRetention(releases);
-        InstallPlan plan = new InstallPlan(releases, executionReleases, imageSource, registry, targetVersion);
-        // 插入成功后才允许后台线程更新状态，避免异步任务先于记录提交。
-        PlatformComponentOperation operation = savePendingOperation(context, history, prepared, plan);
-        // 工作线程只接收本次已解析的处理步骤和实际下发配置。
-        return submitInstallTask(operation, prepared, plan);
+            // 补齐集群名称和跨组件变量，当前组件可在渲染时覆盖配方默认值。
+            Map<String, String> variables = templateVariables(form);
+            // 渲染后的值用于重试和表单回填，保留发布顺序、主版本和清单下发模式。
+            List<ReleaseSpec> releases = prepared.resolveValues(configured, variables);
+            // 编辑或重试未显式选择镜像来源时，保留已记录的选择。
+            ImageSource imageSource = resolveImageSource(context, history);
+            // 根据镜像来源和实际 Chart 解析仓库，卸载和自举时不依赖平台仓库。
+            ImageRegistry registry = resolveRegistry(context, releases, imageSource);
+            // GPU 根据预检生成执行策略，Harbor 迁移暂停只影响实际下发的副本数。
+            List<ReleaseSpec> executionReleases = prepared.executionReleases(releases);
+            // 校验 Thanos 保留期的格式和下限，避免压缩器因配置无效而无法启动。
+            validateThanosRetention(releases);
+            InstallPlan plan = new InstallPlan(releases, executionReleases, imageSource, registry, targetVersion);
+            // 插入成功后才允许后台线程更新状态，避免异步任务先于记录提交。
+            PlatformComponentOperation operation = savePendingOperation(context, history, prepared, plan);
+            // 投递成功后由工作线程释放名额，覆盖执行、记账和安装后的刷新。
+            Long id = submitInstallTask(operation, prepared, plan);
+            submitted = true;
+            return id;
+        } finally {
+            finishPreparation(submitted);
+        }
+    }
+
+    /** 只在登记准备中的请求时持锁，不串行执行表单处理和集群操作。 */
+    private synchronized void reserveInstallation() {
+        if (stopping || !installSlots.tryAcquire()) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, "组件安装繁忙，请稍后重试");
+        }
+        preparing++;
+    }
+
+    /** 准备、入库或投递失败由请求线程释放。已开始准备的最后一批操作投递完才关闭执行器。 */
+    private synchronized void finishPreparation(boolean submitted) {
+        if (!submitted) {
+            installSlots.release();
+        }
+        preparing--;
+        if (stopping && preparing == 0) {
+            executor.shutdown();
+        }
+    }
+
+    /** 停机后拒绝新安装，给已接收的任务留出记账时间，不强行打断已下发的 Helm 请求。 */
+    @PreDestroy
+    void shutdown() {
+        synchronized (this) {
+            stopping = true;
+            if (preparing == 0) {
+                executor.shutdown();
+            }
+        }
+        try {
+            if (!executor.awaitTermination(10, TimeUnit.SECONDS)) {
+                log.warn("停机等待组件安装超时，未返回结果的操作由后续状态检查核对");
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            log.warn("停机等待组件安装被中断");
+        }
     }
 
     /** 先校验集群画像和配方，再排除进行中的操作。GPU 复用和安装共用一次预检。 */
@@ -453,7 +520,14 @@ public class ComponentInstallService {
         };
         // 在虚拟线程中委托发起人的身份，执行结束后由 runAs 恢复线程上下文。
         try {
-            executor.submit(() -> K8sServerGateway.runAs(authorization, install));
+            executor.submit(() -> {
+                try {
+                    K8sServerGateway.runAs(authorization, install);
+                } finally {
+                    // 工作线程已结束才能复用名额，权限被收回和操作已中止也走这里。
+                    installSlots.release();
+                }
+            });
         } catch (RuntimeException failure) {
             // 执行器未接收任务，补写终态后仍把原始异常交给调用方。
             failBeforeDispatch(id, failure);
@@ -597,7 +671,9 @@ public class ComponentInstallService {
         }
         // 成功后的记账独立于安装异常处理。中止或超时已先写入时不刷新，避免覆盖后续操作。
         if (saveCompleted(done)) {
+            // 重新探测组件状态，探测失败仍会继续刷新集群能力。
             refreshComponentStatus(task);
+            // 更新集群支持的 API 组和版本，刷新失败保留已记录的安装结果。
             refreshClusterCapability(task);
         }
     }
@@ -707,7 +783,7 @@ public class ComponentInstallService {
         try {
             components.refresh(task.clusterId());
         } catch (Exception e) {
-            log.warn("组件 {} 安装成功但刷新探测失败（不影响操作结果）: {}", task.id(), e.getMessage());
+            log.warn("组件 {} 安装成功但刷新探测失败", task.id(), FailureDiagnostics.diagnostic(e));
         }
     }
 
@@ -716,7 +792,7 @@ public class ComponentInstallService {
         try {
             clusterService.refreshCapabilityQuietly(task.clusterId());
         } catch (Exception e) {
-            log.warn("组件 {} 安装成功但刷新集群能力失败（不影响操作结果）: {}", task.id(), e.getMessage());
+            log.warn("组件 {} 安装成功但刷新集群能力失败", task.id(), FailureDiagnostics.diagnostic(e));
         }
     }
 
@@ -732,13 +808,14 @@ public class ComponentInstallService {
         saveCompleted(canceled);
     }
 
-    /** 执行异常时按操作消息长度限制记录原因，保留原有的失败记录写入方式。 */
+    /** 操作记录可从轮询接口读取，只允许保存业务提示，不保存运行时异常原文。 */
     private void markFailed(Long id, Exception e) {
-        log.warn("组件操作 {} 执行失败: {}", id, e.getMessage());
+        log.warn("组件操作 {} 执行失败", id, FailureDiagnostics.diagnostic(e));
         PlatformComponentOperation failed = new PlatformComponentOperation();
         failed.setId(id);
         failed.setStatus(FAILED);
-        failed.setMessage(truncate(e.getMessage(), 1000));
+        String message = FailureDiagnostics.businessMessage(e, "组件操作失败，请核对组件及发布状态");
+        failed.setMessage(truncate(message, 1000));
         saveCompleted(failed);
     }
 
@@ -847,7 +924,6 @@ public class ComponentInstallService {
      */
     public List<PlatformComponentOperation> latestByCluster(String clusterId) {
         // 惰性标定：页面每次加载都会经过这里，比"只在启动时扫一次"更能兜住"重启时还没超时"的情况。
-        // （platform-api 当前没有 @EnableScheduling，故不用定时任务。）
         markStaleRunning();
         return mapper.selectLatestPerComponent(clusterId);
     }

@@ -1,5 +1,6 @@
 package com.coding.k8sserver.components.health;
 
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.k8sserver.helm.HelmResult;
 import com.coding.k8sserver.helm.HelmRunner;
 import com.coding.k8sserver.kube.ManifestApplier;
@@ -71,7 +72,7 @@ public final class ComponentReadiness implements HelmRunner.ComponentWait {
             Map<String, String> offline = DaemonSetReadiness.offlineNodes(client.nodes().list().getItems());
             return offline.isEmpty() ? null : new ComponentReadiness(client, namespace, offline);
         } catch (RuntimeException e) {
-            log.warn("无法确认离线节点，保留 Helm 默认等待策略。{}", e.getMessage());
+            log.warn("无法确认离线节点，保留 Helm 默认等待策略", FailureDiagnostics.diagnostic(e));
             return null;
         }
     }
@@ -90,7 +91,7 @@ public final class ComponentReadiness implements HelmRunner.ComponentWait {
                 .filter(r -> r.getMetadata().getAnnotations() == null
                         || !r.getMetadata().getAnnotations().containsKey("helm.sh/hook")).toList();
         if (resources.isEmpty()) {
-            return new HelmResult(false, -1, "发布清单中未找到可核验的工作负载");
+            return HelmResult.failed("发布清单中未找到可核验的工作负载");
         }
         long end = System.nanoTime() + limit.toNanos();
         while (true) {
@@ -105,18 +106,18 @@ public final class ComponentReadiness implements HelmRunner.ComponentWait {
             }
             if (!issue.retryable()) {
                 // 读取被拒时立即结束，即使已到超时时间也应返回原来的权限提示。
-                return new HelmResult(false, -1, issue.message());
+                return HelmResult.failed(issue.message());
             }
             long remaining = end - System.nanoTime();
             if (remaining <= 0) {
-                return new HelmResult(false, -1, "等待组件就绪超时。" + issue.message());
+                return HelmResult.failed("等待组件就绪超时。" + issue.message());
             }
             try {
                 TimeUnit.NANOSECONDS.sleep(Math.min(remaining, TimeUnit.SECONDS.toNanos(5)));
             } catch (InterruptedException e) {
                 // 恢复当前线程的中断标记，让外层任务仍能感知取消信号。
                 Thread.currentThread().interrupt();
-                return new HelmResult(false, -1, "组件就绪检查已中断");
+                return HelmResult.failed("组件就绪检查已中断");
             }
         }
     }

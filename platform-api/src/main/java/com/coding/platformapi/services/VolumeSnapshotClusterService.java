@@ -68,7 +68,7 @@ public class VolumeSnapshotClusterService {
                     .map(s -> key(s.getNamespace(), s.getName()))
                     .collect(Collectors.toSet());
         } catch (RuntimeException e) {
-            log.warn("列快照失败，快照内容不标孤儿：clusterId={}", query.getClusterId(), e);
+            log.warn("列快照失败，快照内容不标孤儿：clusterId={}，异常类型={}", query.getClusterId(), e.getClass().getSimpleName());
             return contents;
         }
         contents.forEach(c -> c.setOrphan(!live.contains(key(c.getSnapshotNamespace(), c.getSnapshotName()))));

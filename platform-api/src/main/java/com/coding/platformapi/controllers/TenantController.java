@@ -206,6 +206,7 @@ public class TenantController {
     @Operation(summary = "加入租户成员", description = "已存在则幂等；新成员默认授予内置角色「租户成员」")
     @Auditable(action = AuditAction.TENANT_MEMBER_ADD, target = "#request.userId")
     public ResponseData<Void> memberAdd(@RequestBody MemberAddRequest request) {
+        // 令牌绑定租户时，添加成员的请求必须显式指定同一租户。
         String tid = ctx.requireContext(tokenTenantId(), request.getTenantId());
         memberSvc.addMember(tid, request.getUserId());
         return new ResponseData<>();
@@ -221,6 +222,7 @@ public class TenantController {
     @Operation(summary = "移除租户成员", description = "级联删除该成员在本租户的全部角色，无需先逐个回收")
     @Auditable(action = AuditAction.TENANT_MEMBER_REMOVE, target = "#request.userId")
     public ResponseData<Void> memberRemove(@RequestBody MemberRemoveRequest request) {
+        // 移除成员前核对请求租户与令牌租户，平台代管也必须指定目标租户。
         String tid = ctx.requireContext(tokenTenantId(), request.getTenantId());
         memberSvc.removeMember(tid, request.getUserId());
         return new ResponseData<>();
@@ -236,6 +238,7 @@ public class TenantController {
     @Operation(summary = "授予租户角色", description = "要求目标已是该租户成员（不变量 2）")
     @Auditable(action = AuditAction.TENANT_MEMBER_ROLE_GRANT, target = "#request.userId + ' / ' + #request.roleId")
     public ResponseData<Void> memberRoleGrant(@RequestBody MemberRoleRequest request) {
+        // 授权前先确定受管租户，令牌已有租户时不允许请求改选。
         String tid = ctx.requireContext(tokenTenantId(), request.getTenantId());
         memberSvc.grantRole(tid, request.getUserId(), request.getRoleId());
         return new ResponseData<>();
@@ -251,6 +254,7 @@ public class TenantController {
     @Operation(summary = "回收租户角色", description = "按 (用户, 租户, 角色) 删除；不拦最后一个管理员（零管理员是合法状态）")
     @Auditable(action = AuditAction.TENANT_MEMBER_ROLE_REVOKE, target = "#request.userId + ' / ' + #request.roleId")
     public ResponseData<Void> memberRoleRevoke(@RequestBody MemberRoleRequest request) {
+        // 撤权必须在核实的租户内进行，不能仅凭用户和角色 ID 定位范围。
         String tid = ctx.requireContext(tokenTenantId(), request.getTenantId());
         memberSvc.revokeRole(tid, request.getUserId(), request.getRoleId());
         return new ResponseData<>();
@@ -265,6 +269,7 @@ public class TenantController {
     @PostMapping("/member/list")
     @Operation(summary = "租户成员列表", description = "含每个成员的角色 id 与 owner 标记（持有 tenant-admin）")
     public ResponseData<List<TenantMemberView>> memberList(@RequestBody MemberAddRequest request) {
+        // 租户成员查询要求显式租户，已有租户身份时还要与令牌一致。
         String tid = ctx.requireContext(tokenTenantId(), request.getTenantId());
         return new ResponseData<>(memberSvc.listMembers(tid));
     }

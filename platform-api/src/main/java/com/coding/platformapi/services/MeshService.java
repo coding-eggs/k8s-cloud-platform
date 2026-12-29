@@ -209,6 +209,7 @@ public class MeshService {
      * </ul>
      */
     public List<WaypointRefDTO> waypointCandidates(String clusterId, String namespace) {
+        // 从指定命名空间的 Gateway 中筛出 waypoint，保留可承载的流量类型供选择器过滤。
         return GatewayService.waypointRefsOf(k8s.namespaceGateways(clusterId, namespace));
     }
 
@@ -248,6 +249,7 @@ public class MeshService {
     /** 该 waypoint 是否已有 Telemetry（编辑页回填用） */
     public boolean waypointTracing(WaypointTracingRequest req) {
         requireTracingTarget(req);
+        // 按网关名称推导对应的 Telemetry 资源名，查询其实际启用状态。
         return componentClient.otelTelemetryState(req.getClusterId(), req.getNamespace(),
                 telemetryName(req.getGatewayName())).isEnabled();
     }
@@ -256,9 +258,12 @@ public class MeshService {
     public boolean setWaypointTracing(WaypointTracingRequest req) {
         requireTracingTarget(req);
         if (req.isEnabled()) {
+            // 仅开启时检查网格、采集和 Gateway API 能力，关闭不依赖这些检查。
             gatewayGuard.requireTracing(req.getClusterId());
         }
+        // 开启时读取组件采样率，关闭时传零并跳过安装配置查询。
         int sampling = req.isEnabled() ? installService.otelSamplingPercentage(req.getClusterId()) : 0;
+        // 同时传入派生的 Telemetry 名称和原网关名，确保读写定位到同一份追踪配置。
         return componentClient.applyOtelTelemetry(req.getClusterId(), req.getNamespace(),
                 telemetryName(req.getGatewayName()), req.getGatewayName(), sampling, req.isEnabled());
     }

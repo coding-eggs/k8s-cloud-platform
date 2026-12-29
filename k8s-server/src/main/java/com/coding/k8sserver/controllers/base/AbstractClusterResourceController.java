@@ -80,6 +80,7 @@ public abstract class AbstractClusterResourceController<T extends BaseResources>
     public ResponseData<T> get(@PathVariable String name,
                                @RequestParam String clusterId) {
         accessResolver.assertClusterAccess(clusterId);
+        // 以请求指定且已登记的集群选择资源操作，查询结果再补回集群标识。
         T item = ops(clusterId).get(name);
         stamp(item, clusterId);
         return new ResponseData<>(item);
@@ -112,6 +113,7 @@ public abstract class AbstractClusterResourceController<T extends BaseResources>
     public ResponseData<T> create(@RequestParam String clusterId,
                                   @RequestBody T body) {
         accessResolver.assertClusterAccess(clusterId);
+        // 创建使用已核对的请求参数选择集群，返回对象沿用该集群标识。
         T item = ops(clusterId).create(body);
         stamp(item, clusterId);
         return new ResponseData<>(item);
@@ -131,6 +133,7 @@ public abstract class AbstractClusterResourceController<T extends BaseResources>
                                   @RequestParam String clusterId,
                                   @RequestBody T body) {
         accessResolver.assertClusterAccess(clusterId);
+        // 由请求参数选择集群，资源操作接收的是请求体，路径中的名称未单独传入。
         T item = ops(clusterId).update(body);
         stamp(item, clusterId);
         return new ResponseData<>(item);

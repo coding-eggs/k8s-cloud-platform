@@ -109,11 +109,15 @@ public class EmailSender implements NotificationSender {
     /** 将单条告警的详情追加到邮件正文。 */
     private void appendAlert(StringBuilder sb, PlatformAlertEvent e, NotifyContext context) {
         boolean firing = !"resolved".equals(e.getStatus());
+        // 从告警注解读取平台规则名、摘要、详情和处置链接。
         Map<String, String> annotations = parseMap(e.getAnnotations());
+        // 原始标签单独解析，非空时才在邮件末尾附上。
         Map<String, String> labels = parseMap(e.getLabels());
 
+        // 同批告警的归属可能不同，按事件 ID 取对应的租户名称。
         String tenantName = context == null ? null : context.tenantName(e.getId());
         String clusterName = context == null ? null : context.clusterName();
+        // 表达式同样按事件关联，避免将同批其他告警的规则内容写入本条。
         String expression = context == null ? null : context.expression(e.getId());
         String rule = annotations.get("platform_rule");
         String summary = annotations.get("summary");
@@ -121,12 +125,14 @@ public class EmailSender implements NotificationSender {
         String runbook = annotations.get("runbook_url");
 
         field(sb, "告警", e.getAlertname());
+        // 上下文没有集群显示名时，保留事件记录中的集群 ID。
         field(sb, "集群", StringUtils.hasText(clusterName) ? clusterName : e.getClusterId());
         field(sb, "租户", StringUtils.hasText(tenantName) ? tenantName : "—（命名空间未分配给任何租户）");
         field(sb, "命名空间", nvl(e.getNamespace()));
         field(sb, "规则", StringUtils.hasText(rule) ? rule : "—（不是经平台保存的规则）");
         field(sb, "严重度", nvl(e.getSeverity()));
         field(sb, "状态", e.getStatus());
+        // 只有仍未恢复且有有效开始时间的告警才追加已持续时长。
         field(sb, "开始", time(e.getStartsAt()) + durationHint(e, firing));
         if (firing) {
             field(sb, "表达式", StringUtils.hasText(expression) ? expression : "—（Prometheus 里没查到）");
@@ -134,6 +140,7 @@ public class EmailSender implements NotificationSender {
             // 告警推到平台时已经是渲染好的文本，这里原样打印即可。
             field(sb, "摘要", StringUtils.hasText(summary) ? summary : "—（这条规则没有写 summary 注解）");
         } else {
+            // 恢复通知额外展示结束时间，不再计算距当前时刻的持续时间。
             field(sb, "结束", time(e.getEndsAt()));
             field(sb, "表达式", StringUtils.hasText(expression) ? expression : "—（Prometheus 里没查到）");
             field(sb, "摘要", StringUtils.hasText(summary) ? summary : "—（这条规则没有写 summary 注解）");

@@ -1,26 +1,41 @@
 package com.coding.k8sserver.configs;
 
+import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.system.ResponseData;
+import com.coding.k8score.factory.KubernetesOperationsFactory;
 import com.coding.k8sserver.components.ResourceAccessResolver;
+import com.coding.k8sserver.controllers.calico.CalicoIpamAdminController;
 import com.coding.k8sserver.controllers.cluster.GpuQuotaController;
 import com.coding.k8sserver.services.GpuQuotaManagement;
 import io.fabric8.kubernetes.api.model.Status;
 import io.fabric8.kubernetes.api.model.StatusBuilder;
 import io.fabric8.kubernetes.client.KubernetesClientException;
+import jakarta.validation.ConstraintViolationException;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.MediaType;
 import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.validation.BindException;
+import org.springframework.validation.FieldError;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -30,6 +45,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 2026-10-17 报的「租户身份打开任何 CRD 页都失败」就是这个形态 —— 缺的规则名、apiGroup、SA 全在
  * {@link KubernetesClientException#getMessage()} 里，但一个字都没透出来，用户与运维都无从下手。
  */
+@ExtendWith(OutputCaptureExtension.class)
 class GlobalExceptionHandlerTest {
 
     private final GlobalExceptionHandler handler = new GlobalExceptionHandler();
@@ -70,39 +86,33 @@ class GlobalExceptionHandlerTest {
                 forbidden("monitoring.coreos.com", "servicemonitors"));
 
         assertThat(resp.getCode()).isEqualTo(EnumResponseType.K8S_RBAC_FORBIDDEN.getCode());
-        // 集群原文要带上：apiGroup / resource / SA 全在里面，正是排障要看的那几个词
+        // 管理员需要据此定位 RBAC 规则。
         assertThat(resp.getMsg())
                 .contains("RBAC 模板")
                 .contains("monitoring.coreos.com")
                 .contains("servicemonitors");
     }
 
-    @Test
-    void admissionRejectionsPreserveTheCauseWithoutSuggestingRbacChanges() {
-        for (String detail : new String[]{
-                "pods \"api\" is forbidden: exceeded quota: team, requested: pods=1",
-                "pods \"api\" is forbidden: violates PodSecurity \"restricted:latest\"",
-                "admission webhook \"policy.example.com\" denied the request: untrusted image",
-                "ValidatingAdmissionPolicy 'check' with binding 'prod' denied request: missing label"
-        }) {
-            Status status = new StatusBuilder().withMessage(detail).build();
-            ResponseData<String> response = handler.handleKubernetesClientException(
-                    new KubernetesClientException("Failure executing: POST", 403, status));
+    /** 保留拒绝类型，不把配额、准入限制误报为 RBAC，也不回显自定义策略输出。 */
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            pods "api" is forbidden: exceeded quota: team, requested: pods=1 | 配额
+            pods "api" is forbidden: violates PodSecurity "restricted:latest" | PodSecurity
+            admission webhook "policy.example.com" denied the request: untrusted image | webhook
+            ValidatingAdmissionPolicy 'check' with binding 'prod' denied request: missing label | ValidatingAdmissionPolicy
+            """)
+    void admissionRejectionsPreserveTheCauseWithoutSuggestingRbacChanges(String detail, String hint,
+                                                                        CapturedOutput output) {
+        Status status = new StatusBuilder().withMessage(detail + " private-status").build();
+        ResponseData<String> response = handler.handleKubernetesClientException(
+                new KubernetesClientException("Failure executing: POST", 403, status));
 
-            assertThat(response.getCode()).isEqualTo(EnumResponseType.ERROR.getCode());
-            assertThat(response.getMsg()).contains(detail).doesNotContain("RBAC", "Failure executing");
-        }
+        assertThat(response.getCode()).isEqualTo(EnumResponseType.ERROR.getCode());
+        assertThat(response.getMsg()).contains(hint).doesNotContain("RBAC", "Failure executing", "private-");
+        assertThat(output.getAll()).doesNotContain("private-");
     }
 
-    /**
-     * 非 403 也要把集群的原话交回去。
-     *
-     * <p>以前这类异常整条交给 {@code handleOtherError}，响应 msg 只剩「服务端异常」——
-     * 2026-10-31「更新 Service 的端口」就撞在这个形态上（apiserver 说
-     * {@code duplicate nodePort: {TCP 25358}}，界面一个字都没透出来，只能翻服务端日志）。
-     *
-     * <p>也不套 RBAC 措辞：404/409/422/500 的成因五花八门，硬说「检查 RBAC 模板」会把排障引到错的方向。
-     */
+    /** 端口冲突保留协议和端口号，方便用户直接修改对应字段。 */
     @Test
     void otherClusterErrorsSurfaceTheApiserverMessage() {
         Status status = new StatusBuilder().withMessage("duplicate nodePort: {TCP 25358}").build();
@@ -121,12 +131,65 @@ class GlobalExceptionHandlerTest {
                 .doesNotContain("RBAC");
     }
 
-    /** 没有 status 的构造（客户端侧异常）：退回 e.getMessage()，同样不能回到「服务端异常」。 */
+    /** 客户端异常中的 URL 和请求体不能回传或记入日志。 */
     @Test
-    void clusterErrorsWithoutAStatusStillCarryTheirOwnMessage() {
+    void clientErrorWithoutStatusExposesOnlyHttpCode(CapturedOutput output) {
         ResponseData<String> resp = handler.handleKubernetesClientException(
-                new KubernetesClientException("boom", 404, null));
+                new KubernetesClientException("private-address\nprivate-input", 404, null));
 
-        assertThat(resp.getMsg()).contains("boom");
+        assertThat(resp.getCode()).isEqualTo(EnumResponseType.ERROR.getCode());
+        assertThat(resp.getMsg()).contains("404").doesNotContain("private-");
+        assertThat(output.getAll()).doesNotContain("private-");
+    }
+
+    /** 非业务异常和业务异常记录诊断信息时均不输出消息或嵌套原因。 */
+    @Test
+    void handlersNeverLogTheOriginalFailure(CapturedOutput output) {
+        handler.handleOtherError(new IllegalStateException("private-body"));
+        handler.handleMovieException(new CloudPlatformException(5000, "private-hint"));
+        assertThat(output.getAll()).contains("IllegalStateException", "5000").doesNotContain("private-");
+    }
+
+    /** API Server 的 Status 也可能原样包含资源内容。未知错误只暴露状态码。 */
+    @ParameterizedTest
+    @ValueSource(ints = {400, 403, 422, 500})
+    void unknownStatusDoesNotEchoResourceContent(int code, CapturedOutput output) {
+        Status status = new StatusBuilder().withMessage("rejected private-manifest").build();
+        ResponseData<String> result = handler.handleKubernetesClientException(
+                new KubernetesClientException("private-url", code, status));
+        assertThat(result.getCode()).isEqualTo(EnumResponseType.ERROR.getCode());
+        assertThat(result.getMsg()).contains(String.valueOf(code)).doesNotContain("private-", "RBAC");
+        assertThat(output.getAll()).doesNotContain("private-");
+    }
+
+    /** 普通绑定失败也要指出字段，日志不记录被拒绝的值和异常原文。 */
+    @Test
+    void validationFailuresDoNotLogInput(CapturedOutput output) {
+        BindException error = new BindException(new Object(), "form");
+        error.addError(new FieldError("form", "token", "private-value", true, null, null, "格式错误"));
+        assertThat(handler.bodyExceptionHandle(error).getMsg()).isEqualTo("字段格式不正确【token】");
+        handler.urlParametersExceptionHandle(new ConstraintViolationException("private-constraint", Set.of()));
+        assertThat(output.getAll()).contains("BindException", "ConstraintViolationException").doesNotContain("private-");
+    }
+
+    /** 缺失集群或分页参数转换失败时，不访问集群，也不暴露提交值。 */
+    @ParameterizedTest
+    @CsvSource({"true, 参数格式不正确【offset】", "false, 缺少必填参数【clusterId】"})
+    void calicoParametersFailBeforeClusterAccess(boolean withCluster, String message, CapturedOutput output)
+            throws Exception {
+        KubernetesOperationsFactory operations = mock(KubernetesOperationsFactory.class);
+        ResourceAccessResolver access = mock(ResourceAccessResolver.class);
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(new CalicoIpamAdminController(operations, access))
+                .setControllerAdvice(handler).build();
+
+        MockHttpServletRequestBuilder request = get("/calico/ipam/next-free-blocks").param("poolName", "pool");
+        if (withCluster) {
+            request.param("clusterId", "test").param("offset", "r14-private-offset");
+        }
+        mvc.perform(request).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value(1005))
+                .andExpect(jsonPath("$.msg").value(message)).andExpect(jsonPath("$.data").value(nullValue()));
+
+        verifyNoInteractions(operations, access);
+        assertThat(output.getAll()).doesNotContain("r14-private");
     }
 }

@@ -211,11 +211,13 @@ public class AlertDispatchService {
 
     /** 绑定的用户仍可能已停用或没有邮箱，每一级都以最终能发送的邮箱为准。 */
     private List<String> recipientsFor(String clusterId, RuleScope rule) {
+        // 只在能定位平台规则时，按集群、命名空间和规则名查找通知绑定。
         RuleNotify binding = rule.ruleName() == null ? null
                 : bindings.selectByRule(clusterId, rule.namespace(), rule.ruleName());
         // 保存后可能撤销成员资格。当前无归属的历史事件只允许平台管理员。
         List<String> ids = binding == null ? List.of()
                 : userService.boundRecipientIds(rule.tenantId(), parseIds(binding.getUserIds()));
+        // 仅将筛选后仍有可用邮箱的用户作为收件人，空结果才继续查管理员。
         List<String> emails = ids.isEmpty() ? List.of() : usableEmails(ids);
         if (emails.isEmpty() && rule.tenantId() != null) {
             // 绑定没有可用邮箱时，先查当前租户管理员。

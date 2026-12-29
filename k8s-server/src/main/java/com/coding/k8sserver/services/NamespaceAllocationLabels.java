@@ -5,6 +5,7 @@ import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import java.util.LinkedHashMap;
 import java.util.List;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.security.NamespaceOwnership;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.models.auth.PlatformTenantNamespace;
@@ -39,10 +40,12 @@ public class NamespaceAllocationLabels {
                             }
                         });
                     } catch (Exception e) {
-                        log.warn("未同步空间分配标签 allocation={} reason={}",row.getId(),e.getMessage());
+                        log.warn("未同步空间分配标签，allocation={}", row.getId(), FailureDiagnostics.diagnostic(e));
                     }
                 }
-            } catch (Exception e) { log.warn("无法读取存量空间分配，跳过本次标签同步",e); }
+            } catch (Exception e) {
+                log.warn("无法读取存量空间分配，跳过本次标签同步", FailureDiagnostics.diagnostic(e));
+            }
         });
     }
 

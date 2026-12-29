@@ -154,22 +154,28 @@ public class ScopeSummaryService {
         boolean canApps = permissions.has(APPLICATION_READ);
         boolean canMw = permissions.has(MIDDLEWARE_READ);
         boolean canCi = permissions.has(PIPELINE_READ);
+        // 租户告警列表权限和平台告警读取权限满足其一即可统计。
         boolean canAlerts = permissions.has(TENANT_ALERT_LIST) || permissions.has(PLATFORM_ALERT_READ);
         List<CountBreakdown> a = new ArrayList<>(), m = new ArrayList<>(), c = new ArrayList<>();
         List<NamespaceAlerts> al = new ArrayList<>();
         byCluster.forEach((clusterId, nsList) -> {
+            // 只有显式的全量范围才转换为不限定命名空间的查询条件。
             Collection<String> ns = nsList == ALL ? null : nsList;
             if (canApps) {
+                // 按当前集群对应的命名空间范围分组统计应用状态。
                 a.add(OverviewBuckets.applications(orEmpty(apps.countByStatus(clusterId, ns))));
             }
             if (canCi) {
+                // 每条流水线只按最近一次运行状态归类，避免历史运行重复计数。
                 c.add(OverviewBuckets.pipelines(orEmpty(pipelines.countLatestRunStatus(clusterId, ns))));
             }
             if (canAlerts) {
+                // 只汇总仍在触发的告警，查询时同时限定租户和该集群的空间范围。
                 al.addAll(OverviewBuckets.namespaceAlerts(clusterId,
                         orEmpty(alerts.countFiringByNamespace(clusterId, ns, tenantId))));
             }
             if (canMw) {
+                // 中间件使用实时状态，单个集群查询失败时由该项独立降级。
                 m.add(middlewareOf(clusterId, ns, tenantId));
             }
         });
@@ -186,10 +192,11 @@ public class ScopeSummaryService {
             Predicate<MiddlewareService.LiveStatus> keep = s ->
                     (nsSet == null || nsSet.contains(s.namespace()))
                             && (tenantId == null || tenantId.equals(s.tenantId()));
+            // 先按空间和租户双重筛选集群实时结果，再将可见实例状态归入概览。
             return OverviewBuckets.middleware(orEmpty(middleware.liveStatuses(clusterId)).stream()
                     .filter(keep).map(MiddlewareService.LiveStatus::status).toList());
         } catch (Exception e) {
-            log.warn("集群 {} 中间件状态不可用（概览计数不计入）：{}", clusterId, e.getMessage());
+            log.warn("集群 {} 中间件状态不可用（概览计数不计入），异常类型={}", clusterId, e.getClass().getSimpleName());
             return null;
         }
     }
@@ -198,7 +205,8 @@ public class ScopeSummaryService {
         try {
             return stats.row(null, clusterId, namespace);
         } catch (Exception e) {
-            log.warn("命名空间 {}/{} 切片不可用（概览 Pod/工作负载/配额为「—」）：{}", clusterId, namespace, e.getMessage());
+            log.warn("命名空间 {}/{} 切片不可用（概览 Pod/工作负载/配额为「—」），异常类型={}",
+                    clusterId, namespace, e.getClass().getSimpleName());
             return null;
         }
     }

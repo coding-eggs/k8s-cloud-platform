@@ -1,5 +1,7 @@
 package com.coding.k8sserver.components.install;
 
+import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.k8s.dto.ComponentInstallRequestDTO;
 import com.coding.common.models.k8s.dto.LonghornPlan;
 import com.coding.common.models.k8s.dto.ReleaseInstallSpecDTO;
@@ -118,7 +120,7 @@ final class LonghornManagedRelease implements ManagedRelease {
     @Override
     public void checkDryRun(HelmResult dryRun) {
         if (!dryRun.ok()) {
-            throw new IllegalStateException("Longhorn 服务端预检失败：" + dryRun.output());
+            reject("Longhorn 服务端预检失败，请核对安装参数和集群准入策略");
         }
     }
 
@@ -294,8 +296,8 @@ final class LonghornManagedRelease implements ManagedRelease {
                 storage.csiNodes().withName(name).waitUntilCondition(n -> n != null && n.getSpec().getDrivers().stream()
                         .anyMatch(driver -> DRIVER.equals(driver.getName())), 90, TimeUnit.SECONDS);
             } catch (RuntimeException e) {
-                throw new IllegalStateException("Helm 已执行，但 " + name
-                        + " 的 Longhorn 数据盘或 CSI 未就绪，请检查 " + plan.diskPath(), e);
+                throw FailureDiagnostics.technical(EnumResponseType.ERROR,
+                        "Helm 已执行，但 " + name + " 的 Longhorn 数据盘或 CSI 未就绪，请检查磁盘挂载及驱动状态", e);
             }
         }
     }

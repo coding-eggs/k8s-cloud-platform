@@ -2,6 +2,7 @@ package com.coding.platformapi.components.install;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.app.AppGatewayHttps;
 import com.coding.common.models.k8s.dto.GatewayListenerDTO;
 import com.coding.common.models.k8s.dto.ReleaseInstallSpecDTO;
@@ -228,7 +229,8 @@ public final class IstioInstallHandler implements ComponentInstallHandler {
                     https.requested().getTlsCert(), https.requested().getTlsKey());
         } catch (RuntimeException failure) {
             // 错误响应可能夹带证书内容。异步操作只记录固定提示，不保留原始异常链。
-            throw new IllegalStateException("Istio 已安装，但网关 HTTPS 证书检查或导入失败，请核对域名、Secret 与证书和私钥");
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR,
+                    "Istio 已安装，但网关 HTTPS 证书检查或导入失败，请核对域名、Secret 与证书和私钥", failure);
         }
     }
 
@@ -257,7 +259,8 @@ public final class IstioInstallHandler implements ComponentInstallHandler {
         }
         // 沿用历史 HTTPS 设置时也要求网关下发成功，否则保留 Helm 成功并在操作记录中提示用户。
         if (settings != null) {
-            throw new IllegalStateException("Istio 已安装，但 external-gateway HTTPS 配置下发失败，请核对 Gateway API 和端口表");
+            throw new CloudPlatformException(EnumResponseType.ERROR,
+                    "Istio 已安装，但 external-gateway HTTPS 配置下发失败，请核对 Gateway API 和端口表");
         }
         return "Istio 已安装，但 external-gateway 监听未同步，请核对 Gateway API、入口 Service 和端口表后重试";
     }
@@ -277,8 +280,8 @@ public final class IstioInstallHandler implements ComponentInstallHandler {
             }
         }
         if (failed > 0) {
-            throw new IllegalStateException("网关 HTTPS 配置已写入，但有 " + failed
-                    + " 个命名空间的 ListenerSet 同步失败，请重试本次 Istio 操作");
+            throw new CloudPlatformException(EnumResponseType.ERROR,
+                    "网关 HTTPS 配置已写入，但有 " + failed + " 个命名空间的 ListenerSet 同步失败，请重试本次 Istio 操作");
         }
     }
 }

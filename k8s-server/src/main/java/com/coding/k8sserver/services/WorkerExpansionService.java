@@ -2,6 +2,7 @@ package com.coding.k8sserver.services;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.k8s.dto.WorkerExpansion;
 import com.coding.data.mapper.system.WorkerExpansionMapper;
 import com.coding.data.models.system.WorkerRegistration;
@@ -50,6 +51,7 @@ public class WorkerExpansionService {
             }
         }
         long startedAt = System.currentTimeMillis();
+        // 登记前读取集群身份和已有节点，拒绝名称或内部地址已被占用的主机。
         WorkerExpansion.Observation observed =
                 WorkerExpansionObservation.read(clients.getAdminClient(request.clusterId()));
         if (observed.nodes().stream().anyMatch(n -> names.contains(n.name()) || n.internalIps().stream().anyMatch(ips::contains))) {
@@ -61,8 +63,10 @@ public class WorkerExpansionService {
         job.setClusterUid(observed.clusterUid());
         job.setStartedAt(startedAt);
         job.setDeadline(startedAt + WAIT);
+        // 保存登记时已存在的节点 UID，后续即使同名也不能算作新加入的节点。
         job.setBaselineUids(observed.nodes().stream().map(WorkerExpansion.Observed::uid).collect(Collectors.joining(",")));
         try {
+            // 任务和本批主机在同一事务登记，任一主机占用冲突时整批回滚。
             return tx.execute(ignored -> {
                 mapper.addJob(job);
                 for (WorkerExpansion.Host host : hosts.stream().sorted(Comparator.comparing(WorkerExpansion.Host::name)).toList()) {
@@ -75,6 +79,7 @@ public class WorkerExpansionService {
                     row.setSshPort(host.sshPort());
                     mapper.addHost(row);
                 }
+                // 从刚写入的任务明细构建返回状态，此时尚未重新观测节点。
                 return statuses(mapper.workers(job.getJobId()));
             });
         } catch (DuplicateKeyException ex) {
@@ -88,6 +93,7 @@ public class WorkerExpansionService {
      * @param clusterId 目标集群标识
      */
     public List<WorkerExpansion.Status> list(String clusterId) {
+        // 列表展示上次记录的状态，读取历史时不触发集群观测。
         return statuses(mapper.history(clusterId));
     }
 
@@ -96,7 +102,9 @@ public class WorkerExpansionService {
     public List<WorkerExpansion.Status> recheck(WorkerExpansion.Target target) {
         WorkerRegistration job = requireJob(target);
         job.setDeadline(System.currentTimeMillis() + WAIT);
+        // 手动复查延长等待窗口，允许重新检查超时节点，已就绪和已取消的节点仍跳过。
         observe(job, true);
+        // 观测可能更新多个节点，回读本次任务的完整明细再返回。
         return statuses(mapper.workers(job.getJobId()));
     }
 
@@ -111,10 +119,12 @@ public class WorkerExpansionService {
             row.setPhase("CANCELLED");
             mapper.updateHost(row);
         }
+        // 回读全部明细，已就绪的节点保留原状态，其余被取消的节点停止跟踪。
         return statuses(mapper.workers(job.getJobId()));
     }
 
     private WorkerRegistration requireJob(WorkerExpansion.Target target) {
+        // 加锁后还要比对集群标识，不能仅凭任务 ID 操作其他集群的登记记录。
         WorkerRegistration job = mapper.lockJob(target.jobId());
         if (job == null || !job.getClusterId().equals(target.clusterId())) {
             throw invalid("此集群没有该登记记录");
@@ -129,13 +139,14 @@ public class WorkerExpansionService {
         for (String id : mapper.due(before)) {
             try {
                 tx.executeWithoutResult(ignored -> {
+                    // 候选任务可能已被其他实例检查，取锁后按原截止时间复核是否仍需观测。
                     WorkerRegistration job = mapper.lockJob(id);
                     if (job != null && job.getCheckedAt() < before) {
                         observe(job, false);
                     }
                 });
             } catch (RuntimeException ex) {
-                log.warn("工作节点观测待重试 job={}", id, ex);
+                log.warn("工作节点观测待重试 job={}", id, FailureDiagnostics.diagnostic(ex));
             }
         }
     }
@@ -149,6 +160,7 @@ public class WorkerExpansionService {
         }
         Map<String, WorkerExpansion.Observed> observed = Map.of();
         try {
+            // 先比对登记时保存的集群 UID，身份发生变化时不使用该快照推断节点状态。
             WorkerExpansion.Observation snapshot =
                     WorkerExpansionObservation.read(clients.getAdminClient(job.getClusterId()));
             if (!snapshot.clusterUid().equals(job.getClusterUid())) {
@@ -160,7 +172,7 @@ public class WorkerExpansionService {
             // Kubernetes 异常原文可能带请求地址或凭据描述。前台只回错误类型与安全原因。
             job.setError(ex instanceof CloudPlatformException e && "集群身份已变更".equals(e.getMsg())
                     ? e.getMsg() : "无法读取集群节点或 kube-system 身份（" + ex.getClass().getSimpleName() + "）");
-            log.warn("工作节点观测失败 job={}", job.getJobId(), ex);
+            log.warn("工作节点观测失败 job={}", job.getJobId(), FailureDiagnostics.diagnostic(ex));
         }
         long now = System.currentTimeMillis();
         Set<String> baseline = new HashSet<>(Arrays.asList(job.getBaselineUids().split(",")));

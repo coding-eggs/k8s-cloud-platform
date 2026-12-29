@@ -16,7 +16,7 @@ public class CertificateAllocationGuard {
     private final KubernetesClientFactory clients;
 
     /**
-     * 检查证书目标命名空间的分配关系。
+     * 检查目标空间是否存在阻止分配的 CA 签发密钥引用。
      *
      * @param clusterId 目标集群标识
      * @param namespace 资源所属的命名空间
@@ -25,11 +25,12 @@ public class CertificateAllocationGuard {
         if (clusterId == null || clusterId.isBlank()) {
             throw invalid("请选择集群");
         }
+        // 用管理端客户端检查签发密钥引用，检查范围由 cert-manager 的资源声明确定。
         issuers.requireNoSigningKey(clients.getAdminClient(clusterId), namespace);
     }
 
     /**
-     * 核对当前身份与租户的成员关系。
+     * 变更成员关系前，复查租户已分配的集群资源空间中是否存在 CA 签发密钥引用。
      *
      * @param tenantId 租户标识
      */
@@ -37,7 +38,7 @@ public class CertificateAllocationGuard {
         if (tenantId == null || tenantId.isBlank()) {
             throw invalid("请选择租户");
         }
-        // 已分配空间只允许集群 CA 例外，位置与签发入口共用同一配置。
+        // 仅复查分配到集群资源命名空间的集群，同一集群只查一次。
         allocations.listByTenant(tenantId).stream()
                 .filter(row -> issuers.clusterResourceNamespace().equals(row.getNamespace()))
                 .map(row -> row.getClusterId()).distinct()

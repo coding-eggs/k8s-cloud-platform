@@ -1,6 +1,7 @@
 package com.coding.gateway.audit;
 
 import com.coding.common.audit.AuditTrail;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.data.mapper.system.PlatformAuditLogMapper;
 import com.coding.data.models.system.PlatformAuditLog;
 import com.coding.gateway.security.GatewayAuthorizationManager;
@@ -47,7 +48,8 @@ public class GatewayDeniedAuditor {
         return Mono.fromRunnable(() -> mapper.insert(build(exchange, auth)))
                 .subscribeOn(Schedulers.boundedElastic())
                 .onErrorResume(e -> {
-                    log.error("审计（拒绝）写入失败 path={}", exchange.getRequest().getPath().value(), e);
+                    log.error("审计（拒绝）写入失败，方法={}",
+                            exchange.getRequest().getMethod(), FailureDiagnostics.diagnostic(e));
                     return Mono.empty();
                 })
                 .then();

@@ -40,6 +40,7 @@ public final class DraInventory {
      */
     public static boolean populate(KubernetesClient client, List<NodeDTO> nodes) {
         try {
+            // 使用集群级 ResourceSlice 资源入口，一次读取后按节点名关联设备。
             MixedOperation<GenericKubernetesResource,
                     GenericKubernetesResourceList, Resource<GenericKubernetesResource>> slices =
                     client.genericKubernetesResources(api("ResourceSlice","resourceslices"));
@@ -52,6 +53,7 @@ public final class DraInventory {
                     && result.getMetadata().getContinue() != null && !result.getMetadata().getContinue().isBlank()) {
                 return false;
             }
+            // 列表完整后再按资源池代次筛选设备，合并完成不代表每个池都已上报齐全。
             merge(nodes, result.getItems());
             return true;
         } catch (KubernetesClientException error) {
@@ -80,6 +82,7 @@ public final class DraInventory {
                     && result.getMetadata().getContinue() != null && !result.getMetadata().getContinue().isBlank()) {
                 state = "INCOMPLETE";
             } else {
+                // 同一次合并既补充节点整卡统计，也保留本节点的切片和设备明细。
                 merge(List.of(node), result.getItems(), items);
                 items.sort(Comparator.comparing(DraView.Slice::pool).thenComparing(DraView.Slice::name));
             }
@@ -175,9 +178,11 @@ public final class DraInventory {
                     if (!(device.get("name") instanceof String name) || !seen.add(name)) {
                         continue;
                     }
+                    // 不完整的池只标记设备状态，不能用已经收到的部分切片增加节点容量。
                     String state = complete ? observe(node, driver, device) : "INCOMPLETE";
                     if (rows != null) {
                         Map<?, ?> attrs = map(device.get("attributes"));
+                        // 详情保留设备原始属性和容量值，同时展示该设备是否计入供给。
                         rows.add(new DraView.Device(name, stringAttribute(attrs, driver, "type"),
                                 stringAttribute(attrs, driver, "productName"), stringAttribute(attrs, driver, "uuid"),
                                 Objects.toString(map(attribute(map(device.get("capacity")),driver,"memory")).get("value"), null), state));
@@ -206,6 +211,7 @@ public final class DraInventory {
      */
     private static String observe(NodeDTO node, String driver, Map<?,?> device) {
         Map<?, ?> attrs = map(device.get("attributes"));
+        // 属性优先按短名称读取，只有缺少该键时才回退到驱动限定名。
         Object type = map(attribute(attrs,driver,"type")).get("string");
         if (!"gpu".equals(type)) {
             return "EXCLUDED";
@@ -214,10 +220,12 @@ public final class DraInventory {
         if (Boolean.TRUE.equals(device.get("allowMultipleAllocations")) || device.containsKey("consumesCounters")) {
             return "EXCLUDED";
         }
+        // 产品名参与生成规格标识，缺失或格式不支持时该设备不计入整卡容量。
         Object productValue = map(attribute(attrs,driver,"productName")).get("string");
         if (!(productValue instanceof String product) || !product.matches("[A-Za-z0-9][A-Za-z0-9 ._+()/:-]{0,126}")) {
             return "EXCLUDED";
         }
+        // 显存从容量字段的 value 读取，后续按 Kubernetes 数量格式解析为整数字节。
         Object memory = map(attribute(map(device.get("capacity")),driver,"memory")).get("value");
         if (!(memory instanceof String amount)) {
             return "EXCLUDED";
@@ -393,6 +401,7 @@ public final class DraInventory {
                 current = classes.withName(id).get();
             }
         }
+        // 已有对象和并发创建的同名对象都必须匹配平台归属及完整规格，不自动覆盖冲突。
         if (!matchesClass(current, resource)) {
             throw new ClassConflict(id);
         }

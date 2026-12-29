@@ -37,11 +37,13 @@ public class ResourceLookupController implements AccessBoundaryAware {
     @PostMapping("/names")
     public ResponseData<Results> names(@RequestBody Query q) {
         String term = q.term();
+        // 资源名检索也须先核实命名空间范围，再按访问模式选择客户端。
         ResourceAccessResolver.AccessContext scope =
                 access.resolveNamespacedAccess(q.tenantId(), q.clusterId(), q.namespace());
         KubernetesClient client =
                 scope.adminMode() ? clients.getAdminClient(q.clusterId()) : clients.getTenantClient(q.clusterId(), scope.tenantId());
         ListOptions limit = new ListOptionsBuilder().withLimit(250L).build();
+        // 每种资源只读取第一页，任一类型仍有后续页时都要标记结果可能不完整。
         List<KubernetesResourceList<? extends HasMetadata>> pages = switch (q.kind()) {
             case "Pod" -> List.of(client.pods().inNamespace(q.namespace()).list(limit));
             case "Workload" -> List.of(client.apps().deployments().inNamespace(q.namespace()).list(limit),

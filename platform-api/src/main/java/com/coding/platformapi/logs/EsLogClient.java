@@ -6,9 +6,9 @@ import co.elastic.clients.transport.rest5_client.low_level.ResponseException;
 import co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import org.apache.hc.core5.http.io.entity.EntityUtils;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -25,8 +25,7 @@ import java.util.Map;
  * 用 JSON 表达最直观，也便于单测。以后要做聚合/typed 查询，直接注入自动配置的
  * {@code co.elastic.clients.elasticsearch.ElasticsearchClient} 即可，与这里共用同一套连接配置。
  *
- * <p>数据源就是 {@code spring.elasticsearch.uris}（{@code PLATFORM_ES_URL}）；没配时用 starter 的
- * 默认 localhost，查询会在不可达时给出带地址的明确报错。
+ * <p>连接地址由 Spring 的 Rest5Client 配置管理，查询异常和日志均不附加地址。
  */
 @Component
 public class EsLogClient {
@@ -48,13 +47,10 @@ public class EsLogClient {
     }
 
     private final SearchRunner runner;
-    private final String uris;
 
     /** ⚠️ 必须标 {@code @Autowired} —— 本类还有第二个（包级私有、给测试注入接缝的）构造器。 */
     @Autowired
-    public EsLogClient(Rest5Client client,
-                       @Value("${spring.elasticsearch.uris:http://localhost:9200}") String uris) {
-        this.uris = uris;
+    public EsLogClient(Rest5Client client) {
         this.runner = (path, body) -> {
             Request request = new Request("POST", path);
             request.setJsonEntity(body);
@@ -63,9 +59,8 @@ public class EsLogClient {
         };
     }
 
-    EsLogClient(SearchRunner runner, String uris) {
+    EsLogClient(SearchRunner runner) {
         this.runner = runner;
-        this.uris = uris;
     }
 
     /** 执行一次搜索；indices 是逗号分隔的按天索引列表 */
@@ -78,13 +73,13 @@ public class EsLogClient {
             throw new CloudPlatformException(EnumResponseType.ERROR,
                     "日志查询失败：ES 返回 HTTP " + e.getResponse().getStatusCode());
         } catch (Exception e) {
-            throw new CloudPlatformException(EnumResponseType.ERROR,
-                    "日志查询不可达（spring.elasticsearch.uris=" + uris + "）：" + e.getMessage());
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR,
+                    "日志查询不可达，请检查 Elasticsearch 服务状态", e);
         }
         try {
             return text == null ? JSON.createObjectNode() : JSON.readTree(text);
         } catch (Exception e) {
-            throw new CloudPlatformException(EnumResponseType.ERROR, "ES 返回了无法解析的 JSON");
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR, "ES 返回了无法解析的 JSON", e);
         }
     }
 }

@@ -67,12 +67,13 @@ public class ResourceAccessResolver {
     public AccessContext resolveNamespacedAccess(Authentication auth, String explicitTenantId, String clusterId, String namespace) {
         String tokenTenantId = tokenTenantIdFrom(auth);
 
-        // Tenant selection is binding, including for a platform operator visiting a non-member tenant.
+        // 只有令牌未绑定租户的平台身份才走平台路径，已选择租户的请求仍受租户范围约束。
         if (tokenTenantId == null && isPlatformSide(auth)) {
             assertClusterAccess(clusterId);
             if (!StringUtils.hasText(namespace)) {
                 throw NamespaceOwnership.mismatch();
             }
+            // 已分配空间须核对租户和线上 UID，未分配空间仅允许未显式指定租户的请求。
             PlatformTenantNamespace owner = NamespaceOwnership.verify(allocations.selectByClusterAndNs(clusterId, namespace),
                     explicitTenantId, () -> AuditTrail.verifying(() -> {
                         Namespace live = clients.getAdminClient(clusterId).namespaces().withName(namespace).get();
@@ -84,7 +85,7 @@ public class ResourceAccessResolver {
             return new AccessContext(tenantId, true);
         }
 
-        //② 租户路径：身份以签名为准，边界 = 分配表三元组（行为完全不变）
+        // 租户路径以令牌为准，请求中显式指定的租户只能与其一致。
         if (tokenTenantId == null) {
             throw new CloudPlatformException(EnumResponseType.NON_AUTH_ENTRY_POINT);
         }
@@ -92,6 +93,7 @@ public class ResourceAccessResolver {
             log.warn("Tenant mismatch: token={}, request={}", tokenTenantId, explicitTenantId);
             throw new CloudPlatformException(EnumResponseType.TENANT_MISMATCH);
         }
+        // 租户访问按令牌中的租户、目标集群和命名空间核对分配关系。
         assertNamespacedAccess(tokenTenantId, clusterId, namespace);
         AuditTrail.target(tokenTenantId, clusterId, namespace);
         return new AccessContext(tokenTenantId, false);
@@ -181,7 +183,7 @@ public class ResourceAccessResolver {
         return resolveNamespacedAccess(explicitTenantId, clusterId, namespace);
     }
 
-    /** 仅用于全空间列表等没有单个目标的操作。 */
+    /** 核对平台身份与集群登记。单空间入口还会继续核对目标空间，跨空间列表直接使用此上下文。 */
     public AccessContext resolvePlatformNamespacedAccess(String clusterId) {
         assertPlatformSide(SecurityContextHolder.getContext().getAuthentication());
         assertClusterAccess(clusterId);

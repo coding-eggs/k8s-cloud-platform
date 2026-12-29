@@ -1,11 +1,11 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.components.cache.RedisJsonCache;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.data.mapper.system.PlatformCredentialMapper;
 import com.coding.data.mapper.system.PlatformRegistryProjectMapper;
 import com.coding.data.models.system.PlatformCredential;
 import com.coding.data.models.system.PlatformRegistryProject;
-import com.coding.common.components.cache.RedisJsonCache;
 import com.coding.platformapi.credential.CredentialCipher;
 import com.coding.platformapi.models.RegistryBrowseRequest;
 import com.coding.platformapi.models.RegistryConnectionView;
@@ -28,12 +28,16 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -611,5 +615,84 @@ class RegistryServiceTest {
     private static List<String> connectionViewFields() {
         return Arrays.stream(RegistryConnectionView.class.getDeclaredFields())
                 .map(Field::getName).toList();
+    }
+
+    /** 同一 Harbor 的多个连接只预检一次。慢预检不能拖住其他来源，也不能在取消后继续查仓库。 */
+    @Test
+    void managedReadinessSharesTheDeadlineWithCandidateLookup() throws Exception {
+        PlatformCredential first = anonymousRow("c1", "a1", "HARBOR", "slow.example.com");
+        PlatformCredential second = anonymousRow("c2", "a2", "HARBOR", "slow.example.com");
+        first.setSource("HARBOR");
+        second.setSource("HARBOR");
+        // 前两个项目共用慢端点，不能让等待同一次预检的线程占满两个名额。
+        when(mapper.selectAll()).thenReturn(List.of(first, second,
+                anonymousRow("c3", "fast", "HARBOR", "fast.example.com")));
+        HarborInstallLocator locator = mock(HarborInstallLocator.class);
+        CountDownLatch checking = new CountDownLatch(1);
+        CountDownLatch cancelled = new CountDownLatch(1);
+        CountDownLatch resume = new CountDownLatch(1);
+        when(locator.endpointIssue("slow.example.com", true)).thenAnswer(call -> {
+            checking.countDown();
+            try {
+                resume.await(8, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                cancelled.countDown();
+            }
+            return null;
+        });
+        RegistrySuggestExecutor executor = new RegistrySuggestExecutor(2, 800);
+        RegistryService registry = new RegistryService(mapper, projectMapper, cipher,
+                new RegistryDialectRegistry(List.of(echoDialectFor("HARBOR"))), cache, executor, false, locator);
+
+        try (ExecutorService callers = Executors.newVirtualThreadPerTaskExecutor()) {
+            Future<RegistrySuggestResponse> result = callers.submit(() -> registry.suggest("app"));
+            try {
+                assertThat(checking.await(2, TimeUnit.SECONDS)).isTrue();
+                assertThat(result.get(5, TimeUnit.SECONDS).items())
+                        .extracting(RegistrySuggestResponse.Item::connectionName).containsExactly("fast");
+                assertThat(cancelled.await(1, TimeUnit.SECONDS)).isTrue();
+            } finally {
+                resume.countDown();
+            }
+        }
+        Mockito.verify(locator).endpointIssue("slow.example.com", true);
+        assertThat(calls).containsExactly("suggest:c3:app");
+    }
+
+    /** 来源查询本身也参与总超时。延迟返回的凭据不能再触发仓库查询。 */
+    @Test
+    void expiredSourceDiscoveryDoesNotStartAPostTimeoutLookup() throws Exception {
+        CountDownLatch interrupted = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch finished = new CountDownLatch(1);
+        PlatformCredential source = anonymousRow("id", "source", "HARBOR", "example.com");
+        when(mapper.selectAll()).thenAnswer(call -> {
+            try {
+                release.await(6, TimeUnit.SECONDS);
+            } catch (InterruptedException ignored) {
+                interrupted.countDown();
+                release.await(6, TimeUnit.SECONDS);
+            } finally {
+                finished.countDown();
+            }
+            return List.of(source);
+        });
+        RegistryService registry = new RegistryService(mapper, projectMapper, cipher,
+                new RegistryDialectRegistry(List.of(spyDialect)), cache,
+                new RegistrySuggestExecutor(1, 600), false, mock(HarborInstallLocator.class));
+        try (ExecutorService callers = Executors.newVirtualThreadPerTaskExecutor()) {
+            Future<RegistrySuggestResponse> result = callers.submit(() -> registry.suggest("app"));
+            try {
+                assertThat(result.get(2, TimeUnit.SECONDS).items()).isEmpty();
+                assertThat(interrupted.await(1, TimeUnit.SECONDS)).isTrue();
+                assertThat(finished.getCount()).isOne();
+            } finally {
+                release.countDown();
+            }
+            assertThat(finished.await(2, TimeUnit.SECONDS)).isTrue();
+        }
+        assertThat(calls).isEmpty();
+        assertThat(cache.keys).isEmpty();
     }
 }

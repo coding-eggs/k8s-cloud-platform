@@ -49,6 +49,7 @@ public class WebSocketConfig implements WebSocketConfigurer {
         @Override
         public boolean beforeHandshake(ServerHttpRequest request, ServerHttpResponse response,
                                        WebSocketHandler wsHandler, Map<String, Object> attributes) {
+            // 用本次终端路由要求的权限复核握手身份，只有通过后才将身份交给会话线程。
             Authentication auth = identity.recheck(SecurityContextHolder.getContext().getAuthentication(), route.permission());
             if (auth == null) {
                 response.setStatusCode(HttpStatus.FORBIDDEN);

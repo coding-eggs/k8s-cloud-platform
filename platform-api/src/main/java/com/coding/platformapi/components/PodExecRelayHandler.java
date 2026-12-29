@@ -6,6 +6,7 @@ import com.coding.common.components.jwt.AuthorizationView;
 import com.coding.common.components.jwt.QueryParameterBearerTokenResolver;
 import jakarta.annotation.PreDestroy;
 import com.coding.common.components.permission.PodTerminalRoute;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.platformapi.components.PodExecHandshakeInterceptor.Target;
 import org.springframework.scheduling.annotation.Scheduled;
 import lombok.extern.slf4j.Slf4j;
@@ -122,7 +123,7 @@ public class PodExecRelayHandler extends AbstractWebSocketHandler {
         try {
             relay.forward(message);
         } catch (IOException | RuntimeException e) {
-            log.debug("exec 中继上行失败 session={}", session.getId(), e);
+            log.debug("exec 中继上行失败 session={}，异常类型={}", session.getId(), e.getClass().getSimpleName());
             relay.close(CloseStatus.SERVER_ERROR);
         }
     }
@@ -138,7 +139,7 @@ public class PodExecRelayHandler extends AbstractWebSocketHandler {
 
     @Override
     public void handleTransportError(WebSocketSession session, Throwable exception) {
-        log.debug("exec 中继浏览器侧传输错误 session={}", session.getId(), exception);
+        log.debug("exec 中继浏览器侧传输错误 session={}，异常类型={}", session.getId(), exception.getClass().getSimpleName());
         afterConnectionClosed(session, CloseStatus.SERVER_ERROR);
     }
 
@@ -215,7 +216,7 @@ public class PodExecRelayHandler extends AbstractWebSocketHandler {
                     browser.sendMessage(message);
                 }
             } catch (IOException | RuntimeException e) {
-                log.debug("exec 中继转发失败 session={}", browser.getId(), e);
+                log.debug("exec 中继转发失败 session={}，异常类型={}", browser.getId(), e.getClass().getSimpleName());
                 close(CloseStatus.SERVER_ERROR);
             }
         }
@@ -227,7 +228,7 @@ public class PodExecRelayHandler extends AbstractWebSocketHandler {
 
         @Override
         public void handleTransportError(WebSocketSession session, Throwable exception) {
-            log.debug("exec 中继上游传输错误 session={}", browser.getId(), exception);
+            log.debug("exec 中继上游传输错误 session={}，异常类型={}", browser.getId(), exception.getClass().getSimpleName());
             close(CloseStatus.SERVER_ERROR);
         }
 
@@ -272,7 +273,7 @@ public class PodExecRelayHandler extends AbstractWebSocketHandler {
                 Target target = (Target) browser.getAttributes().get("terminalTarget");
                 allowed = browser.isOpen() && authorization.allowed(target, round);
             } catch (RuntimeException failure) {
-                log.warn("终端权限复查失败 session={}", browser.getId(), failure);
+                log.warn("终端权限复查失败 session={}", browser.getId(), FailureDiagnostics.diagnostic(failure));
                 allowed = false;
             }
             if (!allowed) {
@@ -335,7 +336,7 @@ public class PodExecRelayHandler extends AbstractWebSocketHandler {
                 session.sendMessage(new TextMessage(jsonMapper.writeValueAsString(payload)));
             }
         } catch (Exception e) {
-            log.debug("exec 中继控制帧发送失败 session={}", session.getId(), e);
+            log.debug("exec 中继控制帧发送失败 session={}，异常类型={}", session.getId(), e.getClass().getSimpleName());
         }
     }
 
@@ -354,7 +355,7 @@ public class PodExecRelayHandler extends AbstractWebSocketHandler {
             session.close(outgoing);
         } catch (IOException | RuntimeException e) {
             // 一端关闭失败时仍须继续回收另一端。
-            log.debug("关闭终端中继连接失败 session={}", session.getId(), e);
+            log.debug("关闭终端中继连接失败 session={}，异常类型={}", session.getId(), e.getClass().getSimpleName());
         }
     }
 

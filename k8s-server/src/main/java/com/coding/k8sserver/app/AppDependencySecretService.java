@@ -98,8 +98,11 @@ public class AppDependencySecretService {
         }
         List<AppDependencySecretRequestDTO.Copy> copies = req.getCopies() == null
                 ? List.of() : req.getCopies();
+        // 按应用登记的中间件依赖核实必需的复制项，按目标名称记录允许复制的键。
         Map<String, Set<String>> approved = verifySources(req, copies);
+        // 后续校验源 Secret 时使用当前集群和应用的凭据范围。
         BusinessCredentials.Scope scope = credentials.scope(req.getClusterId(), req.getContext());
+        // 目标副本的读写和清理都使用应用租户的身份。
         KubernetesClient client = clients.getTenantClient(req.getClusterId(), req.getContext().tenantId());
         Set<String> wanted = new LinkedHashSet<>();
         for (AppDependencySecretRequestDTO.Copy copy : copies) {
@@ -107,6 +110,7 @@ public class AppDependencySecretService {
                     || isBlank(copy.getTargetName())) {
                 throw new CloudPlatformException(EnumResponseType.ERROR, "依赖 Secret 同步参数不完整");
             }
+            // 暂不复制的依赖仍计入保留集合，清理时不能误删正在使用的副本。
             wanted.add(copy.getTargetName());
             if (!copy.isRequired()) {
                 continue;
@@ -114,9 +118,11 @@ public class AppDependencySecretService {
             // 旧副本可能仍由运行中的 Pod 使用。禁止新引用和同步，不在无关发布中顺带删除。
             log.info("同步应用依赖凭据 app={} cluster={} tenant={} from={} to={}", req.getAppId(),
                     req.getClusterId(), req.getContext().tenantId(), copy.getSourceNamespace(), req.getNamespace());
+            // 用管理端客户端跨空间读取来源，核实来源后只将允许的键写到租户空间。
             copyOne(clients.getAdminClient(req.getClusterId()), client, req.getNamespace(), req.getAppId(), copy, scope, approved.get(copy.getTargetName()));
         }
         if (!req.isSkipPrune()) {
+            // 仅清理本应用管理且不在本次保留集合中的副本。
             prune(client, req.getNamespace(), req.getAppId(), wanted);
         }
     }
@@ -130,7 +136,9 @@ public class AppDependencySecretService {
         if (from == null) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "依赖的凭据 Secret 不存在：" + source);
         }
+        // 复制前再次核对实际读到的 Secret 是否匹配已授权的来源和目标。
         scope.requireSource(from, copy.getSourceNamespace(), copy.getSourceName(), copy.getTargetName());
+        // 只取该依赖允许同步的键，避免将源 Secret 的其他条目带入应用空间。
         Map<String, String> data = BusinessCredentials.mirrorData(from, keys, source);
         Secret existing = client.secrets().inNamespace(namespace).withName(copy.getTargetName()).get();
         if (existing != null && !ours(existing, appId)) {

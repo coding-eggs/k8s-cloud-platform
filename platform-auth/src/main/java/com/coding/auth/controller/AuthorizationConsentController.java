@@ -48,9 +48,11 @@ public class AuthorizationConsentController {
                           @RequestParam(OAuth2ParameterNames.STATE) String state,
                           @RequestParam(name = OAuth2ParameterNames.USER_CODE, required = false) String userCode) {
         StringBuilder url = new StringBuilder(CONSENT_PAGE);
+        // 将授权参数逐项编码后转交确认页，避免参数值中的分隔符改变查询串。
         url.append("?client_id=").append(encode(clientId));
         url.append("&scope=").append(encode(scope));
         url.append("&state=").append(encode(state));
+        // 确认页展示的用户名取自登录身份。
         url.append("&username=").append(encode(principal.getName()));
         if (userCode != null && !userCode.isEmpty()) {
             url.append("&user_code=").append(encode(userCode));

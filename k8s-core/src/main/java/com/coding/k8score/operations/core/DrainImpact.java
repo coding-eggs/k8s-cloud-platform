@@ -59,12 +59,15 @@ final class DrainImpact {
         LinkedHashMap<GroupKey, Group> groups = new LinkedHashMap<GroupKey, Group>();
         for (Pod pod : pods) {
             String ns = pod.getMetadata().getNamespace();
+            // 从 Pod 的控制器引用追溯工作负载，Deployment 下的不同副本集按上层对象汇总。
             Owner owner = owner(ns, controller(pod));
             Group group = groups.computeIfAbsent(new GroupKey(ns, owner), key -> new Group());
             String skip = skipReason(pod, allowEmptyDir);
+            // 跳过的 Pod 不参与预算计算，其余 Pod 复用各自命名空间的预算查询结果。
             BudgetAssessment budget = skip == null ? budgets.computeIfAbsent(ns, this::loadBudgets).evaluate(pod)
                     : new BudgetAssessment("跳过", "SKIP");
             String action = budget.action();
+            // 强制模式仅将预算阻断改为强制删除，原有跳过条件仍然生效。
             if ("PDB_BLOCK".equals(action) && force) {
                 action = "FORCE_DELETE";
             }

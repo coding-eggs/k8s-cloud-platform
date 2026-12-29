@@ -16,6 +16,7 @@ import com.coding.platformapi.models.WorkloadObservabilityRequest;
 import com.coding.platformapi.models.WorkloadRollbackRequest;
 import com.coding.platformapi.services.WorkloadService;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -236,17 +237,21 @@ public class WorkloadController {
      * @param tenantId 租户标识
      * @param clusterId 目标集群标识
      * @param namespace 资源所属的命名空间
+     * @param kind 列表中选定的工作负载类型
+     * @param uid 列表中选定的工作负载 UID
      * @return 封装在统一响应中的 WorkloadRevisionDTO 列表
      */
     @GetMapping("/{name}/revisions")
     @Operation(summary = "历史版本列表（新→旧）",
-            description = "Deployment 取名下 ReplicaSet 的 revision 注解；StatefulSet/DaemonSet 取 ControllerRevision。"
+            description = "仅返回指定类型和 UID 所属的唯一版本。Deployment 取 ReplicaSet，其他两种取 ControllerRevision。"
                     + "current = 当前生效版本。历史里可能没有平台记录的变更说明（平台不写 change-cause 注解）。")
-    public ResponseData<List<WorkloadRevisionDTO>> revisions(@PathVariable String name,
-                                                             @RequestParam(required = false) String tenantId,
-                                                             @RequestParam String clusterId,
-                                                             @RequestParam String namespace) {
-        return new ResponseData<>(workloadService.revisions(name, tenantId, clusterId, namespace));
+    public ResponseData<List<WorkloadRevisionDTO>> revisions(
+            @PathVariable String name, @RequestParam(required = false) String tenantId,
+            @RequestParam String clusterId, @RequestParam String namespace,
+            @Parameter(description = "工作负载类型，deployment、statefulset 或 daemonset") @RequestParam String kind,
+            @Parameter(description = "工作负载列表返回的对象 UID") @RequestParam String uid) {
+        // 将列表选中的实例身份与访问范围一起传递，避免只按工作负载名称查询历史。
+        return new ResponseData<>(workloadService.revisions(name, tenantId, clusterId, namespace, kind, uid));
     }
 
     /**
@@ -258,7 +263,7 @@ public class WorkloadController {
      */
     @PostMapping("/{name}/rollback")
     @Operation(summary = "回滚到指定版本",
-            description = "取该版本的 pod 模板覆盖到工作负载本身（与 kubectl rollout undo 同语义，新版本号由控制器继续往下发）→ 触发滚动更新。")
+            description = "按历史查询时的类型和 UID 定位工作负载，使用目标版本的 Pod 模板触发滚动更新。对象已重建或版本不唯一时拒绝回滚。")
     @Auditable(action = AuditAction.WORKLOAD_ROLLBACK)
     public ResponseData<WorkloadDTO> rollback(@PathVariable String name, @RequestBody WorkloadRollbackRequest body) {
         return new ResponseData<>(workloadService.rollback(name, body));

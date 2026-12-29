@@ -114,6 +114,7 @@ public class CertificateIssuers {
         }
         Issuer issuer = describe(current);
         if ("CA".equals(issuer.type())) {
+            // 按签发者类型确定 CA 凭据的存放空间，集群级签发者使用配置的集群资源空间。
             CaStorage ca =
                     storage.inspect(client, clusterId, secretNamespace(kind, namespace), "ClusterIssuer".equals(kind));
             String reason = unavailable(ca, current);
@@ -150,7 +151,9 @@ public class CertificateIssuers {
         String bootstrap = null;
         String binding = null;
         if ("Bootstrap".equals(setup.type()) || "CA".equals(setup.type())) {
+            // 创建或引用 CA 前按集群、租户的顺序加锁，租户由密钥存放空间的分配决定。
             storage.lockForCreation(setup.clusterId(), ns);
+            // 重新检查密钥存放空间，并与请求确认的归属比对，防止沿用过期的分配信息。
             CaStorage ca = storage.inspect(client, setup.clusterId(), ns, targetNs == null);
             if (ca.blockedReason() != null) {
                 throw invalid(ca.blockedReason());

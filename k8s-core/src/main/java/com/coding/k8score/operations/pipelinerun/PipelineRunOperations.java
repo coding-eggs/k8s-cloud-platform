@@ -2,6 +2,7 @@ package com.coding.k8score.operations.pipelinerun;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.k8s.dto.PipelineRunDTO;
 import com.coding.k8score.converter.impl.pipeline.PipelineRunConverter;
 import com.coding.k8score.operations.NamespacedOperations;
@@ -44,6 +45,7 @@ import com.coding.common.models.pipeline.PipelineCacheStatusDTO;
 import com.coding.common.models.pipeline.PipelineConnectionRef;
 import com.coding.common.models.pipeline.PipelineRunSnapshotDTO;
 import com.coding.common.models.pipeline.PipelineStepRefDTO;
+import com.coding.k8score.util.KubernetesRejection;
 import io.fabric8.tekton.v1.PipelineTask;
 import io.fabric8.tekton.v1.PipelineWorkspaceDeclaration;
 import io.fabric8.tekton.v1.WorkspacePipelineTaskBinding;
@@ -258,7 +260,8 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
                 // 并发两条运行同时建（AlreadyExists）—— 不是错，拿现成的那块
                 return client.persistentVolumeClaims().inNamespace(namespace).withName(CACHE_PVC).get();
             }
-            log.warn("创建构建缓存卷失败（本次运行不带缓存）{}/{}：{}", namespace, CACHE_PVC, apiMessage(e));
+            log.warn("创建构建缓存卷失败，本次运行不带缓存，命名空间={}，HTTP 状态={}，异常类型={}",
+                    namespace, e.getCode(), e.getClass().getSimpleName());
             return null;
         }
     }
@@ -488,19 +491,15 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
         try {
             deleteCredsSecret(dto.getNamespace(), dto.getName());
         } catch (Exception e) {
-            log.warn("回收凭据 Secret 失败（多留一会儿）：{}/{}", dto.getNamespace(), dto.getName(), e);
+            log.warn("回收凭据 Secret 失败（多留一会儿）：{}/{}",
+                    dto.getNamespace(), dto.getName(), FailureDiagnostics.diagnostic(e));
         }
     }
 
-    /**
-     * K8s 客户端异常的**原话**：优先取 {@code Status.message}（API server 给的那一句，
-     * 例如 {@code pipelineruns.tekton.dev "x" is forbidden: ...}），拿不到才退回异常消息。
-     */
+    /** 创建失败时把集群拒绝原因转换为可进入流水线记录的提示，保留原操作的业务码。 */
     static String apiMessage(KubernetesClientException e) {
-        if (e.getStatus() != null && e.getStatus().getMessage() != null) {
-            return e.getStatus().getMessage();
-        }
-        return e.getMessage() == null ? e.toString() : e.getMessage();
+        log.warn("创建流水线资源失败，HTTP 状态={}", e.getCode(), FailureDiagnostics.diagnostic(e));
+        return KubernetesRejection.from(e).message();
     }
 
     /**
@@ -538,7 +537,9 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
         // ⚠️ 带上本次运行的连接：镜像节点要靠连接的 endpoint 拼目标地址，
         //    解析不出连接它就**拒渲染**（宁可不出来，也不产出必然失败的脚本）。
         Map<String, PipelineConnectionRef> byId = runtimeConnections(dto.getConnections());
+        // 将本次连接和重试锁定的源码版本一起传给画布渲染器，生成实际任务定义。
         PipelineSpec spec = canvasOps.render(dto.getPipelineCanvasJson(), byId, dto.getSourcePins());
+        // 按渲染出的任务绑定收集凭据，文件内容写入独立映射，运行只引用所需路径。
         List<KeyToPath> files = credentialFiles(spec, byId, encoded);
 
         PipelineRun pr = new PipelineRun();
@@ -550,6 +551,7 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
 
         PipelineRunSpec runSpec = new PipelineRunSpec();
         runSpec.setPipelineSpec(spec);
+        // 共享工作区使用指定 PVC，凭据工作区挂载本次 Secret，缓存卷不可用时使用临时目录。
         runSpec.setWorkspaces(bindWorkspaces(spec, dto.getName(), dto.getWorkspacePvc(), cachePvc, files));
         // ⚠️ 有意**不设** spec.timeouts —— 超时由平台判定（spec §4.2）。让 Tekton 自己超时
         // 会删掉 Pod，那批运行的日志必然丢失，与「日志进库」直接冲突。
@@ -737,6 +739,7 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
                 .withName(claimName).get();
         assertWorkspaceUsable(existing, reuse, claimName);
         if (existing != null) {
+            // 复用已有卷时延长保留期，返回值表示本次没有创建新卷。
             refreshWorkspaceRetention(namespace, claimName, existing);
             return false;
         }
@@ -790,6 +793,7 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
         if (!isWorkspacePvc(pvc) || pvc.getMetadata().getDeletionTimestamp() != null) {
             return;
         }
+        // 更新时再次比对刚读取的 UID，避免把保留期限写到同名新卷上。
         refreshWorkspaceRetention(namespace, claimName, pvc);
     }
 
@@ -828,7 +832,7 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
         try {
             deleteWorkspacePvc(namespace, claimName);
         } catch (Exception e) {
-            log.warn("回收刚创建的工作区 PVC 失败（交给 TTL）：{}/{}", namespace, claimName, e);
+            log.warn("回收刚创建的工作区 PVC 失败（交给 TTL）：{}/{}", namespace, claimName, FailureDiagnostics.diagnostic(e));
         }
     }
 
@@ -963,7 +967,7 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
                     public void onClose(WatcherException cause) {
                         // 断线不在这里处理：台账仍在，节拍器与启动扫描负责补
                         if (cause != null) {
-                            log.debug("运行 watch 关闭（{}）：{}", runName, cause.getMessage());
+                            log.debug("运行 watch 关闭（{}），异常类型={}", runName, cause.getClass().getSimpleName());
                         }
                     }
                 });
@@ -999,17 +1003,20 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
             int size = 0;
             if (step.podName() != null && !step.podName().isBlank()) {
                 for (String container : step.containers()) {
+                    // 每个容器独立限制读取量，某一容器日志取不到时仍保留同一步骤的其他日志。
                     String part = podLog(namespace, step.podName(), container, maxLogBytes);
                     log.append(part);
                     size += part.length();
-                    // limitBytes 是 API 侧截的，拿不到「原始有多长」—— 到顶就按截断记
+                    // 日志请求按字节限量，这里用返回字符串的长度估计是否截断，多字节文本可能低于阈值。
                     truncated = truncated || part.length() >= maxLogBytes;
                 }
             }
+            // 把该步骤的日志和产物、提交版本一起归档，后续可按节点恢复运行信息。
             steps.add(new PipelineRunSnapshotDTO.StepLog(
                     step.nodeName(), step.status(), log.toString(), truncated, size, step.artifact(), step.gitCommit()));
         }
 
+        // 在集群对象清理前同时保存运行状态、步骤结果和本次实际执行的 YAML。
         return new PipelineRunSnapshotDTO(
                 clusterId, namespace, runName, status,
                 // 「为什么失败」优先用失败那个节点的原话 —— 顶层那句 `Failed` 排障时等于没有信息
@@ -1030,7 +1037,7 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
             return text == null ? "" : text;
         } catch (Exception e) {
             // ⚠️ 竞态：抓到一半 Pod 没了 / 容器还没起来 —— 抓到多少算多少，**不整条丢**
-            log.debug("抓运行日志失败（按已抓到的部分记）：{}/{}", podName, container, e);
+            log.debug("抓运行日志失败（按已抓到的部分记）：{}/{}，异常类型={}", podName, container, e.getClass().getSimpleName());
             return "";
         }
     }

@@ -53,6 +53,7 @@ public class AccountController {
     @Auditable(action = AuditAction.ACCOUNT_PASSWORD)
     public ResponseData<AccountChangeResult> changePassword(@RequestBody PasswordRequest req,
                                                             HttpServletRequest request) {
+        // 从认证上下文确定账号，改密后只保留能从请求中识别出的当前会话。
         return new ResponseData<>(account.changePassword(currentUsername(),
                 req.oldPassword(), req.newPassword(), currentSessionId(request)));
     }
@@ -71,6 +72,7 @@ public class AccountController {
     @Auditable(action = AuditAction.ACCOUNT_PROFILE)
     public ResponseData<AccountChangeResult> updateProfile(@RequestBody ProfileRequest req,
                                                            HttpServletRequest request) {
+        // 只修改当前登录账号，资料更新后连同本次请求的会话一起失效。
         return new ResponseData<>(account.updateProfile(currentUsername(),
                 req.displayName(), req.email(), currentSessionId(request)));
     }

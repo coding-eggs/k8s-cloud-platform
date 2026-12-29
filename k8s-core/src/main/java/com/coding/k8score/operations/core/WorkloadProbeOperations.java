@@ -10,7 +10,9 @@ import io.fabric8.kubernetes.api.model.apps.Deployment;
 import io.fabric8.kubernetes.api.model.apps.StatefulSet;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
+import java.net.ConnectException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -32,6 +34,7 @@ import java.util.Optional;
  * 用户换个 release 名就探测不到 —— 而"找得到"正是这个功能要解决的问题。
  * 指定名称时优先精确匹配。未命中时，只有配置了镜像片段的候选才按镜像回退。
  */
+@Slf4j
 @RequiredArgsConstructor
 public class WorkloadProbeOperations {
 
@@ -51,7 +54,12 @@ public class WorkloadProbeOperations {
             try {
                 fetched.put(key, fetch(t));
             } catch (Exception e) {
-                errors.put(key, e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+                // 一次读取失败会复用到整组目标，日志只记一次，响应只携带可公开的原因。
+                log.warn("工作负载读取失败，资源类型={}，命名空间={}，异常类型={}",
+                        t.getKind(), t.getNamespace(), e.getClass().getSimpleName());
+                boolean refused = e instanceof ConnectException || e.getCause() instanceof ConnectException
+                        || "连接被拒".equals(e.getMessage());
+                errors.put(key, refused ? WorkloadProbeResultDTO.CONNECTION_REFUSED : WorkloadProbeResultDTO.READ_FAILED);
             }
         }
 

@@ -143,12 +143,12 @@ class ElasticsearchUserAdapterTest {
                             "/_security/user", null, Duration.ofSeconds(10)))
                     .thenReturn("""
                             {"system":{}, "platform_bob":{}, "elastic":{}, "platform_alice":{}}
-                            """, "{");
+                    """, "privateResponse");
             List<MiddlewareUserView> result = adapter.list(client, ref);
             assertThat(result).extracting(MiddlewareUserView::getUsername).containsExactly("elastic", "bob", "alice");
             assertThat(result).extracting(MiddlewareUserView::getRole).containsExactly("管理员", "", "read");
             assertThatThrownBy(() -> adapter.list(client, ref)).isInstanceOf(CloudPlatformException.class)
-                    .hasMessageContaining("解析 Elasticsearch 用户列表失败");
+                    .hasMessageContaining("解析 Elasticsearch 用户列表失败").hasMessageNotContaining("privateResponse");
         }
     }
 

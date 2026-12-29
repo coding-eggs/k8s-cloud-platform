@@ -85,13 +85,18 @@ public class K8sObjectStorageClient {
     }
 
     /**
-     * 创建指定范围内的存储桶。
+     * 幂等创建存储桶。
      *
      * @param clusterId 目标集群标识
+     * @param endpoint 集群对象存储地址
+     * @param bucket 存储桶名称
+     * @return 执行面明确确认本次新建时为 true，已存在或未提供标识时为 false
      */
-    public void createBucket(String clusterId, String endpoint, String bucket) {
-        gateway.exchange(HttpMethod.POST, "/object-storage/buckets/create", null,
-                new ObjectBucketRequestDTO(clusterId, endpoint, bucket), gateway.responseType(Void.class));
+    public boolean createBucket(String clusterId, String endpoint, String bucket) {
+        // 保留 JSON 的原始类型，不能把数字 1、字符串 "true" 或旧版空值当作删桶依据。
+        Object created = gateway.exchange(HttpMethod.POST, "/object-storage/buckets/create", null,
+                new ObjectBucketRequestDTO(clusterId, endpoint, bucket), gateway.responseType(Object.class));
+        return Boolean.TRUE.equals(created);
     }
 
     /**

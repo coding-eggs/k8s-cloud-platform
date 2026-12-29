@@ -36,7 +36,7 @@ import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
-/** Copy records contain only source labels and schema locations. Current desired rows decide what is still pending. */
+/** 根据复制时保存的来源和字段位置，对照目标应用当前草稿识别尚未绑定的资源。 */
 @Service
 @RequiredArgsConstructor
 public class AppCopyBindings {
@@ -149,6 +149,7 @@ public class AppCopyBindings {
             return false;
         }
         PlatformAppCopy copy = copies.selectByTarget(appId);
+        // 根据复制记录和当前暴露配置判断入口是否仍待确认，普通应用无需延后分配。
         return copy != null && missingEntry(metadata(copy), key, before);
     }
 
@@ -162,8 +163,9 @@ public class AppCopyBindings {
         }
     }
 
-    /** Caller saves/deletes the versioned service row in the same transaction. */
+    /** 与服务草稿的版本更新或删除共用事务，清除已处理的复制待办。 */
     void savedService(String appId, String key, boolean entryResolved) {
+        // 服务保存后清除该服务的主机路径检查项，入口端口只在确认完成时移除。
         retire(appId, pending -> {
             boolean changed = pending.hostPathChecks().remove(key);
             if (entryResolved && pending.entryPorts().remove(key)) {
@@ -187,7 +189,7 @@ public class AppCopyBindings {
         retire(appId, pending -> pending.dependencies().remove(key) != null);
     }
 
-    /** The first read avoids locking ordinary apps. Lock and re-read before merging concurrent service edits. */
+    /** 首次查询排除无待办的普通应用，需要修改时加锁重读，保留其他服务并发更新的结果。 */
     private void retire(String appId, Predicate<Pending> retire) {
         PlatformAppCopy copy = copies.selectByTarget(appId);
         if (copy == null || !retire.test(metadata(copy))) {
@@ -227,7 +229,9 @@ public class AppCopyBindings {
         if (copy == null) {
             return new AppCopyStatus(null, null, List.of());
         }
+        // 读取复制时记录的待绑定项，后续以当前服务草稿判断哪些仍然有效。
         Pending pending = metadata(copy);
+        // 按目标应用已有的依赖记录识别已绑定项，避免重复提示。
         Set<String> bound = boundKeys(dependencies.selectByApp(appId));
         List<Item> items = new ArrayList<>();
         Set<String> referenced = new HashSet<>();
@@ -237,8 +241,11 @@ public class AppCopyBindings {
             }
             Map<String, Object> desired = AppSnapshot.parseMap(row.getDesiredJson());
             String key = row.getServiceKey();
+            // 对照当前草稿和已绑定依赖，只列出仍需处理的必填项。
             addRequired(items, key, desired, pending, bound);
+            // 汇总环境变量和配置文件中的引用，供后续区分未使用的依赖。
             referenced.addAll(AppServiceDesired.references(desired));
+            // 将服务配置中的复核提示和必填绑定项分开收集。
             reminders(items, key, desired);
         }
         pending.dependencies().forEach((name, dep) -> {
@@ -250,14 +257,18 @@ public class AppCopyBindings {
         return new AppCopyStatus(copy.getSourceAppId(), copy.getSourceReleaseNo(), List.copyOf(items));
     }
 
-    /** Caller applies this request through the ordinary versioned save with its feature/hostPath checks. */
+    /** 生成带当前版本的服务保存请求，由普通更新流程继续校验组件能力和主机路径权限。 */
     public AppServiceRequest bindRequest(AppCopyBindRequest req, String tenantId) {
+        // 在读取复制记录前校验目标应用的租户归属。
         PlatformApplication app = AppGuard.require(apps, req.appId(), tenantId);
+        // 按目标应用查找复制来源和待绑定项，普通应用不能通过此入口修改。
         PlatformAppCopy copy = copies.selectByTarget(app.getId());
+        // 读取当前服务草稿，已删除或标记待删除的服务不可绑定。
         PlatformAppService row = services.selectByKey(app.getId(), req.serviceKey());
         if (copy == null || row == null || Boolean.TRUE.equals(row.getPendingDelete())) {
             throw error("复制草稿或服务不存在");
         }
+        // 按槽位标识查找复制时记录的资源类型，并核对它属于请求指定的服务。
         Resource slot = req.slotId() == null ? null : metadata(copy).resources().get(req.slotId());
         if (slot == null || !slot.serviceKey().equals(req.serviceKey())) {
             throw error("待绑定项已变化，请刷新");
@@ -267,9 +278,11 @@ public class AppCopyBindings {
             throw error("目标资源名称不合法");
         }
         Map<String, Object> desired = AppSnapshot.parseMap(row.getDesiredJson());
+        // 在当前草稿中同时匹配槽位、字段路径和资源类型，防止替换已被编辑的引用。
         AppCopyResources.Field field = AppCopyResources.fields(desired).stream().filter(f -> req.slotId().equals(f.value())
                 && f.path().equals(req.path()) && f.kind().equals(slot.kind())).findFirst()
                 .orElseThrow(() -> error("待绑定项已变化，请刷新"));
+        // 只改写匹配到的字段，后续按刚读取的草稿版本保存整个服务。
         field.replace().accept(name);
         AppServiceRequest save = new AppServiceRequest();
         save.setAppId(req.appId());
@@ -289,7 +302,7 @@ public class AppCopyBindings {
                 .anyMatch(s -> AppServiceDesired.references(AppSnapshot.parseMap(s.getDesiredJson())).contains(key));
     }
 
-    /** Apply before creating/attaching a target instance, while the logical slot can still be satisfied. */
+    /** 创建或绑定实例前检查依赖类型和产品是否满足复制时保留的引用要求。 */
     void checkDependency(String appId, String key, String type, String product) {
         PlatformAppCopy copy = copies.selectByTarget(appId);
         if (copy == null) {

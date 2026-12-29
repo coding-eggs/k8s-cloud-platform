@@ -118,6 +118,7 @@ public class K8sPipelineClient {
     /** 待重试工作区：本命名空间里带平台工作区标签的 PVC（窄投影）。 */
     public List<PipelineRetryWorkspaceDTO> listRetryWorkspaces(
             String clusterId, String tenantId, String namespace) {
+        // 在租户指定的命名空间内只列出带流水线工作区标签的 PVC，再提取重试所需字段。
         return k8s.list(workspaceQuery(clusterId, tenantId, namespace)).stream()
                 .map(K8sPipelineClient::retryWorkspaceOf).toList();
     }
@@ -133,6 +134,7 @@ public class K8sPipelineClient {
     public PipelineRetryWorkspaceDTO retryWorkspace(String clusterId, String tenantId, String namespace, String name) {
         PersistentVolumeClaimDTO query = workspaceQuery(clusterId, tenantId, namespace);
         query.setFieldSelector("metadata.name=" + name);
+        // 工作区标签和名称同时限定查询，返回前再次核对 PVC 名称。
         return k8s.list(query).stream().filter(p -> name.equals(p.getName()))
                 .findFirst().map(K8sPipelineClient::retryWorkspaceOf).orElse(null);
     }
@@ -253,6 +255,7 @@ public class K8sPipelineClient {
      * 是同一类问题（环境给不给得了），页面本来就为后者发一次请求。
      */
     public PipelineCacheStatusDTO cacheStatus(String clusterId, String tenantId, String namespace) {
+        // 缓存状态按租户、集群和命名空间一起查询，三个维度均通过查询参数传递。
         return gateway.exchange(HttpMethod.POST, "/pipelineruns/cache/status",
                 cacheParams(clusterId, tenantId, namespace), null,
                 gateway.responseType(PipelineCacheStatusDTO.class));
@@ -260,6 +263,7 @@ public class K8sPipelineClient {
 
     /** 清掉这个命名空间的构建缓存（删卷）。 */
     public void clearCache(String clusterId, String tenantId, String namespace) {
+        // 缓存清理沿用状态查询的三个范围参数，避免扩大删除范围。
         gateway.exchange(HttpMethod.POST, "/pipelineruns/cache/clear",
                 cacheParams(clusterId, tenantId, namespace), null, gateway.responseType(Void.class));
     }

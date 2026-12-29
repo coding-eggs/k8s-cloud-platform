@@ -111,7 +111,7 @@ public class PipelineRunWatchManager {
             watches.put(key(clusterId, namespace, runName), w);
         } catch (Exception e) {
             // 开不起来不致命：启动扫描与节拍器还兜着；台账里那条仍在，会被判超时
-            log.warn("开运行 watch 失败（台账保留，靠节拍器兜）{}/{}", namespace, runName, e);
+            log.warn("开运行 watch 失败（台账保留，靠节拍器兜）{}/{}，异常类型={}", namespace, runName, e.getClass().getSimpleName());
         }
     }
 

@@ -2,6 +2,7 @@ package com.coding.k8sserver.middleware;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.middleware.MiddlewareUserView;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.fabric8.kubernetes.api.model.Secret;
@@ -71,6 +72,7 @@ public class ElasticsearchUserAdapter implements MiddlewareUserAdapter {
      */
     @Override
     public List<MiddlewareUserView> list(KubernetesClient client, MiddlewareUserRef ref) {
+        // 从平台凭据记录取得角色，账号是否仍存在则以 ES 的查询结果为准。
         Map<String, String> roles = UsersSecret.roles(
                 UsersSecret.read(client, ref.namespace(), ref.instanceName()));
         List<MiddlewareUserView> out = new ArrayList<>();
@@ -82,8 +84,8 @@ public class ElasticsearchUserAdapter implements MiddlewareUserAdapter {
             // 先保留内置管理员，再按 ES 返回顺序补充平台账号及其已记录的角色。
             addPlatformUsers(names, roles, ref, out);
         } catch (Exception e) {
-            throw new CloudPlatformException(EnumResponseType.ERROR,
-                    "解析 Elasticsearch 用户列表失败：" + e.getMessage());
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR,
+                    "解析 Elasticsearch 用户列表失败，请检查服务响应格式", e);
         }
         return out;
     }
@@ -108,6 +110,7 @@ public class ElasticsearchUserAdapter implements MiddlewareUserAdapter {
     @Override
     public String create(KubernetesClient client, MiddlewareUserRef ref, String username, String password, String role) {
         requireRole(role);
+        // 用户名先加平台前缀，角色和口令随用户定义一并提交给 ES。
         call(client, ref, "PUT", "/_security/user/" + esUsername(username), userBody(password, role));
         return password;
     }
@@ -119,6 +122,7 @@ public class ElasticsearchUserAdapter implements MiddlewareUserAdapter {
      */
     @Override
     public void drop(KubernetesClient client, MiddlewareUserRef ref, String username) {
+        // 使用创建时的前缀定位平台账号，避免将展示名直接当作 ES 内部用户名。
         call(client, ref, "DELETE", "/_security/user/" + esUsername(username), null);
     }
 

@@ -78,6 +78,7 @@ public class NodeService {
         if (node == null) {
             return null;
         }
+        // 读取集群的 Pod 统计后按节点名匹配，只回填当前节点的负载情况。
         fillPodStatus(node, podStatsByName(clusterId));
         return node;
     }
@@ -225,11 +226,15 @@ public class NodeService {
         if (!includeClasses) {
             NodeDTO query = new NodeDTO();
             query.setClusterId(clusterId);
+            // 不需要设备类信息时复用节点列表，直接从节点数据构造 GPU 目录。
             return GpuCatalog.from(list(query));
         }
+        // 需要设备类时一次读取节点和设备类清单，保留设备类是否可确认的状态。
         GpuDeviceClass.Inventory inventory = nodeClient.gpuInventory(clusterId);
+        // 批量读取 Pod 统计，供节点展示和后续 GPU 目录汇总共用。
         Map<String, NodePodStatDTO> stats = podStatsByName(clusterId);
         inventory.nodes().forEach(node -> fillPodStatus(node, stats));
+        // 将设备类探测状态一并传入，区分没有设备类和无法确认设备类。
         return GpuCatalog.from(inventory.nodes(), inventory.classes(), stats, inventory.classesKnown());
     }
 

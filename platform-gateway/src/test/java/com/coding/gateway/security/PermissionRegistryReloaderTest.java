@@ -4,6 +4,9 @@ import com.coding.common.components.permission.PermissionRegistry;
 import com.coding.data.mapper.auth.PlatformPermissionMapper;
 import com.coding.data.models.auth.PlatformPermission;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.dao.DataAccessResourceFailureException;
 
 import java.time.Duration;
@@ -39,10 +42,11 @@ class PermissionRegistryReloaderTest {
     }
 
     @Test
-    void reloadFailureKeepsPreviousRules() {
+    @ExtendWith(OutputCaptureExtension.class)
+    void reloadFailureKeepsPreviousRules(CapturedOutput output) {
         when(mapper.selectAllActive())
                 .thenReturn(List.of(row("API", "platform-api", "/a"), row("API", "platform-auth", "/internal/b")))
-                .thenThrow(new DataAccessResourceFailureException("db down"))
+                .thenThrow(new DataAccessResourceFailureException("r12-private-db"))
                 .thenReturn(List.of(row("API", "platform-api", "/a"), row("API", "platform-api", "/c"),
                         row("API", "platform-auth", "/internal/b")));
 
@@ -52,6 +56,7 @@ class PermissionRegistryReloaderTest {
         assertThat(registry.rules()).hasSize(2);
         reloader.reload();
         assertThat(registry.rules()).hasSize(3);
+        assertThat(output.getAll()).contains("DataAccessResourceFailureException").doesNotContain("r12-private");
     }
 
     @Test

@@ -73,13 +73,17 @@ final class BuildStep {
         Step step = new Step();
         step.setName("build");
         step.setImage(image);
+        // 工作目录相对共享工作区解析，留空或填写「.」都在工作区根目录执行。
         step.setWorkingDir(workDir(ctx.value("workDir")));
+        // 在原命令前输出当前目录和前二十个条目，便于辨别工作目录是否选错。
         step.setScript(withDirBanner(script));
         // 留空 = 一个字都不写（集群那套默认资源照旧生效）
         step.setComputeResources(resources(ctx.value("memory")));
 
+        // 先注入缓存路径，再追加当前构建工具自己的环境变量。
         List<EnvVar> env = new ArrayList<>(CacheEnv.of());
         env.addAll(toolEnv);
+        // 仅在设置代理地址时追加代理和绕过列表，保留前面的缓存与工具变量。
         env.addAll(ProxyEnv.of(ctx.value("proxy")));
         step.setEnv(env);
 
@@ -157,6 +161,7 @@ final class BuildStep {
                         + "例：http://192.168.85.1:7890\n"
                         + "下载依赖会走它；集群内网地址（.svc、内网网段）自动直连。"));
         fields.add(memoryField());
+        // 工具专属字段追加在通用高级选项之后，沿用各节点声明的展示顺序。
         fields.addAll(extraAdvanced);
         return new NodeSchema(List.copyOf(fields));
     }

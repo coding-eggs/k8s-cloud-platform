@@ -30,6 +30,23 @@ class PermissionRegistryTest {
         assertThat(reg().requiredCodes("platform-api", "GET", "/anything")).isEmpty();
     }
 
+    /** 两端点权限完全相同才允许合并响应，部分重合和两边都未配置均不能通过。 */
+    @Test
+    void sharedCodesRequireEqualNonemptySetsUnderRuntimeMatching() {
+        PermissionRegistry registry = new PermissionRegistry(List.of(
+                new PermissionRegistry.Rule("platform-api", "post", "/tenant/**", "tenant:read"),
+                new PermissionRegistry.Rule("platform-api", "POST", "/tenant/a", "platform:read"),
+                new PermissionRegistry.Rule("platform-api", "POST", "/tenant/b", "platform:read"),
+                new PermissionRegistry.Rule("platform-api", "*", "/tenant/a", "tenant:other"),
+                new PermissionRegistry.Rule("platform-auth", "POST", "/tenant/b", "platform:other")));
+
+        assertThat(registry.sharedRequiredCodes("platform-api", "POST", "/tenant/a", "/tenant/b"))
+                .contains(Set.of("tenant:read", "platform:read"));
+        assertThat(registry.sharedRequiredCodes("platform-api", "POST", "/tenant/a", "/tenant/c")).isEmpty();
+        assertThat(registry.sharedRequiredCodes("platform-api", "POST", "/tenant/a", "/other")).isEmpty();
+        assertThat(registry.sharedRequiredCodes("platform-api", "GET", "/tenant/a", "/tenant/b")).isEmpty();
+    }
+
     @Test
     void method_is_case_insensitive() {
         assertThat(reg().requiredCodes("platform-api", "post", "/tenant/create"))

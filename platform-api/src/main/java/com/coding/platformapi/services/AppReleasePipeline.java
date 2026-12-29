@@ -2,6 +2,7 @@ package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.app.AppExecutionContext;
 import com.coding.common.models.app.AppInjectDTO;
 import com.coding.common.models.app.AppNodeDTO;
@@ -154,6 +155,7 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
         });
         // 除发布快照使用的端口外，尚未发布且未标记删除的网关配置也要保留端口。
         for (PlatformAppService row : services.selectByApp(app.getId())) {
+            // 从未待删除的服务草稿中识别仍需网关的服务，避免提前释放其端口。
             if (!Boolean.TRUE.equals(row.getPendingDelete())
                     && AppServiceDesired.gatewayProtocol(AppSnapshot.parseMap(row.getDesiredJson())) != null) {
                 keep.add(row.getServiceKey());
@@ -174,7 +176,8 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
                     p -> app.getId().equals(p.getAppId()) && leaving.contains(p.getServiceKey()),
                     () -> leaving.forEach(key -> ports.release(app.getId(), key)));
         } catch (RuntimeException e) {
-            log.warn("应用 {} 发布后释放网关端口失败（端口保留，下次成功发布再放）：{}", app.getId(), e.getMessage());
+            log.warn("应用 {} 发布后释放网关端口失败（端口保留，下次成功发布再放）",
+                    app.getId(), FailureDiagnostics.diagnostic(e));
         }
     }
 
@@ -190,13 +193,14 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
                     p -> app.getId().equals(p.getAppId()), () -> ports.releaseApp(app.getId()));
         } catch (RuntimeException e) {
             // 端口保留（listener 还在集群上）：再上线直接复用，删应用时释放
-            log.warn("应用 {} 下线后同步 ListenerSet 失败，网关端口保留：{}", app.getId(), e.getMessage());
+            log.warn("应用 {} 下线后同步 ListenerSet 失败，网关端口保留", app.getId(), FailureDiagnostics.diagnostic(e));
         }
     }
 
     /** 构造应用发布使用的流水线。 */
     @Override
     public AppRenderRequestDTO build(PlatformApplication app, PlatformAppRelease release) {
+        // 用该发布号对应的快照重新构建渲染请求，不读取当前服务草稿替换发布内容。
         return buildRequest(app, release.getReleaseNo(), AppSnapshot.parse(release.getSnapshotJson()));
     }
 
@@ -221,8 +225,11 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
         for (Map.Entry<String, Map<String, Object>> e : snapshot.publishing().entrySet()) {
             String key = e.getKey();
             Map<String, Object> desired = e.getValue();
+            // 提取该服务的灰度配置，决定是否额外创建灰度节点并配置分流。
             AppCanary.Spec canary = AppCanary.of(desired);
+            // 稳定版沿用服务键，应用级注入参数取合并后的生效配置。
             AppNodeDTO stable = node(app, key, key, desired, snapshot.effective(key), ctx, inject, problems);
+            // 从暴露方式确定网关协议，网关路由由稳定版节点承载。
             String gateway = AppServiceDesired.gatewayProtocol(desired);
             if (gateway != null) {
                 // 网关方式：Service 保持 ClusterIP，路由挂到命名空间 ListenerSet 上分到的那个 listener
@@ -236,6 +243,7 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
                     route.put("pathPrefix", desired.get("gatewayPathPrefix"));
                 }
                 route.put("parentName", IngressListenerSync.LISTENER_SET);
+                // 依据服务端口分配确定路由绑定的监听名称，预览场景单独处理。
                 route.put("sectionName", sectionName(app, key, gateway, preview));
                 if (canary != null && canary.external()) {
                     // external=false：网关进来的固定进 stable，网关路由与没灰度时相同（内部灰度设计 §4.3）
@@ -248,13 +256,15 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
                 // 只在灰度中 + 线上应用设置为 L7 时给：没灰度的服务清单不变
                 Map<String, Object> mesh = new LinkedHashMap<>();
                 mesh.put("kind", AppServiceDesired.serviceProtocol(desired).toLowerCase(Locale.ROOT));
+                // 集群内的七层分流也使用灰度后端的权重和请求头条件。
                 mesh.put("canary", canaryBackend(app, key, canary));
                 stable.getParams().put("meshRoute", mesh);
             }
             nodes.add(stable);
             if (canary != null) {
-                // canary：同一套解析（env / 配置文件 / 应用设置），只接网关流量，不暴露、不自动伸缩
+                // 灰度节点使用独立名称，由稳定版上的网关或网格路由分流，自身不单独暴露。
                 String canaryKey = AppCanary.nodeKey(key);
+                // 灰度节点使用独立配置合并应用设置，仍按原服务键解析引用。
                 AppNodeDTO c = node(app, key, canaryKey, canary.desired(),
                         AppSettings.effective(canary.desired(), snapshot.app()), ctx, inject, problems);
                 c.getParams().put("replicas", canary.replicas());
@@ -321,10 +331,12 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
         if (affinity != null) {
             params.put("podAffinity", affinity);
         }
+        // 从调度配置转换 Pod 卷定义，空列表不写入渲染参数。
         List<Map<String, Object>> volumes = AppScheduling.k8sVolumes(schedulingList(desired, "volumes"));
         if (!volumes.isEmpty()) {
             params.put("podVolumes", volumes);
         }
+        // 挂载位置单独转换为容器挂载参数，与 Pod 卷定义分开传递。
         List<Map<String, Object>> mounts = AppScheduling.k8sVolumeMounts(schedulingList(desired, "volumeMounts"));
         if (!mounts.isEmpty()) {
             params.put("podVolumeMounts", mounts);
@@ -360,6 +372,7 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
 
     /** stable 路由上的 canary 后端：{@code {service, weight, header: {name, value} | null}} */    private static Map<String, Object> canaryBackend(PlatformApplication app, String key, AppCanary.Spec canary) {
         Map<String, Object> out = new LinkedHashMap<>();
+        // 路由后端名按灰度节点键生成，与渲染出的灰度 Service 名称一致。
         out.put("service", AppObjectNames.objectName(app.getSlug(), AppCanary.nodeKey(key)));
         out.put("weight", canary.weight());
         out.put("header", canary.header() == null ? null
@@ -391,14 +404,17 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
     }
 
     private void checkConstraints(PlatformApplication app, AppSnapshot snapshot) {
+        // 只把本次参与发布的服务交给控制面调度限制检查。
         controlPlane.assertAllowed(snapshot.publishing());
         for (Map<String, Object> desired : snapshot.publishing().values()) {
             volumes.assertAllowed(desired);
             AppCanary.Spec canary = AppCanary.of(desired);
             if (canary != null) {
+                // 灰度节点有独立的卷配置，也需要通过卷使用限制检查。
                 volumes.assertAllowed(canary.desired());
             }
         }
+        // 基于完整快照检查本次发布的 NodePort 使用情况。
         nodePorts.checkRelease(app, snapshot);
     }
 
@@ -503,8 +519,10 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
     }
 
     private Context context(PlatformApplication app, AppSnapshot snapshot) {
+        // 只解析快照实际引用的连接，并带上租户、应用和命名空间限定查询范围。
         Map<String, ConnInfo> conns = dependencies.connectionsOf(referencedDependencies(snapshot),
                 app.getTenantId(), app.getId(), app.getNamespace());
+        // 仅为声明服务端口的节点生成可供其他服务引用的地址。
         Map<String, ServiceAddr> addrs = snapshot.services().entrySet().stream()
                 .filter(e -> AppServiceDesired.port(e.getValue()) != null)
                 .collect(Collectors.toMap(Map.Entry::getKey,

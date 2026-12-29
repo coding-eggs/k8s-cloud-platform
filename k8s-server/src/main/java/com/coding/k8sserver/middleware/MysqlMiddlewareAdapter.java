@@ -61,16 +61,19 @@ public class MysqlMiddlewareAdapter implements MiddlewareAdapter {
     /** 将实例创建参数转换为待提交的资源定义。 */
     @Override
     public List<CrSpec> buildCreate(MiddlewareCreateRequestDTO req) {
+        // 集群模式至少三个节点，后面给 MySQL 和 HAProxy 设置相同规模。
         int size = sizeOf(req);
         Map<String, Object> mysql = new LinkedHashMap<>();
         mysql.put("clusterType", "group-replication");
         mysql.put("size", size);
         mysql.put("image", Images.resolve(IMAGE, req));
         mysql.put("resources", resourcesOf(req));
+        // 将容量和存储类转换为卷申请，容量留空时采用 10Gi。
         mysql.put("volumeSpec", volumeSpecOf(req));
         // 业务指标（默认关）：Percona 只有 PMM，没有 Prometheus exporter → 平台挂 mysqld_exporter 边车。
         // 用 Operator 自己生成的 monitor 用户（<cr>-secrets 的 monitor 键，权限刚好够导出）。
         if (Boolean.TRUE.equals(req.getMetricsEnabled())) {
+            // 按本次镜像源选择采集镜像，并通过实例名称关联 Operator 生成的监控凭据。
             mysql.put("sidecars", List.of(exporterSidecar(req.getName(),
                     Images.resolve(EXPORTER_IMAGE, req))));
         }
@@ -121,6 +124,7 @@ public class MysqlMiddlewareAdapter implements MiddlewareAdapter {
         if (present) {
             return false;
         }
+        // 只在缺少采集容器时追加，保留实例已有的其他边车。
         sidecars.add(exporterSidecar(req.getName(), Images.resolve(EXPORTER_IMAGE, req)));
         mysql.put("sidecars", sidecars);
         return true;

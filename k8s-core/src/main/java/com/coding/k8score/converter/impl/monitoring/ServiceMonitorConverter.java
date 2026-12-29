@@ -160,6 +160,7 @@ public class ServiceMonitorConverter {
         List<Map<String, Object>> merged = new ArrayList<>();
         for (int i = 0; i < inEps.size(); i++) {
             Map<String, Object> base = i < liveEps.size() ? liveEps.get(i) : new LinkedHashMap<>();
+            // 按表单位置选取线上端点作为合并基础，新位置没有旧配置时从空对象构建。
             merged.add(overlayEndpoint(base, inEps.get(i)));
         }
         Map<String, Object> spec = res.getAdditionalProperties() != null
@@ -203,6 +204,7 @@ public class ServiceMonitorConverter {
                 out.remove(key); // 用户在表单清空该字段 → 从对象移除
             }
         }
+        // 独立合并 TLS 设置，保留端点已有且表单未管理的 CA、证书和密钥引用。
         overlayTlsConfig(out, base, dto);
         return out;
     }
@@ -267,7 +269,7 @@ public class ServiceMonitorConverter {
         return endpoints.stream().map(this::toEndpointMap).toList();
     }
 
-    /** 组装采集端点的资源字段，区分端口名称和端口号。 */
+    /** 组装 ServiceMonitor 采集端点，端口按 Service 端口名写入 port 字段。 */
     private Map<String, Object> toEndpointMap(ServiceMonitorEndpointDTO e) {
         Map<String, Object> m = new LinkedHashMap<>();
         putStr(m, "port", e.getPort());

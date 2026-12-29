@@ -164,6 +164,7 @@ public final class IngressListenerSetObjects {
         out.setExists(true);
         Long generation = r.getMetadata() == null ? null : r.getMetadata().getGeneration();
         Map<?, ?> status = r.getAdditionalProperties().get("status") instanceof Map<?, ?> st ? st : Map.of();
+        // 先排除明确属于其他版本的条件，再按固定优先级选出集合级失败原因。
         Map<?, ?> setFailure = failure(currentConditions(status.get("conditions"), generation));
         // Istio 会把父 Gateway 的地址告警投影到整个集合。仅此时按各监听自身的状态判断。
         if (setFailure != null && "Programmed".equals(setFailure.get("type"))
@@ -204,6 +205,7 @@ public final class IngressListenerSetObjects {
                 }
             }
             Map<String, Object> st = statusByName.getOrDefault(l.getName(), Map.of());
+            // 监听器自身的失败原因优先，缺少自身失败原因时才采用集合级结果。
             applyConditions(l, currentConditions(st.get("conditions"), generation), setFailure);
             out.getListeners().add(l);
         }

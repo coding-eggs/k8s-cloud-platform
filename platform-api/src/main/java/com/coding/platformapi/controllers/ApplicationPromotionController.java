@@ -30,6 +30,7 @@ public class ApplicationPromotionController {
     @PostMapping("/options")
     @Operation(summary = "同租户可选目标和历史发布镜像")
     public ResponseData<AppPromotionService.Options> options(@RequestBody AppPromotionRequest request) {
+        // 按生效租户限定晋级时可选择的应用范围。
         return new ResponseData<>(promotion.options(request, auth.effectiveTenantId(request.tenantId())));
     }
 
@@ -42,6 +43,7 @@ public class ApplicationPromotionController {
     @PostMapping("/preview")
     @Operation(summary = "预览目标环境镜像与绑定，校验和试渲染")
     public ResponseData<AppPromotionService.Preview> preview(@RequestBody AppPromotionRequest request) {
+        // 用当前身份确定的租户校验来源和目标，预览本次晋级影响。
         return new ResponseData<>(promotion.preview(request, auth.effectiveTenantId(request.tenantId())));
     }
 
@@ -56,6 +58,7 @@ public class ApplicationPromotionController {
     @Operation(summary = "创建目标环境发布并返回执行 ID")
     public ResponseData<Long> create(@RequestBody AppPromotionRequest request) {
         TokenUserInfo user = auth.current();
+        // 晋级范围优先取令牌租户，操作人取当前用户名，缺失时记录为 unknown。
         return new ResponseData<>(promotion.create(request, auth.effectiveTenantId(request.tenantId()),
                 user == null ? "unknown" : user.getUsername()));
     }

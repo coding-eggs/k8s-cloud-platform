@@ -36,6 +36,7 @@ public abstract class AbstractCertificateController implements AccessBoundaryAwa
     @Operation(summary = "查询证书及签发配置")
     @PostMapping
     public ResponseData<View> read(@RequestBody Query query) {
+        // 根据具体控制器的访问边界核对读取权限，租户视图还要按授权筛选证书和签发者。
         return new ResponseData<>(management.read(scope(query, false)));
     }
 
@@ -49,6 +50,7 @@ public abstract class AbstractCertificateController implements AccessBoundaryAwa
     @PostMapping("/usages")
     public ResponseData<List<Usage>> usages(@RequestBody UsageQuery query) {
         CertificateAccess.Scope s = scope(query, false);
+        // 凭据和工作负载的引用查询使用当前范围的读取客户端，租户请求沿用租户服务账号。
         return new ResponseData<>(references.usages(s, access.reader(s), query.name()));
     }
 
@@ -61,6 +63,7 @@ public abstract class AbstractCertificateController implements AccessBoundaryAwa
     @Operation(summary = "签发证书")
     @PostMapping("/issue")
     public ResponseData<Status> issue(@RequestBody Issue request) {
+        // 先核对管理权限，再按新签发流程检查证书名称和目标 Secret 是否已被占用。
         return new ResponseData<>(management.issue(scope(request, true), request, false));
     }
 
@@ -73,6 +76,7 @@ public abstract class AbstractCertificateController implements AccessBoundaryAwa
     @Operation(summary = "更新证书配置")
     @PostMapping("/update")
     public ResponseData<Status> update(@RequestBody Issue request) {
+        // 走更新流程核对现有证书的归属和版本，不能借更新更换目标 Secret。
         return new ResponseData<>(management.issue(scope(request, true), request, true));
     }
 
@@ -85,6 +89,7 @@ public abstract class AbstractCertificateController implements AccessBoundaryAwa
     @Operation(summary = "触发证书续期")
     @PostMapping("/renew")
     public ResponseData<Status> renew(@RequestBody Action action) {
+        // 续期使用现有证书配置，租户请求须重新核对当前签发策略。
         return new ResponseData<>(management.renew(scope(action, true), action));
     }
 
@@ -97,6 +102,7 @@ public abstract class AbstractCertificateController implements AccessBoundaryAwa
     @Operation(summary = "删除证书")
     @PostMapping("/delete")
     public ResponseData<Void> delete(@RequestBody Action action) {
+        // 删除前按写入权限解析范围，实际删除还要核对证书归属和资源版本。
         management.delete(scope(action, true), action);
         return new ResponseData<>();
     }

@@ -51,6 +51,7 @@ public class ApplicationCopyController {
             throw new CloudPlatformException(EnumResponseType.TOKEN_TENANT_MISSING);
         }
         TokenUserInfo me = auth.current();
+        // 来源读取权限通过后，以当前用户名和生效租户创建副本。
         return new ResponseData<>(copy.create(request, auth.effectiveTenantId(request.tenantId()), me.getUsername()));
     }
 }

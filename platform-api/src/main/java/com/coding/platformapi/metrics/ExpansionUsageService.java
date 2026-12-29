@@ -120,8 +120,10 @@ public class ExpansionUsageService {
         if (clusters.hasOverlappingMetricName(clusterId, cluster.getClusterName(), new Date((from - 300) * 1000))) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION, "监控窗口内存在同名集群，无法区分用量");
         }
+        // 将实际用量、资源请求和控制器关系一起查询，历史对比要求完整响应。
         List<PromResult<ExpansionUsage.Labels>> rows = thanos.queryCompleteRange(ExpansionUsage.query(cluster.getClusterName(), namespace),
                 from, end, STEP, ExpansionUsage.Labels.class);
+        // 按各采样点的归属汇总，再用原始时间边界区分对比区间。
         return new Comparison(null, null, ExpansionUsage.aggregate(start, end, STEP, rows));
     }
 }

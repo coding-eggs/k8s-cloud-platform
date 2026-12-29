@@ -9,6 +9,7 @@ import reactor.util.retry.Retry;
 import java.time.Duration;
 import lombok.extern.slf4j.Slf4j;
 import com.coding.common.components.permission.PermissionRegistry;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.data.mapper.auth.PlatformPermissionMapper;
 import com.coding.gateway.route.PlatformRouteProperties;
 import org.mybatis.spring.annotation.MapperScan;
@@ -31,7 +32,8 @@ public class PermissionTableConfig {
         ReactiveStringRedisTemplate redis = new ReactiveStringRedisTemplate(factory);
         return Flux.defer(() -> redis.listenToChannel(PermissionRegistry.RELOAD_CHANNEL))
                 .retryWhen(Retry.backoff(Long.MAX_VALUE, Duration.ofSeconds(2)).maxBackoff(Duration.ofMinutes(1))
-                        .doBeforeRetry(signal -> log.error("权限规则订阅失败，保留定时刷新并重试", signal.failure())))
+                        .doBeforeRetry(signal -> log.error("权限规则订阅失败，保留定时刷新并重试",
+                                FailureDiagnostics.diagnostic(signal.failure()))))
                 .repeatWhen(done -> done.delayElements(Duration.ofSeconds(2)))
                 .onBackpressureLatest()
                 .publishOn(Schedulers.boundedElastic(), 1)

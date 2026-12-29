@@ -47,9 +47,10 @@ class ClientAdminJdbcRepositoryTest {
 
     @BeforeEach
     void createSchema() {
-        new ResourceDatabasePopulator(new ClassPathResource(
-                "org/springframework/security/oauth2/server/authorization/client/oauth2-registered-client-schema.sql"))
-                .execute(source);
+        String root = "org/springframework/security/oauth2/server/authorization/";
+        new ResourceDatabasePopulator(
+                new ClassPathResource(root + "client/oauth2-registered-client-schema.sql"),
+                new ClassPathResource(root + "oauth2-authorization-schema.sql")).execute(source);
     }
 
     @AfterEach
@@ -145,7 +146,7 @@ class ClientAdminJdbcRepositoryTest {
     }
 
     @Test
-    void deletesAllConsentsForOnlyTheSelectedClient() {
+    void deletesAllConsentsAndAuthorizationsForOnlyTheSelectedClient() {
         registerClients();
         db.execute("""
                 CREATE TABLE oauth2_authorization_consent (
@@ -157,6 +158,14 @@ class ClientAdminJdbcRepositoryTest {
                 INSERT INTO oauth2_authorization_consent (registered_client_id, principal_name)
                 VALUES ('b', 'user-1'), ('b', 'user-2'), ('a', 'user-1')
                 """);
+        // 授权记录主键与注册主键分属不同表，刻意让另一个客户端的授权主键和删除目标同名。
+        db.update("""
+                INSERT INTO oauth2_authorization (id, registered_client_id, principal_name, authorization_grant_type)
+                VALUES ('grant-1', 'b', 'user-1', 'authorization_code'),
+                       ('grant-2', 'b', 'user-2', 'authorization_code'),
+                       ('grant-3', 'b', 'service', 'client_credentials'),
+                       ('b', 'a', 'user-1', 'authorization_code')
+                """);
 
         repository.deleteById("b");
 
@@ -164,6 +173,7 @@ class ClientAdminJdbcRepositoryTest {
         assertThat(service.list()).extracting(ClientAdminView::getId).containsExactly("a");
         assertThat(db.queryForList("SELECT registered_client_id FROM oauth2_authorization_consent", String.class))
                 .containsExactly("a");
+        assertThat(db.queryForList("SELECT id FROM oauth2_authorization", String.class)).containsExactly("b");
     }
 
     /** 故意不创建授权同意表，使第一条删除失败，验证异常向上传播且未删除客户端。 */

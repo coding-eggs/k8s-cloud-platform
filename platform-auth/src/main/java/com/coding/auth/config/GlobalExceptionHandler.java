@@ -2,6 +2,8 @@ package com.coding.auth.config;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
+import com.coding.common.exception.RequestParameterErrors;
 import com.coding.common.models.system.ResponseData;
 import jakarta.validation.ConstraintViolationException;
 import lombok.extern.slf4j.Slf4j;
@@ -10,37 +12,34 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.BindException;
-import org.springframework.validation.BindingResult;
-import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import tools.jackson.databind.exc.InvalidFormatException;
 
 import java.util.List;
 import java.util.stream.Collectors;
 
 /**
- * GlobalExceptionHandler 全局异常处理器，对特定异常进行统一处理：
- * MovieException 自定义异常
- * HttpMessageNotReadableException json转换异常
- * ConstraintViolationException get 参数校验异常
- * MethodArgumentNotValidException post参数校验异常
-* @author myk
-*/
+ * 统一处理认证服务的业务异常、请求体读取失败、参数绑定和校验错误。
+ *
+ * @author myk
+ */
 @Slf4j
 @Order(0)
 @ControllerAdvice
 public class GlobalExceptionHandler {
 
-    public static final String ERROR_STRING = "{}：code:{} # msg:{}";
+    public static final String ERROR_STRING = "业务异常类型={}，业务码={}";
 
     /** 将捕获的异常转换为接口错误响应。 */
     @ResponseBody
     @ExceptionHandler(value = CloudPlatformException.class)
     public ResponseData<String> handleMovieException(CloudPlatformException movieException){
-        log.error(ERROR_STRING,movieException.getClass().getName(),movieException.getCode(),movieException.getMsg());
+        log.error(ERROR_STRING, movieException.getClass().getName(), movieException.getCode());
         return new ResponseData<>(movieException.getCode(),movieException.getMsg(),null);
     }
 
@@ -62,7 +61,7 @@ public class GlobalExceptionHandler {
     @ResponseBody
     @ExceptionHandler(value = Exception.class)
     public ResponseData<String> handleOtherError(Exception exception){
-        log.error("【异常】：",exception);
+        log.error("未处理的认证服务异常", FailureDiagnostics.diagnostic(exception));
         return new ResponseData<>(EnumResponseType.ERROR.getCode(),null);
     }
 
@@ -92,7 +91,7 @@ public class GlobalExceptionHandler {
     @ResponseBody
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     public ResponseData<String> urlParametersExceptionHandle(ConstraintViolationException e) {
-        log.error("【请求参数异常】:", e);
+        log.error("请求路径参数校验失败", FailureDiagnostics.diagnostic(e));
         //收集所有错误信息
         List<String> errorMsg = e.getConstraintViolations()
                 .stream().map(constraintViolation -> constraintViolation.getPropertyPath() + constraintViolation.getMessage()).collect(Collectors.toList());
@@ -102,29 +101,28 @@ public class GlobalExceptionHandler {
         return responseData;
     }
 
-    /***
-     * 参数异常 --- MethodArgumentNotValidException和BindException
-     * MethodArgumentNotValidException --- 用于处理请求参数为实体类时校验引发的异常 --- Content-Type为application/json
-     * BindException --- 用于处理请求参数为实体类时校验引发的异常  --- Content-Type为application/x-www-form-urlencoded
-     */
-    @ExceptionHandler(value = {MethodArgumentNotValidException.class, BindException.class})
+    /** 同时接收普通绑定错误和子类 MethodArgumentNotValidException 的字段校验错误。 */
+    @ExceptionHandler(BindException.class)
     @ResponseBody
     @ResponseStatus(HttpStatus.BAD_REQUEST)
-    public ResponseData<String> bodyExceptionHandle(Exception e) {
-        ResponseData<String> responseData = new ResponseData<>();
-        responseData.setCode(EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION.getCode());
-        log.error("【请求参数异常】:", e);
-        BindingResult bindingResult = null;
-        if (e instanceof MethodArgumentNotValidException) {
-            MethodArgumentNotValidException ex = (MethodArgumentNotValidException) e;
-            bindingResult = ex.getBindingResult();
-        }
-        if (bindingResult != null) {
-            //收集所有错误信息
-            List<String> errorMsg = bindingResult.getFieldErrors().stream().map(fieldError -> fieldError.getDefaultMessage()+"【 " + fieldError.getField()+ " 】").collect(Collectors.toList());;
+    public ResponseData<String> bodyExceptionHandle(BindException error) {
+        log.error("请求字段校验失败", FailureDiagnostics.diagnostic(error));
+        return RequestParameterErrors.binding(error);
+    }
 
-            responseData.setMsg(String.join(",",errorMsg));
-        }
-        return responseData;
+    /** 缺少必填请求参数时返回 1005，避免落入通用服务异常。 */
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    @ResponseBody
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public ResponseData<String> missingParameter(MissingServletRequestParameterException error) {
+        return RequestParameterErrors.missing(error);
+    }
+
+    /** 查询参数或路径参数无法转换时只提示参数名。 */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    @ResponseBody
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public ResponseData<String> invalidParameterType(MethodArgumentTypeMismatchException error) {
+        return RequestParameterErrors.typeMismatch(error);
     }
 }

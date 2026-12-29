@@ -128,6 +128,7 @@ public final class GpuQuotaRules {
      * @throws IllegalArgumentException 清单中未发现该规格时抛出
      */
     public void ensureClass(KubernetesClient client, String id) {
+        // 只为当前供给中能确认的规格补建设备类，已有同名对象必须通过归属和规格校验。
         DraInventory.ensureClass(client, DraInventory.PREFIX + id, requireSpec(id));
     }
 

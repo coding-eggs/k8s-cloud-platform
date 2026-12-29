@@ -79,6 +79,7 @@ public class GoBuildNode implements PipelineNode {
     @Override
     public RenderedStep render(NodeContext ctx) {
         String proxy = ctx.value("goproxy");
+        // 将 Go 模块代理作为工具变量传入公共构建步骤，未指定时采用预设的 GOPROXY。
         return BuildStep.render(ctx, DEFAULT_IMAGE, DEFAULT_COMMAND,
                 List.of(BuildStep.env("GOPROXY", proxy.isEmpty() ? DEFAULT_GOPROXY : proxy)));
     }

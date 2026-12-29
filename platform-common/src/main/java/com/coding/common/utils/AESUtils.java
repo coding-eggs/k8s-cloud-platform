@@ -1,5 +1,6 @@
 package com.coding.common.utils;
 
+import com.coding.common.exception.FailureDiagnostics;
 import lombok.extern.slf4j.Slf4j;
 
 import javax.crypto.Cipher;
@@ -31,9 +32,11 @@ public class AESUtils {
         }
 
         try {
+            // 每次加密生成独立的盐值，随密文保存供解密时重新派生密钥。
             byte[] salt = generateRandomBytes(SALT_LENGTH);
             byte[] iv = generateRandomBytes(IV_LENGTH);
 
+            // 用本次盐值和主密码派生密钥，初始化向量另行传给加密器。
             SecretKey secretKey = deriveKey(masterPassword, salt);
 
             Cipher cipher = Cipher.getInstance(ALGORITHM);
@@ -50,7 +53,7 @@ public class AESUtils {
             return Base64.getEncoder().encodeToString(combined);
 
         } catch (Exception e) {
-            log.error("加密失败", e);
+            log.error("加密失败", FailureDiagnostics.diagnostic(e));
             throw new RuntimeException("数据加密失败", e);
         }
     }
@@ -87,7 +90,7 @@ public class AESUtils {
             return new String(decryptedBytes, StandardCharsets.UTF_8);
 
         } catch (Exception e) {
-            log.error("解密失败", e);
+            log.error("解密失败", FailureDiagnostics.diagnostic(e));
             throw new RuntimeException("数据解密失败，请检查密钥或数据是否被篡改", e);
         }
     }

@@ -38,7 +38,7 @@
 | 公开路径 | `platform.gateway.public-paths`（照抄 api 的 ignore-urls，**按服务内路径写、不带 /api**）：只对 api 路由生效，**不解析 Bearer**（`/alert/webhook` 带的是共享密钥） |
 
 - 权限表按 `service` 列区分服务（`platform-api` / `platform-auth`），`resource` 写**服务内路径**（context-path 之后，api 的行不带 `/api`）。
-- 权限表每 `permission-reload-interval`（默认 60s）重载一次；**首次加载失败拒启**，之后重载失败沿用旧表。
+- 网关订阅 Redis 频道 `platform:rbac:api-rules:reload`，收到通知后从数据库重载所有服务的 API 规则。漏收通知时由 `platform.gateway.permission-reload-interval` 定时补偿，默认间隔 60 秒。**首次加载失败拒启**，之后重载失败沿用旧表并等待下次刷新。
 - 权限点管理页只能改删 `service=platform-api` 的行；其它服务（auth 的 `/internal/**`）的行只读、随迁移维护 ——
   api 的写前校验看不到 auth 的端点，删错一行会让 auth 下次重启自检拒启。
 - query 上的 `access_token` 只在 api 的 `/ws/**`（外部 `/api/ws/**`）接受（WS 握手带不了头）。
@@ -150,5 +150,5 @@ api 中继直接回 `{"type":"pong"}`、**不转发给 k8s-server**；前端 60s
 - [ ] 终端里粘贴 300KB 文本不断开
 - [ ] 下载 100MB 对象：进度立刻开始走，网关内存无明显上涨
 - [ ] 终端打开时滚动重启网关 → 终端提示断开，点「重新连接」恢复
-- [ ] 权限点管理页新增一行 → 60s 内网关按新行判定
+- [ ] 在权限点管理页新增 API 行，确认各网关收到通知后按新行判定。模拟漏收后，在数据库正常时验证下一次定时重载可生效。
 - [ ] Alertmanager 经网关 `/api/alert/webhook` 投递成功，错误密钥被 API 拒绝

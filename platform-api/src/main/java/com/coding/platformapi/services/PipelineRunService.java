@@ -4,6 +4,7 @@ import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Propagation;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.k8s.dto.PipelineDTO;
 import com.coding.common.models.page.PageResult;
 import com.coding.common.models.pipeline.PipelineConnectionRef;
@@ -200,7 +201,9 @@ public class PipelineRunService {
         row.setNamespace(ctx.namespace());
         row.setCanvasJson(canvas);
         row.setRunName(runName);
+        // 首次运行按运行名确定工作区 PVC，后续断点重试会沿用该名称。
         row.setWorkspacePvc(workspacePvcName(runName));
+        // 保存已展开的屏蔽范围，供重试计划排除本次未参与执行的节点。
         row.setMaskedNodesJson(masked.isEmpty() ? null : jsonArray(masked));
         // 本次运行的源码信息：**触发时就落库**。归档会把集群侧对象全删掉，而「这次构建的是哪个
         // commit」「上次成功的是什么」只有这一份能留住的记录（预览的基线也读它）。
@@ -214,12 +217,15 @@ public class PipelineRunService {
             row.setParametersJson(JSON.writeValueAsString(parameters));
         }
         if (deploy) {
+            // 在创建运行记录前校验自动部署目标，并临时保存本次发布所需的授权。
             deployment.prepare(row, parameters.autoDeploy());
         }
         try {
+            // 先登记运行和工作区，执行面创建资源前已有可追踪的运行标识。
             runMapper.insert(row);
         } catch (RuntimeException e) {
             if (deploy) {
+                // 插入运行记录失败时撤销本次暂存的部署授权。
                 deployment.forget(runName);
             }
             throw e;
@@ -228,17 +234,21 @@ public class PipelineRunService {
         // ④ 再创建。失败就把刚写的那行撤掉 —— 库里不能留一条 RUNNING 的孤儿
         try {
             if (pins.isEmpty()) {
+                // 未指定提交时创建新的工作区，Git 节点按画布声明的引用执行。
                 k8s.createRun(ctx.clusterId(), ctx.tenantId(), ctx.namespace(),
                         runName, toRun, connections, workspacePvcName(runName), false);
             } else {
+                // 将校验后的提交映射随运行一起下发，避免预览后分支移动导致构建内容变化。
                 k8s.createRun(ctx.clusterId(), ctx.tenantId(), ctx.namespace(),
                         runName, toRun, connections, workspacePvcName(runName), false, pins);
             }
         } catch (RuntimeException e) {
-            log.warn("创建 PipelineRun 失败，回滚刚落的库：{}", runName, e);
+            log.warn("创建 PipelineRun 失败，回滚刚落的库：{}", runName, FailureDiagnostics.diagnostic(e));
             if (deploy) {
+                // 执行面创建请求失败时同时清理临时部署授权。
                 deployment.forget(runName);
             }
+            // 按本次新建的记录 ID 撤销登记，避免留下无对应执行的运行中记录。
             runMapper.deleteById(row.getId());
             throw e;
         }
@@ -252,6 +262,7 @@ public class PipelineRunService {
 
     /** 画布全部节点去掉屏蔽闭包 —— 本次要跑的节点集合。 */
     private static Set<String> allBut(String canvasJson, Set<String> masked) {
+        // 从原画布的全部节点中扣除屏蔽集合，得到实际参与运行的节点。
         Set<String> keep = new LinkedHashSet<>(PipelineCanvasMask.idsOf(PipelineCanvasMask.parse(canvasJson)));
         keep.removeAll(masked);
         return keep;
@@ -276,8 +287,10 @@ public class PipelineRunService {
      */
     public PipelineRetryPlanDTO retryPlan(String runName, String tenantId) {
         PlatformPipelineRun row = requireRun(runName);
+        // 先检查运行状态、工作区记录和 Tekton 能力，已明确不能重试时省去远端查询。
         String blockedReason = retryBlockedReason(row);
         if (blockedReason == null) {
+            // 记录中保留的 PVC 可能已经释放或正在删除，预览前还需查询实际工作区。
             PipelineRetryWorkspaceDTO workspace =
                     k8s.retryWorkspace(row.getClusterId(), tenantId, row.getNamespace(), row.getWorkspacePvc());
             if (workspace == null) {
@@ -290,8 +303,11 @@ public class PipelineRunService {
         if (blockedReason != null) {
             return new PipelineRetryPlanDTO(false, blockedReason, List.of(), List.of(), List.of(), Map.of());
         }
+        // 合并当前步骤结果和此前沿用的成功节点，作为判断断点的有效状态。
         Map<String, String> status = effectiveStatus(row);
+        // 从运行记录还原已屏蔽节点，避免将主动跳过的步骤识别为失败。
         Set<String> masked = parseIds(row.getMaskedNodesJson());
+        // 用原画布、有效状态和屏蔽集合计算可选断点及重跑范围。
         PipelineCanvasMask.Plan plan = PipelineCanvasMask.plan(row.getCanvasJson(), status, masked);
 
         Set<String> reused = new LinkedHashSet<>();
@@ -312,12 +328,16 @@ public class PipelineRunService {
      */
     public String retry(String runName, String nodeId, String user, PipelineRunContext ctx) {
         PlatformPipelineRun parent = requireRun(runName);
+        // 执行重试前重新判断父运行是否允许续跑，预览结果不能替代本次校验。
         String blockedReason = retryBlockedReason(parent);
         if (blockedReason != null) {
             throw new CloudPlatformException(EnumResponseType.PIPELINE_INVALID, blockedReason);
         }
+        // 重新合并父运行的步骤状态和已沿用节点，不直接采信预览结果。
         Map<String, String> status = effectiveStatus(parent);
+        // 继承父运行的屏蔽范围，重试不会启用原先跳过的分支。
         Set<String> masked = parseIds(parent.getMaskedNodesJson());
+        // 重新计算允许重试的起点，拒绝从未满足上游条件的节点启动。
         PipelineCanvasMask.Plan plan = PipelineCanvasMask.plan(parent.getCanvasJson(), status, masked);
         if (!plan.retryable().contains(nodeId)) {
             String why = plan.blocked().get(nodeId);
@@ -328,8 +348,10 @@ public class PipelineRunService {
         // 重试收尾节点时只执行该节点，普通节点的重跑范围由重试计划决定。
         boolean finallyTarget = PipelineCanvasMask.isFinally(parent.getCanvasJson(), nodeId);
         Set<String> toRun = finallyTarget ? Set.of(nodeId) : plan.runNodeIds();
+        // 按实际重跑范围裁剪父画布，单独重跑收尾节点时只保留该节点。
         String trimmed = PipelineCanvasMask.trim(parent.getCanvasJson(), toRun,
                 finallyTarget ? nodeId : null);
+        // 仅为裁剪后仍要执行的节点解析连接，使用当前登录身份核对凭据权限。
         List<PipelineConnectionRef> connections =
                 resolveConnections(trimmed, auth.hatTenantId());
 
@@ -341,6 +363,7 @@ public class PipelineRunService {
             }
         });
 
+        // 从父运行名去掉时间和随机后缀，再生成本次重试独立的运行名。
         String newRunName = generateRunName(baseNameOfRun(parent.getRunName()));
         PlatformPipelineRun row = new PlatformPipelineRun();
         row.setId(ULIDGenerator.generateULID());
@@ -360,22 +383,27 @@ public class PipelineRunService {
         // 同时把父运行钉住的 sha 继续钉给本次要跑的 git 节点 —— 重试不该在「同一块工作区」上
         // 悄悄换成仓库现在的 tip。
         row.setSourceJson(parent.getSourceJson());
+        // 继承父运行的构建参数，移除只对原运行有效的自动部署授权。
         row.setParametersJson(PipelineRunParameters.forRetry(parent.getParametersJson()));
+        // 从父运行源码快照恢复提交，只保留本次仍需执行的 Git 节点。
         Map<String, String> pins = sanitizePins(trimmed, pinsOf(parent.getSourceJson()));
         row.setStatus("RUNNING");
         row.setTriggeredBy(user);
+        // 在写入重试记录的事务中锁定父运行并复核 ID，避免关联到同名的其他运行。
         records.insertRetry(runName, row);
 
         try {
             if (pins.isEmpty()) {
+                // 未固定提交时也复用父运行的工作区，避免重建已成功步骤的输出。
                 k8s.createRun(ctx.clusterId(), ctx.tenantId(), ctx.namespace(),
                         newRunName, trimmed, connections, parent.getWorkspacePvc(), true);
             } else {
+                // 重用父运行的工作区，并将恢复出的 Git 提交随裁剪后的画布下发。
                 k8s.createRun(ctx.clusterId(), ctx.tenantId(), ctx.namespace(),
                         newRunName, trimmed, connections, parent.getWorkspacePvc(), true, pins);
             }
         } catch (RuntimeException e) {
-            log.warn("创建重试运行失败，回滚刚落的库：{}", newRunName, e);
+            log.warn("创建重试运行失败，回滚刚落的库：{}", newRunName, FailureDiagnostics.diagnostic(e));
             // 创建请求可能已经抵达集群。响应失败时保留卷，由 TTL 兜底。
             runMapper.deleteById(row.getId());
             throw e;
@@ -449,9 +477,11 @@ public class PipelineRunService {
     /** 本命名空间里保留中的工作区（给列表页那一行）。 */
     public PipelineRetryWorkspacesDTO retryWorkspaces(
             String clusterId, String namespace, String tenantId) {
+        // 先核验命名空间访问权，再读取该空间内的重试工作区。
         access.assertAccessible(clusterId, namespace);
         // 先读卷再核对运行。新任务先落库再建卷，重试链上的运行还会共享同一个卷。
         List<PipelineRetryWorkspaceDTO> workspaces = k8s.listRetryWorkspaces(clusterId, tenantId, namespace);
+        // 按 PVC 名汇总所有运行中的占用，避免清理重试链上共享的工作区。
         Set<String> inUse = new LinkedHashSet<>(runMapper.selectRunningWorkspacePvcs(clusterId, namespace));
         List<PipelineRetryWorkspaceDTO> free = workspaces.stream()
                 .filter(item -> !item.deleting() && !inUse.contains(item.name()))
@@ -463,6 +493,7 @@ public class PipelineRunService {
 
     /** 清掉全部待重试工作区。⚠️ 清掉之后那些运行就**不能**再从断点继续了。 */
     public void clearRetryWorkspaces(String clusterId, String namespace, String tenantId) {
+        // 只处理当前可清理的工作区，运行中使用的卷和已在删除的卷已被排除。
         for (PipelineRetryWorkspaceDTO item : retryWorkspaces(clusterId, namespace, tenantId).items()) {
             k8s.deleteRetryWorkspace(clusterId, tenantId, namespace, item.name());
         }
@@ -522,6 +553,7 @@ public class PipelineRunService {
             throw PipelineCanvasMask.invalid("自动部署尚未结束，请稍后删除运行记录");
         }
         if (records.deleteHistory(row.getId())) {
+            // 只在历史记录删除成功后检查共享引用，其他运行仍在使用的 PVC 继续保留。
             releaseIfUnreferenced(row);
         }
     }
@@ -538,7 +570,7 @@ public class PipelineRunService {
             }
         } catch (RuntimeException e) {
             log.warn("检查或释放工作区失败，等待 TTL 回收：{}/{}/{}",
-                    row.getClusterId(), row.getNamespace(), claim, e);
+                    row.getClusterId(), row.getNamespace(), claim, FailureDiagnostics.diagnostic(e));
         }
     }
 
@@ -619,6 +651,7 @@ public class PipelineRunService {
         }
         StringBuilder out = new StringBuilder();
         for (PlatformPipelineRunLog l : lines) {
+            // 将归档记录中的节点名还原成画布节点 ID，多段日志用对应名称区分。
             out.append(header(names, nodeIdOf(l.getNodeName(), runName), lines.size() > 1));
             out.append(l.getContent() == null ? "" : l.getContent());
             if (l.getTruncated() != null && l.getTruncated() == 1) {
@@ -711,6 +744,7 @@ public class PipelineRunService {
         if (floor.isEmpty()) {
             return PipelineRunLogDTO.whole(out.toString());   // 本轮本来就是全量
         }
+        // 增量请求拿不到时间戳时清空游标重读全量，提示调用方替换已有日志。
         return PipelineRunLogDTO.whole(
                 liveLogs(runName, nodeName, ctx, maxBytes, names, null).text());
     }
@@ -788,7 +822,7 @@ public class PipelineRunService {
             }
         } catch (Exception e) {
             // 画布解析不了不该让日志看不成 —— 段头退回 id
-            log.debug("解析画布取显示名失败（段头退回 id）: {}", e.getMessage());
+            log.debug("解析画布取显示名失败（段头退回 id），异常类型={}", e.getClass().getSimpleName());
         }
         return out;
     }
@@ -864,6 +898,7 @@ public class PipelineRunService {
 
     /** 查询已保存 Git 节点的远程分支和标签。 */
     public SourcePreviewService.RemoteRefs refs(String canvasJson, String nodeId) {
+        // 在登录租户的凭据范围内查询指定 Git 节点的远程分支和标签。
         return sourcePreview.refs(canvasJson, nodeId, auth.hatTenantId());
     }
 
@@ -874,12 +909,15 @@ public class PipelineRunService {
      */
     public List<PipelineSourceRefDTO> preview(String pipelineId, String canvasJson,
             List<String> maskedNodeIds, boolean withDiff, PipelineRunParameters parameters) {
+        // 将屏蔽节点和受影响的下游一并排除，保持预览和实际运行范围一致。
         Set<String> masked = PipelineCanvasMask.maskedClosure(canvasJson,
                 maskedNodeIds == null ? List.of() : maskedNodeIds);
         if (parameters != null) {
             canvasJson = parameters.apply(canvasJson, masked, true);
         }
+        // 先从全量节点中去掉屏蔽集合，再裁剪连线，生成本次需要解析源码的画布。
         String toRun = PipelineCanvasMask.trim(canvasJson, allBut(canvasJson, masked), null);
+        // 只为保留的节点查询源码信息，是否展开变更明细由调用方指定。
         return sourcePreview.preview(pipelineId, toRun, auth.hatTenantId(), withDiff);
     }
 
@@ -908,6 +946,7 @@ public class PipelineRunService {
                 src.path("baseSha").asString(null),
                 src.path("baseKind").asString("none"),
                 src.path("baseRunName").asString(null));
+        // 用本次登录身份校验连接，按历史运行保存的提交和基线重新计算差异。
         return sourcePreview.diff(target, auth.hatTenantId());
     }
 
@@ -924,6 +963,7 @@ public class PipelineRunService {
             throw new CloudPlatformException(EnumResponseType.PIPELINE_INVALID,
                     "这次运行没有为这个节点记录 commit（本能力上线前的运行，或当时没解析成功）");
         }
+        // 从运行快照取仓库与提交，从当时的画布取连接标识，再按当前身份读取文件补丁。
         return sourcePreview.patch(src.path("repo").asString(""),
                 connectionIdOf(run.getCanvasJson(), nodeId), sha,
                 src.path("baseSha").asString(null), path, auth.hatTenantId());
@@ -939,6 +979,7 @@ public class PipelineRunService {
                                                    String sha, String baseSha, String path) {
         for (SourcePreviewService.GitNode node : sourcePreview.gitNodes(canvasJson)) {
             if (nodeId.equals(node.nodeId())) {
+                // 预览使用画布节点自己的仓库和连接，提交参数只用于查看本次文件差异。
                 return sourcePreview.patch(node.repo(), node.connectionId(), sha, baseSha, path,
                         auth.hatTenantId());
             }

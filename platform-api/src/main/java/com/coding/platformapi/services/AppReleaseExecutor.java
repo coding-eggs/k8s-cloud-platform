@@ -4,6 +4,7 @@ import com.coding.common.audit.AuditTrail;
 import com.coding.common.audit.AuditAction;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.app.AppApplyRequestDTO;
 import com.coding.common.models.app.AppExecutionContext;
 import com.coding.common.models.app.AppObjectRefDTO;
@@ -200,11 +201,15 @@ public class AppReleaseExecutor {
         if (authorization == null || authorization.isBlank()) {
             throw reject("当前请求没有可用的凭据");
         }
-        // 先记凭据再重开：否则 worker 可能抢在中间，因没有凭据又把它打回 INTERRUPTED
+        // 从中断的执行反查目标应用，续跑请求不能替换执行范围。
         PlatformApplication target = requireApp(execution);
+        // 使用本次请求的授权信息重新核验目标应用，不能沿用中断前的授权结果。
         this.authorization.check(authorization, target);
+        // 按实际执行目标记录租户、集群和命名空间。
         AuditTrail.target(target.getTenantId(),target.getClusterId(),target.getNamespace());
+        // 将续跑请求关联到原执行，后续阶段继续使用同一个执行 ID。
         AuditTrail.execution(executionId);
+        // 先存入本次凭据再重开执行，避免工作线程取到尚无凭据的待执行任务。
         credentials.rememberExecution(executionId, authorization);
         Date now = new Date();
         int reopened;
@@ -256,6 +261,7 @@ public class AppReleaseExecutor {
                     "这次发布已经中断，可以点击「继续」或发布新版本");
         }
         String who = operator == null || operator.isBlank() ? "用户" : operator;
+        // 只将待执行或运行中的记录置为中断，更新未命中时保留并发写入的状态。
         if (executions.cancel(active.getId(), "已取消（" + who + "）；已下发到集群的对象不回滚") == 0) {
             throw new CloudPlatformException(EnumResponseType.APP_EXECUTION_NOT_CANCELABLE,
                     "执行状态已变化，请刷新后重试");
@@ -306,6 +312,7 @@ public class AppReleaseExecutor {
         if (app.getNamespace() == null || app.getNamespace().isBlank()) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "应用没有命名空间");
         }
+        // 下线执行直接进入资源清理，无需为待删除对象解析发布依赖。
         if (isOffline(requireRelease(execution))) {
             journal.info(execution, "PRECHECK", "下线：跳过渲染、冲突检查与健康检查，直接删除本应用的集群对象（数据卷保留）");
             return "PRUNE";   // 下线不渲染、不校验依赖：没有要上线的东西
@@ -367,11 +374,15 @@ public class AppReleaseExecutor {
 
     /** 要写的对象已存在、又不在本应用台账里 → 拒绝。否则 SSA 会静默接管别人的对象，之后还可能被 prune 删掉。 */
     private String conflict(PlatformAppExecution execution) {
+        // 下线不创建资源，直接进入清理阶段。
         if (isOffline(requireRelease(execution))) {
             return "PRUNE";
         }
+        // 以执行记录关联的应用确定要查询的集群和命名空间。
         PlatformApplication app = requireApp(execution);
+        // 读取本次发布清单中同名资源的实时状态，供检查是否存在归属冲突。
         AppStatusResultDTO status = statusOf(app, objectsOf(requireRelease(execution)));
+        // 按资源类型和名称索引本应用台账，已存在且归属不明的对象不能直接覆盖。
         Set<String> ours = resources.selectByApp(execution.getAppId()).stream()
                 .map(r -> r.getKind() + "/" + r.getName())
                 .collect(Collectors.toSet());
@@ -437,6 +448,7 @@ public class AppReleaseExecutor {
     }
 
     private static Set<String> referencedKeys(PlatformAppRelease release) {
+        // 从该次发布快照提取实际引用的依赖键，避免受后续草稿修改影响。
         return AppReleasePipeline.referencedDependencies(AppSnapshot.parse(release.getSnapshotJson())).stream()
                 .map(PlatformAppDependency::getDepKey)
                 .collect(Collectors.toSet());
@@ -469,6 +481,7 @@ public class AppReleaseExecutor {
 
     /** 必须清单里每个对象都明确 READY；状态缺失不能当就绪，否则会误删旧版本。返回 null = 留在本阶段。 */
     private String health(PlatformAppExecution execution) {
+        // 下线无需等待工作负载就绪，直接清理原有资源。
         if (isOffline(requireRelease(execution))) {
             return "PRUNE";
         }
@@ -488,7 +501,7 @@ public class AppReleaseExecutor {
                 throw e;
             }
             // 瞬时故障算「未就绪」，由下面的超时兜底
-            log.warn("发布执行 {} 查询对象状态失败，按未就绪处理：{}", execution.getId(), e.getMessage());
+            log.warn("发布执行 {} 查询对象状态失败，按未就绪处理", execution.getId(), FailureDiagnostics.diagnostic(e));
         }
         Map<String, String> states = new HashMap<>();
         if (status != null && status.getObjects() != null) {
@@ -650,9 +663,11 @@ public class AppReleaseExecutor {
      * 反过来若中途崩溃，事务回滚，执行行仍是 RUNNING / DONE，下一拍重跑，三处写入都幂等。
      */
     private String finish(PlatformAppExecution execution) {
+        // 从发布类型区分下线和正常上线，决定应用终态及提交后的端口清理方式。
         boolean offline = isOffline(requireRelease(execution));
         execution.setStatus(SUCCESS);
         execution.setFinishedAt(new Date());
+        // 在同一事务中确认执行仍有效，再更新线上版本、应用状态和发布状态。
         Boolean done = tx.execute(status -> {
             if (!save(execution)) {
                 return false;   // 已被取消 / 取代：一行都不写
@@ -670,6 +685,7 @@ public class AppReleaseExecutor {
             journal.warn(execution, "DONE", "收尾时发现执行已被取消或取代，未标记线上版本");
             return null;
         }
+        // 仅为成功完成收尾事务的执行记录成功审计。
         audit.record(execution, AuditAction.APPLICATION_EXECUTION);
         if (offline) {
             // 对象已清掉：释放网关端口、同步 ListenerSet（实现自己吞异常，不改变下线结论）
@@ -702,8 +718,8 @@ public class AppReleaseExecutor {
 
     /** k8s-server 明确拒绝（HTTP 401）：token 过期或验签不过，用户重新登录后点「继续」即可。与上面分开写，不再靠猜。 */
     private void interruptRejected(PlatformAppExecution execution, RuntimeException cause) {
-        log.info("发布执行 {} 在阶段 {} 被 k8s-server 拒绝凭据（HTTP 401）：{}",
-                execution.getId(), execution.getStage(), cause.getMessage());
+        log.info("发布执行 {} 在阶段 {} 被 k8s-server 拒绝凭据（HTTP 401），异常类型={}",
+                execution.getId(), execution.getStage(), cause.getClass().getSimpleName());
         interrupt(execution, CREDENTIAL_REJECTED);
     }
 
@@ -714,23 +730,31 @@ public class AppReleaseExecutor {
         if (!save(execution)) {
             return;   // 已被用户取消 / 取代：保留那边的状态与原因，不覆盖
         }
+        // 只有中断状态成功写入，才以该执行记录中断审计。
         audit.record(execution, AuditAction.APPLICATION_EXECUTION);
+        // 中断后丢弃本次凭据，续跑时重新校验并保存授权信息。
         credentials.forgetExecution(execution.getId());
+        // 将中断原因记在当前阶段，保留续跑位置。
         journal.warn(execution, execution.getStage(), "在「" + stageName(execution.getStage()) + "」中断：" + message);
     }
 
     private void fail(PlatformAppExecution execution, RuntimeException e) {
-        log.warn("发布执行 {} 在阶段 {} 失败", execution.getId(), execution.getStage(), e);
-        String message = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+        log.warn("发布执行 {} 在阶段 {} 失败", execution.getId(), execution.getStage(), FailureDiagnostics.diagnostic(e));
+        // 执行摘要和发布日志均可被用户查看。权限拒绝和 HTTP 401 已由调用方优先识别。
+        String message = FailureDiagnostics.businessMessage(e, "应用发布失败，请核对当前阶段和集群状态");
         execution.setStatus(FAILED);
         execution.setMessage(clip(message));
         execution.setFinishedAt(new Date());
         if (!save(execution)) {
             return;   // 已被取消 / 取代：这步的异常不该再改发布与应用状态
         }
+        // 失败状态已写入，清除该执行暂存的凭据。
         credentials.forgetExecution(execution.getId());
+        // 用户可见的阶段日志使用处理后的业务提示，异常诊断只写服务日志。
         journal.error(execution, execution.getStage(), "在「" + stageName(execution.getStage()) + "」失败：" + message);
+        // 按执行记录写入本次发布失败的审计结果。
         audit.record(execution, AuditAction.APPLICATION_EXECUTION);
+        // 将执行失败同步到对应的发布记录，随后更新应用状态。
         markRelease(execution, "FAILED");
 
         PlatformApplication patch = new PlatformApplication();

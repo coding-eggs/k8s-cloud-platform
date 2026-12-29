@@ -29,10 +29,13 @@ import com.coding.platformapi.models.MiddlewareCreateRequest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.InOrder;
 import org.mockito.Mockito;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.context.request.RequestContextHolder;
@@ -788,14 +791,52 @@ class AppDependencyServiceTest {
     }
 
     @Test
-    void failedInitIsRecordedAsFailedWithoutHash() {
+    void failedInitKeepsBusinessHintWithoutHash() {
         readyMysqlDependency(null, null);
-        when(client.init(any())).thenThrow(new RuntimeException("Job 超时"));
+        when(client.init(any())).thenThrow(new CloudPlatformException(EnumResponseType.ERROR, "Job 超时"));
 
         service.init(initReq(null), "alice", "t1");
 
         verify(deps).finishInit(ArgumentMatchers.eq(5L), anyString(), ArgumentMatchers.eq("FAILED"),
                 ArgumentMatchers.isNull(), ArgumentMatchers.contains("Job 超时"));
+    }
+
+    /** 任务认领和失败状态不变，技术异常中的连接信息不写入初始化记录。 */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void initFailureDoesNotExposeConnectionDetails(CapturedOutput output) {
+        readyMysqlDependency(null, null);
+        when(client.init(any())).thenThrow(new IllegalStateException("private-address"));
+
+        service.init(initReq(null), "alice", "t1");
+
+        ArgumentCaptor<String> message = ArgumentCaptor.forClass(String.class);
+        verify(deps).finishInit(ArgumentMatchers.eq(5L), anyString(), ArgumentMatchers.eq("FAILED"),
+                ArgumentMatchers.isNull(), message.capture());
+        assertThat(message.getValue()).contains("初始化失败").doesNotContain("private-");
+        assertThat(output.getAll()).contains("IllegalStateException").doesNotContain("private-");
+    }
+
+    /** 提交失败按原队列标识收尾，调用方仍收到原异常。 */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void unexpectedSubmissionErrorPreservesOriginalFailure(CapturedOutput output) {
+        readyMysqlDependency(null, null);
+        RuntimeException failure = new IllegalStateException("private-config");
+        AppDependencyService unavailable = new AppDependencyService(apps, services, deps, releases, executions,
+                instances, refs, middleware, client, mock(AppCopyBindings.class), task -> {
+                    throw failure;
+                }, mock(AppExecutionAuthorization.class));
+
+        assertThatThrownBy(() -> unavailable.init(initReq(null), "alice", "t1")).isSameAs(failure);
+        ArgumentCaptor<String> queued = ArgumentCaptor.forClass(String.class);
+        verify(deps).startInit(ArgumentMatchers.eq(5L), queued.capture());
+        ArgumentCaptor<String> message = ArgumentCaptor.forClass(String.class);
+        verify(deps).finishInit(ArgumentMatchers.eq(5L), ArgumentMatchers.eq(queued.getValue()),
+                ArgumentMatchers.eq("FAILED"), ArgumentMatchers.isNull(), message.capture());
+        assertThat(message.getValue()).contains("初始化任务提交失败").doesNotContain("private-");
+        assertThat(output.getAll()).doesNotContain("private-");
+        verify(client, never()).init(any());
     }
 
     @Test

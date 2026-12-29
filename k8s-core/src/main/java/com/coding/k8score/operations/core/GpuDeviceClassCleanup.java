@@ -1,5 +1,6 @@
 package com.coding.k8score.operations.core;
 
+import com.coding.common.exception.BusinessValidationException;
 import com.coding.common.models.k8s.dto.GpuDeviceClass.*;
 import com.coding.common.models.k8s.dto.NodeGpuDTO;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -59,14 +60,14 @@ public final class GpuDeviceClassCleanup {
      */
     public static void delete(KubernetesClient client, Delete command) {
         if (blank(command.uid()) || blank(command.resourceVersion())) {
-            throw new IllegalArgumentException("请先检查清理依赖");
+            throw new BusinessValidationException("请先检查清理依赖");
         }
         Check now = check(client, command.specId());
         if (!now.allowed()) {
-            throw new IllegalArgumentException("仍有依赖或检查未通过，请重新检查清理条件");
+            throw new BusinessValidationException("仍有依赖或检查未通过，请重新检查清理条件");
         }
         if (!command.uid().equals(now.uid()) || !command.resourceVersion().equals(now.resourceVersion())) {
-            throw new IllegalArgumentException("DeviceClass 已变化，请重新检查后再删除");
+            throw new BusinessValidationException("DeviceClass 已变化，请重新检查后再删除");
         }
         DeleteOptions options = new DeleteOptionsBuilder().withPropagationPolicy("Orphan").withNewPreconditions()
                 .withUid(now.uid()).withResourceVersion(now.resourceVersion()).endPreconditions().build();
@@ -77,19 +78,24 @@ public final class GpuDeviceClassCleanup {
     private Check inspect() {
         GenericKubernetesResource actual =
                 client.genericKubernetesResources(DraInventory.api("DeviceClass", "deviceclasses")).withName(id).get();
+        // 先从线上 DeviceClass 严格还原历史规格，无法确认平台归属和选择器时停止清理。
         NodeGpuDTO.Resource spec = GpuDeviceClassOperations.historicalSpec(actual);
         if (spec == null || !id.equals(actual.getMetadata().getName())) {
-            throw new IllegalArgumentException("DeviceClass 已不存在、正在删除或不符合平台管理条件，请刷新目录");
+            throw new BusinessValidationException("DeviceClass 已不存在、正在删除或不符合平台管理条件，请刷新目录");
         }
         ObjectMeta meta = actual.getMetadata();
         if (blank(meta.getUid()) || blank(meta.getResourceVersion())) {
-            throw new IllegalArgumentException("无法确认 DeviceClass 版本，请刷新目录");
+            throw new BusinessValidationException("无法确认 DeviceClass 版本，请刷新目录");
         }
 
+        // 配额中只要仍有规格键就算引用，即使该键的上限已经设为零。
         scan("ResourceQuota", CORE + "resourcequotas", this::quota);
+        // 直接申请从 spec 中检查设备类引用，避免遗漏已经独立创建的申请。
         scan("ResourceClaim", DRA + "resourceclaims", item -> claim("ResourceClaim", item, item.path("spec")));
+        // 申请模板比直接申请多一层 spec，需进入模板声明的申请内容。
         scan("ResourceClaimTemplate", DRA + "resourceclaimtemplates",
                 item -> claim("ResourceClaimTemplate", item, item.at("/spec/spec")));
+        // 再检查工作负载和 Pod 模板，覆盖还未生成设备申请的引用。
         WORKLOADS.forEach((kind, path) -> scan(kind, path, item -> workload(kind, item)));
         // 最后检查原始上报。即使节点已离线、不可调度或池仍在换代，也不能误删仍有设备的规格。
         Map<String, Pool> pools = new HashMap<>();

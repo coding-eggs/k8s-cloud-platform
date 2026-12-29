@@ -1,5 +1,6 @@
 package com.coding.platformapi.outbound;
 
+import com.coding.common.exception.FailureDiagnostics;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -68,7 +69,7 @@ public class OutboundProxy {
                 ? InetSocketAddress.createUnresolved(server, port)
                 : null;
         if (addr == null && !targets.isEmpty()) {
-            log.warn("配了走代理的目标白名单，但 proxy.server/port 不完整 —— 一律直连。targets={}", targets);
+            log.warn("代理配置不完整，按直连处理，白名单目标数={}", targets.size());
         }
         return new ProxySelector() {
             @Override
@@ -83,7 +84,7 @@ public class OutboundProxy {
             @Override
             public void connectFailed(URI uri, SocketAddress sa, IOException ioe) {
                 // 这条很容易被忽略，而它正是「配了代理还是不通」的第一现场
-                log.warn("出站代理连接失败 uri={} proxy={}", uri, sa, ioe);
+                log.warn("出站代理连接失败", FailureDiagnostics.diagnostic(ioe));
             }
         };
     }

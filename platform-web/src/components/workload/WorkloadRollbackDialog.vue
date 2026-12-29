@@ -8,19 +8,20 @@
  * <p>回滚的语义要说清楚，因为它和"编辑"不一样：把那个版本的 pod 模板<b>覆盖</b>到当前工作负载上，
  * 于是触发一次滚动更新，并产生一个<b>新</b>版本号（旧版本号不会被复用）。
  */
-import { computed, ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import AdmissionFailure from '@/components/AdmissionFailure.vue'
 import { admissionError } from '@/utils/admissionDiagnosis'
 import { workloadApi } from '@/api'
+import type { K8sWorkload } from '@/types'
 import type { WorkloadRevision } from '@/types/workload'
 import { fmtAge, fmtDate } from '@/utils/format'
 import EmptyState from '@/components/EmptyState.vue'
 
 const props = defineProps<{
   modelValue: boolean
-  /** 只用到 name：历史由后端按名字取。故不绑 WorkloadDetail —— 列表页的行类型是 K8sWorkload */
-  row: { name: string } | null
+  /** 使用列表行的类型、名称和 UID，避免回滚到同名的其他工作负载。 */
+  row: Pick<K8sWorkload, 'name' | 'kind' | 'uid' | 'namespace'> | null
   ctx: { tenantId: string; clusterId: string; namespace: string }
 }>()
 const rejection = ref('')
@@ -36,59 +37,75 @@ const submitting = ref(false)
 const revisions = ref<WorkloadRevision[]>([])
 const selected = ref<number | null>(null)
 
-/** 能回滚的版本：当前版本选了也是白滚（模板一模一样），故禁选 */
-const hasTarget = computed(() => selected.value != null)
+// 查询和提交共用同一次选中的对象及访问范围。关窗、切换租户或同名重建都会使旧请求失效。
+const target = computed(() => {
+  const row = props.row
+  const { tenantId, clusterId, namespace } = props.ctx
+  if (!props.modelValue || !clusterId || !namespace || row?.namespace !== namespace
+      || !row.name || !row.uid?.trim()) return null
+  const { name, kind, uid } = row
+  if (kind !== 'deployment' && kind !== 'statefulset' && kind !== 'daemonset') return null
+  return { name, params: { tenantId, clusterId, namespace, kind, uid } } as const
+})
+const loadedTarget = shallowRef<typeof target.value>(null)
+const hasTarget = computed(() => loadedTarget.value != null && loadedTarget.value === target.value
+  && !submitting.value && revisions.value.some(r => !r.current && r.revision === selected.value))
 
-async function load(): Promise<void> {
-  const name = props.row?.name
-  if (!name) return
+watch(target, async (request) => {
   rejection.value = ''
-  loading.value = true
+  submitting.value = false
+  loading.value = request != null
+  loadedTarget.value = null
   revisions.value = []
   selected.value = null
+  if (!request) return
   try {
-    revisions.value = await workloadApi.revisions(name, props.ctx)
-    // 默认停在「上一个版本」：列表已按新→旧，第一条非当前的即为所求
-    selected.value = revisions.value.find((r) => !r.current)?.revision ?? null
+    const history = await workloadApi.revisions(request.name, request.params)
+    // 较早请求的结果不能替换新对象的版本，也不能解除新请求的加载状态。
+    if (target.value !== request) return
+    revisions.value = history
+    loadedTarget.value = request
+    selected.value = history.find(r => !r.current)?.revision ?? null
   } catch {
     /* 拦截器已提示 */
   } finally {
-    loading.value = false
+    if (target.value === request) loading.value = false
   }
-}
-
-watch(
-  () => [props.modelValue, props.row?.name, props.ctx.clusterId, props.ctx.namespace, props.ctx.tenantId] as const,
-  ([open]) => { if (open) void load() },
-)
+}, { immediate: true })
 
 async function submit(): Promise<void> {
-  const name = props.row?.name
-  if (!name || selected.value == null) return
+  const request = loadedTarget.value
+  const revision = selected.value
+  if (!request || revision == null || !hasTarget.value) return
   rejection.value = ''
-  const { clusterId, namespace, tenantId } = props.ctx
   submitting.value = true
   try {
-    await workloadApi.rollback(name, { ...props.ctx, revision: selected.value })
-    ElMessage.success(`已回滚到版本 ${selected.value}，工作负载将滚动更新`)
+    // 使用加载这份历史时的身份和版本，提交期间不再从当前行重新拼装参数。
+    await workloadApi.rollback(request.name, { ...request.params, revision })
+    if (target.value !== request) return
+    ElMessage.success(`已回滚到版本 ${revision}，工作负载将滚动更新`)
     visible.value = false
     emit('done')
   } catch (e) {
-    if (visible.value && props.row?.name === name && props.ctx.clusterId === clusterId
-        && props.ctx.namespace === namespace && props.ctx.tenantId === tenantId) rejection.value = admissionError(e)
+    if (target.value === request) rejection.value = admissionError(e)
   } finally {
-    submitting.value = false
+    if (target.value === request) submitting.value = false
   }
 }
 </script>
 
 <template>
-  <el-dialog v-model="visible" :title="`回滚 · ${row?.name ?? ''}`" width="1080px">
+  <el-dialog v-model="visible" :title="`回滚 · ${row?.kind ?? ''} / ${row?.name ?? ''}`" width="1080px">
     <div v-loading="loading">
       <EmptyState
-        v-if="!loading && revisions.length === 0"
+        v-if="!target"
+        title="无法确认目标工作负载"
+        description="请刷新工作负载列表后重新选择。"
+      />
+      <EmptyState
+        v-else-if="!loading && revisions.length === 0"
         title="没有可回滚的历史版本"
-        description="该工作负载的 pod 模板从未变更过（历史由 K8s 的 rollout 记录保留，可能已被控制器回收）。"
+        description="仅展示属于当前工作负载且版本号唯一的历史记录。"
       />
       <template v-else>
         <div class="hint">
@@ -98,7 +115,7 @@ async function submit(): Promise<void> {
         <el-table :data="revisions" size="small" max-height="380">
           <el-table-column label="选择" width="70">
             <template #default="{ row: r }">
-              <el-radio v-model="selected" :value="r.revision" :disabled="r.current"><span /></el-radio>
+              <el-radio v-model="selected" :value="r.revision" :disabled="r.current || submitting"><span /></el-radio>
             </template>
           </el-table-column>
           <el-table-column label="版本" width="90">

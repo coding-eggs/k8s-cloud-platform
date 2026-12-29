@@ -2,6 +2,7 @@ package com.coding.k8sserver.components.install;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.k8s.dto.PlatformAlertingRequestDTO;
 import com.coding.common.models.k8s.dto.ReleaseInstallSpecDTO;
 import com.coding.common.models.k8s.dto.ThanosObjstoreRequestDTO;
@@ -37,7 +38,9 @@ public final class PrometheusLifecycle implements ComponentLifecycle {
             // 从监控侧发起时允许网关尚未安装。已有平台网关时检查采集规则及其 CRD。
             return IstioMonitors.reconcile(clientFactory.getAdminClient(clusterId), false);
         } catch (RuntimeException e) {
-            throw new IllegalStateException("Helm 已安装，但 Istio 监控规则配置失败：" + e.getMessage(), e);
+            // Helm 已完成。只追加监控规则自身的业务校验原因，不暴露集群异常原文。
+            String reason = FailureDiagnostics.businessMessage(e, "请核对监控 CRD 和集群连接");
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR, "Helm 已安装，但 Istio 监控规则配置失败：" + reason, e);
         }
     }
 
@@ -68,6 +71,7 @@ public final class PrometheusLifecycle implements ComponentLifecycle {
                 || isBlank(request.getTargetNamespace()) || isBlank(request.getTargetSecretName())) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "Thanos 对象存储参数不完整");
         }
+        // 源凭据和目标配置可以分属不同命名空间，两者都在本次指定的集群内处理。
         KubernetesClient client = clientFactory.getAdminClient(request.getClusterId());
         // 定位源凭据后生成目标配置，保留本次安装传入的 TLS 验证选项。
         String[] credentials = InstallSecrets.credentials(client, request.getNamespace(), request.getSecretName());

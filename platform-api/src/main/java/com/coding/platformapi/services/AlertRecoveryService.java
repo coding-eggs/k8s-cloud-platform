@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.data.mapper.k8s.PlatformAlertEventMapper;
 import com.coding.data.mapper.k8s.PlatformAlertEventMapper.FiringEpisode;
 import com.coding.data.mapper.k8s.PlatformAlertEventMapper.RecoveryTarget;
@@ -81,7 +82,7 @@ public class AlertRecoveryService {
                 reconcile(Instant.now());
             } catch (RuntimeException e) {
                 previous = Map.of();
-                log.warn("查询待核对告警失败", e);
+                log.warn("查询待核对告警失败", FailureDiagnostics.diagnostic(e));
             } finally {
                 running.set(false);
             }
@@ -92,14 +93,17 @@ public class AlertRecoveryService {
     void reconcile(Instant now) {
         Date cutoff = Date.from(now.minus(GRACE));
         Map<Key, Observation> next = new HashMap<>();
+        // 只扫描配置了 Prometheus 且有告警超过宽限期的启用集群。
         for (RecoveryTarget target : events.recoveryTargets(cutoff)) {
             try {
+                // 以本轮统一的时间点查询规则快照，空快照不参与恢复判断。
                 Map<String, AlertRuleSnapshot> rules =
                         prometheus.alertSnapshot(target.prometheusUrl().replaceAll("/+$", ""), now);
                 if (rules.isEmpty()) {
                     continue;
                 }
                 Map<Key, Observation> pending = new HashMap<>();
+                // 暂存本集群的观察结果，核对中途抛错时不把不完整的结果带入下一轮。
                 int resolved = checkCluster(target, rules, now, pending);
                 next.putAll(pending);
                 if (resolved > 0) {

@@ -2,6 +2,9 @@ package com.coding.platformapi.trace;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
@@ -38,6 +41,7 @@ import java.util.TreeSet;
 public class TempoTraceClient {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final Pattern QUERY_POSITION = Pattern.compile("\\bline (\\d{1,9}), col (\\d{1,9})\\b");
 
     // 现网 Tempo 曾在第 1025 列解析失败。按含 select 的完整 TraceQL 计算 UTF-8 字节，留出余量。
     private static final int MAX_TRACEQL_BYTES = 1000;
@@ -100,8 +104,11 @@ public class TempoTraceClient {
                     // 根 span 和 serviceStats 可能来自其他租户。只取 TraceQL 命中的 span。
                     JsonNode set = matchedSpanSet(t);
                     JsonNode match = set.path("spans").path(0);
+                    // 只解析命中 span 的属性，避免从跨租户链路的根节点取服务信息。
                     Map<String, String> fields = attributes(match.path("attributes"));
+                    // 优先使用命中 span 自身的操作名，缺失时再读取同一 span 的 name 属性。
                     String operation = text(match.path("name"));
+                    // 从同一个命中 span 生成摘要，时长从纳秒换算为毫秒，不使用全链路的服务统计。
                     out.add(new TraceSummaryDTO(traceId, matchedService(fields),
                             StringUtils.hasText(operation) ? operation : fields.get("name"),
                             text(match.path("startTimeUnixNano")),
@@ -165,6 +172,7 @@ public class TempoTraceClient {
             spans = trace.path("spanSets").path(0).path("spans");
         }
         if (spans.size() > 0) {
+            // 从首个匹配 span 补取时长，只有正值才换算为毫秒。
             long nanos = parseLong(text(spans.get(0).path("durationNanos")));
             return nanos > 0 ? nanos / 1_000_000 : null;
         }
@@ -234,6 +242,7 @@ public class TempoTraceClient {
             }
             for (JsonNode trace : searchTraces(q.search(), from, to, MAX_SEARCH_LIMIT)) {
                 for (JsonNode span : matchedSpanSet(trace).path("spans")) {
+                    // 补查服务名时仍只读取命中范围的 span，避免引入其他租户的根服务。
                     String service = matchedService(attributes(span.path("attributes")));
                     if (StringUtils.hasText(service)) {
                         values.add(service);
@@ -302,27 +311,27 @@ public class TempoTraceClient {
             if (status == 404 && notFound != null) {
                 throw new CloudPlatformException(notFound);
             }
-            // 把 Tempo 的响应体带出来：400 多半是 TraceQL 解析错误，正文里就是出错位置
-            // （只报「HTTP 400」时排障得自己去集群里捞日志，2026-10-30 踩过）
-            String detail = e.getResponseBodyAsString();
-            String suffix = detail == null || detail.isBlank()
-                    ? "" : "（" + ellipsis(detail.replaceAll("\\s+", " ").trim(), 300) + "）";
+            // 仅展示 TraceQL 解析的位置，查询语句和响应正文可能包含租户数据。
+            String suffix = status == 400 ? queryPosition(e.getResponseBodyAsString()) : "";
             throw new CloudPlatformException(EnumResponseType.ERROR,
                     "Tempo 查询失败：HTTP " + status + suffix);
         } catch (Exception e) {
-            throw new CloudPlatformException(EnumResponseType.ERROR,
-                    "Tempo 不可达：" + e.getMessage());
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR,
+                    "Tempo 不可达，请检查链路追踪服务状态", e);
         }
         try {
             return text == null ? JSON.createObjectNode() : JSON.readTree(text);
         } catch (Exception e) {
-            throw new CloudPlatformException(EnumResponseType.ERROR, "Tempo 返回了无法解析的 JSON");
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR, "Tempo 返回了无法解析的 JSON", e);
         }
     }
 
     private static SpanDTO span(JsonNode s, String service, String cluster, String namespace, String allocationId) {
+        // 纳秒时间戳可能为文本或数值，先统一解析起始时间。
         long start = parseLong(textOrNumber(s.path("startTimeUnixNano")));
+        // 结束时间使用相同的纳秒单位，供计算跨度并保留原始精度。
         long end = parseLong(textOrNumber(s.path("endTimeUnixNano")));
+        // 起止时间以纳秒字符串返回，展示时长换算为毫秒，结束早于开始时按零处理。
         return new SpanDTO(
                 text(s.path("spanId")),
                 text(s.path("parentSpanId")),
@@ -468,8 +477,13 @@ public class TempoTraceClient {
         return value.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 
-    private static String ellipsis(String value, int max) {
-        return value.length() <= max ? value : value.substring(0, max) + "…";
+    /** 只重建由两个有限长度数字组成的行列信息，禁止直接拼接错误正文。 */
+    private static String queryPosition(String body) {
+        if (body == null) {
+            return "";
+        }
+        Matcher position = QUERY_POSITION.matcher(body);
+        return position.find() ? "（line " + position.group(1) + ", col " + position.group(2) + "）" : "";
     }
 
     private static long parseLong(String value) {

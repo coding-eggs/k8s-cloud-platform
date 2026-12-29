@@ -24,16 +24,19 @@ public class AppEventsService {
 
     /** 应用自己的 Kubernetes 事件（排障第一现场）。 */
     public List<AppEventDTO> events(AppEventsRequestDTO req) {
+        // 使用应用执行上下文中的租户身份读取资源和事件，查询范围限于本次请求的命名空间。
         KubernetesClient client = clients.getTenantClient(req.getClusterId(), req.getContext().tenantId());
         String ns = req.getNamespace();
         Map<String, String> selector = Map.of(APP_LABEL, req.getAppId());
         Map<String,String> byUid = new HashMap<>();
+        // 按应用标签收集这五类资源，以线上 UID 关联事件和服务标识，避免同名旧对象混入。
         index(byUid,client.apps().deployments().inNamespace(ns).withLabels(selector).list().getItems());
         index(byUid,client.apps().statefulSets().inNamespace(ns).withLabels(selector).list().getItems());
         index(byUid,client.apps().replicaSets().inNamespace(ns).withLabels(selector).list().getItems());
         index(byUid,client.pods().inNamespace(ns).withLabels(selector).list().getItems());
         index(byUid,client.services().inNamespace(ns).withLabels(selector).list().getItems());
         int limit = req.getLimit() == null ? 200 : Math.max(1, Math.min(500, req.getLimit()));
+        // 事件查询覆盖整个命名空间，先过滤归属和告警类型，再按时间截取结果。
         return client.v1().events().inNamespace(ns).list().getItems().stream()
                 .filter(e -> e.getInvolvedObject() != null && ns.equals(e.getInvolvedObject().getNamespace())
                         && byUid.containsKey(e.getInvolvedObject().getUid()))

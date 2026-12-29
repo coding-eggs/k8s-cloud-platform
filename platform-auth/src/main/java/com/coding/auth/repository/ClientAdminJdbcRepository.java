@@ -37,12 +37,14 @@ public class ClientAdminJdbcRepository {
     }
 
     /**
-     * 先清理该客户端的授权同意记录，再删除注册记录。调用方负责校验内置客户端保护规则。
+     * 在调用方的事务内，按内部注册主键清理所有用户的授权同意和授权记录，最后删除客户端。
+     * 调用方负责校验内置客户端保护规则。
      *
-     * @param id 注册记录主键，对应授权同意表的 registered_client_id
+     * @param id 客户端注册主键，对应两张授权相关表的 registered_client_id
      */
     public void deleteById(String id) {
         jdbcTemplate.update("DELETE FROM oauth2_authorization_consent WHERE registered_client_id = ?", id);
+        jdbcTemplate.update("DELETE FROM oauth2_authorization WHERE registered_client_id = ?", id);
         jdbcTemplate.update("DELETE FROM oauth2_registered_client WHERE id = ?", id);
     }
 }

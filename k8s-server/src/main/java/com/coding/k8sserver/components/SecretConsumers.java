@@ -37,10 +37,8 @@ import java.util.Map;
  * {@code --objstore.config-file}，kubelet 把挂载的文件更新了也不生效 —— 表现就是
  * "改了地址没生效"，compactor/receive 还在往旧桶写（2026-10-26 用户实报，见 thanos README §6）。
  *
- * <p><b>怎么做</b>：给这些工作负载的 Pod 模板打一个"我读到的配置哈希"注解。注解值与新哈希不一致
- * 就说明它跑的是旧配置 —— 改写注解既记录了新哈希，也换掉了 Pod 模板，滚动随之发生；
- * 一致就什么都不做。所以重复重放是幂等的，而"平台上线这个修复之前就残留的旧 Pod"
- * （没有注解）也会在下一次重放时被自动纠一次，不需要人工 {@code rollout restart}。
+ * <p>用 Secret 名称和内容摘要标记工作负载的 Pod 模板。标记缺失或与目标值不符时更新模板，
+ * 相同时跳过。这里只提交模板变更，不等待控制器完成 Pod 替换。
  *
  * <p>判据是"Pod 模板里有没有引用这个 Secret"（卷、projected 卷、envFrom、env.valueFrom），
  * 而不是按名字猜：这样 query 这种不读对象存储的组件不会被无谓重启。
@@ -53,7 +51,7 @@ public final class SecretConsumers {
 
     /**
      * Pod 模板上的"已对齐配置哈希"注解，值形如 {@code platform-thanos-objstore:3f2a…}。
-     * 模板里带着它 = 这批 Pod 是按这份 Secret 内容启动的。
+     * 标记记录本次请求写入模板的配置版本，不能据此判断所有运行中的 Pod 已加载该版本。
      */
     public static final String CONFIG_HASH_ANNOTATION = "platform.coding/config-hash";
 
@@ -100,7 +98,7 @@ public final class SecretConsumers {
      * 把命名空间内所有引用该 Secret 的 StatefulSet / Deployment 对齐到 {@code contentHash}：
      * 模板注解不一致的改写注解（触发滚动），一致的跳过。
      *
-     * @return 被滚动的对象（{@code statefulset/xxx}、{@code deployment/xxx}），供日志与测试断言
+     * @return 已更新 Pod 模板的对象（{@code statefulset/xxx}、{@code deployment/xxx}）
      */
     public static List<String> alignConsumers(KubernetesClient client, String namespace,
                                               String secretName, String contentHash) {
@@ -108,6 +106,7 @@ public final class SecretConsumers {
         List<String> rolled = new ArrayList<>();
         for (StatefulSet sts : client.apps().statefulSets().inNamespace(namespace).list().getItems()) {
             String name = sts.getMetadata() == null ? null : sts.getMetadata().getName();
+            // StatefulSet 必须实际引用目标 Secret，且模板中的配置标记与本次不一致才更新。
             if (name == null || !usesSecret(sts.getSpec(), secretName)
                     || !needsAlign(templateAnnotations(sts.getSpec()), expected)) {
                 continue;
@@ -120,6 +119,7 @@ public final class SecretConsumers {
         }
         for (Deployment dep : client.apps().deployments().inNamespace(namespace).list().getItems()) {
             String name = dep.getMetadata() == null ? null : dep.getMetadata().getName();
+            // Deployment 也按引用关系和模板标记判断，其他工作负载即使在同一空间也跳过。
             if (name == null || !usesSecret(dep.getSpec(), secretName)
                     || !needsAlign(templateAnnotations(dep.getSpec()), expected)) {
                 continue;
@@ -138,8 +138,7 @@ public final class SecretConsumers {
      * （下一次 reconcile 会被改回去），正确的手柄是 CR 的 {@code spec.podAnnotations} —— 改它
      * operator 会滚动自己生成的工作负载。
      *
-     * <p>CRD / CR 不存在（没装 otel-operator 或没开日志）时静默返回 false：这是"没有消费方"，
-     * 不是失败。
+     * <p>未找到采集器、读取异常或目标摘要已一致时均返回 false。写入补丁失败时异常继续向上抛出。
      */
     public static boolean alignCollector(KubernetesClient client, String namespace, String collectorName,
                                          String secretName, String contentHash) {
@@ -152,11 +151,12 @@ public final class SecretConsumers {
             collector = client.genericKubernetesResources(OTEL_COLLECTOR_CRD)
                     .inNamespace(namespace).withName(collectorName).get();
         } catch (Exception e) {
-            return false; // 没有这个 CRD
+            return false; // 读取异常也按未更新处理，不能仅凭返回值判定 CRD 缺失。
         }
         if (collector == null) {
             return false;
         }
+        // 采集器由 Operator 管理，从自定义资源的 Pod 注解判断是否需要更新模板。
         Map<String, Object> annotations = asMap(
                 asMap(collector.getAdditionalProperties().get("spec")).get("podAnnotations"));
         if (expected.equals(annotations.get(CONFIG_HASH_ANNOTATION))) {

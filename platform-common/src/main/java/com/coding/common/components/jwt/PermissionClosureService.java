@@ -31,6 +31,7 @@ public class PermissionClosureService implements JwtPermissionResolver {
         if (direct == null || !direct.requiresDelegation()) {
             return direct;
         }
+        // 非成员只能在租户启用时，从具备平台角色的授权视图中取得租户权限。
         return enabledTenant(tenantId) ? AuthorizationView.delegated(directView(username, null)) : null;
     }
 
@@ -53,12 +54,15 @@ public class PermissionClosureService implements JwtPermissionResolver {
                 return null;
             }
             if (!userTenantRoleMapper.activeMember(id, tenantId)) {
+                // 将非成员标记为需要检查代管资格，交给调用方继续结合平台授权判断。
                 return new AuthorizationView(List.of(), List.of(), true);
             }
+            // 成员只汇总该租户下的角色权限，并过滤掉非 tenant: 前缀的权限码。
             return new AuthorizationView(List.of(), AuthorizationView.tenantCodes(
                     codesOf(userTenantRoleMapper.selectRoleIdsByUserAndTenant(id, tenantId))));
         }
         List<String> roles = userRoleMapper.selectRoleCodesByUser(id);
+        // 平台视图保留角色编码，存在角色时再按角色 ID 汇总权限码。
         return new AuthorizationView(roles, roles.isEmpty() ? List.of() : codesOf(userRoleMapper.selectRoleIdsByUser(id)));
     }
 

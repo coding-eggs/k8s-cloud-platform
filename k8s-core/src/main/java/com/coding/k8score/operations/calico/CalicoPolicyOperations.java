@@ -94,6 +94,7 @@ public final class CalicoPolicyOperations {
         String name = checkedName(body.getName());
         Map<String, Object> spec = checkedSpec(body);
         if (policy) {
+            // 按当前 Calico API 与策略层生成实际资源名，生成后的名称也须通过校验。
             name = checkedName(api.policyName(name, tier(spec)));
         }
         GenericKubernetesResource resource = new GenericKubernetesResource();
@@ -111,8 +112,10 @@ public final class CalicoPolicyOperations {
      * @return 更新操作的返回结果
      */
     public CalicoPolicyResourceDTO update(String name, CalicoPolicyResourceDTO body) {
+        // 先读线上对象并校验可编辑性和资源版本，后续变更沿用这份对象。
         GenericKubernetesResource current = editable(name, body.getResourceVersion());
         Map<String, Object> spec = checkedSpec(body);
+        // 按新旧配置解析出的策略层比较，避免通过更新将策略移到其他层。
         if (policy && !tier(spec).equals(tier(specOf(current)))) {
             throw invalid("修改策略时不能更换 tier");
         }
@@ -189,6 +192,7 @@ public final class CalicoPolicyOperations {
                 || (meta.getOwnerReferences() != null && !meta.getOwnerReferences().isEmpty())) {
             return "平台、Helm 或其他控制器管理的资源仅供查看";
         }
+        // 系统策略层和保留名称前缀分别判定，命中任一条件就只允许查看。
         if (policy && (SYSTEM_TIERS.contains(tier(specOf(resource))) || name.startsWith("kanp.")
                 || name.startsWith("kbanp.") || name.startsWith("knp."))) {
             return "系统策略仅供查看";

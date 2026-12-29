@@ -133,7 +133,9 @@ public final class MilvusProductHandler implements MiddlewareProductHandler {
         endpoints.add(line("指标 / 健康检查", svc(ns, name + "-milvus", 9091)));
         // 旧实例的桶、鉴权和凭据名称均按自己的配置快照解析。
         Map<String, Object> spec = parseSpec(instance.getSpecJson());
+        // 从实例快照读取桶名，旧配置没有桶名时仍可展示平台存储类型。
         String bucket = text(spec.get("objectStorageBucket"));
+        // 自带 S3 显示端点和桶名，平台存储只展示桶信息。
         String storage = "CUSTOM".equals(text(spec.get("objectStorageType")))
                 ? "自带 S3 " + text(spec.get("objectStorageEndpoint")) + " / 桶 " + bucket
                 : (bucket == null ? "平台对象存储" : "平台桶 " + bucket);

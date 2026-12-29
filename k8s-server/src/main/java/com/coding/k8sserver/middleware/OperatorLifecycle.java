@@ -46,7 +46,9 @@ record OperatorLifecycle(MiddlewareAdapter adapter) implements MiddlewareLifecyc
         List<MiddlewareAdapter.CrSpec> created = new ArrayList<>();
         // 预先确定凭据名称和鉴权数据，保持原有的补偿起点。
         String extraSecret = adapter.extraSecretName(req.getName());
+        // 鉴权 Secret 与对象存储 Secret 分别命名，创建失败时按各自名称清理。
         String authSecret = adapter.authSecretName(req.getName());
+        // 只有适配器声明了鉴权 Secret 才准备内容，准备阶段失败尚未进入写入补偿流程。
         Map<String, String> authData = authSecret == null ? Map.of() : adapter.authSecretData(req);
         try {
             if (adapter.usesPlatformPassword()) {
@@ -69,6 +71,7 @@ record OperatorLifecycle(MiddlewareAdapter adapter) implements MiddlewareLifecyc
                         .inNamespace(req.getNamespace())
                         .resource(spec.resource())
                         .fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply();
+                // 仅记录已成功下发的资源，后续资源创建失败时据此逐个尝试回收。
                 created.add(spec);
             }
             // 采集失败只撤销本次已写入的采集资源，保留业务 CR。
@@ -262,7 +265,9 @@ record OperatorLifecycle(MiddlewareAdapter adapter) implements MiddlewareLifecyc
         // Pod 和卷可以使用不同标签。只有实际读取卷时才进入 PVC 区块的降级处理。
         String selector = adapter.statusSelector(req.getName(),
                 live == null ? null : live.getKind(), req.getInstanceId());
+        // 单独生成卷选择器，避免用 Pod 标签查询不到实例的数据卷。
         String pvcSelector = adapter.pvcSelector(req.getName(), req.getInstanceId());
+        // 将 PVC 查询延迟到详情组装阶段执行，卷读取失败时可以单独降级。
         return MiddlewareInstanceDetails.read(client, req, out, selector,
                 () -> client.persistentVolumeClaims().inNamespace(req.getNamespace())
                         .withLabelSelector(pvcSelector).list().getItems(), null);
@@ -305,6 +310,7 @@ record OperatorLifecycle(MiddlewareAdapter adapter) implements MiddlewareLifecyc
                 out.add(dto);
                 continue;
             }
+            // 按主资源种类和对应的实例标识选择 Pod，供实际副本数与就绪数统计使用。
             List<Pod> pods = client.pods().inNamespace(req.getNamespace())
                     // ⚠️ 必须用 withLabelSelector（整串 selector）；withLabel 单参是「按 key 存在」
                     .withLabelSelector(adapter.statusSelector(name, live.getKind(), instanceIdOf(req, name)))

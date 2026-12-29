@@ -45,6 +45,7 @@ public class AuditController {
     @Operation(summary = "审计列表", description = "按 occurred_at 倒序，游标分页；返回全部字段")
     @PostMapping("/list")
     public ResponseData<List<PlatformAuditLog>> list(@RequestBody AuditQueryRequest req) {
+        // 将筛选项和由发生时间、记录 ID 组成的分页游标一起传入审计查询。
         return new ResponseData<>(auditService.query(toQuery(req)));
     }
 

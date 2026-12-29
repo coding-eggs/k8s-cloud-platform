@@ -1,11 +1,15 @@
 package com.coding.platformapi.outbound;
 
+import java.io.IOException;
 import org.junit.jupiter.api.Test;
 
 import java.net.InetSocketAddress;
 import java.net.Proxy;
 import java.net.ProxySelector;
 import java.net.URI;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -93,5 +97,24 @@ class OutboundProxyTest {
     void disabledMeansNeverProxy() {
         assertThat(OutboundProxy.disabled().selector().select(URI.create("https://hub.docker.com/v2/x")))
                 .containsExactly(Proxy.NO_PROXY);
+    }
+
+    /** 代理失败仍可定位阶段，但日志不暴露出站 URL、代理地址和异常原文。 */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void connectionFailureDoesNotLogRequestOrProxy(CapturedOutput output) {
+        ProxySelector selector = selector("example.invalid");
+        selector.connectFailed(URI.create("https://example.invalid/r12-private-project?key=r12-private-query"),
+                InetSocketAddress.createUnresolved("r12-private-proxy", 8080), new IOException("r12-private-reason"));
+        assertThat(output.getAll()).contains("出站代理连接失败", "IOException").doesNotContain("r12-private");
+    }
+
+    /** 未完成的代理配置仍走直连，日志不回显可能误填为带凭据地址的白名单。 */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void incompleteConfigurationDoesNotLogRawTargets(CapturedOutput output) {
+        ProxySelector selector = new OutboundProxy("", 0, "https://r12-private-user@example.invalid").selector();
+        assertThat(selector.select(URI.create("https://example.invalid"))).containsExactly(Proxy.NO_PROXY);
+        assertThat(output.getAll()).contains("直连").doesNotContain("r12-private");
     }
 }

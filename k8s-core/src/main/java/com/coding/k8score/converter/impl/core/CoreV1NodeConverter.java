@@ -151,6 +151,7 @@ public class CoreV1NodeConverter implements CommonConverter<Node, NodeDTO> {
         if (!extended.isEmpty()) {
             result.setExtendedResourceKeys(extended);
         }
+        // 容量和可分配量各自换算为基础单位，不用节点总容量填补缺失的可分配量。
         result.setCpuCapacity(QuantityUtil.toBase(cap.get("cpu")));
         result.setMemoryCapacity(QuantityUtil.toBase(cap.get("memory")));
         result.setCpuAllocatable(QuantityUtil.toBase(alloc.get("cpu")));
@@ -172,7 +173,7 @@ public class CoreV1NodeConverter implements CommonConverter<Node, NodeDTO> {
             }
             return count.longValueExact();
         } catch (IllegalArgumentException | ArithmeticException error) {
-            log.warn("节点 {} 的 Pod 上限无法转换为整数，按未知处理", name, error);
+            log.warn("节点 {} 的 Pod 上限无法转换为整数，按未知处理，异常类型={}", name, error.getClass().getSimpleName());
             return null;
         }
     }

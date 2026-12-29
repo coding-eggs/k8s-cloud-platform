@@ -271,9 +271,9 @@ public class ElasticsearchMiddlewareAdapter implements MiddlewareAdapter {
         if (es == null) {
             throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
         }
-        // 上面已判过 kibana == null，这里换成 SSA 也不会覆盖别人的对象；用平台统一 fieldManager，
-        // 以后平台再改这个 Kibana CR 时按 key 合并的列表条目才删得掉（见 ServerSideApply）。
+        // 预查时没有同名 Kibana，按现有 ES 确定版本。后续使用统一字段管理器执行 SSA。
         String version = esVersion(es);
+        // 根据线上 ES 的 TLS 设置和版本生成 Kibana 配置，镜像地址按本次请求的镜像源解析。
         client.genericKubernetesResources(KIBANA).inNamespace(ns)
                 .resource(resource(name, ns, req.getInstanceId(), "kibana.k8s.elastic.co/" + VERSION,
                         "Kibana", kibanaSpec(name, version, tlsEnabled(specOf(es)),
@@ -316,9 +316,11 @@ public class ElasticsearchMiddlewareAdapter implements MiddlewareAdapter {
         Map<String, Object> podSpec = new LinkedHashMap<>();
         podSpec.put("containers", new ArrayList<>(List.of(container)));
         if (Boolean.TRUE.equals(req.getIk())) {
+            // 用与 ES 同版本的镜像准备 IK 安装容器，主容器通过共享目录加载插件。
             ensureIk(podSpec, container, version, Images.resolve(ES_IMAGE_PREFIX + version, req));
         }
         if (Boolean.TRUE.equals(req.getMetricsEnabled())) {
+            // 根据实例的 TLS 配置选择采集协议，Exporter 镜像也走本次指定的镜像源。
             addExporterSidecar(podSpec, req.getName(), tlsEnabled(req),
                 Images.resolve(EXPORTER_IMAGE, req));
         }
@@ -352,6 +354,7 @@ public class ElasticsearchMiddlewareAdapter implements MiddlewareAdapter {
         out.add(new CrSpec(CRD, resource(req, GROUP + "/" + VERSION, "Elasticsearch", spec)));
 
         if (Boolean.TRUE.equals(req.getKibana())) {
+            // 附加的 Kibana 与主实例使用同一版本和 TLS 设置，资源排在 ES 之后。
             out.add(new CrSpec(KIBANA, resource(req, "kibana.k8s.elastic.co/" + VERSION, "Kibana",
                     kibanaSpec(req.getName(), version, tlsEnabled(req),
                             Images.resolve(KIBANA_IMAGE_PREFIX + version, req)))));
@@ -389,6 +392,7 @@ public class ElasticsearchMiddlewareAdapter implements MiddlewareAdapter {
             return false;
         }
         podSpec.put("containers", containers);
+        // 补装采集容器时以现有 ES 的名称和 TLS 状态为准，镜像源取自本次请求。
         addExporterSidecar(podSpec, live.getMetadata().getName(), tlsEnabled(spec),
                 Images.resolve(EXPORTER_IMAGE, req));
         podTemplate.put("spec", podSpec);

@@ -1,6 +1,7 @@
 package com.coding.platformapi.services;
 
 import com.coding.common.audit.*;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.data.mapper.system.PlatformAuditLogMapper;
 import com.coding.data.models.system.*;
 import java.util.Date;
@@ -45,7 +46,7 @@ public class AppExecutionAudit {
             }
             recorder.record(row);
         } catch (Exception error) {
-            log.warn("记录发布审计失败 execution={}", execution.getId(), error);
+            log.warn("记录发布审计失败 execution={}", execution.getId(), FailureDiagnostics.diagnostic(error));
         }
     }
 }

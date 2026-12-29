@@ -1,19 +1,24 @@
 package com.coding.k8sserver.components;
 
+import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.k8s.dto.ImageListItemDTO;
 import com.coding.k8sserver.helm.ChartBundle;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.io.TempDir;
-import org.springframework.boot.test.system.CapturedOutput;
-import org.springframework.boot.test.system.OutputCaptureExtension;
-
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
+import org.mockito.MockedStatic;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.when;
 
 /**
  * 镜像清单：遍历内置 chart，把上游镜像与平台 Harbor 地址都列出来。
@@ -105,5 +110,19 @@ class ChartImageCatalogServiceTest {
 
         assertThat(items).isNotEmpty().allSatisfy(item ->
                 assertThat(item.getMirrored()).isEqualTo(item.getUpstream()));
+    }
+
+    @Test
+    void walkFailureDoesNotExposeChartDirectory(@TempDir Path dir) throws IOException {
+        ChartBundle bundle = mock(ChartBundle.class);
+        when(bundle.root()).thenReturn(dir);
+        ChartImageCatalogService service = new ChartImageCatalogService(bundle);
+        try (MockedStatic<Files> files = mockStatic(Files.class)) {
+            files.when(() -> Files.isDirectory(dir)).thenReturn(true);
+            files.when(() -> Files.walk(dir)).thenThrow(new IOException("private-path"));
+            assertThatThrownBy(() -> service.list("host", "project"))
+                    .isInstanceOf(CloudPlatformException.class).hasMessageContaining("遍历")
+                    .hasMessageNotContaining("private-path");
+        }
     }
 }

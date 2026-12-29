@@ -2,15 +2,18 @@ package com.coding.platformapi.services;
 
 import com.coding.common.components.permission.PermissionRegistry;
 import com.coding.common.components.permission.PlatformServices;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.k8s.dto.NamespaceSnapshotDTO;
 import com.coding.common.models.k8s.dto.NamespaceStatDTO;
 import com.coding.common.models.k8s.dto.NamespaceStatEntry;
 import com.coding.common.models.k8s.dto.QuotaState;
 import com.coding.common.models.k8s.dto.TenantClusterSummaryDTO;
 import com.coding.common.models.k8s.dto.TenantOverviewDTO;
+import com.coding.data.mapper.auth.PlatformPermissionMapper;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.platformapi.configs.NamespaceProtectionProperties;
+import com.coding.platformapi.security.PermissionRegistryFactory;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -40,6 +43,7 @@ public class TenantOverviewService {
     private final PermissionRegistry permissions;
     private final NamespaceStatService statService;
     private final NamespaceProtectionProperties protection;
+    private final PlatformPermissionMapper permissionMapper;
 
     /**
      * 首屏快照：合计 / 逐集群小计 / 两个名单 / 配额三档，全部由本页拿到的切片现算。
@@ -66,12 +70,32 @@ public class TenantOverviewService {
         List<String> unavailable =
                 clusters.stream().filter(c -> !c.isAvailable()).map(TenantClusterSummaryDTO::getClusterId).toList();
         TenantOverviewDTO overview = assemble(tenantId, all, clusters, unavailable);
-        // 仅在两个端点权限完全相同时合并返回，避免首屏两次冷采样。自定义明细权限仍由独立端点核验。
-        Optional<Set<String>> codes = permissions.requiredCodes(PlatformServices.API, "POST", "/tenant/overview");
-        if (codes.isPresent() && codes.equals(permissions.requiredCodes(PlatformServices.API, "POST", "/tenant/overview/breakdown"))) {
+        // 明细有独立的网关权限。只有本地和数据库都确认两端点授权相同，才允许复用本次采样。
+        if (canIncludeBreakdown()) {
             overview.setBreakdown(rows);
         }
         return overview;
+    }
+
+    /** 漏收通知或刷新失败时，旧表中的相同权限不能证明当前仍可合并明细。 */
+    private boolean canIncludeBreakdown() {
+        try {
+            Optional<Set<String>> local = sharedCodes(permissions);
+            if (local.isEmpty()) {
+                return false;
+            }
+            // 每份概览只复核一次。即使两个端点同时收紧，旧权限集合也不能用于合并明细。
+            PermissionRegistry current = PermissionRegistryFactory.fromActiveRows(permissionMapper.selectAllActive());
+            return local.equals(sharedCodes(current));
+        } catch (RuntimeException failure) {
+            // 保留概览统计，交由独立明细接口按网关规则鉴权。
+            log.warn("租户概览未能确认明细权限，省略明细", FailureDiagnostics.diagnostic(failure));
+            return false;
+        }
+    }
+
+    private static Optional<Set<String>> sharedCodes(PermissionRegistry registry) {
+        return registry.sharedRequiredCodes(PlatformServices.API, "POST", "/tenant/overview", "/tenant/overview/breakdown");
     }
 
     /** 独立的资源明细接口，供旧版页面和单独授权的明细使用。 */
@@ -120,14 +144,21 @@ public class TenantOverviewService {
                                        List<TenantClusterSummaryDTO> clusters, List<String> unavailable) {
         TenantOverviewDTO out = new TenantOverviewDTO();
         out.setTenantId(tenantId);
+        // 用已取得切片中最早的采样时间表示这份汇总的数据时点。
         out.setSampledAt(oldest(all));
+        // 仅合并当前租户成功读取的空间切片，不可用的集群另行列出。
         out.setTotal(NamespaceStatMerge.total(all));
         out.setClusters(clusters);
         out.setUnavailableClusters(unavailable);
+        // 从全部可用切片计算异常 Pod 总数，不受明细显示上限影响。
         out.setAbnormalPodTotal(NamespaceStatMerge.abnormalTotal(all));
+        // 按异常原因合并计数，保留跨空间的分类分布。
         out.setAbnormalPodReasonCounts(NamespaceStatMerge.abnormalReasonCounts(all));
+        // 合并各空间的异常 Pod 明细后限制概览返回条数。
         out.setAbnormalPods(NamespaceStatMerge.abnormalPods(all, ABNORMAL_POD_CAP));
+        // 不健康工作负载单独统计，避免将 Pod 数量当作工作负载数量。
         out.setUnhealthyWorkloadTotal(NamespaceStatMerge.unhealthyTotal(all));
+        // 工作负载列表使用自己的显示上限，完整总数由上一步提供。
         out.setUnhealthyWorkloads(NamespaceStatMerge.unhealthyWorkloads(all, NamespaceStatMerge.UNHEALTHY_WORKLOAD_CAP));
 
         List<String> withoutQuota = new ArrayList<>();

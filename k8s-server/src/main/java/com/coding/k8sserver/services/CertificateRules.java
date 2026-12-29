@@ -77,7 +77,9 @@ final class CertificateRules {
 
     static Policy validate(Policy p) {
         issuer(p.issuerKind(), p.issuerName());
+        // 策略的 DNS 模式忽略大小写并去重，保留合法的通配符前缀。
         List<String> dns = names(p.dnsPatterns(), false);
+        // IP 按地址规范化再去重，后续按规范化后的完整地址核对授权。
         List<String> ips = names(p.ipAddresses(), true);
         if (dns.isEmpty() && ips.isEmpty()) {
             throw invalid("请至少授权一个 DNS 名称或 IP 地址");
@@ -93,7 +95,9 @@ final class CertificateRules {
         name(in.name());
         name(in.secretName());
         issuer(in.issuerKind(), in.issuerName());
+        // 使用与授权策略相同的 DNS 规范化规则，校验结果也用于构建证书。
         List<String> dns = names(in.dnsNames(), false);
+        // 将等价的 IP 写法归一化，DNS 和 IP 两组校验后不能同时为空。
         List<String> ips = names(in.ipAddresses(), true);
         if (dns.isEmpty() && ips.isEmpty()) {
             throw invalid("至少填写一个 DNS 名称或 IP 地址");

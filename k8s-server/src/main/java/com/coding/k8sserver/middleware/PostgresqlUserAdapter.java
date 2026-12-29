@@ -61,13 +61,16 @@ public class PostgresqlUserAdapter implements MiddlewareUserAdapter {
      */
     @Override
     public List<MiddlewareUserView> list(KubernetesClient client, MiddlewareUserRef ref) {
+        // 从平台 Secret 补充角色说明，实例账号列表由应用账号和匹配的 DatabaseRole 组成。
         Map<String, String> roles = UsersSecret.roles(
                 UsersSecret.read(client, ref.namespace(), ref.instanceName()));
 
         List<MiddlewareUserView> out = new ArrayList<>();
+        // 内置应用账号名取自实例配置，展示和防止误删都按实际名称判断。
         String appUser = appUsername(client, ref);
         out.add(view(appUser, "读写", true, ref));
 
+        // 逐个核对角色引用的数据库集群，排除同一命名空间中其他实例的角色。
         for (GenericKubernetesResource cr : client.genericKubernetesResources(ROLE_CRD)
                 .inNamespace(ref.namespace()).list().getItems()) {
             Map<String, Object> spec = spec(cr);
@@ -95,8 +98,10 @@ public class PostgresqlUserAdapter implements MiddlewareUserAdapter {
         String secretName = userSecretName(ref.instanceName(), username);
         // ⚠️ 必须排在写 Secret 之前：重名时先写 Secret 就等于悄悄把别人的口令换掉了
         requireUserAbsent(client, ref, username);
+        // 用创建操作写入账号专属凭据，同名 Secret 已存在时不会覆盖。
         client.secrets().inNamespace(ref.namespace())
                 .resource(userSecret(secretName, username, password)).create();
+        // 将数据库角色关联到当前实例，口令通过刚创建的 Secret 引用。
         client.genericKubernetesResources(ROLE_CRD).inNamespace(ref.namespace())
                 .resource(databaseRole(username, ref.instanceName(), secretName, role))
                 .fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply();
@@ -153,8 +158,10 @@ public class PostgresqlUserAdapter implements MiddlewareUserAdapter {
         if (appUsername(client, ref).equals(username)) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "内置应用账号不允许删除：" + username);
         }
+        // 核对角色所属集群、账号名和口令引用，再决定能否修改回收策略。
         GenericKubernetesResource live = requireRoleOwner(client, ref, username);
         String secretName = userSecretName(ref.instanceName(), username);
+        // 如果凭据仍存在，还须校验其中的账号名称，避免误删同名 Secret。
         Secret secret = accountSecret(client, ref, username, secretName);
         NonNamespaceOperation<GenericKubernetesResource,
                 GenericKubernetesResourceList, Resource<GenericKubernetesResource>> roles =
@@ -173,6 +180,7 @@ public class PostgresqlUserAdapter implements MiddlewareUserAdapter {
         if (live.getMetadata().getDeletionTimestamp() == null) {
             roles.resource(live).lockResourceVersion().delete();
         }
+        // 等待原角色消失后再删凭据，同名角色已重建或等待超时时保留凭据。
         awaitRoleDeletion(client, ref, username, live.getMetadata().getUid());
         if (secret != null) {
             client.secrets().inNamespace(ref.namespace()).resource(secret).lockResourceVersion().delete();

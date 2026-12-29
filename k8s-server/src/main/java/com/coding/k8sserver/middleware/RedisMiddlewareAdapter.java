@@ -55,6 +55,7 @@ public class RedisMiddlewareAdapter implements MiddlewareAdapter {
     /** 将实例创建参数转换为待提交的资源定义。 */
     @Override
     public List<CrSpec> buildCreate(MiddlewareCreateRequestDTO req) {
+        // 单机和分片模式各生成一个资源，哨兵模式需分别下发数据节点和哨兵资源。
         return switch (req.getMode()) {
             case "STANDALONE" -> List.of(new CrSpec(REDIS, resource(req, "Redis", baseSpec(req))));
             case "SENTINEL" -> buildSentinel(req);
@@ -66,9 +67,11 @@ public class RedisMiddlewareAdapter implements MiddlewareAdapter {
 
     private List<CrSpec> buildSentinel(MiddlewareCreateRequestDTO req) {
         Map<String, Object> repSpec = baseSpec(req);
+        // 复制组至少包含两个数据节点，哨兵数量不计入此处的规模。
         repSpec.put("clusterSize", Math.max(2, replicas(req)));
         GenericKubernetesResource replication = resource(req, "RedisReplication", repSpec);
 
+        // 哨兵单独构建配置，避免替换镜像和移除采集容器时改变数据节点。
         Map<String, Object> sentinelSpec = baseSpec(req);
         sentinelSpec.put("clusterSize", SENTINEL_COUNT);
         sentinelSpec.put("redisSentinelConfig", Map.of("redisReplicationName", req.getName()));
@@ -80,6 +83,7 @@ public class RedisMiddlewareAdapter implements MiddlewareAdapter {
         GenericKubernetesResource sentinel = resource(req, "RedisSentinel", sentinelSpec);
 
         List<CrSpec> out = new ArrayList<>();
+        // 先下发复制组，再下发通过实例名引用该复制组的哨兵。
         out.add(new CrSpec(REPLICATION, replication));
         out.add(new CrSpec(SENTINEL, sentinel));
         return out;
@@ -99,7 +103,9 @@ public class RedisMiddlewareAdapter implements MiddlewareAdapter {
 
     private List<CrSpec> buildCluster(MiddlewareCreateRequestDTO req) {
         Map<String, Object> spec = baseSpec(req);
+        // 请求的节点数在集群模式下表示分片数，与配额预检共用至少三个分片的规则。
         int shards = clusterShards(req);
+        // 每个分片默认带一个从节点，显式指定零时允许无从节点。
         int perShard = followersPerShard(req);
         spec.put("clusterSize", shards);
         // RedisCluster 的 redisFollower.replicas 是**从节点总数**（不设时默认等于 clusterSize，即每分片 1 个）
@@ -108,6 +114,7 @@ public class RedisMiddlewareAdapter implements MiddlewareAdapter {
         spec.put("persistenceEnabled", hasStorage(req));
         GenericKubernetesResource res = resource(req, "RedisCluster", spec);
         Map<String, String> anns = new LinkedHashMap<>();
+        // 保留每分片的从节点数，扩容时据此重新计算从节点总数。
         anns.put(REPLICAS_PER_SHARD_ANNOTATION, String.valueOf(perShard));
         res.getMetadata().setAnnotations(anns);
         return List.of(new CrSpec(CLUSTER, res));
@@ -129,6 +136,7 @@ public class RedisMiddlewareAdapter implements MiddlewareAdapter {
         spec.put("podSecurityContext", Map.of("runAsUser", 1000, "fsGroup", 1000));
         // 业务指标（默认关）：redis-exporter 边车（9121）
         if (Boolean.TRUE.equals(req.getMetricsEnabled())) {
+            // 基础配置按实例名生成采集参数，哨兵资源随后会移除此项。
             spec.put("redisExporter", exporterSpec(req.getName(), Images.resolve(EXPORTER_IMAGE, req)));
         }
         if (hasStorage(req)) {
@@ -203,6 +211,7 @@ public class RedisMiddlewareAdapter implements MiddlewareAdapter {
         if (spec.containsKey("redisExporter")) {
             return false;
         }
+        // 补开监控只修改尚未配置采集的非哨兵资源，镜像按本次请求解析。
         spec.put("redisExporter", exporterSpec(req.getName(), Images.resolve(EXPORTER_IMAGE, req)));
         return true;
     }

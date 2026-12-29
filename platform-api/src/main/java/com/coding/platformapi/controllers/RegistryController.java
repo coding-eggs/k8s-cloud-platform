@@ -52,6 +52,7 @@ public class RegistryController {
                     + "匹配不到已配连接时返回空且不发请求；对端失败静默降级为空，不弹错")
     @PostMapping("/suggest")
     public ResponseData<RegistrySuggestResponse> suggest(@RequestBody RegistrySuggestRequest request) {
+        // 按当前租户身份筛选候选来源，再用镜像前缀查询建议。
         return new ResponseData<>(registryService.suggest(request.getImagePrefix(), auth.hatTenantId()));
     }
 
@@ -66,6 +67,7 @@ public class RegistryController {
                     + "失败**会报错**（与 suggest 姿态不同）")
     @PostMapping("/browse")
     public ResponseData<BrowseResult> browse(@RequestBody RegistryBrowseRequest request) {
+        // 浏览条件来自请求，可用连接范围仍由调用者的租户身份限定。
         return new ResponseData<>(registryService.browse(request, auth.hatTenantId()));
     }
 
@@ -79,6 +81,7 @@ public class RegistryController {
                     + "不复用 /credential/list —— 那个要平台管理员的码，租户进页面就会 403")
     @PostMapping("/connections")
     public ResponseData<List<RegistryConnectionView>> connections() {
+        // 连接清单只传入登录上下文中的租户，调用方不能另选租户。
         return new ResponseData<>(registryService.connections(auth.hatTenantId()));
     }
 
@@ -92,6 +95,7 @@ public class RegistryController {
                     + "租户只看得到自己可见的那些（与 /registry/connections 同一套可见性规则）")
     @PostMapping("/warehouses")
     public ResponseData<List<RegistryWarehouseView>> warehouses() {
+        // 用登录身份中的租户限定可浏览的仓库来源。
         return new ResponseData<>(registryService.warehouses(auth.hatTenantId()));
     }
 }

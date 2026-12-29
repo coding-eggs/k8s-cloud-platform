@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.data.mapper.system.PlatformAppExecutionMapper;
 import com.coding.data.models.system.PlatformAppExecution;
 import jakarta.annotation.PreDestroy;
@@ -122,7 +123,7 @@ public class AppExecutionWorker {
             }
             // 刻意不释放租约（见类注释）：放开就等于每拍把执行让给没有凭据的另一台
         } catch (RuntimeException e) {
-            log.error("推进发布执行 {} 失败，下一拍重试", id, e);
+            log.error("推进发布执行 {} 失败，下一拍重试", id, FailureDiagnostics.diagnostic(e));
         } finally {
             inFlight.remove(id);
         }
@@ -153,12 +154,13 @@ public class AppExecutionWorker {
         }
         Set<Long> stillRunning = Set.copyOf(inFlight);
         try {
+            // 只释放本实例持有且已停止执行的租约，仍在运行的任务保留原租约。
             int released = executions.releaseLeases(leases.instanceId(), stillRunning);
             if (released > 0 || !stillRunning.isEmpty()) {
                 log.info("停机交接：释放 {} 条发布执行的租约；仍在跑、未释放：{}", released, stillRunning);
             }
         } catch (RuntimeException e) {
-            log.warn("停机交接：释放租约失败，接手方需等租约过期：{}", e.getMessage());
+            log.warn("停机交接：释放租约失败，接手方需等租约过期", FailureDiagnostics.diagnostic(e));
         }
     }
 }

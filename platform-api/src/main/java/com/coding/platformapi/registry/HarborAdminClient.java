@@ -2,6 +2,7 @@ package com.coding.platformapi.registry;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.platformapi.outbound.OutboundProxy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -14,6 +15,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -210,10 +212,10 @@ public class HarborAdminClient {
         } catch (CloudPlatformException e) {
             throw e;
         } catch (Exception e) {
-            // ⚠️ 不带 e.getMessage()：Jackson 的解析异常里会带被解析的原文（含一次性 secret），
-            // 这条消息会被写进台账并打日志（评审 Minor #3）
-            throw new CloudPlatformException(EnumResponseType.ERROR.getCode(),
-                    "解析 Harbor 机器人账号响应失败（响应体可能含一次性 secret，已省略）", e);
+            // Jackson 的异常链可能含有一次性 robot secret，台账和日志均不能保存原文。
+            String message = e instanceof JacksonException
+                    ? "解析 Harbor 机器人账号响应失败（响应体可能含一次性 secret，已省略）" : "创建 Harbor 机器人账号未收到确认，请先核对账号状态";
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR, message, e);
         }
     }
 
@@ -258,7 +260,8 @@ public class HarborAdminClient {
         } catch (RestClientResponseException e) {
             return "HTTP " + e.getStatusCode().value();
         } catch (Exception e) {
-            return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            log.warn("Harbor 机器人权限探测失败", FailureDiagnostics.diagnostic(e));
+            return "Harbor 机器人权限探测失败，请检查连接状态";
         }
     }
 
@@ -282,8 +285,9 @@ public class HarborAdminClient {
         } catch (RestClientResponseException e) {
             throw failure("查询 Harbor 机器人账号失败", String.valueOf(projectId), e);
         } catch (Exception e) {
-            throw new CloudPlatformException(EnumResponseType.ERROR.getCode(),
-                    "解析 Harbor 机器人账号列表失败：" + e.getMessage(), e);
+            String message = e instanceof JacksonException
+                    ? "解析 Harbor 机器人账号列表失败，请检查服务响应格式" : "查询 Harbor 机器人账号失败，请检查连接状态";
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR, message, e);
         }
     }
 
@@ -301,8 +305,9 @@ public class HarborAdminClient {
             }
             throw failure("查询 Harbor 项目失败", projectName, e);
         } catch (Exception e) {
-            throw new CloudPlatformException(EnumResponseType.ERROR.getCode(),
-                    "解析 Harbor 项目响应失败：" + e.getMessage(), e);
+            String message = e instanceof JacksonException
+                    ? "解析 Harbor 项目响应失败，请检查服务响应格式" : "查询 Harbor 项目失败，请检查连接状态";
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR, message, e);
         }
     }
 

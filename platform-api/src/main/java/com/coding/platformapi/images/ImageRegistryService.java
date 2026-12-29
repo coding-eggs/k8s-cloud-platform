@@ -78,7 +78,7 @@ public class ImageRegistryService {
                     ? new PlatformSource(null, new HarborInstallLocator.Gate(MISSING_SOURCE, null))
                     : new PlatformSource(source.label(), harborRegistry.imageSourceGate(source.host()));
         } catch (RuntimeException e) {
-            log.warn("无法确认集群 {} 的平台镜像源", clusterId, e);
+            log.warn("无法确认集群 {} 的平台镜像源，异常类型={}", clusterId, e.getClass().getSimpleName());
             return new PlatformSource(source == null ? null : source.label(),
                     new HarborInstallLocator.Gate("暂时无法获取平台镜像源状态，请重新探测", null));
         }
@@ -111,6 +111,7 @@ public class ImageRegistryService {
         if (source == null) {
             return ImageRegistry.OFFICIAL;
         }
+        // 使用集群指定的镜像项目，未指定时回退到平台默认项目。
         String project = firstNonBlank(clusterService.imageRegistryProject(clusterId), defaultProject);
         return new ImageRegistry(source.host(), project == null ? "" : project);
     }

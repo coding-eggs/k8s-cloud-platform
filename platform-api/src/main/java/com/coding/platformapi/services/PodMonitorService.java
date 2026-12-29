@@ -82,13 +82,17 @@ public class PodMonitorService {
 
     /** 创建 PodMonitor。 */
     public PodMonitorDTO create(PodMonitorDTO body) {
+        // 创建 PodMonitor 前检查集群是否提供监控采集能力。
         featureGuard.require(body.getClusterId(), ComponentFeatureGuard.SERVICE_MONITOR, "创建 PodMonitor");
+        // 指定 Pod 时用其标签生成选择器，未指定时保留原有匹配条件。
         resolveSelector(body);
+        // 下发解析后的选择器，平台侧的 Pod 引用已从请求中移除。
         return k8s.create(body);
     }
 
     /** 更新 PodMonitor。 */
     public PodMonitorDTO update(PodMonitorDTO body) {
+        // 编辑时只有重新选择 Pod 才会覆盖已有标签选择器。
         resolveSelector(body);
         return k8s.update(body);
     }
@@ -170,7 +174,8 @@ public class PodMonitorService {
             out.put("metricRelabeling", relabeled.stream().sorted().collect(Collectors.toList()));
             return out;
         } catch (Exception e) {
-            log.warn("拉取 PodMonitor 标签候选失败（cluster={} pm={}/{}）: {}", clusterId, namespace, name, e.getMessage());
+            log.warn("拉取 PodMonitor 标签候选失败（cluster={} pm={}/{}），异常类型={}",
+                    clusterId, namespace, name, e.getClass().getSimpleName());
             return emptyLabelSets();
         }
     }
@@ -215,7 +220,8 @@ public class PodMonitorService {
             }
             return promDiscovery.metricNames(base, matchers).stream().sorted().collect(Collectors.toList());
         } catch (Exception e) {
-            log.warn("拉取 PodMonitor 指标名候选失败（cluster={} pm={}/{}）: {}", clusterId, namespace, name, e.getMessage());
+            log.warn("拉取 PodMonitor 指标名候选失败（cluster={} pm={}/{}），异常类型={}",
+                    clusterId, namespace, name, e.getClass().getSimpleName());
             return List.of();
         }
     }

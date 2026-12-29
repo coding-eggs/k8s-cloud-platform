@@ -226,6 +226,7 @@ public class K8sComponentClient {
 
     /** 通过执行面查询证书引用。 */
     public List<ManagedTlsCertificate.Usage> certificateUsages(boolean platform, ManagedTlsCertificate.UsageQuery body) {
+        // 平台证书和普通证书分别走各自的使用情况查询入口。
         return gateway.exchange(HttpMethod.POST, certificateBase(platform) + "/usages", null, body,
                 gateway.listResponseType(ManagedTlsCertificate.Usage.class));
     }
@@ -267,6 +268,7 @@ public class K8sComponentClient {
     }
 
     private <T> T certificateRequest(boolean platform, String action, ManagedTlsCertificate.Scoped body, Class<T> type) {
+        // 按证书所属范围选择基础路径，具体操作决定子路径和返回类型。
         return gateway.exchange(HttpMethod.POST, certificateBase(platform) + action, null, body, gateway.responseType(type));
     }
 

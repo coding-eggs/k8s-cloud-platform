@@ -2,6 +2,7 @@ package com.coding.k8sserver.services;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.constants.SystemConstant;
 import com.coding.common.models.k8s.ResourceType;
 import com.coding.common.models.k8s.dto.ClusterRoleDTO;
@@ -87,8 +88,8 @@ public class K8sProvisioningService {
             probe = new KubernetesClientBuilder().withConfig(config).build();
             return probe.getKubernetesVersion().getGitVersion();
         } catch (Exception e) {
-            throw new CloudPlatformException(EnumResponseType.K8S_CONNECT_FAILED,
-                    EnumResponseType.K8S_CONNECT_FAILED.getMsg() + e.getMessage());
+            throw FailureDiagnostics.technical(EnumResponseType.K8S_CONNECT_FAILED,
+                    "集群连接失败，请检查集群连通性及 kubeconfig 配置", e);
         } finally {
             if (probe != null) {
                 probe.close();
@@ -389,14 +390,14 @@ public class K8sProvisioningService {
             for (String clusterId : req.getSaClusterIds()) {
                 touchedClusters.add(clusterId);
                 try {
+                    // 逐集群尝试删除租户服务账号，单个集群失败仍继续处理其余集群。
                     deleteTenantSa(clusterId, req.getServiceAccount());
                 } catch (Exception e) {
-                    log.warn("删除集群 {} 的租户 SA 失败：{}", clusterId, e.getMessage());
+                    log.warn("删除集群 {} 的租户 SA 失败", clusterId, FailureDiagnostics.diagnostic(e));
                 }
             }
         }
-        //SA 已删，缓存里的租户 client（token）作废，按租户维度清缓存。
-        //优先用请求里的 tenantId（调用方可能已软删租户行，selectByServiceAccount 会查不到）
+        // 优先使用请求中的租户 ID，租户已软删除时可能无法再通过服务账号查到记录。
         String tenantId = req.getTenantId();
         if (tenantId == null) {
             PlatformTenant tenant = tenantMapper.selectByServiceAccount(req.getServiceAccount());
@@ -404,6 +405,7 @@ public class K8sProvisioningService {
         }
         if (tenantId != null) {
             for (String clusterId : touchedClusters) {
+                // 只要能确定租户，就清理本次涉及集群的客户端缓存，包括账号删除失败的集群。
                 clientFactory.clearCache(clusterId, tenantId);
             }
         }
@@ -412,6 +414,7 @@ public class K8sProvisioningService {
     private void deleteTenantSa(String clusterId, String serviceAccount) {
         NamespacedOperations<ServiceAccountDTO> ops = operationsFactory.getAdminNamespacedOperation(
                 ResourceType.SERVICE_ACCOUNT, clusterId);
+        // 通过租户账号命名规则定位系统命名空间中的 ServiceAccount，删除使用管理端权限。
         ops.delete(SystemConstant.SYSTEM_NAMESPACE, K8sNaming.tenantServiceAccount(serviceAccount));
     }
 

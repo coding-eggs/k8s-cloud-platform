@@ -28,6 +28,9 @@ import io.fabric8.kubernetes.client.dsl.RollableScalableResource;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -412,5 +415,28 @@ class WorkloadProbeOperationsTest {
         KubernetesClient client = mock(KubernetesClient.class);
         when(client.apps()).thenReturn(apps);
         return new WorkloadProbeOperations(client);
+    }
+
+    /** 同组只读一次，错误仍逐目标返回，但不得包含客户端异常原文。 */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void failedListOnlyReturnsTheProbeStage(CapturedOutput output) {
+        MixedOperation<Deployment, DeploymentList, RollableScalableResource<Deployment>> chain =
+                mock(MixedOperation.class);
+        NonNamespaceOperation<Deployment, DeploymentList, RollableScalableResource<Deployment>> ns =
+                mock(NonNamespaceOperation.class);
+        when(chain.inNamespace(anyString())).thenReturn(ns);
+        when(ns.list()).thenThrow(new IllegalArgumentException("r12-private-cluster"));
+
+        List<WorkloadProbeResultDTO> results = new WorkloadProbeOperations(clientWithDeployments(chain))
+                .probe(List.of(target("kube-system", "deployment", "a/b", null),
+                        target("kube-system", "deployment", "c/d", null)));
+
+        assertThat(results).hasSize(2).allSatisfy(result -> {
+            assertThat(result.isFound()).isFalse();
+            assertThat(result.getError()).contains("读取失败").doesNotContain("r12-private");
+        });
+        verify(ns).list();
+        assertThat(output.getAll()).doesNotContain("r12-private");
     }
 }

@@ -165,6 +165,7 @@ public class HttpRouteConverter {
 
         if (dtoSpec.containsKey("rules")) {
             List<Map<String, Object>> liveRules = GatewaySpecUtil.listOf(liveSpec == null ? null : liveSpec.get("rules"));
+            // 以表单规则的顺序和数量为准，用线上相同位置的规则补充未建模字段。
             outSpec.put("rules", mergeRules(liveRules, GatewaySpecUtil.listOf(dtoSpec.get("rules"))));
         } else {
             outSpec.remove("rules");
@@ -196,10 +197,13 @@ public class HttpRouteConverter {
                 continue;
             }
             switch (key) {
+                // 匹配条件按位置合并，保留该位置上表单未覆盖的字段。
                 case "matches" -> out.put("matches", mergeByIndex(
                         GatewaySpecUtil.listOf(base.get("matches")), GatewaySpecUtil.listOf(dto.get("matches")), MODELED_MATCH_KEYS));
+                // 过滤器按类型对齐，线上未建模的类型仍按原有顺序保留。
                 case "filters" -> out.put("filters", mergeFilters(
                         GatewaySpecUtil.listOf(base.get("filters")), GatewaySpecUtil.listOf(dto.get("filters"))));
+                // 后端引用按位置合并，本次没有提交的后端不会留在结果列表中。
                 case "backendRefs" -> out.put("backendRefs", mergeByIndex(
                         GatewaySpecUtil.listOf(base.get("backendRefs")), GatewaySpecUtil.listOf(dto.get("backendRefs")),
                         List.of("group", "kind", "name", "namespace", "port", "weight")));
@@ -217,6 +221,7 @@ public class HttpRouteConverter {
     private List<Map<String, Object>> mergeFilters(List<Map<String, Object>> live, List<Map<String, Object>> in) {
         Map<String, Map<String, Object>> dtoByType = new LinkedHashMap<>();
         for (Map<String, Object> f : in) {
+            // 同一过滤类型重复出现时，使用表单中最后一次提交的配置。
             dtoByType.put(GatewaySpecUtil.asStr(f.get("type")), f);
         }
         List<Map<String, Object>> out = new ArrayList<>();
@@ -328,8 +333,10 @@ public class HttpRouteConverter {
         GatewaySpecUtil.putStr(m, "type", f.getType());
         GatewaySpecUtil.putNonEmpty(m, "requestHeaderModifier", toHeaderFilterMap(f.getRequestHeaderModifier()));
         GatewaySpecUtil.putNonEmpty(m, "responseHeaderModifier", toHeaderFilterMap(f.getResponseHeaderModifier()));
+        // 重定向和地址改写分别构建路径配置，空路径不会生成空对象。
         GatewaySpecUtil.putNonEmpty(m, "requestRedirect", toRequestRedirectMap(f.getRequestRedirect()));
         GatewaySpecUtil.putNonEmpty(m, "urlRewrite", toUrlRewriteMap(f.getUrlRewrite()));
+        // 镜像后端只引用目标对象，复制比例由 percent 控制，不沿用转发权重。
         GatewaySpecUtil.putNonEmpty(m, "requestMirror", toRequestMirrorMap(f.getRequestMirror()));
         GatewaySpecUtil.putNonEmpty(m, "extensionRef", toExtensionRefMap(f.getExtensionRef()));
         return m;

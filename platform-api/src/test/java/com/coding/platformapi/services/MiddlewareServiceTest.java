@@ -471,7 +471,7 @@ class MiddlewareServiceTest {
         MiddlewareInstanceDetail detail = service.detail("mwi_1", null);
 
         assertThat(detail.getLive()).isNull();
-        assertThat(detail.getLiveError()).contains("cluster down");
+        assertThat(detail.getLiveError()).contains("失败").doesNotContain("cluster down");
         assertThat(detail.getConnection()).isNotNull();
     }
 

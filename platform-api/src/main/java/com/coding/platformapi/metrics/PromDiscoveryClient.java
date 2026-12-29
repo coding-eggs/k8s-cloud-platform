@@ -2,8 +2,8 @@ package com.coding.platformapi.metrics;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import lombok.Data;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
@@ -27,7 +27,6 @@ import java.util.Set;
  * </ul>
  * 只负责"拉 + 解析出候选标签名"，不掺业务（选哪个 pool、拼 __name__ 由 ServiceMonitorService 决定）。
  */
-@Slf4j
 @Component
 public class PromDiscoveryClient {
 
@@ -50,7 +49,7 @@ public class PromDiscoveryClient {
     public List<String> scrapePools(String baseUrl) {
         ScrapePoolsResp resp = get(URI.create(baseUrl + "/api/v1/scrape_pools"), ScrapePoolsResp.class);
         if (!"success".equals(resp.status)) {
-            throw new CloudPlatformException(EnumResponseType.ERROR, "Prometheus 查询失败: " + resp.error);
+            throw new CloudPlatformException(EnumResponseType.ERROR, "Prometheus 查询失败，请检查监控服务状态");
         }
         return (resp.data != null && resp.data.scrapePools != null) ? resp.data.scrapePools : List.of();
     }
@@ -63,7 +62,7 @@ public class PromDiscoveryClient {
                 .build().toUri();
         TargetsResp resp = get(uri, TargetsResp.class);
         if (!"success".equals(resp.status)) {
-            throw new CloudPlatformException(EnumResponseType.ERROR, "Prometheus 查询失败: " + resp.error);
+            throw new CloudPlatformException(EnumResponseType.ERROR, "Prometheus 查询失败，请检查监控服务状态");
         }
         Set<String> discovered = new LinkedHashSet<>();
         Set<String> relabeled = new LinkedHashSet<>();
@@ -100,7 +99,7 @@ public class PromDiscoveryClient {
                 .build().toUri();
         TargetsResp resp = get(uri, TargetsResp.class);
         if (!"success".equals(resp.status)) {
-            throw new CloudPlatformException(EnumResponseType.ERROR, "Prometheus 查询失败: " + resp.error);
+            throw new CloudPlatformException(EnumResponseType.ERROR, "Prometheus 查询失败，请检查监控服务状态");
         }
         List<TargetRef> out = new ArrayList<>();
         Set<String> seen = new LinkedHashSet<>();
@@ -133,7 +132,7 @@ public class PromDiscoveryClient {
         }
         LabelValuesResp resp = get(b.build().toUri(), LabelValuesResp.class);
         if (!"success".equals(resp.status)) {
-            throw new CloudPlatformException(EnumResponseType.ERROR, "Prometheus 查询失败: " + resp.error);
+            throw new CloudPlatformException(EnumResponseType.ERROR, "Prometheus 查询失败，请检查监控服务状态");
         }
         return (resp.data != null) ? resp.data : List.of();
     }
@@ -165,8 +164,8 @@ public class PromDiscoveryClient {
         try {
             body = restClient.get().uri(uri).retrieve().body(String.class);
         } catch (Exception e) {
-            log.error("Prometheus discovery 请求失败 {}", uri, e);
-            throw new CloudPlatformException(EnumResponseType.ERROR, "查询 Prometheus 失败: " + e.getMessage());
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR,
+                    "查询 Prometheus 失败，请检查监控服务状态", e);
         }
         if (body == null || body.isBlank()) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "Prometheus 返回空响应");
@@ -174,8 +173,7 @@ public class PromDiscoveryClient {
         try {
             return jsonMapper.readValue(body, type);
         } catch (Exception e) {
-            log.error("解析 Prometheus 响应失败：{}", body, e);
-            throw new CloudPlatformException(EnumResponseType.ERROR, "Prometheus 响应解析失败");
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR, "Prometheus 响应解析失败", e);
         }
     }
 

@@ -167,7 +167,7 @@ import type {
 } from '@/types'
 import type { MetricSeriesResponse } from '@/types/metrics'
 import type { NodePodStat, PlatformOverview, ScopeSummary } from '@/types/overview'
-import type { WorkloadDetail, WorkloadRevision } from '@/types/workload'
+import type { WorkloadDetail, WorkloadKind, WorkloadRevision } from '@/types/workload'
 import type {
   OAuthClient,
   OAuthClientCreated,
@@ -634,6 +634,9 @@ export const persistentVolumeApi = {
   getYaml: (name: string, ctx: Ctx2) => http.get<never, string>(`/persistentvolumes/${encodeURIComponent(name)}/yaml`, { params: ctx }),
 }
 
+/** 历史查询与回滚绑定到同一个工作负载实例。 */
+type WorkloadHistoryContext = Ctx3 & { kind: WorkloadKind; uid: string }
+
 /** 工作负载 /workloads（kind 在 body；get/delete/yaml 跨 kind 查找） */
 export const workloadApi = {
   ...makeResourceApi<WorkloadDetail>('workloads'),
@@ -673,11 +676,11 @@ export const workloadApi = {
   updateImage: (name: string, ctx: Ctx3 & { containerName: string; image: string }) =>
     http.post<never, WorkloadDetail>(`/workloads/${encodeURIComponent(name)}/image`, { ...ctx, containerName: ctx.containerName, image: ctx.image }),
   /** 历史版本列表（新→旧）：Deployment 取名下 ReplicaSet、STS/DS 取 ControllerRevision */
-  revisions: (name: string, ctx: Ctx3) =>
+  revisions: (name: string, ctx: WorkloadHistoryContext) =>
     http.get<never, WorkloadRevision[]>(`/workloads/${encodeURIComponent(name)}/revisions`, { params: ctx }),
   /** 回滚到指定版本（取该版本的 pod template 覆盖到工作负载本身，与 kubectl rollout undo 同语义）→ 触发滚动更新 */
-  rollback: (name: string, ctx: Ctx3 & { revision: number }) =>
-    http.post<never, WorkloadDetail>(`/workloads/${encodeURIComponent(name)}/rollback`, { ...ctx, revision: ctx.revision }),
+  rollback: (name: string, ctx: WorkloadHistoryContext & { revision: number }) =>
+    http.post<never, WorkloadDetail>(`/workloads/${encodeURIComponent(name)}/rollback`, ctx),
 }
 
 /** ServiceMonitor /servicemonitors（CRD，集群未装 Prometheus Operator 时透传错误） */

@@ -2,6 +2,7 @@ package com.coding.k8sserver.middleware;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -64,30 +65,27 @@ final class MilvusRest {
             Thread.currentThread().interrupt();
             throw new CloudPlatformException(EnumResponseType.ERROR, "Milvus 请求被中断");
         } catch (Exception e) {
-            throw new CloudPlatformException(EnumResponseType.ERROR,
-                    "调用 Milvus 接口失败（" + baseUrl + "）：" + e.getMessage());
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR,
+                    "调用 Milvus 接口失败，请检查服务状态", e);
         }
         JsonNode node;
         try {
             node = JSON.readTree(response.body() == null || response.body().isBlank()
                     ? "{}" : response.body());
         } catch (Exception e) {
-            throw new CloudPlatformException(EnumResponseType.ERROR,
-                    "Milvus 响应不是 JSON（HTTP " + response.statusCode() + "）：" + brief(response.body()));
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR,
+                    "Milvus 响应不是 JSON（HTTP " + response.statusCode() + "）", e);
         }
         int code = node.path("code").asInt(0);
         if (response.statusCode() / 100 != 2 || code != 0) {
             throw new CloudPlatformException(EnumResponseType.ERROR,
-                    "Milvus 拒绝了请求（HTTP " + response.statusCode() + "）：" + brief(response.body()));
+                    "Milvus 拒绝了请求" + errorStatus(response.statusCode(), code));
         }
         return node;
     }
 
-    static String brief(String body) {
-        if (body == null) {
-            return "";
-        }
-        String oneLine = body.replaceAll("\\s+", " ").trim();
-        return oneLine.length() <= 300 ? oneLine : oneLine.substring(0, 300) + "…";
+    /** HTTP 200 也可能是业务拒绝。只保留数值状态，不带用户名或上游响应片段。 */
+    static String errorStatus(int status, int code) {
+        return "（HTTP " + status + (code == 0 ? "" : "，错误码 " + code) + "）";
     }
 }

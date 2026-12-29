@@ -112,6 +112,7 @@ public class GitCloneNode implements PipelineNode {
         String revision = ctx.value("revision");
         String dir = ctx.value("dir").isEmpty() ? "." : ctx.value("dir");
         String connectionId = ctx.value("connectionId");
+        // 只有指定了连接才要求能够解析，未指定连接时不挂载 Git 凭据。
         PipelineConnectionRef connection = ctx.connection(connectionId);
         if (!connectionId.isEmpty() && connection == null) {
             throw new CloudPlatformException(EnumResponseType.PIPELINE_INVALID, "Git 连接不存在或未授权");
@@ -139,14 +140,17 @@ public class GitCloneNode implements PipelineNode {
         String pin = ctx.pin();
         if (!pin.isEmpty()) {
             String headFile = "/tmp/.git-head";
+            // 先把实际检出的完整提交号写入临时文件，后面的比较无需使用命令替换。
             script.append("git -C ").append(shellQuote(dir)).append(" rev-parse HEAD > ")
                   .append(shellQuote(headFile)).append('\n');
             script.append("read -r head < ").append(shellQuote(headFile)).append('\n');
             script.append("if [ \"$head\" != ").append(shellQuote(pin)).append(" ]; then\n");
+            // 分支已前移时按锁定的提交号重新拉取，取不到该提交就终止构建。
             script.append("  git -C ").append(shellQuote(dir)).append(" fetch --depth 1 origin ")
                   .append(shellQuote(pin))
                   .append(" || { echo \"本次运行钉住的提交 ").append(pin)
                   .append(" 已不可获取（远端可能已前进或清理），请重新预览后再运行\"; exit 1; }\n");
+            // 以分离 HEAD 的方式切换到目标提交，后续归档和镜像标签均基于实际检出结果。
             script.append("  git -C ").append(shellQuote(dir)).append(" checkout --detach ")
                   .append(shellQuote(pin)).append('\n');
             script.append("fi\n");
@@ -176,6 +180,7 @@ public class GitCloneNode implements PipelineNode {
         env.add(new EnvVar("GIT_COMMIT_RESULT", "$(results." + PipelineGitCommit.RESULT_NAME + ".path)", null));
         step.setEnv(env);
 
+        // 仅为需要认证的连接声明凭据文件挂载，匿名克隆不依赖凭据工作区。
         List<WorkspaceRef> workspaces = useCredentials
                 ? List.of(PipelineCredentialFile.GIT.workspace(connection)) : List.of();
         // 无论是否挂载凭据，脚本都通过 GIT_COMMIT_RESULT 写入实际检出的提交。

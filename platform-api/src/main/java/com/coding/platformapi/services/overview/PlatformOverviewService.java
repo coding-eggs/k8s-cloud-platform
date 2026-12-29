@@ -1,5 +1,6 @@
 package com.coding.platformapi.services.overview;
 
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.k8s.dto.ClusterSnapshotDTO;
 import com.coding.common.models.k8s.dto.ClusterTotalDTO;
 import com.coding.common.models.k8s.dto.NamespaceSnapshotDTO;
@@ -160,7 +161,7 @@ public class PlatformOverviewService {
             slices = stats.rows(null, id, snapshot.getNamespaceNames());
             NamespaceStatMerge.requireComplete(snapshot.getNamespaceNames(), slices);
         } catch (RuntimeException e) {
-            log.warn("集群 {} 命名空间统计不可用，平台概览跳过该集群", id, e);
+            log.warn("集群 {} 命名空间统计不可用，平台概览跳过该集群，异常类型={}", id, e.getClass().getSimpleName());
             return null;
         }
 
@@ -169,7 +170,7 @@ public class PlatformOverviewService {
             // 一次读取生成总数和明细共用的分组，任何空间出现 UNKNOWN 都排除本集群的中间件。
             byNamespace = middlewareByNamespace(middleware.liveStatuses(id));
         } catch (RuntimeException e) {
-            log.warn("集群 {} 中间件状态不可用，平台概览保留其他资源统计", id, e);
+            log.warn("集群 {} 中间件状态不可用，平台概览保留其他资源统计，异常类型={}", id, e.getClass().getSimpleName());
         }
         return new ClusterSample(snapshot, slices, byNamespace);
     }
@@ -303,9 +304,10 @@ public class PlatformOverviewService {
             try {
                 // 全集群范围按应用状态分组，不限定命名空间。
                 List<StatusCount> rows = apps.countByStatus(id, null);
+                // 对成功查询但没有应用的集群按空集合统计，查询异常时整张应用卡降级。
                 parts.add(OverviewBuckets.applications(orEmpty(rows)));
             } catch (RuntimeException e) {
-                log.warn("集群 {} 应用统计失败，平台概览应用卡不可用", id, e);
+                log.warn("集群 {} 应用统计失败，平台概览应用卡不可用", id, FailureDiagnostics.diagnostic(e));
                 return null;
             }
         }
@@ -322,9 +324,10 @@ public class PlatformOverviewService {
             try {
                 // 保留集群标识，确保跨集群的同名空间可分别定位。
                 List<NamespaceSeverityCount> rows = alerts.countFiringByNamespace(id, null, null);
+                // 告警明细带上所属集群标识，避免将不同集群的同名空间合并。
                 parts.addAll(OverviewBuckets.namespaceAlerts(id, orEmpty(rows)));
             } catch (RuntimeException e) {
-                log.warn("集群 {} 告警统计失败，平台概览告警卡不可用", id, e);
+                log.warn("集群 {} 告警统计失败，平台概览告警卡不可用", id, FailureDiagnostics.diagnostic(e));
                 return null;
             }
         }
@@ -343,6 +346,7 @@ public class PlatformOverviewService {
 
     /** 租户、用户和空间分配来自平台台账，不随集群连接情况过滤。 */
     private Tenants tenants(long allocatedNamespaces) {
+        // 租户数按平台全量台账计算，不受当前可连接集群集合影响。
         List<PlatformTenant> all = orEmpty(tenants.listAll());
         long on = all.stream().filter(t -> t.getStatus() != null && t.getStatus() == 1).count();
         return new Tenants(all.size(), on, all.size() - on, userTenants.countDistinctUsers(null), allocatedNamespaces);

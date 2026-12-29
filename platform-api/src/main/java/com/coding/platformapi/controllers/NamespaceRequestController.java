@@ -1,6 +1,7 @@
 package com.coding.platformapi.controllers;
 
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.RequestParameterErrors;
 import com.coding.common.models.k8s.dto.GpuRequestOptions;
 import com.coding.common.audit.Auditable;
 import com.coding.common.models.k8s.dto.admin.NamespaceRecoveryPreview;
@@ -15,7 +16,10 @@ import com.coding.platformapi.services.NamespaceRequestService.Review;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+
 import java.util.List;
 
 /** 命名空间申请与回收的管理面接口。 */
@@ -26,6 +30,13 @@ import java.util.List;
 public class NamespaceRequestController {
     private final NamespaceRequestService requests;
     private final ExpansionUsageService usage;
+
+    /** 先匹配枚举和布尔参数的转换异常，避免下方的业务处理器返回其内部 IllegalArgumentException 原文。 */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public ResponseData<String> invalidParameterType(MethodArgumentTypeMismatchException error) {
+        return RequestParameterErrors.typeMismatch(error);
+    }
 
     /** 把命名空间申请的无效参数转换为错误响应。 */
     @ExceptionHandler(IllegalArgumentException.class)

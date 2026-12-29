@@ -2,6 +2,7 @@ package com.coding.k8sserver.middleware;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.middleware.MiddlewareUserView;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -55,10 +56,12 @@ public class MilvusUserAdapter implements MiddlewareUserAdapter {
      */
     @Override
     public List<MiddlewareUserView> list(KubernetesClient client, MiddlewareUserRef ref) {
+        // 从同一份 Secret 读取平台管理的账号和角色，供后续筛选实例返回的用户。
         Secret usersSecret = UsersSecret.read(client, ref.namespace(), ref.instanceName());
         Map<String, String> platformUsers = UsersSecret.passwords(usersSecret);
         Map<String, String> roles = UsersSecret.roles(usersSecret);
 
+        // 以实例实际返回的用户名为准，内置管理员单列，其余只展示平台已登记的账号。
         List<String> names = parseNames(MilvusRest.post(baseUrl(ref.instanceName(), ref.namespace()),
                 USERS_PATH, Map.of(), credential(client, ref)).toString());
 
@@ -81,12 +84,15 @@ public class MilvusUserAdapter implements MiddlewareUserAdapter {
     @Override
     public String create(KubernetesClient client, MiddlewareUserRef ref, String username, String password, String role) {
         String base = baseUrl(ref.instanceName(), ref.namespace());
+        // 创建前实时查询本实例可分配的角色，失效的选项不能直接用于授权。
         List<String> roles = rolesFrom(client, ref);
         if (!roles.contains(role)) {
             throw new CloudPlatformException(EnumResponseType.ERROR,
                     "角色 " + role + " 在该实例上不可用（实测可选：" + String.join(" / ", roles) + "）");
         }
+        // 使用实例管理凭据调用创建接口，此时尚未给新账号分配角色。
         MilvusRest.post(base, CREATE_PATH, createBody(username, password), credential(client, ref));
+        // 账号创建和角色授予是两次请求，授权失败时这里不会撤销已经创建的账号。
         MilvusRest.post(base, GRANT_PATH, grantBody(role, username), credential(client, ref));
         return password;
     }
@@ -98,6 +104,7 @@ public class MilvusUserAdapter implements MiddlewareUserAdapter {
      */
     @Override
     public void drop(KubernetesClient client, MiddlewareUserRef ref, String username) {
+        // 从实例名和命名空间确定服务地址，用该实例的管理凭据执行删除。
         MilvusRest.post(baseUrl(ref.instanceName(), ref.namespace()), DROP_PATH,
                 Map.of("userName", username), credential(client, ref));
     }
@@ -109,6 +116,7 @@ public class MilvusUserAdapter implements MiddlewareUserAdapter {
      */
     @Override
     public String changePassword(KubernetesClient client, MiddlewareUserRef ref, String username, String newPassword) {
+        // 内置管理员从鉴权 Secret 取旧口令，普通账号从实例的用户记录中取。
         String old = BUILTIN.equals(username)
                 ? builtinPassword(client, ref)
                 : UsersSecret.passwords(UsersSecret.read(client, ref.namespace(), ref.instanceName()))
@@ -116,6 +124,7 @@ public class MilvusUserAdapter implements MiddlewareUserAdapter {
         if (old == null || old.isBlank()) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "找不到账号 " + username + " 的当前口令");
         }
+        // Milvus 改密需要同时提交当前口令和新口令，成功后才同步平台凭据。
         MilvusPasswordClient.update(baseUrl(ref.instanceName(), ref.namespace()), username, old, newPassword);
         if (BUILTIN.equals(username)) {
             // 内置账号的"事实来源"是 <实例名>-milvus-auth：不写回，下一次改口令取到的旧口令就是错的
@@ -136,6 +145,7 @@ public class MilvusUserAdapter implements MiddlewareUserAdapter {
     }
 
     List<String> rolesFrom(KubernetesClient client, MiddlewareUserRef ref) {
+        // 从当前实例返回的角色名中排除 public，查询选项和创建校验共用这一结果。
         return assignableRoles(parseNames(MilvusRest.post(baseUrl(ref.instanceName(), ref.namespace()),
                 ROLES_PATH, Map.of(), credential(client, ref)).toString()));
     }
@@ -175,7 +185,8 @@ public class MilvusUserAdapter implements MiddlewareUserAdapter {
                 data.forEach(n -> out.add(n.asText()));
             }
         } catch (Exception e) {
-            throw new CloudPlatformException(EnumResponseType.ERROR, "解析 Milvus 列表失败：" + e.getMessage());
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR,
+                    "解析 Milvus 列表失败，请检查服务响应格式", e);
         }
         return out;
     }

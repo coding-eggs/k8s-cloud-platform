@@ -1,24 +1,24 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.components.permission.PermissionRegistry;
+import com.coding.common.components.permission.PlatformServices;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.utils.ULIDGenerator;
 import com.coding.data.mapper.auth.PlatformPermissionMapper;
 import com.coding.data.models.auth.PlatformPermission;
+import com.coding.platformapi.models.PermissionCreated;
 import com.coding.platformapi.models.PermissionGroup;
 import com.coding.platformapi.models.PermissionMatchRequest;
 import com.coding.platformapi.models.PermissionMatchResponse;
 import com.coding.platformapi.models.PermissionPointRequest;
+import com.coding.platformapi.models.PermissionRefresh;
 import com.coding.platformapi.models.PermissionRuleView;
-import com.coding.common.components.permission.PermissionCrossCheck;
-import com.coding.common.components.permission.PermissionRegistry;
-import com.coding.common.components.permission.PlatformServices;
-import com.coding.platformapi.security.MvcEndpoints;
+import com.coding.platformapi.security.PermissionRuleNotifications;
+import com.coding.platformapi.security.PermissionRuleReloader;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
-import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -31,12 +31,9 @@ import java.util.Set;
 /**
  * 权限点管理（CRUD + 热加载）。
  *
- * <p>安全线（fail-closed）：每个写操作在 DB 写入<b>前</b>，用内存候选规则集
- * （当前 active 行 ± 本次变更）对照活端点跑与启动期同款的交叉校验——会制造裸端点即拒绝、零写入；
- * 通过后才写库，且提交后重读 {@code selectAllActive()} 原子换表（{@link PermissionRegistry#replaceRules}），
- * DB 与运行时规则不漂移。并发双管理员同时编辑的竞态在本平台规模下可接受（文档注明）。
+ * <p>写前以本次变更构造候选规则，若无法覆盖已注册端点则拒绝写入。
+ * 写事务提交后单独处理本地刷新和两类通知，补偿中的操作仍返回已提交结果。
  */
-@Slf4j
 @Service
 @RequiredArgsConstructor
 public class PermissionService {
@@ -44,8 +41,7 @@ public class PermissionService {
     private static final Set<String> DOMAINS = Set.of("API", "K8S", "Page");
     /**API 域动作 = HTTP 方法（表驱动授权把 action 直接当 method 匹配，故只能是动词） */
     private static final Set<String> API_ACTIONS = Set.of("GET", "POST", "PUT", "DELETE", "PATCH", "*");
-    /**Page 域动作 = 前端路由的可见性动词 VIEW，与 HTTP 无关（不进 URL 规则表，见 rulesOf 的 domain 过滤）。
-     // ⚠️ 必须大写：validateFields 先 toUpperCase 再比对；DB 里也统一大写（与 API 域行一致） */
+    /** Page 域的 VIEW 只控制前端路由可见性，不参与 URL 规则匹配。 */
     private static final Set<String> PAGE_ACTIONS = Set.of("VIEW");
     /** 按 URL 反查接受的请求方法（与运行时可命中的动词一致；* 不是运行时通配，故不接受）。 */
     private static final Set<String> MATCH_METHODS = Set.of("GET", "POST", "PUT", "DELETE", "PATCH");
@@ -54,7 +50,8 @@ public class PermissionService {
     private final PlatformPermissionMapper permMapper;
     private final PermissionRowWriter writer;
     private final PermissionRegistry registry;
-    private final RequestMappingHandlerMapping requestMappingHandlerMapping;
+    private final PermissionRuleReloader reloader;
+    private final PermissionRuleNotifications notifications;
 
     /** 权限点目录。 */
     public List<PlatformPermission> list() {
@@ -62,13 +59,14 @@ public class PermissionService {
     }
 
     /**
-     * 权限点目录：同一 code 的全部规则行聚成一组（/permission/catalog）。
+     * 权限点目录按权限域和权限码分组，供 {@code /permission/catalog} 使用。
      *
      * <p>顺序是契约：组按 domain → code 升序，组内按 resource → action 升序。
      * 前端依赖它做稳定的折叠列表，不能交给 DB 的隐式行序。
      * 行 id 与说明原样带出 —— 编辑/删除仍按行进行。
      */
     public List<PermissionGroup> catalog() {
+        // 目录展示所有有效权限行，按权限域和编码分组，保留每条规则的行标识。
         return groupRows(permMapper.selectAllActive());
     }
 
@@ -139,64 +137,63 @@ public class PermissionService {
     }
 
     /** 新增权限定义。 */
-    public PlatformPermission create(PermissionPointRequest req) {
+    public PermissionCreated create(PermissionPointRequest req) {
+        // 按权限域校验动作和资源格式，并检查权限码前缀。
         validateFields(req);
+        // 为新权限生成行标识和创建时间，候选校验和实际插入共用该记录。
         PlatformPermission row = toRow(ULIDGenerator.generateULID(), new Date(), req);
-        assertCoversAllEndpoints(withCandidate(permMapper.selectAllActive(), null, row));
-        writer.insert(row); // 单行事务，返回即提交
-        applyToRuntime();
-        return row;
+        // 先把新行加入有效权限集合，用候选规则检查当前服务的端点覆盖。
+        reloader.validate(withCandidate(permMapper.selectAllActive(), null, row));
+        // 覆盖校验通过后由独立的写入服务执行插入事务。
+        writer.insert(row);
+        // 即使提交后刷新失败，也要返回本次生成的行标识，调用方无需重复新增。
+        PermissionRefresh refresh = refreshAfterCommit("API".equals(row.getDomain()));
+        return new PermissionCreated(row, refresh);
     }
 
     /** 变更现有权限定义。 */
-    public boolean update(PermissionPointRequest req) {
+    public PermissionRefresh update(PermissionPointRequest req) {
+        // 按目标权限域校验字段，跨域编辑使用变更后的动作和资源要求。
         validateFields(req);
+        // 只允许编辑仍然有效且未归属其他服务的权限行。
         PlatformPermission existing = requireOwnRow(req.getId());
+        // 沿用原行标识和创建时间，用本次提交的权限字段生成候选行。
         PlatformPermission merged = toRow(existing.getId(), existing.getCreatedAt(), req);
-        assertCoversAllEndpoints(withCandidate(permMapper.selectAllActive(), existing.getId(), merged));
+        // 在内存中替换原行后检查覆盖，防止旧规则掩盖本次编辑造成的缺口。
+        reloader.validate(withCandidate(permMapper.selectAllActive(), existing.getId(), merged));
+        // 在同一事务内写入修改并登记授权缓存失效操作。
         writer.update(merged);
-        applyToRuntime();
-        // 从 API 域移出也会改变接口权限规则，因此返回值同时考虑修改前后的域。
-        return "API".equals(existing.getDomain()) || "API".equals(merged.getDomain());
+        // 从 API 域移出和移入都会改变接口规则，两个方向都要刷新。
+        return refreshAfterCommit("API".equals(existing.getDomain()) || "API".equals(merged.getDomain()));
     }
 
     /** 删除指定权限定义。 */
-    public boolean delete(String id) {
+    public PermissionRefresh delete(String id) {
+        // 核对权限行仍然有效且不属于其他服务，保留原权限域用于判断是否需要广播。
         PlatformPermission existing = requireOwnRow(id);
-        assertCoversAllEndpoints(withCandidate(permMapper.selectAllActive(), id, null));
+        // 先从候选集合移除目标行，若有端点将失去覆盖则拒绝删除。
+        reloader.validate(withCandidate(permMapper.selectAllActive(), id, null));
+        // 软删除和授权缓存失效登记由同一个写事务处理。
         writer.softDelete(id);
-        applyToRuntime();
-        return "API".equals(existing.getDomain());
+        // 删除后取不到有效行，使用写入前的权限域判断是否刷新。
+        return refreshAfterCommit("API".equals(existing.getDomain()));
     }
 
-    /** 显式重载（D3）：SQL 直接改库后把运行时对齐——重读 DB → 裸端点校验 → 换表。 */
-    public void reload() {
-        assertCoversAllEndpoints(permMapper.selectAllActive());
-        applyToRuntime();
-    }
-
-    /** 写前裸端点校验：候选规则集跑与启动 Runner 同款交叉校验，有缺口即拒绝（零写入）。 */
-    private void assertCoversAllEndpoints(List<PlatformPermission> candidate) {
-        PermissionRegistry candidateReg = new PermissionRegistry(rulesOf(candidate));
-        List<PermissionCrossCheck.Endpoint> gaps = PermissionCrossCheck.uncoveredEndpoints(PlatformServices.API,
-                MvcEndpoints.live(requestMappingHandlerMapping), candidateReg);
-        if (!gaps.isEmpty()) {
-            throw new CloudPlatformException(EnumResponseType.PERMISSION_ENDPOINT_UNCOVERED,
-                    "操作会使以下端点失去权限覆盖: " + gaps);
+    /** 独立写事务成功返回后才进入此处，保留写前校验和写入异常的原有处理。 */
+    private PermissionRefresh refreshAfterCommit(boolean affectsApi) {
+        if (!affectsApi) {
+            return PermissionRefresh.NOT_REQUIRED;
         }
+        // 本地重读失败也必须通知网关和其他 API 实例，不能用短路表达式跳过发布。
+        boolean localReady = reloader.tryReload();
+        boolean notified = notifications.publish();
+        return localReady && notified ? PermissionRefresh.NOTIFIED : PermissionRefresh.PENDING;
     }
 
-    /** 提交后重读 DB 并原子换表（读方见整旧或整新快照），幽灵规则 WARN 与启动期同口径。 */
-    private void applyToRuntime() {
-        List<PermissionRegistry.Rule> rules = rulesOf(permMapper.selectAllActive());
-        registry.replaceRules(rules);
-        List<PermissionRegistry.Rule> ghosts = PermissionCrossCheck.ghostRules(PlatformServices.API,
-                MvcEndpoints.live(requestMappingHandlerMapping), registry);
-        if (!ghosts.isEmpty()) {
-            log.warn("[RBAC] 以下权限行匹配不到任何已注册 endpoint（幽灵行，不影响运行；"
-                    + "计划端点可暂时保留，已删除/改名的须清理）: {}", ghosts);
-        }
-        log.info("[RBAC] 授权规则已热加载：{} 条 API 规则", rules.size());
+    /** 手动重载没有已提交的写操作，读取或校验失败仍抛出异常，成功后才广播。 */
+    public PermissionRefresh reload() {
+        reloader.reload();
+        return notifications.publish() ? PermissionRefresh.NOTIFIED : PermissionRefresh.PENDING;
     }
 
     /** 候选规则集 = 当前 active 行 ± 本次变更（update 替换目标行；delete 移除目标行；create 追加）。 */
@@ -218,15 +215,6 @@ public class PermissionService {
             candidate.add(newRow);
         }
         return candidate;
-    }
-
-    /** 与 PermissionRegistryFactory 同口径：仅 API 域、本服务（platform-api）的行进规则。 */
-    private static List<PermissionRegistry.Rule> rulesOf(List<PlatformPermission> rows) {
-        return rows.stream()
-                .filter(p -> "API".equals(p.getDomain()))
-                .map(PermissionRegistry.Rule::from)
-                .filter(r -> PlatformServices.API.equals(r.service()))
-                .toList();
     }
 
     /** 校验权限定义中的字段组合。 */

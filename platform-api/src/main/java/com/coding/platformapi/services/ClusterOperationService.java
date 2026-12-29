@@ -67,6 +67,7 @@ public class ClusterOperationService {
         if ("longhorn".equals(request.getComponentCode())) {
             requirePlatformAdmin();
         }
+        // 操作人从当前身份获取，Longhorn 额外通过平台管理员检查后才会提交。
         return installs.apply(request, operator());
     }
 
@@ -89,6 +90,7 @@ public class ClusterOperationService {
      * @param id 组件操作标识
      */
     public void abandonComponentOperation(Long id) {
+        // 将当前账号与操作 ID 一起传入，供放弃操作时记录执行人。
         installs.abandon(id, operator());
     }
 
@@ -109,9 +111,12 @@ public class ClusterOperationService {
      * @param request 原生准入策略或绑定变更请求
      */
     public void changePolicy(NativeAdmissionDTO.Request request) {
+        // 原生准入策略和绑定的变更仅允许平台管理员执行。
         requirePlatformAdmin();
+        // 变更前登记请求动作、资源和集群，执行失败时审计仍能定位目标。
         auditAdmission(request.action() + " " + request.kind() + "/" + request.name(),
                 new AuditTargetResolver.Scope(null, request.clusterId(), null));
+        // 审计目标登记完成后再向集群提交准入变更。
         clusters.changePolicy(request);
     }
 
@@ -126,7 +131,9 @@ public class ClusterOperationService {
         String target = request.type() + "/" + request.configuration() + "/" + request.name();
         // 调用失败时保留请求动作，成功后以执行面返回的实际变更覆盖。
         auditAdmission(request.action() + " " + target, scope);
+        // 从执行结果取得实际完成的 Webhook 变更，失败时保留先前登记的请求动作。
         String change = clusters.changeWebhook(request);
+        // 用实际动作更新审计目标，集群和 Webhook 标识沿用请求范围。
         auditAdmission(change + " " + target, scope);
     }
 

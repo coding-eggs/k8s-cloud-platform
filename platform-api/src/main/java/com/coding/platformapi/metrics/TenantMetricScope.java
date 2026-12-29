@@ -43,6 +43,7 @@ public class TenantMetricScope {
         if (scopes.isEmpty()) {
             throw new IllegalStateException("没有可查询的有效空间分配");
         }
+        // 将有效分配组合成转义后的匹配表达式，再注入查询所需的租户范围标签。
         return restrict(query, AppMonitorQueries.names(scopes));
     }
 

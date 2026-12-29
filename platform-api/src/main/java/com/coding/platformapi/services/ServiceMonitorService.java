@@ -82,13 +82,17 @@ public class ServiceMonitorService {
 
     /** 创建 ServiceMonitor。 */
     public ServiceMonitorDTO create(ServiceMonitorDTO body) {
+        // 新建 ServiceMonitor 前确认集群的服务监控能力可用。
         featureGuard.require(body.getClusterId(), ComponentFeatureGuard.SERVICE_MONITOR, "创建 ServiceMonitor");
+        // 指定 Service 时读取其资源标签作为匹配条件，未指定时沿用现有选择器。
         resolveSelector(body);
+        // 只向执行面提交解析后的监控配置，已移除平台侧的 Service 引用。
         return k8s.create(body);
     }
 
     /** 更新 ServiceMonitor。 */
     public ServiceMonitorDTO update(ServiceMonitorDTO body) {
+        // 编辑未重新指定 Service 时保留原选择器，避免覆盖用户维护的标签。
         resolveSelector(body);
         return k8s.update(body);
     }
@@ -169,7 +173,8 @@ public class ServiceMonitorService {
             out.put("metricRelabeling", relabeled.stream().sorted().collect(Collectors.toList()));
             return out;
         } catch (Exception e) {
-            log.warn("拉取 ServiceMonitor 标签候选失败（cluster={} sm={}/{}）: {}", clusterId, namespace, name, e.getMessage());
+            log.warn("拉取 ServiceMonitor 标签候选失败（cluster={} sm={}/{}），异常类型={}",
+                    clusterId, namespace, name, e.getClass().getSimpleName());
             return emptyLabelSets();
         }
     }
@@ -214,7 +219,8 @@ public class ServiceMonitorService {
             }
             return promDiscovery.metricNames(base, matchers).stream().sorted().collect(Collectors.toList());
         } catch (Exception e) {
-            log.warn("拉取 ServiceMonitor 指标名候选失败（cluster={} sm={}/{}）: {}", clusterId, namespace, name, e.getMessage());
+            log.warn("拉取 ServiceMonitor 指标名候选失败（cluster={} sm={}/{}），异常类型={}",
+                    clusterId, namespace, name, e.getClass().getSimpleName());
             return List.of();
         }
     }

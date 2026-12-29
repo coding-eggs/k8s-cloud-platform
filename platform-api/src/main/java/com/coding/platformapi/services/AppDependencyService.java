@@ -2,6 +2,7 @@ package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.app.AppDependencySecretRequestDTO;
 import com.coding.common.models.app.AppExecutionContext;
 import com.coding.common.models.app.AppInitRequestDTO;
@@ -186,7 +187,9 @@ public class AppDependencyService {
      * @param tenantId 租户标识
      */
     public Map<String, ConnInfo> connections(String appId, String tenantId) {
+        // 校验应用归属并取得实际部署命名空间，供解析连接中的凭据引用。
         PlatformApplication app = AppGuard.require(apps, appId, tenantId);
+        // 将应用依赖列表和目标命名空间一起传入，生成当前应用可使用的连接信息。
         return connectionsOf(list(appId), tenantId, appId, app.getNamespace());
     }
 
@@ -369,6 +372,7 @@ public class AppDependencyService {
         req.setAppId(app.getId());
         req.setCopies(copies);
         req.setSkipPrune(incomplete);
+        // 同步凭据副本时一并传递是否允许清理，来源不完整时保留已有副本。
         client.syncDependencySecrets(req);
     }
 
@@ -381,6 +385,7 @@ public class AppDependencyService {
         info.setProtocol(text(n, "protocol"));
         info.setHost(text(n, "host"));
         info.setPort(n.hasNonNull("port") ? n.get("port").asInt() : null);
+        // 外部连接保存 Secret 名称和字段键，初始化时据此引用凭据。
         info.setSecretName(text(n, "secretName"));
         info.setUsernameKey(text(n, "usernameKey"));
         info.setPasswordKey(text(n, "passwordKey"));
@@ -520,7 +525,8 @@ public class AppDependencyService {
         try {
             dependencies.deleteById(row.getId());
         } catch (RuntimeException cleanup) {
-            log.warn("依赖占位行清理失败 app={} key={}", row.getAppId(), row.getDepKey(), cleanup);
+            log.warn("依赖占位行清理失败 app={} key={}", row.getAppId(), row.getDepKey(),
+                    FailureDiagnostics.diagnostic(cleanup));
         }
     }
 
@@ -703,11 +709,13 @@ public class AppDependencyService {
         }
         TreeSet<String> users = new TreeSet<>();
         for (PlatformAppService svc : services.selectByApp(app.getId())) {
+            // 解析仍要保留的服务草稿，收集环境变量或配置文件中引用目标依赖的服务。
             if (!Boolean.TRUE.equals(svc.getPendingDelete())
                     && AppServiceDesired.references(AppSnapshot.parseMap(svc.getDesiredJson())).contains(key)) {
                 users.add(svc.getServiceKey());
             }
         }
+        // 草稿已移除引用时，还要核对线上和正在执行的发布快照。
         for (AppSnapshot snap : snapshotsOf(app)) {
             snap.services().forEach((name, desired) -> {
                 if (AppServiceDesired.references(desired).contains(key)) {
@@ -804,6 +812,7 @@ public class AppDependencyService {
         if (authorization == null || authorization.isBlank()) {
             throw error("缺少登录凭据，无法发起初始化");
         }
+        // 根据应用归属和命名空间解析目标中间件的连接信息。
         ConnInfo info = middlewareInfo(row, app.getTenantId(), app.getId(), app.getNamespace());
         String indexPath = req.getInitPath() == null ? "" : req.getInitPath().trim();
         if ("elasticsearch".equals(inst.getCode()) && !INDEX_PATH.matcher(indexPath).matches()) {
@@ -811,20 +820,27 @@ public class AppDependencyService {
         }
         // 跨命名空间绑定的凭据先复制到应用命名空间：初始化 Job 里的 secretKeyRef 只能引用同 ns 的 Secret
         ensureMirrorSecrets(app, Set.of(row.getDepKey()));
+        // 用目标产品、连接信息和已校验的路径构建执行请求，工作线程复用本次提交内容。
         AppInitRequestDTO dto = buildInitRequest(app, row, inst.getCode(), payload, info, indexPath);
+        // 对初始化内容计算摘要，仅在执行成功后写入本次结果。
         String hash = sha256(payload);
         String queued = UUID.randomUUID().toString();
+        // 以排队标识申请初始化，未更新到记录时拒绝并发提交。
         if (dependencies.startInit(row.getId(), queued) == 0) {
             throw error("依赖 " + row.getDepKey() + " 正在初始化，请等它结束");
         }
         try {
+            // 把当前授权带到工作线程，执行前还要用排队标识认领这一次初始化。
             initExecutor.execute(() -> K8sServerGateway.runAs(authorization,
                     () -> runInit(authorization, row, app, queued, dto, hash)));
         } catch (RejectedExecutionException e) {
+            // 线程池拒绝时按原排队标识结束任务，避免该依赖一直显示正在初始化。
             dependencies.finishInit(row.getId(), queued, "FAILED", null, "初始化任务过多，未能提交");
             throw error("当前初始化任务过多，请稍后再试");
         } catch (RuntimeException e) {
-            dependencies.finishInit(row.getId(), queued, "FAILED", null, "初始化任务提交失败：" + e.getMessage());
+            // 提交尚未完成，按原排队标识收尾并继续抛出原异常。技术错误不写入可见记录。
+            String message = FailureDiagnostics.businessMessage(e, "请核对任务执行器状态");
+            dependencies.finishInit(row.getId(), queued, "FAILED", null, "初始化任务提交失败：" + message);
             throw e;
         }
     }
@@ -837,9 +853,11 @@ public class AppDependencyService {
         if (dependencies.claimQueuedInit(id, queued, attempt) == 0) {
             return;
         }
+        // 在本次任务的授权范围内复核应用和依赖，退出时释放授权上下文。
         try (AppExecutionAuthorization.Scope ignored = executionAuthorization.open(authorization, app)) {
             // 排队期间同名依赖可能已重建或改绑。执行前重新核对依赖 ID、实例 ID 和应用所在的集群与空间。
             PlatformApplication current = AppGuard.require(apps, app.getId(), app.getTenantId());
+            // 用原依赖键重读当前记录，后续同时比对记录 ID 和绑定实例。
             PlatformAppDependency dependency = dependencies.selectByKey(app.getId(), original.getDepKey());
             // 认领后再核对依赖与原始实例，配置变化时不能继续对旧目标执行初始化。
             if (dependency == null || !id.equals(dependency.getId())
@@ -848,12 +866,17 @@ public class AppDependencyService {
                     || !Objects.equals(current.getNamespace(), app.getNamespace())) {
                 throw error("应用或依赖已变更，请重新确认初始化目标");
             }
+            // 只有排队时的目标仍匹配，才向执行面提交初始化请求。
             AppInitResultDTO result = client.init(dto);
             boolean ok = result != null && result.isOk();
+            // 按认领标识回写结果，成功才传入内容摘要，日志截断后保存。
             dependencies.finishInit(id, attempt, ok ? "SUCCESS" : "FAILED", ok ? hash : null, cap(initLog(result)));
         } catch (RuntimeException e) {
-            log.warn("依赖初始化失败 dep={}", id, e);
-            dependencies.finishInit(id, attempt, "FAILED", null, cap("初始化失败：" + e.getMessage()));
+            log.warn("依赖初始化失败 dep={}", id, FailureDiagnostics.diagnostic(e));
+            // 任务可能已在执行面启动。保留已知业务提示，不根据通信异常判断任务未执行。
+            String message = FailureDiagnostics.businessMessage(e, "请核对初始化任务状态");
+            // 用本次执行标识登记失败，避免覆盖后续重新发起的初始化。
+            dependencies.finishInit(id, attempt, "FAILED", null, cap("初始化失败：" + message));
         }
     }
 

@@ -33,10 +33,12 @@ public class GpuRequestOptionsController implements AccessBoundaryAware {
     @PostMapping("/namespace-gpu-options")
     public ResponseData<GpuRequestOptions> options(@RequestBody Query query) {
         if (query.namespace() == null) {
+            // 未指定空间时按可申请的集群清单校验，不对空名称做空间归属查询。
             if (requests.clusterChoices().stream().noneMatch(c -> c.clusterId().equals(query.clusterId()))) {
                 throw new IllegalArgumentException("目标集群不可用");
             }
         } else {
+            // 已指定空间时按调用身份核对访问范围，再查询可申请的 GPU 规格。
             access.resolveNamespacedAccessOrPlatform(null,query.clusterId(),query.namespace());
         }
         return new ResponseData<>(management.options(query));

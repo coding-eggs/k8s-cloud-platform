@@ -2,6 +2,7 @@ package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.k8s.dto.LimitRangeDTO;
 import com.coding.common.models.k8s.dto.LimitRangeItemDTO;
 import com.coding.common.models.k8s.dto.NamespaceDTO;
@@ -83,8 +84,11 @@ public class NamespaceService {
      * 集群命名空间视图：K8s 列表 + 分配信息叠加（哪个租户占用了该 ns），按名字升序。
      */
     public List<NamespaceView> list(String clusterId) {
+        // 排除已删除或不存在的集群，再读取其分配信息和实际命名空间。
         requireCluster(clusterId);
+        // 批量取得该集群的租户分配关系，供整页空间共用。
         Map<String, AllocationInfo> allocatedTenant = allocatedTenant(clusterId);
+        // 以集群实时返回的命名空间为准，按名称排序后叠加分配信息。
         return k8s.list(query(clusterId)).stream()
                 .sorted(Comparator.comparing(NamespaceDTO::getName))
                 .map(ns -> toView(ns, allocatedTenant))
@@ -100,6 +104,7 @@ public class NamespaceService {
         if (ns == null) {
             throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST, "命名空间不存在: " + namespace);
         }
+        // 用与列表相同的分配映射补充单个命名空间的归属。
         return toView(ns, allocatedTenant(clusterId));
     }
 
@@ -118,8 +123,11 @@ public class NamespaceService {
      * 配额判定只在 {@link QuotaClassifier} 一处，前端不再自己按前缀判。
      */
     public NamespaceStatEntry statGet(String clusterId, String namespace) {
+        // 先检查目标集群仍存在，再查询独立采样的统计快照。
         requireCluster(clusterId);
+        // 平台视图按集群和空间取采样切片，不传租户过滤条件。
         NamespaceSnapshotDTO snap = statService.row(null, clusterId, namespace);
+        // 缺少切片时将空统计交给统一配额判定，保留缺数与实际用量的区别。
         return new NamespaceStatEntry(clusterId, snap, QuotaClassifier.state(snap == null ? null : snap.getStat()));
     }
 
@@ -133,9 +141,13 @@ public class NamespaceService {
             throw new CloudPlatformException(EnumResponseType.RESOURCE_EXIST,
                     "命名空间「" + req.getName() + "」已存在");
         }
+        // 新建没有原有配置，按请求的网格和地址池选项检查组件能力。
         requireComponents(req, null);
+        // 由表单构建命名空间资源，后续以执行面返回值作为创建结果。
         NamespaceDTO dto = toDto(req);
+        // 先创建命名空间，成功后才能在其中配置默认限制范围。
         NamespaceDTO created = k8s.create(dto);
+        // 为新空间补充默认容器资源限制，已有默认规则时保留原配置。
         ensureDefaultLimitRange(req.getClusterId(), req.getName());
         log.info("集群 {} 创建命名空间 {}", req.getClusterId(), req.getName());
         return created;
@@ -167,7 +179,7 @@ public class NamespaceService {
             k8s.create(lr);
             log.info("集群 {} 命名空间 {} 补默认限制范围", clusterId, namespace);
         } catch (RuntimeException e) {
-            log.warn("集群 {} 命名空间 {} 补默认限制范围失败（不影响建 ns）：{}", clusterId, namespace, e.getMessage());
+            log.warn("集群 {} 命名空间 {} 补默认限制范围失败（不影响建 ns）", clusterId, namespace, FailureDiagnostics.diagnostic(e));
         }
     }
 
@@ -186,6 +198,7 @@ public class NamespaceService {
         // 清除标签、清空地址池及普通编辑不额外读取集群。
         if (ComponentFeatureGuard.opensAmbient(req.getDataplaneMode(), null, req.getUseWaypoint(), null)
                 || addsPools(req, null)) {
+            // 仅在可能启用网格或新增地址池时读取实时配置，按实际差异检查组件。
             requireComponents(req, k8s.get(dto(req.getClusterId(), req.getName())));
         }
         NamespaceDTO dto = toDto(req);
@@ -204,6 +217,7 @@ public class NamespaceService {
         if (allocated) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION, "该空间已分配给租户，请通过命名空间回收流程预览并确认删除");
         }
+        // 只有未分配给租户且通过可编辑检查的命名空间才能直接删除。
         k8s.delete(dto(clusterId, namespace));
         log.info("集群 {} 删除命名空间 {}", clusterId, namespace);
     }
@@ -253,6 +267,7 @@ public class NamespaceService {
         if (live == null) {
             return;
         }
+        // 只删除平台管理的 default 配额，保留同一空间中的其他配额。
         k8s.delete(quotaDto(clusterId, namespace));
         log.info("集群 {} 命名空间 {} 删除配额", clusterId, namespace);
     }
@@ -266,6 +281,7 @@ public class NamespaceService {
         if (found == null) {
             return null;
         }
+        // 当前展示 default 规则，另查全量列表判断是否还有其他规则同时生效。
         List<LimitRangeDTO> all = k8s.list(limitRangeDto(clusterId, namespace));
         if (all != null && all.size() > 1) {
             found.setMultiple(true);
@@ -302,11 +318,12 @@ public class NamespaceService {
         if (live == null) {
             return;
         }
+        // 只删除平台管理的 default 限制范围，缺少目标时已提前返回。
         k8s.delete(limitRangeDto(clusterId, namespace));
         log.info("集群 {} 命名空间 {} 删除限制范围", clusterId, namespace);
     }
 
-    /** 平台级写操作前置：集群存在 + 命名空间存在 + 非受保护系统 ns（默认全纳管，黑名单挡写） */
+    /** 按受保护命名空间规则判断该名称是否允许租户申请或回收。 */
     boolean protectedNamespace(String namespace) {
         return NamespaceProtection.protectedSpace(namespace, protection.getProtectedNamespaces());
     }
@@ -348,8 +365,10 @@ public class NamespaceService {
                 throw new CloudPlatformException(EnumResponseType.LIMIT_RANGE_TYPE_UNSUPPORTED,
                         EnumResponseType.LIMIT_RANGE_TYPE_UNSUPPORTED.getMsg() + "，收到: " + it.getType());
             }
+            // 分资源比较最大值与最小值，任一侧未配置时跳过对应约束。
             requireOrder(it.getMax(), it.getMin(), it.getType(), "cpu", ResourcePairDTO::getCpu, "max 不得小于 min");
             requireOrder(it.getMax(), it.getMin(), it.getType(), "memory", ResourcePairDTO::getMemory, "max 不得小于 min");
+            // 默认请求量另与默认限制比较，CPU 和内存分别校验。
             requireOrder(it.getDefaultValue(), it.getDefaultRequest(), it.getType(), "cpu",
                     ResourcePairDTO::getCpu, "defaultRequest 不得大于 default");
             requireOrder(it.getDefaultValue(), it.getDefaultRequest(), it.getType(), "memory",

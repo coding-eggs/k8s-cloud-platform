@@ -2,6 +2,7 @@ package com.coding.platformapi.components.install;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.objectstorage.ObjectCredentialDTO;
 import com.coding.data.models.auth.PlatformTenant;
 import com.coding.platformapi.components.OtelObjects;
@@ -455,8 +456,8 @@ public final class OtelInstallHandler implements ComponentInstallHandler, Compon
                 log.info("集群 {} 没有 ServiceMonitor CRD，跳过 collector 指标抓取配置", clusterId);
             }
         } catch (Exception e) {
-            log.warn("组件 {} 安装成功但 ServiceMonitor 下发失败（不影响操作结果）: {}",
-                    task.id(), e.getMessage());
+            log.warn("组件 {} 安装成功但 ServiceMonitor 下发失败（不影响操作结果）",
+                    task.id(), FailureDiagnostics.diagnostic(e));
         }
     }
 }

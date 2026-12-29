@@ -61,6 +61,7 @@ public class ClusterCapabilityService {
 
     /** 集群装了 Istio（capability 含 {@code istio.io} 或 {@code networking.istio.io}）。 */
     public boolean hasIstio(String clusterId) {
+        // 依据已探测的 API 组判断，任一受支持的 Istio 组存在即返回 true。
         return anyIstio(groups(clusterId));
     }
 
@@ -78,7 +79,7 @@ public class ClusterCapabilityService {
             return jsonMapper.readValue(capabilityJson,
                     new TypeReference<Map<String, List<String>>>() {});
         } catch (Exception e) {
-            log.warn("解析集群 {} capability 失败（按未探测处理）: {}", clusterId, e.getMessage());
+            log.warn("解析集群 {} capability 失败（按未探测处理），异常类型={}", clusterId, e.getClass().getSimpleName());
             return Map.of();
         }
     }

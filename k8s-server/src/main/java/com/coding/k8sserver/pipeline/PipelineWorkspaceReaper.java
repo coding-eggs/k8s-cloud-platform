@@ -1,5 +1,6 @@
 package com.coding.k8sserver.pipeline;
 
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.k8s.ResourceType;
 import com.coding.common.models.k8s.dto.PersistentVolumeClaimDTO;
 import com.coding.data.mapper.k8s.K8sClusterMapper;
@@ -49,7 +50,7 @@ public class PipelineWorkspaceReaper {
         try {
             clusters = clusterMapper.listAll();
         } catch (Exception e) {
-            log.warn("工作区回收：取集群清单失败（跳过这一拍）", e);
+            log.warn("工作区回收：取集群清单失败（跳过这一拍）", FailureDiagnostics.diagnostic(e));
             return;
         }
         for (K8sCluster cluster : clusters) {
@@ -59,7 +60,7 @@ public class PipelineWorkspaceReaper {
                 try {
                     reapOne(cluster.getClusterId(), now);
                 } catch (Exception e) {
-                    log.warn("工作区回收失败：cluster={}", cluster.getClusterId(), e);
+                    log.warn("工作区回收失败：cluster={}，异常类型={}", cluster.getClusterId(), e.getClass().getSimpleName());
                 }
             }
 
@@ -70,12 +71,14 @@ public class PipelineWorkspaceReaper {
         NamespacedOperations<PersistentVolumeClaimDTO> ops =
                 factory.getAdminNamespacedOperation(ResourceType.PERSISTENT_VOLUME_CLAIM, clusterId);
         List<PersistentVolumeClaimDTO> pvcs = ops.listAll(ROLE_SELECTOR, null);
+        // 只清理明确早于当前时间且未开始删除的工作区，缺失或无法解析的到期时间不触发删除。
         for (PersistentVolumeClaimDTO pvc : expired(now, pvcs)) {
             try {
                 ops.delete(pvc.getNamespace(), pvc.getName());
                 log.info("工作区已过期，删除：{}/{}", pvc.getNamespace(), pvc.getName());
             } catch (Exception e) {
-                log.warn("删过期工作区失败（下一拍再试）：{}/{}", pvc.getNamespace(), pvc.getName(), e);
+                log.warn("删过期工作区失败（下一拍再试）：{}/{}，异常类型={}",
+                        pvc.getNamespace(), pvc.getName(), e.getClass().getSimpleName());
             }
         }
     }

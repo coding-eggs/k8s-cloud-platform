@@ -73,8 +73,11 @@ public class TenantMemberService {
      */
     @Transactional
     public void addMember(String tenantId, String userId) {
+        // 在事务中先锁定租户，后续成员检查和插入按租户串行处理。
         utMapper.lockTenant(tenantId);
+        // 用锁内查询结果识别重复添加，已有成员直接返回，不补回曾撤销的角色。
         boolean exists = utMapper.exists(userId, tenantId);
+        // 只在新增成员时检查平台身份限制，保留已有关系的幂等行为。
         rejectPlatformSideWhenNew(userId, exists, "加入该租户");
         if (exists) {
             return;
@@ -93,6 +96,7 @@ public class TenantMemberService {
         } catch (DuplicateKeyException e) {
             // 并发下另一请求已插入 → 视为已存在（下面按默认角色补授，两边幂等）
         }
+        // 为新增成员授予内置成员角色，并发插入冲突仍走幂等授权流程。
         grantRole(tenantId, userId, requireMemberRoleId());
     }
 
@@ -103,6 +107,7 @@ public class TenantMemberService {
         if (!utMapper.exists(userId, tenantId)) {
             throw new CloudPlatformException(EnumResponseType.TENANT_MEMBER_NOT_FOUND);
         }
+        // 核对目标角色已启用且属于租户域，不能通过成员管理授予平台角色。
         requireTenantScopeRole(roleId);
         boolean already = utrMapper.selectByTenantAndUser(tenantId, userId).stream()
                 .anyMatch(x -> x.getRoleId().equals(roleId));
@@ -119,6 +124,7 @@ public class TenantMemberService {
         r.setCreatedAt(new Date());
         try {
             utrMapper.insert(r);
+            // 授权写入成功后登记当前用户在该租户的权限缓存失效。
             invalidation.user(userId, tenantId);
         } catch (DuplicateKeyException e) {
             // 并发重复授予 → 幂等
@@ -147,8 +153,11 @@ public class TenantMemberService {
     /** 移除成员：级联删其租户角色。同上，不再拦"最后一个管理员"。 */
     @Transactional
     public void removeMember(String tenantId, String userId) {
+        // 先清除该用户在目标租户下的角色，其他租户的角色不受影响。
         utrMapper.deleteByUserAndTenant(userId, tenantId);
+        // 在同一事务内解除用户与该租户的成员关系。
         utMapper.deleteByUserAndTenant(userId, tenantId);
+        // 事务提交后清理该租户的授权视图，避免已移除成员继续命中旧权限。
         invalidation.user(userId, tenantId);
     }
 
@@ -175,7 +184,9 @@ public class TenantMemberService {
         if (user == null || user.getDeletedAt() != null || !Byte.valueOf((byte) 1).equals(user.getStatus())) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION, "租户负责人不存在或已停用");
         }
+        // 先建立负责人在该租户的成员关系，已有成员沿用原角色。
         addMember(tenantId, userId);
+        // 再按内置管理员角色 ID 授权，复用成员资格与租户角色范围检查。
         grantRole(tenantId, userId, requireAdminRoleId());
     }
 

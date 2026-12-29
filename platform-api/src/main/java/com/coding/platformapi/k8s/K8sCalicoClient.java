@@ -298,6 +298,7 @@ public class K8sCalicoClient {
      * @return 执行面返回的指定类型的资源列表
      */
     public List<CalicoPolicyResourceDTO> listPolicies(CalicoPolicyKind type, CalicoPolicyResourceDTO query) {
+        // 根据策略类型选择全局网络策略或主机端点的列表路径，查询条件放在请求体中。
         return gateway.exchange(HttpMethod.POST, type.path() + "/list", null, query,
                 gateway.listResponseType(CalicoPolicyResourceDTO.class));
     }
@@ -309,6 +310,7 @@ public class K8sCalicoClient {
      * @param name 目标名称
      */
     public CalicoPolicyResourceDTO getPolicy(CalicoPolicyKind type, String clusterId, String name) {
+        // 类型决定资源路径，资源名通过格式校验后才能拼入详情地址。
         return gateway.exchange(HttpMethod.GET, type.path(name), queryOf(clusterId), null,
                 gateway.responseType(CalicoPolicyResourceDTO.class));
     }
@@ -320,18 +322,21 @@ public class K8sCalicoClient {
      * @param name 目标名称
      */
     public String policyYaml(CalicoPolicyKind type, String clusterId, String name) {
+        // 复用详情路径的名称校验，再请求该资源的 YAML 表示。
         return gateway.exchange(HttpMethod.GET, type.path(name) + "/yaml", queryOf(clusterId), null,
                 gateway.responseType(String.class));
     }
 
     /** 创建网络策略。 */
     public CalicoPolicyResourceDTO createPolicy(CalicoPolicyKind type, CalicoPolicyResourceDTO body) {
+        // 创建使用类型对应的集合路径，集群参数与请求体取自同一份配置。
         return gateway.exchange(HttpMethod.POST, type.path(), queryOf(body.getClusterId()), body,
                 gateway.responseType(CalicoPolicyResourceDTO.class));
     }
 
     /** 更新网络策略。 */
     public CalicoPolicyResourceDTO updatePolicy(CalicoPolicyKind type, CalicoPolicyResourceDTO body) {
+        // 更新路径使用请求体内经校验的资源名，集群参数也从该对象提取。
         return gateway.exchange(HttpMethod.PUT, type.path(body.getName()), queryOf(body.getClusterId()), body,
                 gateway.responseType(CalicoPolicyResourceDTO.class));
     }
@@ -346,6 +351,7 @@ public class K8sCalicoClient {
     public void deletePolicy(CalicoPolicyKind type, String clusterId, String name, String resourceVersion) {
         Map<String, String> params = queryOf(clusterId);
         params.put("resourceVersion", resourceVersion);
+        // 在校验资源名后按类型删除，查询参数同时携带集群和资源版本。
         gateway.exchange(HttpMethod.DELETE, type.path(name), params, null, gateway.responseType(Void.class));
     }
 }

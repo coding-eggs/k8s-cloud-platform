@@ -75,6 +75,7 @@ public class CalicoIpamOperations {
         if (pool == null || !hasText(pool.getCidr())) {
             throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST, "IPPool「" + poolName + "」不存在");
         }
+        // 容量按整个地址池计算，已分配量取自现有块，保留量另按保留区间统计。
         return summarize(poolName, pool.getCidr(), pool.getBlockSize(), readBlocks(), readReservations());
     }
 
@@ -87,11 +88,13 @@ public class CalicoIpamOperations {
                 poolCidr = p.getCidr();
             }
         }
+        // 仅列出已物化的地址块，池范围和关键字用于过滤，保留区间参与块内地址分类。
         return blockStats(readBlocks(), poolCidr, search, readReservations());
     }
 
     /** 点查某 IP/块当前是否空闲（jump-to 定位）。 */
     public boolean isFree(String cidrOrIp) {
+        // 单个地址和网段都要同时排除已分配地址与保留地址。
         return isFree(cidrOrIp, readBlocks(), readReservations());
     }
 
@@ -101,15 +104,21 @@ public class CalicoIpamOperations {
         if (p == null || !hasText(p.getCidr())) {
             throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST, "IPPool「" + poolName + "」不存在");
         }
+        // 分页按尚未认领的块推进，这一步不检查块内是否含保留地址。
         return nextFreeBlocks(p.getCidr(), p.getBlockSize(), readBlocks(), offset, limit);
     }
 
-    /** 单块 per-IP（未物化合成全 free；allocated 用 pod.podIP 反查）。 */
+    /** 展开单块地址。未物化块也区分空闲与保留，已分配地址再关联 Pod。 */
     public List<IpamIpDetailDTO> blockIps(String blockCidr) {
+        // 先读取已物化的地址块，未找到目标块时仍可计算其地址明细。
         List<BlockInfo> blocks = readBlocks();
+        // 确认地址块是否已经物化，未物化时仍需要按保留段生成逐地址明细。
         BlockInfo block = findBlock(blocks, blockCidr);
+        // 保留段独立于地址块存在，即使没有对应块记录也要读取。
         List<IpRange> res = readReservations();
+        // 只在已有地址块时读取 Pod 索引，用来给已分配地址补充占用者信息。
         Map<String, PodRef> pods = (block != null) ? readPodIndex() : Map.of();
+        // 先区分已分配和空闲槽位，再将命中保留区间的空闲槽位标成保留。
         return blockIps(blockCidr, block, res, pods);
     }
 
@@ -121,9 +130,13 @@ public class CalicoIpamOperations {
      */
     public PoolIpamSummaryDTO summarize(String poolName, String poolCidr, Integer blockSize,
                                         List<BlockInfo> allBlocks, List<IpRange> reservations) {
+        // 以整个 CIDR 作为可分配闭区间，首尾地址都参与后续统计。
         IpRange poolAlloc = allocatableRangeOfCidr(poolCidr);
+        // 按闭区间统计容量，超出 long 范围时按最大值展示。
         long capacity = count(poolAlloc);
+        // 先合并重叠的保留区间，避免同一地址在池内重复计数。
         List<IpRange> merged = merge(reservations);
+        // 保留段可能跨越地址池边界，只统计与当前池可分配范围重叠的部分。
         long reservedPool = overlapCount(poolAlloc, merged);
 
         long allocated = 0;
@@ -159,6 +172,7 @@ public class CalicoIpamOperations {
     public List<IpamBlockStatDTO> blockStats(List<BlockInfo> allBlocks, String poolCidr, String search,
                                              List<IpRange> reservations) {
         IpRange poolAlloc = hasText(poolCidr) ? allocatableRangeOfCidr(poolCidr) : null;
+        // 所有地址块共用合并后的保留区间，逐地址判断时无需重复整理。
         List<IpRange> merged = merge(reservations);
         String kw = hasText(search) ? search.trim().toLowerCase() : null;
 
@@ -427,7 +441,7 @@ public class CalicoIpamOperations {
                 try {
                     out.add(allocatableRangeOfCidr(cidr));
                 } catch (Exception e) {
-                    log.warn("解析 IPReservation reservedCIDR 失败（{}）: {}", cidr, e.getMessage());
+                    log.warn("解析 IPReservation reservedCIDR 失败，异常类型={}", e.getClass().getSimpleName());
                 }
             }
         }

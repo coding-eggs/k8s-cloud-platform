@@ -3,6 +3,7 @@ package com.coding.k8sserver.components;
 import com.coding.common.audit.AuditAction;
 import com.coding.common.audit.AuditHeaders;
 import com.coding.common.audit.AuditTrail;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.data.models.system.PlatformAuditLog;
 import com.coding.data.mapper.system.PlatformAuditLogMapper;
 import com.coding.common.exception.CloudPlatformException;
@@ -156,7 +157,7 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
         try {
             audits.insert(row);
         } catch (Exception e) {
-            log.warn("终端审计记录失败", e);
+            log.warn("终端审计记录失败", FailureDiagnostics.diagnostic(e));
         }
     }
 
@@ -211,12 +212,12 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
                     request.pod(), request.container(), file == null ? "exec" : "download");
         } catch (CloudPlatformException e) {
             row.setResult("DENIED");
-            log.warn("Pod exec 拒绝 session={} code={}", id, e.getCode(), e);
+            log.warn("Pod exec 拒绝 session={} code={}，异常类型={}", id, e.getCode(), e.getClass().getSimpleName());
             // 只使用平台预定义的提示，不将下游附带的异常详情透传到浏览器。
             String message = EnumResponseType.getMsgByCode(e.getCode());
             fail(session, message == null ? "边界校验失败" : message, CloseStatus.POLICY_VIOLATION);
         } catch (Exception e) {
-            log.error("Pod exec 建立失败 session={}", id, e);
+            log.error("Pod exec 建立失败 session={}", id, FailureDiagnostics.diagnostic(e));
             fail(session, "终端连接建立失败，请稍后重试", CloseStatus.SERVER_ERROR);
         }
     }
@@ -251,12 +252,15 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
         if (route == PodTerminalRoute.CLUSTER) {
             // 管理员身份和命名空间归属都通过后才使用管理端凭据。
             accessResolver.assertClusterAdmin(auth, clusterId);
+            // 管理员路由也要核对命名空间归属，传入的租户必须与访问上下文匹配。
             accessResolver.resolveNamespacedAccess(auth, request.tenantId(), clusterId, namespace);
+            // 集群终端使用管理端客户端，归属校验的结果不用于切换租户凭据。
             client = clientFactory.getAdminClient(clusterId);
         } else if (route == PodTerminalRoute.TENANT) {
             // 凭据选择、审计和连接期间的分配复查使用同一份已核实的租户身份。
             tenant = accessResolver.requireTenantScope(auth, request.tenantId(), clusterId, namespace);
             AuditTrail.target(tenant, clusterId, namespace);
+            // 以核实后的租户选择客户端，后续连接复查沿用同一租户。
             client = clientFactory.getTenantClient(clusterId, tenant);
         } else {
             throw new CloudPlatformException(EnumResponseType.NON_AUTH_ENTRY_POINT);
@@ -296,7 +300,7 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
             return;
         }
         if (error != null) {
-            log.warn("Pod exec 退出异常 session={}", session.getId(), error);
+            log.warn("Pod exec 退出异常 session={}，异常类型={}", session.getId(), error.getClass().getSimpleName());
         }
         try {
             // 先结束文本解码，再告知前端退出码。下载时由浏览器按源文件字节数核对完整性。
@@ -306,7 +310,7 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
             long bytes = download == null ? 0 : download.finish();
             sendJson(session, Map.of("type", "exit", "code", code == null ? -1 : code, "bytes", bytes));
         } catch (Exception e) {
-            log.debug("终端退出帧发送失败 session={}", session.getId(), e);
+            log.debug("终端退出帧发送失败 session={}，异常类型={}", session.getId(), e.getClass().getSimpleName());
         } finally {
             release(state);
             closeQuietly(session, CloseStatus.NORMAL);
@@ -319,7 +323,7 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
         try {
             sendJson(session, Map.of("type", "error", "message", message));
         } catch (Exception e) {
-            log.debug("终端错误帧发送失败 session={}", session.getId(), e);
+            log.debug("终端错误帧发送失败 session={}，异常类型={}", session.getId(), e.getClass().getSimpleName());
         } finally {
             closeQuietly(session, status);
         }
@@ -357,7 +361,7 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
     /** 处理终端传输错误并结束关联连接。 */
     @Override
     public void handleTransportError(WebSocketSession session, Throwable exception) {
-        log.debug("exec WS 传输错误 session={}", session.getId(), exception);
+        log.debug("exec WS 传输错误 session={}，异常类型={}", session.getId(), exception.getClass().getSimpleName());
         cleanup(session.getId());
         closeQuietly(session, CloseStatus.SERVER_ERROR);
     }
@@ -376,7 +380,7 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
         try {
             state.watch().close();
         } catch (Exception e) {
-            log.debug("exec 关闭异常 session={}", state.session().getId(), e);
+            log.debug("exec 关闭异常 session={}，异常类型={}", state.session().getId(), e.getClass().getSimpleName());
         }
     }
 
@@ -405,7 +409,7 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
             try {
                 allowed = accessResolver.mayAccessNamespace(state.tenantId(), state.clusterId(), state.namespace());
             } catch (RuntimeException ex) {
-                log.warn("无法确认终端授权，关闭会话 {}", state.session().getId(), ex);
+                log.warn("无法确认终端授权，关闭会话 {}", state.session().getId(), FailureDiagnostics.diagnostic(ex));
                 allowed = false;
             }
             if (!allowed) {
@@ -589,7 +593,7 @@ public class PodExecWebSocketHandler extends TextWebSocketHandler implements Acc
                 session.close(status);
             }
         } catch (Exception e) {
-            log.debug("关闭终端 WebSocket 失败 session={}", session.getId(), e);
+            log.debug("关闭终端 WebSocket 失败 session={}，异常类型={}", session.getId(), e.getClass().getSimpleName());
         }
     }
 

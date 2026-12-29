@@ -1,5 +1,7 @@
 package com.coding.k8sserver.app;
 
+import com.coding.common.exception.BusinessValidationException;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.app.AppRenderRequestDTO;
 import com.coding.k8score.operations.core.GpuQuotaRules;
 import com.coding.k8sserver.services.BusinessPodPolicy;
@@ -56,12 +58,16 @@ public class AppApplyService {
      * @param client 访问目标集群的客户端
      */
     public void preview(AppRenderRequestDTO req, KubernetesClient client, String manifest) {
+        // 预览也要核对保留节点的线上身份，只有本次发布的对象进入后续检查。
         String changed = publishing(manifest, req.getRetainedNodes(), client, req.getContext(), new ArrayList<>());
         if (changed.isBlank()) {
             return;
         }
+        // 预览时可核验尚未复制的依赖凭据来源，调度检查使用已套用 Pod 策略的清单。
         changed = BusinessPodPolicy.manifest(changed, req.getContext(), client, credentials, true);
+        // 按当前身份检查变更对象的控制面容忍和节点绑定。
         scheduling.validateManifest(req.getClusterId(), changed);
+        // 预览允许线上尚不存在的新对象，已有对象仍要比对资源台账。
         targets.preflight(client, req.getContext(), changed, true);
     }
 
@@ -81,6 +87,7 @@ public class AppApplyService {
             }
         }
         if (!unchanged.isEmpty()) {
+            // 用台账和线上 UID 核实保留对象，这些引用随发布结果返回，清单不再下发。
             retained.addAll(targets.retainedRefs(client, context, String.join("\n---\n", unchanged)));
         }
         return String.join("\n---\n", changed);
@@ -92,29 +99,40 @@ public class AppApplyService {
         if (manifest.isBlank()) {
             return List.of();   // 过滤后没有对象：什么都不做
         }
+        // 核实应用、当前分配及命名空间 UID，后续写入使用对应租户的客户端。
         KubernetesClient client = targets.client(req.getContext(), req.getClusterId());
         ArrayList<AppObjectRefDTO> retained = new ArrayList<AppObjectRefDTO>();
+        // 将沿用的对象记入返回列表，只把剩余清单交给本次发布。
         manifest = publishing(manifest, req.getRetainedNodes(), client, req.getContext(), retained);
         if (manifest.isBlank()) {
             return retained;
         }
+        // 重新检查凭据、卷和服务暴露条件，并在下发的 Pod 模板上关闭令牌自动挂载。
         manifest = BusinessPodPolicy.manifest(manifest, req.getContext(), client, credentials);
+        // 正式写入要求清单中的对象已有台账记录，线上同名对象还要核实归属。
         targets.preflight(client, req.getContext(), manifest);
         // 渲染阶段已强制每个对象声明目标命名空间（AppRenderService），这里不需要默认命名空间
         // 恢复发布可能使用策略变更前渲染的清单，交接副本所有权和写入前必须重新检查。
         scheduling.validateManifest(req.getClusterId(), manifest);
         if (manifest.contains(GpuQuotaRules.SPEC_LABEL)) {
             try {
+                // 清单包含 GPU 规格标签时，按应用租户核对本次发布所需的配额。
                 gpu.check(req.getClusterId(), req.getContext().tenantId(), manifest, null);
-            } catch (IllegalArgumentException e) {
+            } catch (BusinessValidationException e) {
                 throw new CloudPlatformException(EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION, e.getMessage());
+            } catch (IllegalArgumentException technical) {
+                throw FailureDiagnostics.technical(EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION,
+                        "应用 GPU 校验失败，请核对清单和 GPU 规格", technical);
             }
         }
+        // 对省略副本数的已有工作负载，先按线上副本数交接字段所有权。
         handOverReplicas(client, manifest);
+        // 按清单声明的命名空间执行 Server-Side Apply，只写入本次变更的对象。
         HelmResult r = manifests.applyServerSide(client, manifest, null);
         if (!r.ok()) {
-            throw new CloudPlatformException(EnumResponseType.ERROR, "应用清单写入失败：" + r.output());
+            throw new CloudPlatformException(EnumResponseType.ERROR, "应用清单写入失败，请核对集群资源状态");
         }
+        // 写入成功后回读线上 UID，与沿用的对象引用一起返回。
         retained.addAll(targets.appliedRefs(client, req.getContext(), manifest));
         return retained;
     }
@@ -178,7 +196,7 @@ public class AppApplyService {
             HelmResult r = manifests.applyServerSide(client, handover, null, REPLICAS_HANDOVER_MANAGER);
             if (!r.ok()) {
                 throw new CloudPlatformException(EnumResponseType.ERROR,
-                        "交接副本数失败（" + obj.getKind() + "/" + name + "），为避免副本被重置未写入清单：" + r.output());
+                        "交接副本数失败（" + obj.getKind() + "/" + name + "），为避免副本被重置未写入清单");
             }
         }
     }

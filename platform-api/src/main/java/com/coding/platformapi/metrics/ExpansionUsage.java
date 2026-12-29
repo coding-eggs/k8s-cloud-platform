@@ -93,8 +93,11 @@ public final class ExpansionUsage {
                     + scope + ",resource=\"" + resource + "\"}))", resource + "Request"));
         }
         String selector = "{" + scope + ",owner_is_controller=\"true\"}";
+        // 查询 Pod 的直接控制器，作为每个采样点判断资源归属的起点。
         parts.add(tag("max by (pod,owner_kind,owner_name) (kube_pod_owner" + selector + ")", "podOwner"));
+        // 通过 ReplicaSet 的上级控制器将不同批次的 Pod 用量归到同一工作负载。
         parts.add(tag("max by (replicaset,owner_kind,owner_name) (kube_replicaset_owner" + selector + ")", "rsOwner"));
+        // 补充 Job 的上级归属，没有上级记录时仍按 Job 汇总。
         parts.add(tag("max by (job_name,owner_kind,owner_name) (kube_job_owner" + selector + ")", "jobOwner"));
         return String.join(" or ", parts);
     }

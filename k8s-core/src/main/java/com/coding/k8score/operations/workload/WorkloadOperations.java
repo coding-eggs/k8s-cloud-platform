@@ -23,23 +23,27 @@ import io.fabric8.kubernetes.api.model.apps.StatefulSet;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.dsl.RollableScalableResource;
-import io.fabric8.kubernetes.client.utils.Serialization;
-import java.util.HashMap;
 import io.fabric8.kubernetes.client.dsl.base.PatchContext;
 import io.fabric8.kubernetes.client.dsl.base.PatchType;
-import java.util.Map;
-import java.util.function.BiConsumer;
-import java.util.function.Consumer;
-import java.util.function.Function;
+import io.fabric8.kubernetes.client.utils.Serialization;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.NavigableMap;
+import java.util.Objects;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.function.Function;
 
 /**
  * 工作负载统一操作：Deployment / StatefulSet / DaemonSet 共用 WorkloadDTO（kind 区分）。
@@ -99,14 +103,18 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
     }
 
     private <T extends HasMetadata> T checkedUpdate(HasMetadata existing, T updated) {
+        // 对实际准备写入的模板执行 Pod 和调度检查，行内修改与回滚也会经过这里。
         enforceTemplate(updated);
+        // 将变更前后的对象交给更新校验，供调用方评估滚动更新时的额外资源需求。
         validateUpdate.accept(existing, updated);
         return updated;
     }
 
     /** 创建和回滚均检查转换或替换后的最终模板。 */
     private <T extends HasMetadata> T enforceTemplate(T workload) {
+        // 按最终对象的命名空间和 Pod 规格执行调用方设置的凭据与模板约束。
         podGuard.enforce(client, workload.getMetadata().getNamespace(), podSpecOf(workload), false);
+        // 再按同一模板检查调度条件，任一检查失败都不会进入写入步骤。
         validateScheduling.accept(podSpecOf(workload));
         return workload;
     }
@@ -114,7 +122,9 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
     /** 仅扩容可能新增副本。旧模板不合规时仍允许用户缩容或停机。 */
     private void checkScaleUp(HasMetadata live, Integer replicas, int requested) {
         if (requested > 0 && (replicas == null || requested > replicas)) {
+            // 以扩容模式检查线上模板，副本数补丁不会把修改过的模板一并写回。
             podGuard.enforce(client, live.getMetadata().getNamespace(), podSpecOf(live), true);
+            // 旧模板新增副本前仍需满足当前调度限制。
             validateScheduling.accept(podSpecOf(live));
         }
     }
@@ -192,11 +202,7 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
             throw new CloudPlatformException(EnumResponseType.SEARCH_K8S_REQUIRE_NAME_AND_NAMESPACE);
         }
         Resolved resolved = resolve(namespace, name);
-        WorkloadDTO result = switch (resolved.kind()) {
-            case WorkloadConverter.KIND_DEPLOYMENT -> converter.revert((Deployment) resolved.object());
-            case WorkloadConverter.KIND_STATEFULSET -> converter.revert((StatefulSet) resolved.object());
-            default -> converter.revert((DaemonSet) resolved.object());
-        };
+        WorkloadDTO result = toWorkloadDto(resolved);
         if (!(resolved.object() instanceof DaemonSet)) {
             try {
                 validateScheduling.accept(podSpecOf(resolved.object()));
@@ -208,6 +214,15 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
             }
         }
         return result;
+    }
+
+    /** 详情和回滚前的受管检查按相同口径提取线上对象的标签、注解和属主引用。 */
+    private WorkloadDTO toWorkloadDto(Resolved resolved) {
+        return switch (resolved.kind()) {
+            case WorkloadConverter.KIND_DEPLOYMENT -> converter.revert((Deployment) resolved.object());
+            case WorkloadConverter.KIND_STATEFULSET -> converter.revert((StatefulSet) resolved.object());
+            default -> converter.revert((DaemonSet) resolved.object());
+        };
     }
 
     /**
@@ -225,6 +240,7 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
                 if (client.apps().deployments().inNamespace(namespace).withName(name).get() != null) {
                     throw new CloudPlatformException(EnumResponseType.RESOURCE_EXIST);
                 }
+                // 先将请求转换为 Deployment，检查最终 Pod 模板后再以平台字段管理器提交。
                 Deployment created = client.apps().deployments()
                         .inNamespace(namespace)
                         .resource(enforceTemplate(converter.convertDeployment(workload)))
@@ -235,6 +251,7 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
                 if (client.apps().statefulSets().inNamespace(namespace).withName(name).get() != null) {
                     throw new CloudPlatformException(EnumResponseType.RESOURCE_EXIST);
                 }
+                // 校验对象使用 StatefulSet 转换后的模板，检查通过后才连同卷申请等配置一起提交。
                 StatefulSet created = client.apps().statefulSets()
                         .inNamespace(namespace)
                         .resource(enforceTemplate(converter.convertStatefulSet(workload)))
@@ -245,6 +262,7 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
                 if (client.apps().daemonSets().inNamespace(namespace).withName(name).get() != null) {
                     throw new CloudPlatformException(EnumResponseType.RESOURCE_EXIST);
                 }
+                // 按 DaemonSet 的实际 Pod 模板执行相同的写入前检查。
                 DaemonSet created = client.apps().daemonSets()
                         .inNamespace(namespace)
                         .resource(enforceTemplate(converter.convertDaemonSet(workload)))
@@ -277,6 +295,7 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
                 if (existingSelector != null) {
                     updated.getSpec().setSelector(existingSelector);
                 }
+                // 新旧 Deployment 一并交给更新校验，最终返回集群实际写入的对象。
                 return converter.revert(client.apps().deployments().inNamespace(namespace).resource(checkedUpdate(existing, updated)).fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply());
             }
             case WorkloadConverter.KIND_STATEFULSET -> {
@@ -296,6 +315,7 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
                 if (existing.getSpec() != null && StringUtils.hasText(existing.getSpec().getServiceName())) {
                     updated.getSpec().setServiceName(existing.getSpec().getServiceName());
                 }
+                // 使用保留原选择器和服务名后的 StatefulSet 执行模板与更新检查。
                 return converter.revert(client.apps().statefulSets().inNamespace(namespace).resource(checkedUpdate(existing, updated)).fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply());
             }
             default -> {
@@ -311,6 +331,7 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
                 if (existingSelector != null) {
                     updated.getSpec().setSelector(existingSelector);
                 }
+                // 对沿用线上选择器的 DaemonSet 执行更新检查，提交后再转换为平台视图。
                 return converter.revert(client.apps().daemonSets().inNamespace(namespace).resource(checkedUpdate(existing, updated)).fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply());
             }
         }
@@ -331,8 +352,11 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
             if (live == null) {
                 throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
             }
+            // 归属检查使用刚读取的 Deployment，避免依赖请求中的受管标记。
             checkOwner.accept(converter.revert(live));
+            // 将目标副本数与线上期望值比较，仅可能新增 Pod 时复查模板。
             checkScaleUp(live, live.getSpec() == null ? null : live.getSpec().getReplicas(), count);
+            // 只提交副本数和本次读取的资源版本，避免改写 Pod 模板。
             return converter.revert(resource.patch(patchType, replicaPatch(live, count)));
         }
         if (WorkloadConverter.KIND_STATEFULSET.equals(request.getKind())) {
@@ -342,8 +366,11 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
             if (live == null) {
                 throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
             }
+            // 先把线上 StatefulSet 转为平台视图，供调用方按实际归属判断是否允许伸缩。
             checkOwner.accept(converter.revert(live));
+            // 是否需要重新校验模板取决于线上副本数和目标值，缩容仍可执行。
             checkScaleUp(live, live.getSpec() == null ? null : live.getSpec().getReplicas(), count);
+            // 补丁沿用已核对的 StatefulSet 版本，提交冲突时不覆盖新版本。
             return converter.revert(resource.patch(patchType, replicaPatch(live, count)));
         }
         throw new CloudPlatformException(EnumResponseType.ERROR, "此类型不支持调节副本数");
@@ -374,11 +401,8 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
 
     // ==================== 列表页行内动作：改镜像 / 历史版本 / 回滚 ====================
     //
-    // 这三个动作都走同一条写路径：**读回线上 typed 对象 → 改内存里的字段 → SSA 整体写回**。
-    // 为什么不像 update() 那样走 converter 重建：converter 只产出平台建模过的字段（PodSpecDTO 只有 11 个字段），
-    // 拿它整份重建会把 securityContext / terminationGracePeriodSeconds 这类未建模字段抹掉 —— 用户点的是
-    // 「改镜像」或「回滚到第 3 版」，不是「把这份工作负载按平台的口味重写一遍」。
-    // 起点是线上对象，则"没动过的字段"天然等于线上值，SSA 也不存在"省略即删除"的问题。
+    // 查询历史只读集群对象。行内改镜像和回滚先取线上对象，再修改镜像或替换 Pod 模板。
+    // 两种写操作都保留变更前的副本用于校验，无需从表单重新构造整份工作负载。
 
     /** Deployment 的版本注解（Deployment 自身与它名下的 ReplicaSet 都挂这个键） */
     static final String REVISION_ANNOTATION = "deployment.kubernetes.io/revision";
@@ -394,6 +418,7 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
      */
     public WorkloadDTO updateImage(String namespace, String name, String containerName, String image) {
         Resolved resolved = resolve(namespace, name);
+        // 先保留原始对象的副本，供镜像替换后的新旧模板比较使用。
         HasMetadata previous = Serialization.clone(resolved.object());
         PodSpec spec = podSpecOf(resolved.object());
         if (!setContainerImage(spec, containerName, image)) {
@@ -401,6 +426,7 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
                     "工作负载「" + name + "」下没有名为「" + containerName + "」的容器"
                             + "（initContainers 的镜像请在编辑器里改）");
         }
+        // 镜像修改走统一的模板和更新检查，保留线上对象其余配置。
         return applyAndRevert(resolved, previous);
     }
 
@@ -421,37 +447,85 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
     }
 
     /**
-     * 历史版本列表（新→旧）。Deployment 取名下 ReplicaSet 的版本注解；StatefulSet/DaemonSet 取
-     * ControllerRevision —— 两者都是 K8s 自身的机制，本方法只做归一。
+     * 只返回列表中选定的工作负载实例的历史版本，按版本号从新到旧排列。
+     *
+     * @param namespace 已授权的命名空间
+     * @param name 工作负载名称
+     * @param kind 工作负载类型
+     * @param uid 列表中该工作负载的 UID
+     * @return 可唯一定位的历史版本
+     * @throws CloudPlatformException 目标身份不完整、对象已删除或同名重建
      */
-    public List<WorkloadRevisionDTO> revisions(String namespace, String name) {
-        Resolved resolved = resolve(namespace, name);
+    public List<WorkloadRevisionDTO> revisions(String namespace, String name, String kind, String uid) {
+        // 先按类型读取线上对象并核对 UID，不能把其他同名对象的历史展示给用户。
+        Resolved resolved = resolveHistoryTarget(namespace, name, kind, uid);
         if (WorkloadConverter.KIND_DEPLOYMENT.equals(resolved.kind())) {
-            String current = annotationOf(resolved.object(), REVISION_ANNOTATION);
-            return deploymentRevisions(listReplicaSets(namespace), name, current);
+            // 当前版本取 Deployment 自身的注解，历史版本取所属 ReplicaSet 的注解。
+            return deploymentRevisions(listReplicaSets(namespace), resolved.object());
         }
-        return workloadRevisions(listControllerRevisions(namespace), name, templateOf(resolved.object()));
+        // 仅比较当前控制器的历史模板和线上模板。
+        return workloadRevisions(listControllerRevisions(namespace), resolved.object());
     }
 
     /**
-     * 回滚到指定版本：取该版本的 pod 模板覆盖到线上对象后写回。**只写工作负载本身** ——
-     * 与 {@code kubectl rollout undo} 同语义（Deployment 不去改 RS，新版本号由控制器继续往下发）。
+     * 取指定版本的 Pod 模板覆盖当前工作负载，历史资源本身保持不变。
      *
-     * @throws CloudPlatformException 版本不存在（被清理了，或本来就没有）
+     * @param namespace 已授权的命名空间
+     * @param name 工作负载名称
+     * @param kind 工作负载类型
+     * @param uid 查询历史时选定的工作负载 UID
+     * @param revision 目标版本号
+     * @param assertMutable 用本次读取的线上对象检查是否允许修改
+     * @return 集群写入后的工作负载
+     * @throws CloudPlatformException 目标已变更、版本不可用或写入校验拒绝
      */
-    public WorkloadDTO rollback(String namespace, String name, long revision) {
-        Resolved resolved = resolve(namespace, name);
+    public WorkloadDTO rollback(String namespace, String name, String kind, String uid, long revision,
+                                Consumer<WorkloadDTO> assertMutable) {
+        // 弹窗打开后对象可能已经重建，提交时必须重新核对列表中选定的 UID。
+        Resolved resolved = resolveHistoryTarget(namespace, name, kind, uid);
+        // 受管检查与写入使用同一次读取的对象，避免按名称重新查到另一种控制器。
+        assertMutable.accept(toWorkloadDto(resolved));
+        // 两类历史来源分别沿用列表的归属和重号筛选规则。
         PodTemplateSpec target = WorkloadConverter.KIND_DEPLOYMENT.equals(resolved.kind())
-                ? deploymentRevisionTemplate(listReplicaSets(namespace), name, revision)
-                : controllerRevisionTemplate(listControllerRevisions(namespace), name, resolved.kind(), revision);
+                ? deploymentRevisionTemplate(listReplicaSets(namespace), resolved.object(), revision)
+                : controllerRevisionTemplate(listControllerRevisions(namespace), resolved.object(), revision);
         if (target == null) {
             throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST,
-                    "工作负载「" + name + "」没有版本 " + revision + " 的历史记录"
-                            + "（可能已被控制器回收，或被清理策略删除）");
+                    "工作负载「" + name + "」没有版本 " + revision + " 的可用历史记录"
+                            + "（记录可能已被清理或版本号重复）");
         }
+        // 替换模板前克隆当前对象，保留回滚前的副本数、更新策略和模板用于校验。
         HasMetadata previous = Serialization.clone(resolved.object());
         setTemplate(resolved.object(), target);
+        // 回滚只改当前工作负载的模板，写入前仍执行本次请求配置的检查。
         return applyAndRevert(resolved, previous);
+    }
+
+    /** 历史和回滚只读取指定类型。旧 UID 不能用于同名新对象，缺少身份的请求也不回退到按名查找。 */
+    private Resolved resolveHistoryTarget(String namespace, String name, String kind, String uid) {
+        if (!StringUtils.hasText(namespace) || !StringUtils.hasText(name)
+                || !StringUtils.hasText(kind) || !StringUtils.hasText(uid)) {
+            throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,
+                    "请刷新工作负载列表后重新选择对象");
+        }
+        String type = kind.toLowerCase(Locale.ROOT);
+        HasMetadata live = switch (type) {
+            case WorkloadConverter.KIND_DEPLOYMENT ->
+                    client.apps().deployments().inNamespace(namespace).withName(name).get();
+            case WorkloadConverter.KIND_STATEFULSET ->
+                    client.apps().statefulSets().inNamespace(namespace).withName(name).get();
+            case WorkloadConverter.KIND_DAEMONSET ->
+                    client.apps().daemonSets().inNamespace(namespace).withName(name).get();
+            default -> throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION, "不支持的工作负载类型");
+        };
+        ObjectMeta meta = live == null ? null : live.getMetadata();
+        if (meta == null || !uid.equals(meta.getUid()) || !type.equalsIgnoreCase(live.getKind())
+                || !name.equals(meta.getName()) || !namespace.equals(meta.getNamespace())) {
+            throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST,
+                    "工作负载已删除或重建，请刷新列表后重新选择");
+        }
+        meta.setManagedFields(null);
+        return new Resolved(type, live);
     }
 
     /** 本命名空间全部 ReplicaSet（Deployment 版本历史用；归属过滤在纯函数里） */
@@ -464,65 +538,91 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
         return client.apps().controllerRevisions().inNamespace(namespace).list().getItems();
     }
 
-    /**
-     * Deployment 的历史版本：只认 ownerReference（controller=true, kind=Deployment, name=本工作负载）指向它的
-     * ReplicaSet，版本号取 {@code deployment.kubernetes.io/revision} 注解。没有该注解的 RS（手工建的、
-     * 或非 rollout 产生的）不计入历史。
-     *
-     * @param currentRevision Deployment 自身同名注解的值 —— 它才是"当前版本"，不是最大版本号
-     *                        （回滚后版本号还会继续涨）
-     */
-    static List<WorkloadRevisionDTO> deploymentRevisions(List<ReplicaSet> rsList, String deploymentName, String currentRevision) {
+    /** 同一属主下每个版本号必须能唯一定位一条记录。重号不展示，也不根据集群返回顺序猜测模板。 */
+    private static <T extends HasMetadata> Map<Long, T> uniqueRevisions(List<T> records, HasMetadata workload,
+                                                                        Function<T, Long> revisionOf) {
+        Map<Long, T> unique = new HashMap<>();
+        Set<Long> duplicates = new HashSet<>();
+        for (T record : records) {
+            // 先排除其他控制器和旧实例，避免它们的版本号干扰当前对象的去重。
+            if (!ownedBy(record, workload)) {
+                continue;
+            }
+            // 无法解析的版本不进入候选。先记录所有重号，遍历结束后统一移除，避免第三条又被选中。
+            Long revision = revisionOf.apply(record);
+            if (revision == null) {
+                continue;
+            }
+            T previous = unique.putIfAbsent(revision, record);
+            if (previous != null) {
+                duplicates.add(revision);
+            }
+        }
+        duplicates.forEach(unique::remove);
+        return unique;
+    }
+
+    /** 列表和回滚共用同一解析逻辑，版本注解缺失、格式非法或溢出时返回 null。 */
+    private static Long replicaSetRevision(ReplicaSet rs) {
+        // 仅解析 ReplicaSet 自身的版本注解，不能用 Deployment 的当前版本替代。
+        return parseRevision(annotationOf(rs, REVISION_ANNOTATION));
+    }
+
+    /** Deployment 以自身注解判定当前版本，不能用最大历史版本号代替。 */
+    static List<WorkloadRevisionDTO> deploymentRevisions(List<ReplicaSet> rsList, HasMetadata deployment) {
+        String currentRevision = annotationOf(deployment, REVISION_ANNOTATION);
+        // 先确定每个版本唯一所属的 ReplicaSet，再生成镜像摘要与变更说明。
+        Map<Long, ReplicaSet> history = uniqueRevisions(rsList, deployment, WorkloadOperations::replicaSetRevision);
         NavigableMap<Long, WorkloadRevisionDTO> byRevision = new TreeMap<>();
         Map<Long, PodTemplateSpec> templates = new HashMap<>();
-        for (ReplicaSet rs : rsList) {
-            if (!ownedBy(rs, WorkloadConverter.KIND_DEPLOYMENT, deploymentName)) {
-                continue;
-            }
-            Long rev = parseRevision(annotationOf(rs, REVISION_ANNOTATION));
-            if (rev == null) {
-                continue;
-            }
+        history.forEach((rev, rs) -> {
             PodTemplateSpec tpl = templateOf(rs);
             templates.put(rev, tpl);
             byRevision.put(rev, revision(rev, rs.getMetadata().getName(), rs.getMetadata().getCreationTimestamp(),
-                    annotationOf(rs, CHANGE_CAUSE_ANNOTATION), tpl,
-                    String.valueOf(rev).equals(currentRevision)));
-        }
+                    annotationOf(rs, CHANGE_CAUSE_ANNOTATION), tpl, String.valueOf(rev).equals(currentRevision)));
+        });
         return newestFirst(byRevision, templates);
     }
 
-    /**
-     * StatefulSet / DaemonSet 的历史版本：ControllerRevision 自带 {@code .revision} 数字，
-     * "当前版本"没有注解可依（控制器不写），故取 pod 模板与线上相等的那条。
-     */
-    static List<WorkloadRevisionDTO> workloadRevisions(List<ControllerRevision> revisions, String workloadName,
-                                                       PodTemplateSpec liveTemplate) {
+    /** 控制器历史允许省略补丁类型，显式声明的类型必须与属主一致。 */
+    private static Map<Long, ControllerRevision> controllerHistory(List<ControllerRevision> revisions,
+                                                                    HasMetadata workload) {
+        // 先排除其他属主和重号记录，再核对模板，避免把同号的冲突记录误当成唯一记录。
+        Map<Long, ControllerRevision> history = uniqueRevisions(revisions, workload, ControllerRevision::getRevision);
+        history.values().removeIf(record -> {
+            Object kind = switch (record.getData()) {
+                case HasMetadata typed -> typed.getKind();
+                case Map<?, ?> patch -> patch.get("kind");
+                case null, default -> null;
+            };
+            return kind != null && !workload.getKind().equalsIgnoreCase(kind.toString());
+        });
+        return history;
+    }
+
+    /** StatefulSet 和 DaemonSet 用所属 ControllerRevision 的模板与线上模板比较，标记当前版本。 */
+    static List<WorkloadRevisionDTO> workloadRevisions(List<ControllerRevision> revisions, HasMetadata workload) {
+        PodTemplateSpec liveTemplate = templateOf(workload);
+        // 两种控制器共用历史资源，只有目标实例的记录可以参与模板比较。
+        Map<Long, ControllerRevision> history = controllerHistory(revisions, workload);
         NavigableMap<Long, WorkloadRevisionDTO> byRevision = new TreeMap<>();
         Map<Long, PodTemplateSpec> templates = new HashMap<>();
-        for (ControllerRevision cr : revisions) {
-            String kind = ownerKindOf(cr, workloadName);
-            if (kind == null || cr.getRevision() == null) {
-                continue;
-            }
-            PodTemplateSpec tpl = templateFromData(cr, kind);
-            templates.put(cr.getRevision(), tpl);
-            byRevision.put(cr.getRevision(), revision(cr.getRevision(), cr.getMetadata().getName(),
-                    cr.getMetadata().getCreationTimestamp(), annotationOf(cr, CHANGE_CAUSE_ANNOTATION), tpl,
-                    tpl != null && tpl.equals(liveTemplate)));
-        }
+        history.forEach((rev, cr) -> {
+            // 原始补丁可能没有类型信息，按已核对的线上控制器类型解析。
+            PodTemplateSpec tpl = templateFromData(cr, workload.getKind());
+            templates.put(rev, tpl);
+            byRevision.put(rev, revision(rev, cr.getMetadata().getName(), cr.getMetadata().getCreationTimestamp(),
+                    annotationOf(cr, CHANGE_CAUSE_ANNOTATION), tpl, tpl != null && tpl.equals(liveTemplate)));
+        });
         return newestFirst(byRevision, templates);
     }
 
-    /** 目标版本的 pod 模板（Deployment 路）：版本不存在返回 null。返回的是副本，调用方可直接写回 */
-    static PodTemplateSpec deploymentRevisionTemplate(List<ReplicaSet> rsList, String deploymentName, long revision) {
-        for (ReplicaSet rs : rsList) {
-            if (ownedBy(rs, WorkloadConverter.KIND_DEPLOYMENT, deploymentName)
-                    && parseRevision(annotationOf(rs, REVISION_ANNOTATION)) == revision) {
-                return withoutPodTemplateHash(templateOf(rs));
-            }
-        }
-        return null;
+    /** 从当前 Deployment 的唯一目标版本提取模板副本，无可用记录时返回 null。 */
+    static PodTemplateSpec deploymentRevisionTemplate(List<ReplicaSet> rsList, HasMetadata deployment, long revision) {
+        // 与历史列表共用属主与版本筛选，跳过缺失或无法解析的版本注解。
+        Map<Long, ReplicaSet> history = uniqueRevisions(rsList, deployment, WorkloadOperations::replicaSetRevision);
+        // 复制目标模板并移除副本集专用的哈希标签，避免将控制器内部字段写回 Deployment。
+        return withoutPodTemplateHash(templateOf(history.get(revision)));
     }
 
     /**
@@ -544,15 +644,13 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
     /** Deployment 控制器打在 ReplicaSet pod 模板上的内部标签 */
     private static final String POD_TEMPLATE_HASH_LABEL = "pod-template-hash";
 
-    /** 目标版本的 pod 模板（STS/DS 路）：版本不存在返回 null */
-    static PodTemplateSpec controllerRevisionTemplate(List<ControllerRevision> revisions, String workloadName,
-                                                      String kind, long revision) {
-        for (ControllerRevision cr : revisions) {
-            if (Long.valueOf(revision).equals(cr.getRevision()) && ownerKindOf(cr, workloadName) != null) {
-                return templateFromData(cr, normalizedKind(kind));
-            }
-        }
-        return null;
+    /** StatefulSet 或 DaemonSet 的目标版本必须唯一，并且归当前工作负载所有。 */
+    static PodTemplateSpec controllerRevisionTemplate(List<ControllerRevision> revisions, HasMetadata workload,
+                                                      long revision) {
+        Map<Long, ControllerRevision> history = controllerHistory(revisions, workload);
+        ControllerRevision target = history.get(revision);
+        // 只解析已核对属主和版本的目标，其他历史模板不参与写入。
+        return target == null ? null : templateFromData(target, workload.getKind());
     }
 
     /**
@@ -579,37 +677,24 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
             StatefulSet sts = Serialization.unmarshal(Serialization.asJson(data), StatefulSet.class);
             return sts.getSpec() != null ? sts.getSpec().getTemplate() : null;
         } catch (Exception e) {
-            log.warn("ControllerRevision「{}」的 data 解析失败（kind={}）：{}",
-                    cr.getMetadata() != null ? cr.getMetadata().getName() : "?", kind, e.getMessage());
+            log.warn("ControllerRevision 数据解析失败，资源类型={}，异常类型={}",
+                    kind, e.getClass().getSimpleName());
             return null;
         }
     }
 
-    /** 该 CR 属于本工作负载则回其 K8s Kind（StatefulSet/DaemonSet），否则 null */
-    private static String ownerKindOf(ControllerRevision cr, String workloadName) {
-        if (ownedBy(cr, WorkloadConverter.KIND_STATEFULSET, workloadName)) {
-            return K8S_KIND_STATEFULSET;
-        }
-        return ownedBy(cr, WorkloadConverter.KIND_DAEMONSET, workloadName) ? K8S_KIND_DAEMONSET : null;
-    }
-
-    private static final String K8S_KIND_STATEFULSET = "StatefulSet";
-    private static final String K8S_KIND_DAEMONSET = "DaemonSet";
-
-    private static String normalizedKind(String kind) {
-        return WorkloadConverter.KIND_DAEMONSET.equalsIgnoreCase(kind) ? WorkloadConverter.KIND_DAEMONSET
-                : WorkloadConverter.KIND_STATEFULSET;
-    }
-
-    /** 归属判据：ownerReference 里有一条 controller=true 且 kind/name 都对上（等价于 kubectl 的 ControllerRef 判据） */
-    private static boolean ownedBy(HasMetadata obj, String kind, String name) {
-        if (obj == null || obj.getMetadata() == null || obj.getMetadata().getOwnerReferences() == null) {
+    /** 仅接受同一命名空间、同一控制器实例的历史，UID 缺失时不能按同名对象处理。 */
+    private static boolean ownedBy(HasMetadata record, HasMetadata workload) {
+        ObjectMeta meta = record == null ? null : record.getMetadata();
+        ObjectMeta owner = workload.getMetadata();
+        if (meta == null || meta.getOwnerReferences() == null || owner == null
+                || !StringUtils.hasText(owner.getUid()) || !Objects.equals(owner.getNamespace(), meta.getNamespace())) {
             return false;
         }
-        for (OwnerReference o : obj.getMetadata().getOwnerReferences()) {
-            if (Boolean.TRUE.equals(o.getController())
-                    && kind.equalsIgnoreCase(o.getKind())
-                    && name.equals(o.getName())) {
+        for (OwnerReference ref : meta.getOwnerReferences()) {
+            if (ref != null && Boolean.TRUE.equals(ref.getController())
+                    && workload.getKind().equalsIgnoreCase(ref.getKind())
+                    && owner.getName().equals(ref.getName()) && owner.getUid().equals(ref.getUid())) {
                 return true;
             }
         }
@@ -741,6 +826,7 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
      * <p>status 属于服务端/其它控制器，清掉再提交（避免把读到的旧状态当成我们的声明写回去）。
      */
     private WorkloadDTO applyAndRevert(Resolved resolved, HasMetadata previous) {
+        // 以变更前的副本和修改后的线上对象执行检查，通过后才清除服务端维护的元数据。
         checkedUpdate(previous, resolved.object());
         ObjectMeta meta = metaOf(resolved.object());
         meta.setManagedFields(null);

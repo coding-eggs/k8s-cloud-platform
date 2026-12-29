@@ -11,7 +11,7 @@ import java.util.List;
  * 权限表按服务内路径匹配，转发也按它拼上游路径，两边不可能对不上。
  *
  * @param routes                   书写顺序无关，解析按外部前缀最长优先
- * @param permissionReloadInterval 权限表定时重载间隔（权限点管理页改行后，网关最迟这么久生效）
+ * @param permissionReloadInterval 网关定时重载权限表的间隔，用于补偿漏收的通知或上次读取失败
  * @param publicPaths              不需登录、不判权限、也不解析 Bearer 的路径（ant 模式，按 platform-api 的服务内路径匹配；
  *                                 照抄 api 的 spring.security.ignore-urls）
  */

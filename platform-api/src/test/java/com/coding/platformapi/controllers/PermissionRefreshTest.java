@@ -1,51 +1,53 @@
 package com.coding.platformapi.controllers;
 
-import com.coding.common.components.permission.PermissionRegistry;
 import com.coding.data.models.auth.PlatformPermission;
+import com.coding.platformapi.models.PermissionCreated;
 import com.coding.platformapi.models.PermissionPointRequest;
 import com.coding.platformapi.services.PermissionService;
 import org.junit.jupiter.api.Test;
-import org.mockito.InOrder;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
-import static com.coding.platformapi.controllers.PermissionController.Refresh.*;
-import static org.assertj.core.api.Assertions.*;
-import static org.mockito.Mockito.*;
 
-/** 验证权限修改后的刷新通知与操作结果。 */
+import static com.coding.platformapi.models.PermissionRefresh.NOTIFIED;
+import static com.coding.platformapi.models.PermissionRefresh.NOT_REQUIRED;
+import static com.coding.platformapi.models.PermissionRefresh.PENDING;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/** 验证权限接口的响应结构和异常传播，通知时机由权限写入事务测试覆盖。 */
 class PermissionRefreshTest {
     private final PermissionService service = mock();
-    private final StringRedisTemplate redis = mock();
-    private final PermissionController controller = new PermissionController(service, redis);
+    private final PermissionController controller = new PermissionController(service);
 
-    @Test void apiMutationPreservesTheCreatedRowAndSignalsAfterSuccess() {
+    @Test
+    void apiMutationPreservesTheCreatedRowAndRefreshStatus() {
         PermissionPointRequest request = new PermissionPointRequest();
         PlatformPermission row = new PlatformPermission();
         row.setId("p");
         row.setDomain("API");
-        when(service.create(request)).thenReturn(row);
-        when(redis.convertAndSend(PermissionRegistry.RELOAD_CHANNEL,"reload")).thenReturn(2L);
-        PermissionController.Created result = controller.create(request).getData();
-        InOrder ordered = inOrder(service, redis);
-        ordered.verify(service).create(request);
-        ordered.verify(redis).convertAndSend(PermissionRegistry.RELOAD_CHANNEL,"reload");
+        when(service.create(request)).thenReturn(new PermissionCreated(row, NOTIFIED));
+        PermissionCreated result = controller.create(request).getData();
         JsonNode json = JsonMapper.builder().build().valueToTree(result);
         assertThat(json.path("id").asString()).isEqualTo("p");
+        assertThat(json.has("permission")).isFalse();
         assertThat(json.path("refresh").asString()).isEqualTo("NOTIFIED");
     }
 
-    @Test void nonApiChangeAndFailedWriteNeverPublish() {
+    @Test
+    void nonApiChangeAndFailedWriteStayDistinct() {
         PermissionPointRequest request = new PermissionPointRequest();
-        when(service.update(request)).thenReturn(false).thenThrow(new IllegalStateException("rollback"));
+        when(service.update(request)).thenReturn(NOT_REQUIRED).thenThrow(new IllegalStateException("rollback"));
         assertThat(controller.update(request).getData()).isEqualTo(NOT_REQUIRED);
         assertThatThrownBy(() -> controller.update(request)).isInstanceOf(IllegalStateException.class);
-        verifyNoInteractions(redis);
     }
 
-    @Test void manualRefreshReportsNoSubscribersAndRedisFailure() {
-        when(redis.convertAndSend(PermissionRegistry.RELOAD_CHANNEL,"reload"))
-                .thenReturn(0L).thenThrow(new IllegalStateException("offline")).thenReturn(1L);
+    @Test
+    void manualRefreshPreservesPendingAndNotifiedResults() {
+        when(service.reload()).thenReturn(PENDING, PENDING, NOTIFIED);
         assertThat(controller.reload().getData()).isEqualTo(PENDING);
         assertThat(controller.reload().getData()).isEqualTo(PENDING);
         assertThat(controller.reload().getData()).isEqualTo(NOTIFIED);

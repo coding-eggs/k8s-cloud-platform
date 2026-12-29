@@ -66,7 +66,7 @@ public final class ComponentDiagnostics {
             // 调用方带有副本快照，先核对控制器当前状态，再按归属定位异常 Pod。
             return new ComponentHealth(t.code(), diagnose(t, controller(t)));
         } catch (RuntimeException e) {
-            log.warn("无法诊断组件 {}/{}", t.namespace(), t.name(), e);
+            log.warn("无法诊断组件 {}/{}，异常类型={}", t.namespace(), t.name(), e.getClass().getSimpleName());
             return new ComponentHealth(t.code(), List.of(new Issue("UNKNOWN", "无法读取副本状态，请重新探测。")));
         }
     }
@@ -100,7 +100,7 @@ public final class ComponentDiagnostics {
                 default -> throw new IllegalArgumentException("不支持的工作负载类型");
             });
         } catch (RuntimeException e) {
-            log.warn("读取组件工作负载列表失败 {}/{}", scope.namespace(), scope.kind(), e);
+            log.warn("读取组件工作负载列表失败 {}/{}，异常类型={}", scope.namespace(), scope.kind(), e.getClass().getSimpleName());
             return Optional.empty();
         }
     }
@@ -121,7 +121,7 @@ public final class ComponentDiagnostics {
                 Controller workload = new Controller(meta.getUid(), live.ready(), live.desired(), live.desired());
                 issues.addAll(diagnose(current, workload));
             } catch (RuntimeException e) {
-                log.warn("无法诊断组件 {}/{}", t.namespace(), meta.getName(), e);
+                log.warn("无法诊断组件 {}/{}，异常类型={}", t.namespace(), meta.getName(), e.getClass().getSimpleName());
                 issues.add(new Issue("UNKNOWN", "无法读取副本详情，请重新探测。"));
             }
         }
@@ -321,7 +321,7 @@ public final class ComponentDiagnostics {
             // 没有对应节点问题的 Pod 继续根据调度与容器状态诊断。
             collectNodeIssues(client.nodes().list().getItems(), result);
         } catch (RuntimeException e) {
-            log.warn("无法读取节点状态，仅根据 Pod 状态诊断", e);
+            log.warn("无法读取节点状态，仅根据 Pod 状态诊断，异常类型={}", e.getClass().getSimpleName());
         }
         return result;
     }

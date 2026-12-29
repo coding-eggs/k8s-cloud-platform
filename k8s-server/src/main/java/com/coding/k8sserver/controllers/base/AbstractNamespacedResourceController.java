@@ -27,24 +27,15 @@ import org.springframework.web.bind.annotation.RequestParam;
 import java.util.List;
 
 /**
- * 命名空间域资源 controller 统一基类：6 个标准端点（list/get/yaml/create/update/delete）
- * 与访问流程（身份解析 → 边界校验 → client 选择）只在此写一次。
- * <p>
- * 具体 controller 只提供 URL 前缀（{@code @RequestMapping}）与 {@link #resourceType()}；
- * 端点形态不一致的需求（如 Pod 日志流式）在子类中以新增方法扩展，create/update 可按产品语义覆写拒绝。
- * <p>
- * list 走 POST /list + body（clusterId/namespace/labelSelector），其余端点保持 query 参数形态。
+ * 命名空间级资源的通用接口，统一解析身份、校验访问边界并选择 Kubernetes 客户端。
+ * 子类指定路径和资源类型，可扩展资源专属操作以及创建、更新和删除前后的检查。
  *
  * <h2>访问边界（{@link AccessBoundary}）</h2>
- * 本基类默认声明 {@link AccessBoundary#TENANT}：租户 token 的 tenantId 以 JWT claim 为唯一来源，
- * admin token（token 无 {@code tenantInfo}）必须显式传 tenantId 代操作；两者都要过分配表三元组
- * (tenantId, clusterId, namespace) 校验，并据此选 tenant client（最小权限，K8s RBAC 第二道闸）或 admin client。
+ * 默认使用 {@link AccessBoundary#TENANT}。令牌已绑定租户时，按其租户、集群和命名空间核对分配，
+ * 使用租户客户端。未绑定租户的平台身份使用管理端客户端，已分配空间还需核对实际归属和命名空间 UID。
  * <p>
- * 命名空间自身的约束资源覆写为 {@link AccessBoundary#PLATFORM}：
- * 它们由平台在「尚未分配给任何租户」的命名空间上创建，走租户边界会被分配表直接拒
- * （见 {@code ResourceQuotaController} / {@code LimitRangeController}）。
- * 该取值由 {@code BoundaryAuthorizationManager} 在请求期要求 {@code PLATFORM_SCOPE}，
- * 因此"免分配表校验"的路径不可能被租户触达 —— 不需要再靠挂载位置（前缀）来保证。
+ * {@link AccessBoundary#PLATFORM} 要求平台身份。单个命名空间操作仍核对目标空间归属，
+ * 跨空间列表则只按平台身份和集群登记信息选择客户端。
  */
 public abstract class AbstractNamespacedResourceController<T extends BaseResources> implements AccessBoundaryAware {
 
@@ -81,23 +72,21 @@ public abstract class AbstractNamespacedResourceController<T extends BaseResourc
     /**
      * 跨全部命名空间列举（平台侧）。与 {@link #list} 的分工：
      * <ul>
-     *   <li>{@code /list}：namespace 必填。租户调用方走分配表三元组，平台调用方代操作需显式 tenantId。</li>
-     *   <li>{@code /list-all}：<b>不接受租户调用方</b>（{@code resolvePlatformNamespacedAccess} 里的平台侧身份
-     *       校验会拒），也<b>不校验分配表</b> —— 它按定义就要覆盖"不属于任何租户的命名空间"（kube-system 等）。</li>
+     *   <li>{@code /list} 要求命名空间。平台身份可省略租户，显式指定时需与当前分配一致。</li>
+     *   <li>{@code /list-all} 仅允许平台身份访问已登记集群，范围包含未分配给租户的命名空间。</li>
      * </ul>
-     * 端点对<b>所有</b>命名空间级资源都存在，闸门只有两个，且都不在这里：
-     * "本资源支不支持"由 {@link NamespacedOperations#listAll} 的实现决定（未实现 → OPERATION_NOT_SUPPORTED），
-     * "要不要对外暴露"由 platform-api 的权限表决定（没配码就没有可达路径）。
+     * 具体资源是否支持跨空间列举取决于 {@link NamespacedOperations#listAll} 的实现。
      * <p>返回项各自带自己的 namespace（converter 从对象 metadata 取），<b>不</b>统一回填。
      */
     @PostMapping("/list-all")
     @Operation(summary = "跨全部命名空间列举（平台侧）")
     public ResponseData<List<T>> listAll(@RequestBody T body) {
         String clusterId = body.getClusterId();
-        //平台侧身份校验在这里：租户 token 不持 PLATFORM_SCOPE → 直接拒（fail-closed）
+        // 跨空间列表不按单个分配记录过滤，先核对平台身份及集群登记。
         AccessContext ctx = accessResolver.resolvePlatformNamespacedAccess(clusterId);
-        //adminMode=true ⇒ ops() 取的是 admin client（租户 SA 无集群范围 list 权限，只能用 admin）
+        // 使用平台访问上下文选择管理端客户端。
         NamespacedOperations<T> adminOps = ops(ctx, clusterId);
+        // 按两类选择器跨空间列举，每项保留资源自身的命名空间。
         List<T> items = adminOps.listAll(body.getLabelSelector(), body.getFieldSelector());
         items.forEach(item -> {
             stampCluster(item, clusterId);
@@ -117,7 +106,9 @@ public abstract class AbstractNamespacedResourceController<T extends BaseResourc
     public ResponseData<List<T>> list(@RequestBody T body) {
         String clusterId = body.getClusterId();
         String namespace = body.getNamespace();
+        // 按当前资源的访问边界核对身份和目标空间，后续读操作只使用解析出的上下文。
         AccessContext ctx = resolve(body.getTenantId(), clusterId, namespace);
+        // 在单个空间内同时应用标签和字段选择器，租户路径使用租户凭据。
         List<T> items = ops(ctx, clusterId).list(namespace, body.getLabelSelector(), body.getFieldSelector());
         items.forEach(item -> {
             stamp(item, clusterId, namespace, ctx.tenantId());
@@ -141,9 +132,13 @@ public abstract class AbstractNamespacedResourceController<T extends BaseResourc
                                @RequestParam(required = false) String tenantId,
                                @RequestParam String clusterId,
                                @RequestParam String namespace) {
+        // 先核对目标空间归属，平台访问时也不能用请求参数任意指定所属租户。
         AccessContext ctx = resolve(tenantId, clusterId, namespace);
+        // 按访问模式选择客户端，读取范围限定在刚才核对过的空间内。
         T item = ops(ctx, clusterId).get(namespace, name);
+        // 查询结果回填核实后的租户，平台访问未分配空间时该值可为空。
         stamp(item, clusterId, namespace, ctx.tenantId());
+        // 依据返回对象本身的元数据识别受管来源，供详情页展示。
         stampManaged(item, clusterId, namespace);
         return new ResponseData<>(item);
     }
@@ -180,10 +175,15 @@ public abstract class AbstractNamespacedResourceController<T extends BaseResourc
     public ResponseData<T> create(@RequestParam(required = false) String tenantId,
                                   @RequestParam String clusterId,
                                   @RequestBody T body) {
+        // 核对请求体与请求参数中的集群和租户，先将确认的身份写回请求体。
         AccessContext ctx = resolveWrite(tenantId, clusterId, body);
+        // 资源专属的创建前处理可以补齐集群信息，处理失败时不发起创建。
         beforeCreate(body, clusterId);
+        // 沿用已核实的访问模式创建资源，租户模式使用租户服务账号。
         T item = ops(ctx, clusterId).create(body);
+        // 在创建后的扩展处理前，先把集群、空间和实际租户写回返回对象。
         stamp(item, clusterId, body.getNamespace(), ctx.tenantId());
+        // 将创建结果交给资源专属逻辑，例如流水线会用返回的空间和名称启动监听。
         afterCreate(item, clusterId);
         return new ResponseData<>(item);
     }
@@ -229,16 +229,22 @@ public abstract class AbstractNamespacedResourceController<T extends BaseResourc
                                   @RequestParam(required = false) String tenantId,
                                   @RequestParam String clusterId,
                                   @RequestBody T body) {
+        // 先核实目标集群、租户和请求体指定的命名空间，后续检查与更新共用该上下文。
         AccessContext ctx = resolveWrite(tenantId, clusterId, body);
         // 挡住"路径是用户资源、body.name 是受管资源"的绕过：两者必须一致
         if (body.getName() != null && !body.getName().isBlank() && !body.getName().equals(name)) {
             throw new CloudPlatformException(
                     EnumResponseType.ERROR, "路径中的名称与请求体不一致");
         }
+        // 从集群读取现有对象判断是否受管，不能仅凭请求体里的标签决定是否允许更新。
         assertNotManaged(ctx, clusterId, body.getNamespace(), name);
+        // 通过受管检查后再执行资源专属的更新前处理。
         beforeUpdate(body, clusterId);
+        // 更新沿用受管检查时的访问身份，避免用不同权限执行检查和写入。
         T item = ops(ctx, clusterId).update(body);
+        // 更新结果使用已核实的租户信息，不直接沿用请求传入的租户标识。
         stamp(item, clusterId, body.getNamespace(), ctx.tenantId());
+        // 根据更新结果重新判定受管来源，避免沿用请求中携带的旧标记。
         stampManaged(item, clusterId, body.getNamespace());
         return new ResponseData<>(item);
     }
@@ -258,25 +264,25 @@ public abstract class AbstractNamespacedResourceController<T extends BaseResourc
                                      @RequestParam(required = false) String tenantId,
                                      @RequestParam String clusterId,
                                      @RequestParam String namespace) {
+        // 删除操作也要先解析租户与命名空间归属，再使用对应身份检查和执行。
         AccessContext ctx = resolve(tenantId, clusterId, namespace);
+        // 默认禁止删除受管对象，允许子类为特定资源定义删除条件。
         assertDeletable(ctx, clusterId, namespace, name);
+        // 删除沿用归属检查时确定的客户端类型和命名空间。
         ops(ctx, clusterId).delete(namespace, name);
         return new ResponseData<>();
     }
 
     /**
      * 删除前的受管校验，默认与 {@link #update} 同口径（受管则拒）。
-     *
-     * <p>之所以单独成一个钩子而不是直接在 {@code delete} 里调 {@link #assertNotManaged}：
-     * Pod 有意放行 —— 删 Pod 是"重启"，控制器会立刻重建，<b>不改变</b>工作负载的任何配置；
-     * 而工作负载本身的编辑/伸缩/暂停/改镜像/回滚/删除仍由 update 与 WorkloadController 的
-     * {@code assertNotManaged} 拦住。理由见 {@code PodController#assertDeletable}。
+     * Pod 控制器可单独放行删除。删除 Pod 不会直接修改其所属工作负载的模板，
+     * 工作负载自身的变更仍需通过受管检查。
      */
     protected void assertDeletable(AccessContext ctx, String clusterId, String namespace, String name) {
         assertNotManaged(ctx, clusterId, namespace, name);
     }
 
-    /**按 {@link #accessBoundary()} 选择解析入口：TENANT → 分配表边界；PLATFORM → 仅集群可达性 */
+    /** 核对请求参数与请求体中的集群和租户，按实际访问上下文回填写入目标。 */
     private AccessContext resolveWrite(String tenantId, String clusterId, T body) {
         String supplied = body.getTenantId();
         if ((StringUtils.hasText(supplied) && StringUtils.hasText(tenantId)
@@ -284,6 +290,7 @@ public abstract class AbstractNamespacedResourceController<T extends BaseResourc
                 && !clusterId.equals(body.getClusterId()))) {
             throw NamespaceOwnership.mismatch();
         }
+        // 优先采用请求参数中的租户，两处都未指定时由访问解析器按身份和分配记录确定。
         AccessContext ctx =
                 resolve(StringUtils.hasText(tenantId) ? tenantId : supplied, clusterId, body.getNamespace());
         body.setTenantId(ctx.tenantId());
@@ -293,6 +300,7 @@ public abstract class AbstractNamespacedResourceController<T extends BaseResourc
 
     protected AccessContext resolve(String explicitTenantId, String clusterId, String namespace) {
         if (accessBoundary() == AccessBoundary.PLATFORM) {
+            // 平台专属资源先限制调用身份，随后仍需核实单个命名空间的归属。
             accessResolver.resolvePlatformNamespacedAccess(clusterId);
         }
         return accessResolver.resolveNamespacedAccess(explicitTenantId, clusterId, namespace);
@@ -300,15 +308,13 @@ public abstract class AbstractNamespacedResourceController<T extends BaseResourc
 
     /**租户模式→tenant client（最小权限）；admin 模式（含 PLATFORM 边界）→admin client */
     protected NamespacedOperations<T> ops(AccessContext ctx, String clusterId) {
+        // 平台代管时即使解析出了所属租户，仍由 adminMode 决定使用哪种凭据。
         return ctx.adminMode()
                 ? operationsFactory.getAdminNamespacedOperation(resourceType(), clusterId)
                 : operationsFactory.getNamespacedOperation(resourceType(), clusterId, ctx.tenantId());
     }
 
-    /**D5 回填：请求上下文回写 item，使列表/查询拿到的对象可原样发回后续 update/delete。
-     *  PLATFORM 边界下 tenantId 为 null（无租户身份），等价于不回填。
-     *  子类扩展的非标准端点（同一套身份解析）复用它，避免各写一遍三字段回填。 */
-    /** 回填受管来源（前端据此置灰行内动作）。 */
+    /** 根据标签、注解和属主引用识别受管来源，供列表和详情展示。 */
     protected void stampManaged(T item, String clusterId, String namespace) {
         // 单测直接 new controller 时字段未注入（生产由 Spring 注入）；不注入时跳过回填
         if (item == null || managedResourceGuard == null) {
@@ -331,6 +337,7 @@ public abstract class AbstractNamespacedResourceController<T extends BaseResourc
         managedResourceGuard.assertMutable(live.getLabels(), live.getAnnotations(), live.getOwnerReferences());
     }
 
+    // 将已解析的目标信息写入返回对象，租户为空时也清除对象原有的租户值。
     protected void stamp(T item, String clusterId, String namespace, String tenantId) {
         if (item != null) {
             item.setClusterId(clusterId);

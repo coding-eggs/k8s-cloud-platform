@@ -1,5 +1,7 @@
 package com.coding.k8sserver.pipeline;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
 import com.coding.common.models.k8s.ResourceType;
 import com.coding.common.models.k8s.dto.PipelineRunDTO;
 import com.coding.data.mapper.k8s.K8sClusterMapper;
@@ -10,6 +12,7 @@ import com.coding.k8score.factory.KubernetesOperationsFactory;
 import com.coding.k8score.operations.pipelinerun.PipelineRunOperations;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentMatchers;
 
 import java.time.Duration;
@@ -18,6 +21,9 @@ import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -308,5 +314,22 @@ class PipelineRunOrphanSweeperTest {
         s.sweep(NOW);       // 恢复：补扫
 
         verify(ops, times(1)).listAll(null, null);
+    }
+
+    /** 上游时间格式异常时仍从当前时间计时，DEBUG 不记录上游原始字段。 */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void unreadableStartTimeFallsBackWithoutLoggingRawContent(CapturedOutput output) {
+        Logger logger = (Logger) LoggerFactory.getLogger(PipelineRunOrphanSweeper.class);
+        Level previous = logger.getLevel();
+        try {
+            logger.setLevel(Level.DEBUG);
+            Instant before = Instant.now();
+            Instant start = PipelineRunOrphanSweeper.startedAtOf(object("Running", "r12-private-time"));
+            assertThat(start).isBetween(before, Instant.now());
+            assertThat(output.getAll()).contains("startTime", "ns1/r1").doesNotContain("r12-private");
+        } finally {
+            logger.setLevel(previous);
+        }
     }
 }

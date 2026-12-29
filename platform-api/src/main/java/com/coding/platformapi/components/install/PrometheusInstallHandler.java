@@ -2,6 +2,7 @@ package com.coding.platformapi.components.install;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.platformapi.components.ComponentRecipe;
 import com.coding.platformapi.components.MonitoringStorage;
 import com.coding.platformapi.components.ReleaseSpec;
@@ -68,6 +69,7 @@ public final class PrometheusInstallHandler implements ComponentInstallHandler {
             thanos = resolveThanosInstall(request.getThanosInstall(), previous.get("thanosInstall"));
             // 源凭据必须位于配方里 Thanos 所在的命名空间。
             validateThanos(thanos, recipe.releases());
+            // 本次提交和快照回填的存储端点都不能携带账号、查询参数或片段。
             InstallSupport.requireSafeAddress("Thanos 存储", thanos.getEndpoint());
         }
         return new MonitoringInstall(request.getClusterId(), recipe, webhook, receiveUrl, thanos);
@@ -147,7 +149,7 @@ public final class PrometheusInstallHandler implements ComponentInstallHandler {
                     throw new IllegalStateException("平台告警回调地址为空");
                 }
                 if (!webhook.startsWith("http://") && !webhook.startsWith("https://")) {
-                    throw new IllegalStateException("平台告警回调地址必须以 http:// 或 https:// 开头：" + webhook);
+                    throw new IllegalStateException("平台告警回调地址必须以 http:// 或 https:// 开头");
                 }
                 String separator = webhook.contains("?") ? "&" : "?";
                 // 保留查询参数，追加集群标识供平台区分告警来源。
@@ -156,7 +158,8 @@ public final class PrometheusInstallHandler implements ComponentInstallHandler {
                 return null;
             } catch (Exception e) {
                 // 执行面已安装成功，但平台告警联动失败仍要阻止本次操作标为成功。
-                throw new IllegalStateException("组件已安装，但平台告警联动配置失败：" + e.getMessage(), e);
+                throw FailureDiagnostics.technical(EnumResponseType.ERROR,
+                        "组件已安装，但平台告警联动配置失败，请核对回调地址、凭据和集群权限", e);
             }
         }
     }

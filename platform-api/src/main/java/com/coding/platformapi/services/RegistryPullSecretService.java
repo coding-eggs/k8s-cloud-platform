@@ -1,6 +1,7 @@
 package com.coding.platformapi.services;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.pipeline.PipelineConnectionRef;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.mapper.system.PlatformCredentialMapper;
@@ -141,8 +142,8 @@ public class RegistryPullSecretService {
             }
             k8s.ensureRegistryPullSecret(clusterId, namespace, SECRET_NAME, json);
         } catch (Exception e) {
-            log.warn("集群 {} 命名空间 {} 的拉取凭据下发失败（不阻塞主流程）：{}",
-                    clusterId, namespace, e.getMessage());
+            log.warn("集群 {} 命名空间 {} 的拉取凭据下发失败（不阻塞主流程），异常类型={}",
+                    clusterId, namespace, e.getClass().getSimpleName());
         }
     }
 
@@ -164,8 +165,8 @@ public class RegistryPullSecretService {
                 k8s.ensureRegistryPullSecret(clusterId, row.getNamespace(), SECRET_NAME, json);
                 ok++;
             } catch (Exception e) {
-                log.warn("集群 {} 命名空间 {} 的拉取凭据重下发失败：{}",
-                        clusterId, row.getNamespace(), e.getMessage());
+                log.warn("集群 {} 命名空间 {} 的拉取凭据重下发失败，异常类型={}",
+                        clusterId, row.getNamespace(), e.getClass().getSimpleName());
             }
         }
         return ok;
@@ -192,7 +193,8 @@ public class RegistryPullSecretService {
             try {
                 json = dockerConfigJson(clusterId, tenantId);
             } catch (Exception ex) {
-                log.warn("租户 {} 在集群 {} 的凭据读取失败（跳过该集群）：{}", tenantId, clusterId, ex.getMessage());
+                log.warn("租户 {} 在集群 {} 的凭据读取失败（跳过该集群）",
+                        tenantId, clusterId, FailureDiagnostics.diagnostic(ex));
                 continue;
             }
             if (json == null) {
@@ -203,7 +205,8 @@ public class RegistryPullSecretService {
                     k8s.ensureRegistryPullSecret(clusterId, ns, SECRET_NAME, json);
                     ok++;
                 } catch (Exception ex) {
-                    log.warn("集群 {} 命名空间 {} 的拉取凭据重下发失败：{}", clusterId, ns, ex.getMessage());
+                    log.warn("集群 {} 命名空间 {} 的拉取凭据重下发失败，异常类型={}",
+                            clusterId, ns, ex.getClass().getSimpleName());
                 }
             }
         }
@@ -229,7 +232,9 @@ public class RegistryPullSecretService {
                 json = dockerConfigJson(clusterId, e.getKey());
             } catch (Exception ex) {
                 // 单个租户的凭据读不出来不该拖垮整轮
-                failures.add(e.getKey() + "：凭据读取失败 —— " + ex.getMessage());
+                log.warn("集群 {} 租户 {} 的拉取凭据读取失败，跳过该租户",
+                        clusterId, e.getKey(), FailureDiagnostics.diagnostic(ex));
+                failures.add(e.getKey() + "：凭据读取失败，请核对凭据配置");
                 continue;
             }
             if (json == null) {
@@ -240,7 +245,9 @@ public class RegistryPullSecretService {
                     k8s.ensureRegistryPullSecret(clusterId, ns, SECRET_NAME, json);
                     applied++;
                 } catch (Exception ex) {
-                    failures.add(e.getKey() + "/" + ns + "：" + ex.getMessage());
+                    log.warn("集群 {} 空间 {} 的拉取凭据下发失败，异常类型={}",
+                            clusterId, ns, ex.getClass().getSimpleName());
+                    failures.add(e.getKey() + "/" + ns + "：拉取凭据下发失败，请核对空间和集群状态");
                 }
             }
         }

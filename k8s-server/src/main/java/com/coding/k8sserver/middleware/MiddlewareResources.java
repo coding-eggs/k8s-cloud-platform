@@ -77,6 +77,7 @@ final class MiddlewareResources {
 
     /** 先撤销采集配置，再清理 Service。前者失败时仍继续第二步。 */
     static boolean deleteMetricsResources(KubernetesClient client, String namespace, String name) {
+        // 采集资源共用实例派生名，两个删除结果分别记录，任一未确认都需保留重试机会。
         String resourceName = MetricsResources.resourceName(name);
         boolean monitor = deleteQuietly(client, MetricsResources.SERVICE_MONITOR, namespace, resourceName);
         boolean service = tryDelete("Service",

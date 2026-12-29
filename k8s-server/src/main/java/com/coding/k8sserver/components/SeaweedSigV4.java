@@ -75,6 +75,7 @@ public final class SeaweedSigV4 {
      */
     static Map<String, String> sign(String method, String host, String canonicalPath, String canonicalQuery,
                                     byte[] payload, String accessKey, String secretKey, String amzDate) {
+        // 请求体摘要同时写入规范请求和实际请求头，二者使用相同的字节内容。
         String payloadHash = hex(sha256(payload));
         String signedHeaders = "host;x-amz-content-sha256;x-amz-date";
         String canonicalHeaders = "host:" + host + "\n"
@@ -85,12 +86,15 @@ public final class SeaweedSigV4 {
 
         String dateStamp = amzDate.substring(0, 8);
         String scope = dateStamp + "/" + REGION + "/" + SERVICE + "/aws4_request";
+        // 将规范请求的摘要与本次时间、凭据范围一起组成待签名内容。
         String stringToSign = "AWS4-HMAC-SHA256\n" + amzDate + "\n" + scope + "\n"
                 + hex(sha256(canonicalRequest.getBytes(StandardCharsets.UTF_8)));
 
+        // 按日期、区域、服务和请求类型依次派生签名密钥，顺序与上面的凭据范围一致。
         byte[] signingKey = hmac(hmac(hmac(hmac(
                         ("AWS4" + secretKey).getBytes(StandardCharsets.UTF_8), dateStamp), REGION), SERVICE),
                 "aws4_request");
+        // 用本次派生的密钥签署待签名内容，签名随 Authorization 请求头发出。
         String signature = hex(hmac(signingKey, stringToSign));
 
         Map<String, String> out = new LinkedHashMap<>();

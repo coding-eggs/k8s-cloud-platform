@@ -60,8 +60,11 @@ public final class ImageRewriter {
             // 组合写法先判：registry/repository 与 registry/image 都把「主机」和「路径」拆成了两个键，
             // 只改其中一个会拼出 `quay.io/harbor.ackcp.cloud/...` 这种拉不到的地址。
             boolean imagePair = rewriteRegistryAndImage(out, host, project);
+            // 处理 repository 单独配置或与 registry 分开配置的镜像。
             rewriteRepository(out, host, project);
+            // cert-manager 将镜像名称另行拼接，这里只改写注册表和命名空间。
             rewriteRegistryAndNamespace(out, "imageRegistry", "imageNamespace", host, project);
+            // Strimzi 使用另一组默认仓库字段，同样保留模板追加镜像名的方式。
             rewriteRegistryAndNamespace(out, "defaultImageRegistry", "defaultImageRepository", host, project);
             for (String key : IMAGE_STRING_KEYS) {
                 if ("image".equals(key) && (imagePair || hasMirroredRegistrySibling(out, host))) {

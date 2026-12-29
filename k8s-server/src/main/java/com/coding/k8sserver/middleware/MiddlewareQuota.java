@@ -33,6 +33,7 @@ final class MiddlewareQuota {
             }
             Map<String, Quantity> used = q.getStatus() == null || q.getStatus().getUsed() == null
                     ? Map.of() : q.getStatus().getUsed();
+            // 对每条配额分别用硬限制减去已用量，未设对应限制的资源项跳过。
             checkQuota(q.getSpec().getHard().get("requests.cpu"), used.get("requests.cpu"), needCpu, "CPU");
             checkQuota(q.getSpec().getHard().get("requests.memory"), used.get("requests.memory"), needMem, "内存");
             // limits 配额也要看：只配 limits 的命名空间，requests 检查会放行

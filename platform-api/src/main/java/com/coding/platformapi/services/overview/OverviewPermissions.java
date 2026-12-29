@@ -31,6 +31,7 @@ public class OverviewPermissions {
         if (t == null) {
             return false;
         }
+        // 按当前用户名和令牌租户解析权限，未取得权限集合时不展示对应统计项。
         List<String> codes = resolver.resolve(t.getUsername(), auth.hatTenantId());
         return codes != null && codes.contains(code);
     }

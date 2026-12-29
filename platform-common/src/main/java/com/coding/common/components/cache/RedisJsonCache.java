@@ -103,7 +103,7 @@ public class RedisJsonCache {
             return 1
             """, Long.class);
 
-    /** Reserve the key before reading the DB. A concurrent eviction also cancels this fill. */
+    /** 回源前先在缓存中占位，期间发生的缓存失效会同时取消本次回填。 */
     public <T> T guardedGet(String key, Duration ttl, TypeReference<T> type, Supplier<T> loader) {
         if (ttl.isNegative() || ttl.isZero()) {
             return loader.get();
@@ -118,12 +118,14 @@ public class RedisJsonCache {
             }
             if (value == null) {
                 marker = "loading:" + UUID.randomUUID();
+                // 只让成功占位的请求回填，标记随缓存键一起过期。
                 acquired = Boolean.TRUE.equals(redis.opsForValue().setIfAbsent(full, marker, ttl));
             }
         } catch (RuntimeException e) {
-            log.warn("权限缓存读取失败，回源数据库", e);
+            log.warn("权限缓存读取失败，回源数据库，异常类型={}", e.getClass().getSimpleName());
         }
         if (!acquired) {
+            // 已有其他请求占位或缓存不可用时直接回源，本次不写缓存。
             return loader.get();
         }
         T result = null;
@@ -132,9 +134,10 @@ public class RedisJsonCache {
             return result;
         } finally {
             try {
+                // 仅当占位标记仍匹配时才回填或删除，避免并发失效后写回旧权限。
                 redis.execute(COMPLETE_LOAD, List.of(full), marker, result == null ? "" : jsonMapper.writeValueAsString(result));
             } catch (RuntimeException e) {
-                log.warn("权限缓存写入失败，等待占位键到期", e);
+                log.warn("权限缓存写入失败，等待占位键到期，异常类型={}", e.getClass().getSimpleName());
             }
         }
     }
@@ -161,7 +164,7 @@ public class RedisJsonCache {
             }
         } catch (Exception e) {
             // 读失败/反序列化失败（如 DTO 改了结构）：当作未命中，直接查源，不当错误放大
-            log.warn("Redis 缓存读取失败，直接查源: {} ({})", fullKey, e.getMessage());
+            log.warn("Redis 缓存读取失败，直接回源，异常类型={}", e.getClass().getSimpleName());
             return loader.get();
         }
         T value = loader.get();
@@ -171,7 +174,7 @@ public class RedisJsonCache {
         try {
             redis.opsForValue().set(fullKey, jsonMapper.writeValueAsString(value), ttl);
         } catch (Exception e) {
-            log.warn("Redis 缓存写入失败（不影响本次结果）: {} ({})", fullKey, e.getMessage());
+            log.warn("Redis 缓存写入失败，不影响本次结果，异常类型={}", e.getClass().getSimpleName());
         }
         return value;
     }
@@ -186,7 +189,7 @@ public class RedisJsonCache {
         try {
             raw = redis.opsForValue().multiGet(fullKeys);
         } catch (Exception e) {
-            log.warn("Redis 批量读失败，按全未命中处理（{} 个键）：{}", fullKeys.size(), e.getMessage());
+            log.warn("Redis 批量读失败，按全未命中处理（{} 个键），异常类型={}", fullKeys.size(), e.getClass().getSimpleName());
             return Map.of();
         }
         if (raw == null) {
@@ -202,7 +205,7 @@ public class RedisJsonCache {
             try {
                 out.put(key, jsonMapper.readValue(value, type));
             } catch (Exception e) {
-                log.warn("Redis 缓存反序列化失败，按未命中处理: {} ({})", PREFIX + key, e.getMessage());
+                log.warn("Redis 缓存反序列化失败，按未命中处理，异常类型={}", e.getClass().getSimpleName());
             }
         }
         return out;
@@ -236,7 +239,7 @@ public class RedisJsonCache {
                 return null;
             });
         } catch (Exception e) {
-            log.warn("Redis 批量写失败（不影响本次结果，{} 个键）：{}", values.size(), e.getMessage());
+            log.warn("Redis 批量写失败（不影响本次结果，{} 个键），异常类型={}", values.size(), e.getClass().getSimpleName());
         }
     }
 }

@@ -1,10 +1,10 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.components.cache.RedisJsonCache;
 import com.coding.data.mapper.system.PlatformCredentialMapper;
 import com.coding.data.mapper.system.PlatformRegistryProjectMapper;
 import com.coding.data.models.system.PlatformCredential;
 import com.coding.data.models.system.PlatformRegistryProject;
-import com.coding.common.components.cache.RedisJsonCache;
 import com.coding.platformapi.credential.CredentialCipher;
 import com.coding.platformapi.registry.BrowseResult;
 import com.coding.platformapi.registry.CredentialRef;
@@ -21,6 +21,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -42,6 +44,8 @@ class RegistryNewerTagTest {
     /** 要抛异常的凭据 id；其余返回 answer */
     private final Set<String> failing = new HashSet<>();
     private String answer = "1.1.0";
+    private final AtomicBoolean interruptFirst = new AtomicBoolean();
+    private boolean cancelFirst;
 
     private final RegistryDialect harbor = new RegistryDialect() {
         @Override public String type() { return "HARBOR"; }
@@ -53,6 +57,12 @@ class RegistryNewerTagTest {
         }
         @Override public Optional<String> newerTag(CredentialRef c, String repository, String liveTag) {
             calls.add(c.id() + ":" + repository + ":" + liveTag);
+            if (cancelFirst && "a".equals(c.id())) {
+                throw new CancellationException("cancelled");
+            }
+            if (interruptFirst.compareAndSet(true, false)) {
+                Thread.currentThread().interrupt();
+            }
             if (failing.contains(c.id())) {
                 throw new IllegalStateException("harbor down");
             }
@@ -153,5 +163,33 @@ class RegistryNewerTagTest {
         answer = null;
 
         assertThat(svc.newerTag("harbor.x/p/app", "1", null)).isNull();
+    }
+
+    /** 连接失败时如果上层已经取消，不再尝试其他凭据。普通连接错误仍换下一条。 */
+    @Test
+    void interruptedQueryDoesNotTryAnotherCredential() {
+        when(mapper.selectAll()).thenReturn(List.of(cred("a", "harbor.x", null), cred("b", "harbor.x", null)));
+        when(projectMapper.selectAll()).thenReturn(List.of());
+        interruptFirst.set(true);
+        failing.add("a");
+        try {
+            assertThatThrownBy(() -> svc.newerTag("harbor.x/p/app", "1", null))
+                    .isInstanceOf(RuntimeException.class);
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+            assertThat(calls).containsExactly("a:p/app:1");
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
+    /** 客户端直接报告取消时，即使没有留下线程中断标记，也不能重试下一个凭据。 */
+    @Test
+    void cancellationIsNotRetriedAsAnOrdinaryConnectionFailure() {
+        when(mapper.selectAll()).thenReturn(List.of(cred("a", "harbor.x", null), cred("b", "harbor.x", null)));
+        when(projectMapper.selectAll()).thenReturn(List.of());
+        cancelFirst = true;
+        assertThatThrownBy(() -> svc.newerTag("harbor.x/p/app", "1", null))
+                .isInstanceOf(CancellationException.class);
+        assertThat(calls).containsExactly("a:p/app:1");
     }
 }

@@ -46,15 +46,19 @@ public class ObjectDiagnosticsService {
         List<String> notices = new ArrayList<>();
         Set<String> owners = new HashSet<>(Set.of(query.uid()));
         if ("deployment".equals(kind)) {
+            // 先收集由当前 Deployment 控制的 ReplicaSet UID，再用它们匹配下层 Pod。
             addChildren(owners, readList(() -> client.apps().replicaSets().inNamespace(ns).list().getItems(), "ReplicaSet", notices));
         } else if ("cronjob".equals(kind)) {
+            // 从 CronJob 的属主关系找到派生 Job，后续按 Job UID 关联执行 Pod。
             addChildren(owners, readList(() -> client.batch().v1().jobs().inNamespace(ns).list().getItems(), "Job", notices));
         }
         boolean pod = "pod".equals(kind);
         if (!pod) {
+            // 只加入控制器 UID 已被确认的 Pod，避免同名或同标签的无关资源混入。
             addChildren(owners, readList(() -> client.pods().inNamespace(ns).list().getItems(), "Pod", notices));
         }
         NonNamespaceOperation<Event, EventList, Resource<Event>> scopedEvents = client.v1().events().inNamespace(ns);
+        // 单个 Pod 直接按 UID 查询事件，控制器则读取空间内事件后按整组 UID 过滤。
         List<Event> events = readList(() -> (pod ? scopedEvents.withField("involvedObject.uid",query.uid()) : scopedEvents)
                 .list().getItems(), "Kubernetes 事件", notices);
         List<AppEventDTO> result = events.stream().filter(e -> e.getInvolvedObject() != null
@@ -85,6 +89,7 @@ public class ObjectDiagnosticsService {
             if (e.getCode() != 403) {
                 throw e;
             }
+            // 仅列举权限不足时以空列表继续收集其他事件，同时提示结果可能不完整。
             notices.add("缺少读取 " + resource + " 的权限，事件记录可能不完整。");
             return List.of();
         }

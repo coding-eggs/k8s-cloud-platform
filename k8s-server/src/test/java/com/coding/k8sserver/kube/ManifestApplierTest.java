@@ -1,13 +1,21 @@
 package com.coding.k8sserver.kube;
 
+import com.coding.k8sserver.helm.HelmResult;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
+import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
-import org.junit.jupiter.api.Test;
-
+import io.fabric8.kubernetes.client.KubernetesClientTimeoutException;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * 清单解析必须与 kubectl 同口径（YAML 1.1）。这些用例都是 2026-11-06 实测出来的差异点：
@@ -168,5 +176,30 @@ class ManifestApplierTest {
     void blankManifestYieldsNothing() {
         assertThat(ManifestApplier.parse("")).isEmpty();
         assertThat(ManifestApplier.parse(null)).isEmpty();
+    }
+
+    /** 等待失败不改变 Job 的未确认状态，也不传递连接异常和内部地址。 */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void waitFailureKeepsUnknownStatusWithoutClusterDetails(CapturedOutput output) {
+        KubernetesClient client = mock(KubernetesClient.class);
+        when(client.batch()).thenThrow(new IllegalStateException("private-cluster"));
+        HelmResult result = new ManifestApplier().waitJob(client, "job", "ns", Duration.ofMinutes(10));
+        assertThat(result.ok()).isFalse();
+        assertThat(result.exitCode()).isEqualTo(-1);
+        assertThat(result.output()).doesNotContain("private-");
+        assertThat(result.failureMessage("初始化失败")).contains("等待 Job 失败").doesNotContain("private-");
+        assertThat(output.getAll()).contains("IllegalStateException").doesNotContain("private-");
+    }
+
+    /** 原有等待超时时长仍是可展示的操作信息。 */
+    @Test
+    void timeoutKeepsSafeWaitDuration() {
+        KubernetesClient client = mock(KubernetesClient.class);
+        KubernetesClientTimeoutException timeout = mock(KubernetesClientTimeoutException.class);
+        when(client.batch()).thenThrow(timeout);
+        HelmResult result = new ManifestApplier().waitJob(client, "job", "ns", Duration.ofMinutes(10));
+        assertThat(result.exitCode()).isEqualTo(-1);
+        assertThat(result.failureMessage("初始化失败")).contains("等待 Job 超时", "600s");
     }
 }

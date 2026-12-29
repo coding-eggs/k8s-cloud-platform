@@ -106,6 +106,7 @@ public class AccountService {
      */
     public AccountChangeResult updateProfile(String username, String displayName, String email,
                                              String currentSessionId) {
+        // 先加载当前账号的完整记录，清空昵称或邮箱时也能保留其他字段。
         PlatformUser u = require(username);
         // 昵称和邮箱去掉首尾空白后再校验长度，空值会写成 null 并清除原字段。
         String name = trimToNull(displayName);
@@ -119,6 +120,7 @@ public class AccountService {
         u.setDisplayName(name);
         u.setEmail(mail);
         u.setUpdatedAt(new Date());
+        // 整行写回才能将留空的昵称或邮箱更新为 null。
         users.updateByPrimaryKey(u);
 
         // keepSessionId 传 null = 谁都别留

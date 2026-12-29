@@ -63,7 +63,7 @@ class MilvusPasswordClientTest {
     }
 
     @Test
-    void aNonZeroMilvusCodeIsReportedWithItsMessage() {
+    void aNonZeroMilvusCodeIsReportedWithoutTheResponseBody() {
         // Milvus 的错误码放在 body 里；HTTP 可能是 200，不能只看状态码
         HttpServer server = server("/v2/vectordb/users/update_password", 200,
                 "{\"code\":1100,\"message\":\"invalid password\"}", new AtomicReference<>(),
@@ -71,7 +71,7 @@ class MilvusPasswordClientTest {
         try {
             assertThatThrownBy(() -> MilvusPasswordClient.update(base(server), "root", "wrong", "new"))
                     .isInstanceOf(CloudPlatformException.class)
-                    .hasMessageContaining("invalid password")
+                    .hasMessageContaining("1100").hasMessageNotContaining("invalid password")
                     .hasMessageContaining("HTTP 200");
         } finally {
             server.stop(0);
@@ -94,7 +94,7 @@ class MilvusPasswordClientTest {
     void anUnreachableEndpointBecomesAReadableError() {
         assertThatThrownBy(() -> MilvusPasswordClient.update("http://127.0.0.1:1", "root", "old", "new"))
                 .hasMessageContaining("调用 Milvus 接口失败")
-                .hasMessageContaining("127.0.0.1:1");
+                .hasMessageNotContaining("127.0.0.1:1");
     }
 
     @Test
@@ -103,8 +103,8 @@ class MilvusPasswordClientTest {
         assertThat(MilvusPasswordClient.codeOf("")).isZero();
         assertThat(MilvusPasswordClient.codeOf("not json")).isZero();
         assertThat(MilvusPasswordClient.codeOf("{\"code\":65535}")).isEqualTo(65535);
-        assertThat(MilvusPasswordClient.brief("a\n b   c")).isEqualTo("a b c");
-        assertThat(MilvusPasswordClient.brief("x".repeat(400))).hasSize(301).endsWith("…");
+        assertThat(MilvusPasswordClient.codeOf("{\"code\":\"private-error\",\"message\":\"private-input\"}"))
+                .isZero();
     }
 
     // ==================== 夹具 ====================

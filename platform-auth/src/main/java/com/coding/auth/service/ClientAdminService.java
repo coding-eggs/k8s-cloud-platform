@@ -20,6 +20,7 @@ import org.springframework.security.oauth2.server.authorization.client.Registere
 import org.springframework.security.oauth2.server.authorization.settings.ClientSettings;
 import org.springframework.security.oauth2.server.authorization.settings.TokenSettings;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.time.Duration;
@@ -75,6 +76,7 @@ public class ClientAdminService {
 
     /** 查询 OAuth2 客户端详情。 */
     public ClientAdminView get(String id) {
+        // 按注册记录主键加载客户端，管理视图只展示密钥是否存在及其版本标识。
         return ClientViews.toView(load(id));
     }
 
@@ -118,11 +120,12 @@ public class ClientAdminService {
     }
 
     /**
-     * 删除外部客户端及其授权同意记录。
+     * 在同一事务中删除外部客户端、授权同意及授权记录，任一步失败时一起回滚。
      *
      * @param id 注册记录主键
      * @throws CloudPlatformException 客户端不存在或属于内置客户端
      */
+    @Transactional(rollbackFor = Exception.class)
     public void delete(String id) {
         RegisteredClient existing = load(id);
         if (PlatformClientSettings.isBuiltin(existing)) {
@@ -150,12 +153,13 @@ public class ClientAdminService {
         RegisteredClient.Builder b = RegisteredClient.from(existing);
         switch (which == null ? "" : which) {
             case "client" -> {
+                // 只有当前认证方式使用 client_secret 时才允许重置该凭据。
                 if (!ExternalClientAssembler.needsSecret(existing.getClientAuthenticationMethods().stream()
                         .map(ClientAuthenticationMethod::getValue).toList())) {
                     throw invalid("该客户端的认证方式不使用 client_secret");
                 }
                 out.setClientSecret(ExternalClientAssembler.newClientSecret());
-                //新密钥永不过期：老行可能带着旧页面默认的 30 天过期时间，不清掉的话重置出来的密钥可能一出生就过期
+                // 只保存新密钥的编码结果，同时清除原密钥的过期时间。
                 b.clientSecret(passwordEncoder.encode(out.getClientSecret())).clientSecretExpiresAt(null);
             }
             case "jws" -> {
@@ -163,22 +167,29 @@ public class ClientAdminService {
                 if (!ClientTokenForms.isHmac(alg)) {
                     throw invalid("当前签名算法不使用对称密钥");
                 }
+                // 根据已配置的 HMAC 算法确定新签名密钥的长度。
                 out.setJwsSecret(ClientTokenForms.randomAlnum(ClientTokenForms.jwsSecretBytes(alg)));
+                // 封装签名密钥并更新对应的 kid，保留其余客户端设置。
                 b.clientSettings(reseal(cs, out.getJwsSecret(), CLIENT_SETTING_JWS_SECRET_KEY, CLIENT_SETTING_JWS_SECRET_KID_KEY));
             }
             case "jwe" -> {
                 String keyAlg = ExternalClientAssembler.str(cs, CLIENT_SETTING_JWE_KEY_ALG_KEY);
+                // 仅启用了 JWE 且使用对称密钥管理算法的客户端可以重置加密密钥。
                 if (!ClientTokenForms.JWE.equals(ExternalClientAssembler.str(cs, CLIENT_SETTING_JWT_TYPE_KEY))
                         || !ClientTokenForms.isSymmetricJwe(keyAlg)) {
                     throw invalid("当前加密方式不使用对称密钥");
                 }
+                // 读取内容加密算法，供 dir 模式确定密钥长度。
                 String enc = ExternalClientAssembler.str(cs, CLIENT_SETTING_JWE_ENC_METHOD_KEY);
+                // 缺少内容加密算法时按默认值计算长度，再生成本次返回的明文密钥。
                 out.setJweSecret(ClientTokenForms.randomAlnum(ClientTokenForms.jweSecretBytes(keyAlg,
                         enc == null ? ClientTokenForms.DEFAULT_ENC : enc)));
+                // 将加密密钥的封装值和新 kid 一起写回，签名密钥保持原值。
                 b.clientSettings(reseal(cs, out.getJweSecret(), CLIENT_SETTING_JWE_SECRET_KEY, CLIENT_SETTING_JWE_SECRET_KID_KEY));
             }
             default -> throw invalid("未知的密钥类别 " + which);
         }
+        // 保存注册记录后才返回本次生成的明文凭据。
         repository.save(b.build());
         return out;
     }

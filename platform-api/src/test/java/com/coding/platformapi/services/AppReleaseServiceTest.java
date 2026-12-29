@@ -43,6 +43,7 @@ import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -50,6 +51,8 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.InOrder;
 import org.mockito.Mockito;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -757,6 +760,30 @@ class AppReleaseServiceTest {
         assertThatThrownBy(() -> service.create("app1", List.of("api"), Map.of(), null, "bob", "t1"))
                 .hasMessageContaining("web").hasMessageContaining("不存在的依赖或服务 api");
         verify(client, never()).render(any());
+        verify(releases, never()).insert(any());
+    }
+
+    /** 发布预检沿用可解释的业务原因，解析及传输故障不回显异常原文。 */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @ExtendWith(OutputCaptureExtension.class)
+    void previewDistinguishesBusinessHintsFromTechnicalFailures(boolean business, CapturedOutput output) {
+        live(1, Map.of("web", svc("v1")));
+        when(services.selectByApp("app1")).thenReturn(List.of(row("web", svc("v2"), false)));
+        RuntimeException failure = business ? new CloudPlatformException(1005, "工作负载规格有误")
+                : new IllegalStateException("private-credentials");
+        when(client.render(any())).thenThrow(failure);
+
+        AppReleasePreviewView preview = service.preview("app1", List.of("web"), Map.of(), "t1");
+
+        assertThat(preview.problems()).singleElement().satisfies(message -> {
+            assertThat(message).contains("发布预检失败").doesNotContain("private-");
+            if (business) {
+                assertThat(message).contains("工作负载规格有误");
+            }
+        });
+        assertThat(output.getAll()).doesNotContain("private-");
+        verify(client).render(any());
         verify(releases, never()).insert(any());
     }
 

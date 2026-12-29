@@ -140,8 +140,11 @@ public class PipelineAutoDeployService {
         if (target == null) {
             return;
         }
+        // 复核当前身份与流水线触发人一致，且仍有目标应用的发布权限。
         authorize(run);
+        // 保存本次镜像节点和目标服务的对应关系，供后续解析仓库。
         List<Binding> bindings = target.bindings();
+        // 按运行所属租户读取目标应用，随后还要核对集群和命名空间一致。
         PlatformApplication app = AppGuard.require(apps, target.appId(), run.getTenantId());
         if (!Objects.equals(run.getTenantId(), app.getTenantId())
                 || !Objects.equals(run.getClusterId(), app.getClusterId())
@@ -152,6 +155,7 @@ public class PipelineAutoDeployService {
                 || !StringUtils.hasText(app.getNamespaceUid())) {
             throw error("缺少原空间分配信息，无法安排自动部署");
         }
+        // 解析绑定节点的镜像仓库，校验自动部署目标并记录此时的线上发布号。
         int live = releases.checkAutomaticTargets(app, repositories(run, bindings));
 
         // 与应用发布执行器一样，只在 Redis 临时委托当前身份，绝不写入运行快照或数据库。
@@ -167,7 +171,9 @@ public class PipelineAutoDeployService {
         try {
             PlatformAuditLog origin = new PlatformAuditLog();
             origin.setTenantId(run.getTenantId());
+            // 结合当前认证与租户身份记录触发时的访问方式，供异步部署审计使用。
             AuditTrail.mode(origin, authentication, auth.hatTenantId());
+            // 将授权、分配标识和线上版本按运行名临时保存，过期时间不超过原令牌剩余寿命。
             redis.opsForValue().set(KEY + run.getRunName(), JSON.createObjectNode()
                     .put("viewType", origin.getViewType()).put("accessMode", origin.getAccessMode())
                     .put("requestId", AuditTrail.validId(AuditTrail.requestId()))
@@ -318,6 +324,7 @@ public class PipelineAutoDeployService {
         SecurityContextHolder.setContext(context);
         // 部署身份只用于本次操作，退出时恢复原安全上下文。
         try {
+            // 按运行记录复核触发用户、租户上下文和应用写权限，拒绝沿用已失效的授权。
             authorize(run);
             PlatformApplication app = apps.selectAccessibleById(target.appId(), run.getTenantId());
             // 再次核对应用与流水线的租户、集群和命名空间，防止旧运行部署到新分配。

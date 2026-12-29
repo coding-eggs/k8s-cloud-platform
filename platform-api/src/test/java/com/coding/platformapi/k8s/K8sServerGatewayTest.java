@@ -1,20 +1,26 @@
 package com.coding.platformapi.k8s;
 
+import com.coding.common.audit.AuditHeaders;
 import com.coding.common.audit.AuditTrail;
 import com.coding.common.exception.CloudPlatformException;
-import com.coding.common.audit.AuditHeaders;
 import com.coding.data.models.system.PlatformAuditLog;
 import com.sun.net.httpserver.HttpServer;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpMethod;
-
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -187,5 +193,101 @@ class K8sServerGatewayTest {
         })).isInstanceOf(IllegalStateException.class);
 
         assertThat(K8sServerGateway.delegatedAuthorization()).isNull();
+    }
+
+    /** 请求解析失败时不记录上游响应预览，包含流式入口和上传入口。 */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void invalidEnvelopeNeverLogsRemoteBody(CapturedOutput output) {
+        respondOn("/bad-body", 502, "private-body\nfixture");
+        assertThatThrownBy(() -> call("/bad-body"))
+                .hasMessageContaining("响应解析失败").hasMessageNotContaining("private-body");
+        assertThat(output.getAll()).doesNotContain("private-body");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"regular", "upload", "stream"})
+    @ExtendWith(OutputCaptureExtension.class)
+    void transportFailuresNeverEchoRequestDetails(String channel, CapturedOutput output) {
+        server.stop(0);
+        Map<String, String> params = Map.of("token", "private-transport");
+        assertThatThrownBy(() -> {
+            switch (channel) {
+                case "regular" -> gateway.exchange(HttpMethod.GET, "/unavailable", params, null,
+                        gateway.responseType(String.class));
+                case "upload" -> gateway.exchangeStreamBody("/upload", params, InputStream.nullInputStream(),
+                        0L, gateway.responseType(Void.class));
+                default -> gateway.streamGet("/logs", params, OutputStream.nullOutputStream());
+            }
+        }).isInstanceOfSatisfying(CloudPlatformException.class, failure -> {
+            assertThat(failure.getCode()).isEqualTo(5000);
+            assertThat(failure.getMsg()).doesNotContain("private-transport", "127.0.0.1", "IOException");
+        });
+        assertThat(output.getAll()).doesNotContain("private-transport", "http://127.0.0.1");
+    }
+
+    /** 确认对象存储只采信明确的新建回执，旧版本未带 data 时也不能误删。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"true", "false", "null", "{}", "1", "\"true\""})
+    void bucketCreationAcknowledgement(String result) {
+        respondOn("/object-storage/buckets/create", 200, "{\"code\":200,\"data\":" + result + "}");
+        K8sObjectStorageClient storage = new K8sObjectStorageClient(gateway);
+        boolean receipt = storage.createBucket("c", "http://s3.invalid", "demo");
+        assertThat(receipt).isEqualTo("true".equals(result));
+    }
+
+    /** 代理 JSON 也可能含 msg，缺少平台业务码时不能直接将其作为业务异常展示。 */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @ExtendWith(OutputCaptureExtension.class)
+    void untypedErrorPayloadDoesNotSupplyBusinessMessages(boolean stream, CapturedOutput output) {
+        respondOn("/proxy", 502, "{\"msg\":\"private-upstream\"}");
+        assertThatThrownBy(() -> {
+            if (stream) {
+                gateway.streamGet("/proxy", null, OutputStream.nullOutputStream());
+            } else {
+                call("/proxy");
+            }
+        }).isInstanceOfSatisfying(CloudPlatformException.class, error -> {
+            assertThat(error.getCode()).isEqualTo(5000);
+            assertThat(error.getMsg()).contains("k8s-server").doesNotContain("private-");
+        });
+        assertThat(output.getAll()).doesNotContain("private-");
+    }
+
+    /** 无业务码的 401 仍交给凭据重试逻辑，中间件写请求不能把缺失的码视为成功。 */
+    @Test
+    void missingCodePreservesUnauthorizedAndUnknownWriteSemantics() {
+        respondOn("/auth", 401, "{\"msg\":\"private-proxy\"}");
+        respondOn("/middleware/redis/instances", 200, "{\"msg\":\"private-proxy\"}");
+        assertThatThrownBy(() -> call("/auth")).isInstanceOf(K8sServerUnauthorizedException.class)
+                .hasMessageNotContaining("private-");
+        assertThatThrownBy(() -> new K8sMiddlewareClient(gateway).create("redis", null))
+                .isInstanceOf(MiddlewareResultUnknownException.class);
+    }
+
+    /** 非数字的代理错误码不能使上游原文变成业务提示。 */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void malformedStreamErrorCodeDoesNotExposeBody(CapturedOutput output) {
+        respondOn("/stream-error", 502, "{\"code\":\"BadGateway\",\"msg\":\"private-proxy\"}");
+        assertThatThrownBy(() -> gateway.streamGet("/stream-error", null, OutputStream.nullOutputStream()))
+                .isInstanceOfSatisfying(CloudPlatformException.class, error -> {
+                    assertThat(error.getCode()).isEqualTo(5000);
+                    assertThat(error.getMsg()).contains("502").doesNotContain("private-");
+                });
+        assertThat(output.getAll()).doesNotContain("private-");
+    }
+
+    /** 代理和执行面使用相同的 HTTP 状态时，仍保留可解析的执行面业务码和提示。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"1005", "\"1005\""})
+    void streamKeepsBusinessCodeAndHint(String code) {
+        respondOn("/stream-business", 400, "{\"msg\":\"规格有误\",\"code\":" + code + "}");
+        assertThatThrownBy(() -> gateway.streamGet("/stream-business", null, OutputStream.nullOutputStream()))
+                .isInstanceOfSatisfying(CloudPlatformException.class, error -> {
+                    assertThat(error.getCode()).isEqualTo(1005);
+                    assertThat(error.getMsg()).isEqualTo("规格有误");
+                });
     }
 }

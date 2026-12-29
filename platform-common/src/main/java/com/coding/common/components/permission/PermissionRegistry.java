@@ -82,8 +82,23 @@ public final class PermissionRegistry {
      * method 比较忽略大小写。
      */
     public Optional<Set<String>> requiredCodes(String service, String method, String path) {
+        return requiredCodes(rules, service, method, path);
+    }
+
+    /** 从同一份快照比较两个端点。只有两者命中的权限码集合非空且完全一致才返回该集合。 */
+    public Optional<Set<String>> sharedRequiredCodes(String service, String method, String path, String otherPath) {
+        // 两次匹配之间可能发生整表替换，固定读取同一份不可变规则。
+        List<Rule> snapshot = rules;
+        Optional<Set<String>> codes = requiredCodes(snapshot, service, method, path);
+        if (codes.isEmpty() || !codes.equals(requiredCodes(snapshot, service, method, otherPath))) {
+            return Optional.empty();
+        }
+        return codes;
+    }
+
+    private Optional<Set<String>> requiredCodes(List<Rule> snapshot, String service, String method, String path) {
         Set<String> codes = new LinkedHashSet<>();
-        for (Rule r : rules) {
+        for (Rule r : snapshot) {
             if (runtimeMatches(r, service, method, path)) {
                 codes.add(r.code());
             }

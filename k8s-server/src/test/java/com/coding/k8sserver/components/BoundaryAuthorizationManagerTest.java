@@ -3,6 +3,9 @@ package com.coding.k8sserver.components;
 import com.coding.common.components.jwt.PlatformJwtAuthenticationConverter;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -201,5 +204,21 @@ class BoundaryAuthorizationManagerTest {
         AuthorizationResult r = authorize(List.of(throwingMapping(), mapping(handlerMethodOf(new PlatformController()))),
                 token(PLATFORM_SCOPE));
         assertThat(r.isGranted()).isTrue();
+    }
+
+    /** 映射异常仍交给下一个处理器，拒绝日志不回显请求路径和用户标识。 */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void deniedRequestsKeepHandlerContextWithoutRawPathOrPrincipal(CapturedOutput output) throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/internal/r12-private-path");
+        Authentication principal = new UsernamePasswordAuthenticationToken("r12-private-user", "n/a", List.of());
+        for (Object target : List.of(new PlatformController(), new UndeclaredController())) {
+            BoundaryAuthorizationManager manager = new BoundaryAuthorizationManager(
+                    List.of(throwingMapping(), mapping(handlerMethodOf(target))));
+            AuthorizationResult result = manager.authorize(() -> principal, new RequestAuthorizationContext(request));
+            assertThat(result.isGranted()).isFalse();
+        }
+        assertThat(output.getAll()).contains("POST", "PlatformController", "UndeclaredController")
+                .doesNotContain("r12-private");
     }
 }

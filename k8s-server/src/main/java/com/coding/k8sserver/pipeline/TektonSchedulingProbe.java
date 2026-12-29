@@ -80,8 +80,8 @@ public class TektonSchedulingProbe {
             // 读不到 → 按 Tekton 的默认值（workspaces）＝ 不支持。
             // 这是有意的 fail-closed：退化掉缓存只是慢，而在不支持的集群上挂两块 PVC workspace
             // 会让**运行直接判失败**（taskrun.go 的 ValidateOnlyOnePVCIsUsed）
-            log.warn("读 Tekton feature-flags 失败（按默认 coschedule 处理，构建缓存会退化）：cluster={}",
-                    clusterId, e);
+            log.warn("读 Tekton feature-flags 失败（按默认 coschedule 处理，构建缓存会退化）：cluster={}，异常类型={}",
+                    clusterId, e.getClass().getSimpleName());
         }
         return new TektonSchedulingDTO(TektonScheduling.coscheduleOf(data),
                 TektonScheduling.allowsMultiplePvcWorkspaces(data));

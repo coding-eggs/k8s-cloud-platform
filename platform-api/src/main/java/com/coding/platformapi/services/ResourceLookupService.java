@@ -81,7 +81,9 @@ public class ResourceLookupService {
 
     private Results searchCluster(Query query, String kind) {
         String term = query.term();
+        // 当前租户优先，只有平台视图能使用请求中另行指定的租户。
         String tenant = requireTenant(query);
+        // 以目标租户在该集群的分配为查询上限，显式指定的命名空间只能进一步收窄。
         List<String> spaces = allocations.listByTenantAndCluster(tenant, query.clusterId()).stream()
                 .map(PlatformTenantNamespace::getNamespace)
                 .filter(name -> query.namespace() == null || query.namespace().equals(name))
@@ -98,13 +100,15 @@ public class ResourceLookupService {
             }
             String namespace = spaces.get(i);
             try {
+                // 每次只向执行面查询一个已分配空间，汇总时保留各子查询的截断标记。
                 Results result = client.names(new Query(query.clusterId(), tenant, namespace, term, kind));
                 hits.addAll(result.hits());
                 truncated |= result.truncated();
             } catch (RuntimeException ex) {
                 // 单个命名空间失败时保留已有命中项，继续检索其他命名空间。
                 partial = true;
-                log.warn("资源检索失败，集群={}，命名空间={}，资源类型={}", query.clusterId(), namespace, kind, ex);
+                log.warn("资源检索失败，集群={}，命名空间={}，资源类型={}，异常类型={}",
+                        query.clusterId(), namespace, kind, ex.getClass().getSimpleName());
             }
         }
         return results(term, hits, truncated, partial);

@@ -1,7 +1,10 @@
 package com.coding.common.components.cache;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mockito;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.connection.RedisStringCommands;
 import org.springframework.data.redis.core.RedisCallback;
@@ -165,5 +168,28 @@ class RedisJsonCacheTest {
         verify(commands, never()).set(eq(keyB), any(), any(Expiration.class), any(RedisStringCommands.SetOption.class));
         verify(commands).set(eq(keyC), eq("[\"y\"]".getBytes(StandardCharsets.UTF_8)),
                 any(Expiration.class), any(RedisStringCommands.SetOption.class));
+    }
+
+    /** 单读、单写和批量异常都不能把完整缓存键、反序列化内容或驱动原文写入日志。 */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    @SuppressWarnings("unchecked")
+    void redisFailuresDoNotLogCacheKeysOrValues(CapturedOutput output) {
+        String key = "registry:suggest:v2:r12-private-id:r12-private-image";
+        RuntimeException failure = new IllegalStateException("r12-private-driver");
+        when(valueOps.get(anyString())).thenThrow(failure).thenReturn(null).thenThrow(failure);
+        Duration ttl = Duration.ofMinutes(1);
+        assertThat(cache.get(key, ttl, STRING_LIST, () -> List.of("read"))).containsExactly("read");
+        verify(valueOps, never()).set(anyString(), anyString(), any(Duration.class));
+
+        Mockito.doThrow(failure).when(valueOps).set(anyString(), anyString(), any(Duration.class));
+        assertThat(cache.get(key, ttl, STRING_LIST, () -> List.of("write"))).containsExactly("write");
+        assertThat(cache.guardedGet(key, ttl, STRING_LIST, () -> List.of("auth"))).containsExactly("auth");
+        when(valueOps.multiGet(any())).thenThrow(failure).thenReturn(List.of("r12-private-json", "[\"ok\"]"));
+        assertThat(cache.getMany(List.of(key), STRING_LIST)).isEmpty();
+        assertThat(cache.getMany(List.of(key, "good"), STRING_LIST)).containsOnlyKeys("good");
+        Mockito.doThrow(failure).when(redis).executePipelined(any(RedisCallback.class));
+        cache.setMany(Map.of(key, List.of("test")), ttl);
+        assertThat(output.getAll()).contains("Redis", "回源", "批量").doesNotContain("r12-private");
     }
 }

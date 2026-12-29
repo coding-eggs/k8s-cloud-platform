@@ -153,7 +153,9 @@ public class AppController implements AccessBoundaryAware {
     @PostMapping("/status")
     @Operation(summary = "现读这些对象的就绪状态")
     public ResponseData<AppStatusResultDTO> status(@RequestBody AppStatusRequestDTO request) {
+        // 即使不使用返回的客户端，也要先核实应用、分配记录和线上命名空间 UID。
         targets.client(request.getContext(), request.getClusterId());
+        // 逐项检查待查询的对象是否位于目标空间，资源类型与 API 版本是否允许。
         targets.validateRefs(request.getContext(), request.getObjects());
         return new ResponseData<>(status.status(request));
     }

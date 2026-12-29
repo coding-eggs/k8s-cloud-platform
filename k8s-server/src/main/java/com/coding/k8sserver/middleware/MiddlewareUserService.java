@@ -2,6 +2,7 @@ package com.coding.k8sserver.middleware;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.middleware.MiddlewareUserCreateRequestDTO;
 import com.coding.common.models.middleware.MiddlewareUserCredentialDTO;
 import com.coding.common.models.middleware.MiddlewareUserDeleteRequestDTO;
@@ -47,6 +48,7 @@ public class MiddlewareUserService {
     /** 列出中间件实例的用户。 */
     public List<MiddlewareUserView> list(String code, MiddlewareUserListRequestDTO req) {
         MiddlewareUserAdapter adapter = adapterFor(code);
+        // 两类访问身份都先核实命名空间范围，再按实例引用交给对应产品查询。
         return adapter.list(clients.namespaced(req.getTenantId(), req.getClusterId(), req.getNamespace()),
                 ref(req.getName(), req.getNamespace(), req.getInstanceId()));
     }
@@ -54,10 +56,12 @@ public class MiddlewareUserService {
     /** 为目标中间件实例创建用户。 */
     public MiddlewareUserCredentialDTO create(String code, MiddlewareUserCreateRequestDTO req) {
         MiddlewareUserAdapter adapter = adapterFor(code);
+        // 有用户适配器也可能仅支持改密，Redis 在进入创建逻辑前拒绝。
         requireCreatable(code);
         MiddlewareUserRules.requireUsername(req.getUsername());
         MiddlewareUserRules.requirePasswordLength(req.getPassword());
 
+        // 依照目标空间选取客户端，创建账号和同步凭据都使用同一访问身份。
         KubernetesClient client = clients.namespaced(req.getTenantId(), req.getClusterId(), req.getNamespace());
         // 适配器返回"生效的口令"：Kafka 是 operator 生成的，和传进去的不一样
         String effective = adapter.create(client, ref(req.getName(), req.getNamespace(), req.getInstanceId()),
@@ -68,8 +72,8 @@ public class MiddlewareUserService {
             UsersSecret.put(client, req.getNamespace(), req.getName(),
                     req.getUsername(), password, req.getRole());
         } catch (RuntimeException e) {
-            throw new CloudPlatformException(EnumResponseType.ERROR,
-                    "账号已创建，但 Secret " + UsersSecret.name(req.getName()) + " 未更新：" + e.getMessage());
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR,
+                    "账号已创建，但凭据 Secret 同步失败，请核对凭据，勿重复创建", e);
         }
         return credential(req.getName(), req.getUsername(), password);
     }
@@ -80,20 +84,22 @@ public class MiddlewareUserService {
         requirePasswordChangeable(code);
         MiddlewareUserRules.requirePasswordLength(req.getNewPassword());
 
+        // 改密与随后核对平台凭据记录使用同一个已授权的客户端。
         KubernetesClient client = clients.namespaced(req.getTenantId(), req.getClusterId(), req.getNamespace());
         MiddlewareUserRef ref = ref(req.getName(), req.getNamespace(), req.getInstanceId());
+        // 先让产品执行改密，优先使用其返回的实际口令，未返回时才采用请求值。
         String effective = adapter.changePassword(client, ref, req.getUsername(), req.getNewPassword());
         String password = effective == null || effective.isBlank() ? req.getNewPassword() : effective;
-        // 只有平台建的账号才进 -users；内置账号的口令由适配器写回各家自己的 Secret
-        if (UsersSecret.passwords(UsersSecret.read(client, req.getNamespace(), req.getName()))
-                .containsKey(req.getUsername())) {
-            try {
-                UsersSecret.putPassword(client, req.getNamespace(), req.getName(),
-                        req.getUsername(), password);
-            } catch (RuntimeException e) {
-                throw new CloudPlatformException(EnumResponseType.ERROR,
-                        "口令已生效，但 Secret " + UsersSecret.name(req.getName()) + " 未更新：" + e.getMessage());
+        try {
+            // 读取和更新都在改密生效之后。内置账号的 Secret 由适配器维护，不新增平台账号条目。
+            Map<String, String> accounts = UsersSecret.passwords(
+                    UsersSecret.read(client, req.getNamespace(), req.getName()));
+            if (accounts.containsKey(req.getUsername())) {
+                UsersSecret.putPassword(client, req.getNamespace(), req.getName(), req.getUsername(), password);
             }
+        } catch (RuntimeException e) {
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR,
+                    "口令已生效，凭据 Secret 同步状态未确认，请核对后再操作", e);
         }
         return credential(req.getName(), req.getUsername(), password);
     }
@@ -101,6 +107,7 @@ public class MiddlewareUserService {
     /** 查询实例支持的角色。 */
     public List<String> roles(String code, MiddlewareUserListRequestDTO req) {
         MiddlewareUserAdapter adapter = adapterFor(code);
+        // 将核实后的客户端和实例引用一同传入，支持按实例动态查询角色的产品。
         return adapter.roles(clients.namespaced(req.getTenantId(), req.getClusterId(), req.getNamespace()),
                 ref(req.getName(), req.getNamespace(), req.getInstanceId()));
     }
@@ -108,6 +115,7 @@ public class MiddlewareUserService {
     /** 删除中间件实例中的指定用户。 */
     public void drop(String code, MiddlewareUserDeleteRequestDTO req) {
         MiddlewareUserAdapter adapter = adapterFor(code);
+        // Redis 只允许改密，删除前先核对产品是否提供账号删除能力。
         requireDeletable(code);
         KubernetesClient client = clients.namespaced(req.getTenantId(), req.getClusterId(), req.getNamespace());
         // 只删平台建的账号：不在 -users 里的（内置账号、别人手工建的）平台不接管
@@ -116,7 +124,9 @@ public class MiddlewareUserService {
             throw new CloudPlatformException(EnumResponseType.ERROR,
                     "账号 " + req.getUsername() + " 不是平台创建的，平台不接管（内置账号只能改口令）");
         }
+        // 先删除产品中的实际账号，调用失败时不移除平台凭据记录。
         adapter.drop(client, ref(req.getName(), req.getNamespace(), req.getInstanceId()), req.getUsername());
+        // 产品侧删除成功后，只清理当前账号在共用 Secret 中的记录。
         UsersSecret.remove(client, req.getNamespace(), req.getName(), req.getUsername());
     }
 

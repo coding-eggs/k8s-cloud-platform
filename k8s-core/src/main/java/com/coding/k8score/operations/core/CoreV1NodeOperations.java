@@ -71,14 +71,18 @@ public class CoreV1NodeOperations {
      */
     public List<NodeDTO> list(String labelSelector, String fieldSelector) {
         List<NodeDTO> nodes = readNodes(labelSelector, fieldSelector);
+        // 在已有节点信息上补充设备切片，读取不完整时仍返回基础节点列表。
         DraInventory.populate(client, nodes);
         return nodes;
     }
 
     /** 读取节点与设备切片，并将切片读取是否完整传给设备清单构造逻辑。 */
     public GpuDeviceClass.Inventory gpuInventory() {
+        // 设备目录需要全部节点，先获取节点基础信息并按需补查硬件特征。
         List<NodeDTO> nodes = readNodes(null, null);
+        // 保留切片列表的读取结果，区分请求不完整和确实没有匹配设备。
         boolean complete = DraInventory.populate(client, nodes);
+        // 结合节点供给、设备类和配额生成目录，切片读取不完整时历史规格的供给可能未知。
         return GpuDeviceClassOperations.inventory(client, nodes, complete);
     }
 
@@ -293,6 +297,7 @@ public class CoreV1NodeOperations {
                 continue;
             }
             try {
+                // 即使启用强制驱逐，也只在确认受中断预算阻止时才尝试带 UID 和版本的删除。
                 evict(pod, force);
                 result.getEvicted().add(key);
             } catch (RuntimeException ex) {

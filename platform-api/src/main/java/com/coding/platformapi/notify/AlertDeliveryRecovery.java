@@ -55,9 +55,11 @@ public class AlertDeliveryRecovery implements ApplicationRunner {
 
     /** 不等待其他实例正在发送的事件。拿锁后 SQL 再核对状态及原截止时间，防止覆盖刚写回的终态。 */
     private void recover(AlertDelivery row, Date before) {
+        // 发送和恢复以事件 ID 共用同一把锁，同一事件的各条投递记录都受它保护。
         String key = AlertDeliveryService.lockKey(row.getEventId());
         try {
             int updated = locks.withLock(key, Duration.ZERO, () -> {
+                // 写入未知状态前再次核对锁归属，更新条件还会排除已完成的投递。
                 locks.requireOwnership(key);
                 return deliveries.markUnknown(row.getId(), before, DeliveryMessages.UNKNOWN);
             });

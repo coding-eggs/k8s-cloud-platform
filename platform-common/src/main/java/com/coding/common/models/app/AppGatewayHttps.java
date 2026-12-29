@@ -1,5 +1,6 @@
 package com.coding.common.models.app;
 
+import com.coding.common.exception.BusinessValidationException;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.Locale;
 import java.util.regex.Pattern;
@@ -74,7 +75,7 @@ public final class AppGatewayHttps {
         String prefix = raw.trim();
         if (prefix.length() > 512 || !PREFIX.matcher(prefix).matches() || prefix.contains("//")
                 || (prefix + "/").contains("/./") || (prefix + "/").contains("/../")) {
-            throw new IllegalArgumentException("网关 HTTPS 路径前缀须以 / 开头，最长 512 个字符，仅支持字母、数字和 . _ ~ - /，不能包含 //、. 或 .. 路径段");
+            throw new BusinessValidationException("网关 HTTPS 路径前缀须以 / 开头，最长 512 个字符，仅支持字母、数字和 . _ ~ - /，不能包含 //、. 或 .. 路径段");
         }
         if ("/".equals(prefix)) {
             return null;

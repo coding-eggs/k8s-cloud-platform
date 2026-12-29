@@ -40,6 +40,7 @@ public class GatewayClassConverter {
         Map<String, Object> spec = new LinkedHashMap<>();
         GatewaySpecUtil.putStr(spec, "controllerName", dto.getControllerName());
         GatewaySpecUtil.putStr(spec, "description", dto.getDescription());
+        // 引用缺少名称时省略整个 parametersRef，更新时据此清除旧引用。
         GatewaySpecUtil.putNonEmpty(spec, "parametersRef", parametersRefMap(dto.getParametersRef()));
 
         res.setAdditionalProperty("spec", spec);

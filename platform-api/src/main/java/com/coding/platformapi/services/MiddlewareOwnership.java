@@ -20,11 +20,14 @@ public class MiddlewareOwnership {
     private final AuthContext auth;
 
     String owner(String cluster, String namespace) {
+        // 按集群和命名空间查询分配，校验需要时再读取实时 UID，避免同名重建导致误认。
         PlatformTenantNamespace row = NamespaceOwnership.verify(allocations.selectByClusterAndNs(cluster,namespace), null,
                 () -> AuditTrail.verifying(() -> lifecycle.namespaceUid(cluster,namespace)));
+        // 有分配时再从所属租户一侧核对记录，无法确认归属时拒绝访问。
         if (row != null && allocations.selectByTenantClusterNs(row.getTenantId(),cluster,namespace) == null) {
             throw NamespaceOwnership.mismatch();
         }
+        // 只将已验证的空间归属写入审计范围，未分配空间不附加租户。
         AuditTrail.target(row == null ? null : row.getTenantId(),cluster,namespace);
         return row == null ? null : row.getTenantId();
     }
@@ -32,6 +35,7 @@ public class MiddlewareOwnership {
     void check(PlatformMiddlewareInstance m) {
         String cluster = m.getClusterId(), ns = m.getNamespace();
         String tenant = auth.hatTenantId();
+        // 平台视图按空间分配和实时 UID 核对，租户视图按当前租户查询对应分配。
         PlatformTenantNamespace row = tenant == null
                 ? NamespaceOwnership.verify(allocations.selectByClusterAndNs(cluster, ns), m.getTenantId(),
                     () -> AuditTrail.verifying(() -> lifecycle.namespaceUid(cluster, ns)))
@@ -41,6 +45,7 @@ public class MiddlewareOwnership {
                 : !Objects.equals(row.getTenantId(),m.getTenantId()) || !row.getId().equals(m.getAllocationId())) {
             throw NamespaceOwnership.mismatch();
         }
+        // 实例和当前分配一致后，再登记实际租户、集群和空间作为审计目标。
         AuditTrail.target(m.getTenantId(),cluster,ns);
     }
 }

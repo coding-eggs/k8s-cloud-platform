@@ -48,6 +48,7 @@ public class PersistentVolumeService {
         if (tenantId == null) {
             return all; // base token（平台管理员）：不过滤
         }
+        // 先取得当前租户在目标集群的命名空间，供筛选已绑定的候选 PV。
         Set<String> owned = ownedNamespaces(tenantId, query.getClusterId());
         // 只查询有候选 PV 的空间，每个空间最多调用一次，避免逐卷跨服务请求。
         Map<String, Map<String, PersistentVolumeClaimDTO>> cache = new HashMap<>();
@@ -55,6 +56,7 @@ public class PersistentVolumeService {
                 .filter(pv -> candidate(pv, owned))
                 .filter(pv -> bound(pv, cache.computeIfAbsent(pv.getClaimNamespace(), ns -> {
                     HashMap<String, PersistentVolumeClaimDTO> claims = new HashMap<String, PersistentVolumeClaimDTO>();
+                    // 在候选卷的声明空间内一次列出 PVC，按名称索引后再核对绑定和 UID。
                     for (PersistentVolumeClaimDTO claim : k8s.list(claimQuery(tenantId, query.getClusterId(), ns))) {
                         claims.put(claim.getName(), claim);
                     }
@@ -72,6 +74,7 @@ public class PersistentVolumeService {
      */
     public PersistentVolumeDTO get(String name, String tenantId, String clusterId) {
         PersistentVolumeDTO pv = k8s.get(dto(name, tenantId, clusterId));
+        // 在返回集群级 PV 前，按当前租户复核它所绑定的 PVC 是否仍然可见。
         assertClaimVisible(pv, clusterId);
         return pv;
     }
@@ -82,7 +85,9 @@ public class PersistentVolumeService {
         if (pv == null) {
             throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST);
         }
+        // 先核对当前 PV 与所属 PVC 的双向绑定，未通过时不请求原始清单。
         assertClaimVisible(pv, clusterId);
+        // 读取同一集群中的 YAML，租户视图还要用清单内的 claimRef 复核身份。
         String yaml = k8s.yaml(dto(name, tenantId, clusterId));
         if (auth.hatTenantId() != null) {
             if (!StringUtils.hasText(yaml)) {
@@ -115,9 +120,11 @@ public class PersistentVolumeService {
             return; // 平台管理员
         }
         String claimNs = pv.getClaimNamespace();
+        // 仅对已绑定且声明属于本租户命名空间的 PV 查询实际 PVC。
         if (candidate(pv, ownedNamespaces(tenantId, clusterId))) {
             PersistentVolumeClaimDTO query = claimQuery(tenantId, clusterId, claimNs);
             query.setName(pv.getClaimName());
+            // 以实时 PVC 的 UID、绑定状态和反向卷名排除同名重建或已改绑的情况。
             if (bound(pv, k8s.get(query))) {
                 return;
             }

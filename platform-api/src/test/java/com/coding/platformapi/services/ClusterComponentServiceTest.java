@@ -25,11 +25,14 @@ import com.coding.platformapi.models.ComponentStatusDTO;
 import com.coding.platformapi.models.EditableFieldDTO;
 import com.coding.platformapi.models.TempoStorageConfig;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.script.RedisScript;
@@ -1917,5 +1920,20 @@ class ClusterComponentServiceTest {
             return 1L;
         });
         return new RedisJsonCache(redis, JsonMapper.builder().build());
+    }
+
+    /** 整批失败和单项错误都保持 UNKNOWN，状态详情和日志不能透传远端正文。 */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void probeFailuresDoNotExposeClusterMessages(CapturedOutput output) {
+        ClusterComponentService batch = svcThrowingWithGroups(new IllegalStateException("r12-private-batch"),
+                Map.of("gateway.networking.k8s.io", List.of("v1")));
+        ClusterComponentService single = svc(List.of(probe("kube-system", false, null, null, null, "r12-private-item")));
+        for (ClusterComponentService service : List.of(batch, single)) {
+            ComponentStatusDTO status = find(service.status("c1"), "metrics-server");
+            assertThat(status.getState()).isEqualTo("UNKNOWN");
+            assertThat(status.getDetail()).contains("探测失败").doesNotContain("r12-private");
+        }
+        assertThat(output.getAll()).doesNotContain("r12-private");
     }
 }

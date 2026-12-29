@@ -48,6 +48,7 @@ public class AppCopyService {
                 || apps.selectAccessibleById(source.getId(), tenantId) == null) {
             throw error("来源应用不存在或不属于当前租户");
         }
+        // 重放或新建复制请求前，都要锁住目标租户仍有效的命名空间分配。
         if (copies.lockTargetAllocation(tenantId, request.targetClusterId(), request.targetNamespace()) == null) {
             throw new CloudPlatformException(EnumResponseType.NAMESPACE_NOT_ACCESSIBLE,
                     "该租户在目标集群没有可用的命名空间分配，请重新选择");
@@ -66,14 +67,18 @@ public class AppCopyService {
             return ApplicationService.view(target);
         }
 
+        // 先确认来源仍是指定的线上版本，再把需在目标环境重新绑定的引用整理为待办。
         AppCopyBindings.Prepared draft = bindings.prepare(liveSnapshot(source, request.releaseNo()));
+        // 按复制后的服务配置复核控制面调度限制，沿用当前调用者的权限。
         controlPlane.assertAllowed(draft.services());
         ApplicationCreateRequest target = new ApplicationCreateRequest();
         target.setClusterId(request.targetClusterId());
         target.setNamespace(request.targetNamespace());
         target.setName(request.name());
+        // 在目标集群和命名空间创建应用草稿，仅写入复制后保留的应用设置。
         ApplicationView created = ApplicationService.insertDraft(apps, target, operator, tenantId,
                 draft.settings().isEmpty() ? null : AppSnapshot.JSON.writeValueAsString(draft.settings()));
+        // 按目标应用的新标识计算工作负载名称，保存服务前先检查命名冲突。
         AppWorkloadNames.requireAvailable(services, created.getClusterId(), created.getNamespace(),
                 created.getId(), created.getSlug(), draft.services().keySet());
         Date now = created.getCreatedAt();
@@ -92,6 +97,7 @@ public class AppCopyService {
         origin.setSourceReleaseNo(request.releaseNo());
         origin.setRequestId(request.requestId());
         origin.setPendingJson(draft.pendingJson());
+        // 保存复制请求、来源版本和剩余绑定项，供重复请求识别及后续资源绑定。
         copies.insert(origin);
         return created;
     }

@@ -1,37 +1,41 @@
 package com.coding.k8sserver.services;
 
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import com.coding.k8sserver.configs.GlobalExceptionHandler;
-import org.springframework.test.web.servlet.MockMvc;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import org.springframework.http.MediaType;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
-
+import com.coding.common.exception.BusinessValidationException;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.k8s.dto.*;
+import com.coding.k8score.converter.impl.workload.WorkloadConverter;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8score.factory.KubernetesOperationsFactory;
 import com.coding.k8score.operations.core.GpuQuotaRules;
 import com.coding.k8score.operations.workload.WorkloadOperations;
 import com.coding.k8sserver.components.ResourceAccessResolver;
 import com.coding.k8sserver.components.TenantSchedulingGuard;
+import com.coding.k8sserver.configs.GlobalExceptionHandler;
 import com.coding.k8sserver.controllers.namespace.WorkloadController;
 import io.fabric8.kubernetes.api.model.*;
+import io.fabric8.kubernetes.api.model.apps.*;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.dsl.AnyNamespaceOperation;
 import io.fabric8.kubernetes.client.dsl.MixedOperation;
 import io.fabric8.kubernetes.client.dsl.PodResource;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
-import io.fabric8.kubernetes.api.model.apps.*;
-import com.coding.k8score.converter.impl.workload.WorkloadConverter;
 import java.math.BigDecimal;
 import java.util.*;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+
 import static org.assertj.core.api.Assertions.*;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /** 验证工作负载的设备申请和调度校验。 */
 class WorkloadGpuServiceTest {
@@ -164,7 +168,7 @@ class WorkloadGpuServiceTest {
         WorkloadGpuService gpu = mock(WorkloadGpuService.class);
         when(access.resolveNamespacedAccess(null, "cluster", "space"))
                 .thenReturn(new ResourceAccessResolver.AccessContext(null, true));
-        IllegalArgumentException invalid = new IllegalArgumentException("容器 train 的 GPU request 必须等于 limit");
+        BusinessValidationException invalid = new BusinessValidationException("容器 train 的 GPU request 必须等于 limit");
         doThrow(invalid).when(gpu).validate(any(),eq("cluster"));
         doThrow(invalid).when(gpu).preview(any());
         MockMvc mvc = MockMvcBuilders.standaloneSetup(
@@ -343,5 +347,29 @@ class WorkloadGpuServiceTest {
         next.getSpec().getTemplate().getSpec().getContainers().get(0).setResources(null);
         service.validateUpdate("cluster", deployment("v1",1), next);
         verifyNoInteractions(clients, quotas, validations);
+    }
+
+    /** 技术异常与正常的配额拒绝沿用相同 HTTP 状态和业务码，隐藏原始资源内容。 */
+    @Test
+    void technicalGpuFailuresKeepHttpAndBusinessStatus() throws Exception {
+        ResourceAccessResolver access = mock(ResourceAccessResolver.class);
+        WorkloadGpuService gpu = mock(WorkloadGpuService.class);
+        when(access.resolveNamespacedAccess(null, "cluster", "space"))
+                .thenReturn(new ResourceAccessResolver.AccessContext(null, true));
+        IllegalArgumentException technical = new IllegalArgumentException("private-resource");
+        doThrow(technical).when(gpu).validate(any(), eq("cluster"));
+        doThrow(technical).when(gpu).preview(any());
+        WorkloadController controller = new WorkloadController(mock(KubernetesOperationsFactory.class), access, gpu,
+                mock(TenantSchedulingGuard.class), Mockito.mock(BusinessCredentials.class, Mockito.RETURNS_DEEP_STUBS));
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+        for (String path : List.of("/workloads", "/workloads/gpu-preview")) {
+            mvc.perform(post(path).param("clusterId", "cluster").contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"clusterId\":\"cluster\",\"namespace\":\"space\"}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.code").value(1005))
+                    .andExpect(jsonPath("$.msg", containsString("GPU")))
+                    .andExpect(jsonPath("$.msg", not(containsString("private-"))));
+        }
     }
 }

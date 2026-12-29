@@ -148,14 +148,14 @@ public class ObjectStorageController implements AccessBoundaryAware {
      * 建桶（幂等）。
      *
      * @param request 请求参数
-     * @return 操作状态，不携带业务数据
+     * @return 本次确实新建时返回 true，已存在时返回 false
      */
     @PostMapping("/buckets/create")
-    @Operation(summary = "建桶（幂等）")
-    public ResponseData<Void> createBucket(@RequestBody ObjectBucketRequestDTO request) {
+    @Operation(summary = "建桶（幂等），返回是否由本次请求新建")
+    public ResponseData<Boolean> createBucket(@RequestBody ObjectBucketRequestDTO request) {
         accessResolver.assertClusterAccess(request.getClusterId());
-        service.createBucket(request.getClusterId(), request.getEndpoint(), request.getBucket());
-        return new ResponseData<>();
+        // 仅用于 API 侧判定配额写入失败时是否有权清理本次新建的桶。
+        return new ResponseData<>(service.createBucket(request.getClusterId(), request.getEndpoint(), request.getBucket()));
     }
 
     /**

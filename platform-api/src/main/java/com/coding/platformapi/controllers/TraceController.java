@@ -45,6 +45,7 @@ public class TraceController {
             description = "TraceQL 过滤 resource.cluster.name / resource.service.name；缺省最近 1 小时，limit ≤ 200。"
                     + "租户用户由后端按分配表追加命名空间条件")
     public ResponseData<List<TraceSummaryDTO>> search(@RequestBody(required = false) TraceSearchRequest body) {
+        // 无查询体时沿用默认搜索条件，仍由登录身份中的租户限定可见范围。
         return new ResponseData<>(traces.search(
                 body == null ? new TraceSearchRequest() : body, auth.hatTenantId()));
     }
@@ -65,6 +66,7 @@ public class TraceController {
                                                @RequestParam(required = false) String tenantId,
                                                @RequestParam(required = false) Long start,
                                                @RequestParam(required = false) Long end) {
+        // 请求租户和登录身份分别传入，服务结合两者限定服务名的查询范围。
         return new ResponseData<>(traces.serviceNames(clusterName, namespace, start, end,
                 tenantId, auth.hatTenantId()));
     }

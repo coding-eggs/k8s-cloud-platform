@@ -53,9 +53,12 @@ public class RbacTemplateService {
         template.setBuiltIn(0);
         template.setCreatedAt(now);
         template.setUpdatedAt(now);
+        // 先保存自定义模板，后续集群同步以该模板的标识和规则为准。
         templateMapper.insert(template);
 
+        // 将已序列化的模板规则解析为调用方可查看的规则列表。
         RbacTemplateVO result = toVO(template);
+        // 尝试同步到全部启用的集群，失败的集群单独列在响应中。
         result.setSyncFailedClusters(provisioning.syncTemplateToAllEnabledClusters(template));
         return result;
     }
@@ -95,6 +98,7 @@ public class RbacTemplateService {
 
     /** 模板详情。 */
     public RbacTemplateVO get(TemplateKeyRequest req) {
+        // 先核对模板仍存在，再解析存储的规则并生成详情。
         return toVO(require(req.getId()));
     }
 
@@ -117,9 +121,12 @@ public class RbacTemplateService {
             upd.setRules(jsonMapper.writeValueAsString(new RulesPayload(req.getRules())));
         }
         upd.setUpdatedAt(new Date(System.currentTimeMillis()));
+        // 仅更新本次提供的字段，未提交规则时保留原规则。
         templateMapper.updateByPrimaryKeySelective(upd);
 
+        // 重新读取完整模板，避免把局部修改对象当作完整同步内容。
         PlatformRbacTemplate reloaded = templateMapper.selectByPrimaryKey(existing.getId());
+        // 响应按重读后的规则生成，未修改的字段也从原记录恢复。
         RbacTemplateVO result = toVO(reloaded);
         // 是否向启用的集群同步取决于请求中是否携带规则。仅修改描述时跳过同步。
         if (req.getRules() != null) {

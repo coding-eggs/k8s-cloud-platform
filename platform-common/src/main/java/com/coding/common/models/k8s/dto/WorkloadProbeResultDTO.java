@@ -9,6 +9,10 @@ import lombok.Data;
 @Schema(description = "单个工作负载的探测结果")
 @Data
 public class WorkloadProbeResultDTO {
+    /** 供执行面和平台共用的公开提示，避免把集群响应带入组件状态。 */
+    public static final String READ_FAILED = "工作负载读取失败，请检查集群连接和访问权限";
+    public static final String CONNECTION_REFUSED = "工作负载读取失败，连接被拒";
+
     @Schema(description = "是否找到目标工作负载")
     private boolean found;
     @Schema(description = "命名空间名称")

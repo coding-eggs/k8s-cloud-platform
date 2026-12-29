@@ -145,13 +145,18 @@ public final class AppServiceDesired {
                 out.put("gpuUpdateStrategy", "ReleaseFirst");
             }
         }
+        // 先校验并整理环境变量，后续启用观测时还要排查平台保留变量冲突。
         out.put("env", normalizeEnv(raw.get("env")));
+        // 根据端口和持久化开关解析数据卷路径，用它检查配置文件挂载冲突。
         List<Map<String, Object>> files = normalizeConfigFiles(raw.get("configFiles"), dataMountPath(raw, port));
         if (!files.isEmpty()) {
             out.put("configFiles", files);   // 空列表不存：否则「没有 vs 空」会被当成待发布改动
         }
+        // 结合服务端口校验暴露方式，未变更的 NodePort 可沿用原值。
         normalizeExpose(raw, port, out, previousNodePort);
+        // 只显式保存 TCP 探针，缺省或 HTTP 探针沿用默认行为。
         normalizeProbeType(raw.get("probeType"), out);
+        // 校验服务级观测配置，用数据卷挂载路径检查文件日志目录是否冲突。
         Map<String, Object> otel = normalizeOtel(raw.get("otel"), dataMountPath(raw, port));
         if (otel != null) {
             for (Map<String, Object> row : (List<Map<String, Object>>) out.get("env")) {
@@ -592,7 +597,9 @@ public final class AppServiceDesired {
 
     /** 被引用的依赖/服务 key：环境变量 + 配置文件内容（供使用方反查、移除守卫、拓扑与就绪检查）。 */
     public static Set<String> references(Map<String, Object> desired) {
+        // 从环境变量提取引用键，保留首次出现的顺序。
         Set<String> out = new LinkedHashSet<>(AppEnvResolver.references(envRows(desired)));
+        // 合并配置文件内容中的引用，避免只在文件中使用的依赖被误判为未使用。
         configFiles(desired).forEach(f -> out.addAll(AppEnvResolver.referencesIn(f.get("content"))));
         return out;
     }
@@ -619,12 +626,14 @@ public final class AppServiceDesired {
         if (affinity != null) {
             out.put("affinity", affinity);
         }
+        // 校验卷声明时保留复制流程允许暂留的槽位，后续用卷名核对挂载关系。
         List<Map<String, Object>> volumes = normalizeVolumes(raw.get("volumes"), retainedSlots);
         if (!volumes.isEmpty()) {
             out.put("volumes", volumes);
         }
         Set<String> names = new LinkedHashSet<>();
         volumes.forEach(v -> names.add(text(v.get("name"))));
+        // 用已声明的卷名校验挂载引用，同时避开数据卷、配置文件和日志目录。
         List<Map<String, Object>> mounts = normalizeVolumeMounts(raw.get("volumeMounts"), names,
                 dataMountPath(raw, integer(raw.get("port"), "端口")), files, logDir(otel));
         if (!mounts.isEmpty()) {
@@ -960,10 +969,13 @@ public final class AppServiceDesired {
                     throw bad("挂载路径 " + mountPath + " 与 " + other + " 互相覆盖");
                 }
             }
+            // 自定义挂载不能覆盖持久化数据目录。
             assertMountClear(mountPath, "持久化数据卷", dataMount);
             for (Map<String, Object> f : files) {
+                // 逐个核对配置文件的容器路径，避免卷挂载遮蔽已有文件。
                 assertMountClear(mountPath, "配置文件", text(f.get("path")));
             }
+            // 同时排除与文件日志采集目录重叠的路径。
             assertMountClear(mountPath, "日志目录", logDir);
             paths.add(mountPath);
 

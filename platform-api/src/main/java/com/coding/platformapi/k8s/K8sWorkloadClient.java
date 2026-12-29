@@ -38,23 +38,31 @@ public class K8sWorkloadClient {
         body.put("namespace", namespace);
         body.put("containerName", containerName);
         body.put("image", image);
+        // 更新镜像时通过查询串传集群和可选租户，命名空间与容器信息随请求体发送。
         return gateway.exchange(HttpMethod.POST, "/workloads/" + name + "/image", ctx(tenantId, clusterId), body,
                 gateway.responseType(WorkloadDTO.class));
     }
 
-    /**历史版本列表（新→旧）：GET /workloads/{name}/revisions?clusterId&namespace[&tenantId] */
-    public List<WorkloadRevisionDTO> revisions(String name, String tenantId, String clusterId, String namespace) {
+    /** 按集群、命名空间和用户选定的工作负载实例查询历史。 */
+    public List<WorkloadRevisionDTO> revisions(String name, String tenantId, String clusterId, String namespace,
+                                               String kind, String uid) {
         Map<String, String> params = ctx(tenantId, clusterId);
         params.put("namespace", namespace);
+        params.put("kind", kind);
+        params.put("uid", uid);
         return gateway.exchange(HttpMethod.GET, "/workloads/" + name + "/revisions", params, null,
                 gateway.listResponseType(WorkloadRevisionDTO.class));
     }
 
-    /**回滚到指定版本：POST /workloads/{name}/rollback?clusterId[&tenantId]（body 只带 namespace/revision） */
-    public WorkloadDTO rollback(String name, String tenantId, String clusterId, String namespace, Long revision) {
+    /** 回滚请求体携带目标的命名空间、类型、UID 和历史版本号。 */
+    public WorkloadDTO rollback(String name, String tenantId, String clusterId, String namespace,
+                                String kind, String uid, Long revision) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("namespace", namespace);
+        body.put("kind", kind);
+        body.put("uid", uid);
         body.put("revision", revision);
+        // 集群和可选租户仍由查询串传递，供执行面选择凭据。
         return gateway.exchange(HttpMethod.POST, "/workloads/" + name + "/rollback", ctx(tenantId, clusterId), body,
                 gateway.responseType(WorkloadDTO.class));
     }

@@ -2,6 +2,7 @@ package com.coding.k8sserver.components;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.image.ImageCatalog;
 import com.coding.common.models.image.ImageReference;
 import com.coding.common.models.k8s.dto.ImageListItemDTO;
@@ -81,8 +82,7 @@ public class ChartImageCatalogService {
     public List<ImageListItemDTO> list(String host, String project) {
         Path root = charts.root();
         if (!Files.isDirectory(root)) {
-            throw new CloudPlatformException(EnumResponseType.ERROR,
-                    "内置 chart 目录不存在：" + root);
+            throw new CloudPlatformException(EnumResponseType.ERROR, "内置 chart 目录不存在，请检查服务端配置");
         }
         List<ImageListItemDTO> out = new ArrayList<>();
         try (Stream<Path> files = Files.walk(root)) {
@@ -108,8 +108,8 @@ public class ChartImageCatalogService {
                         }
                     });
         } catch (IOException e) {
-            throw new CloudPlatformException(EnumResponseType.ERROR,
-                    "遍历内置 chart 失败：" + e.getMessage());
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR,
+                    "遍历内置 chart 失败，请检查目录及读取权限", e);
         }
         return out;
     }

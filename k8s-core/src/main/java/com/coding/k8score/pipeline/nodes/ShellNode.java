@@ -79,6 +79,7 @@ public class ShellNode implements PipelineNode {
     /** 将节点配置渲染为流水线执行片段。 */
     @Override
     public RenderedStep render(NodeContext ctx) {
+        // 预设分别提供缺省镜像和命令，用户可只覆盖其中一项。
         BuildPreset preset = BuildPreset.of(ctx.value("preset"));
         // ⚠️ 用户填了就用用户的；没填才回落到预设 —— 这是「预设只是默认值」的落点
         String image = ctx.value("image");
@@ -95,6 +96,7 @@ public class ShellNode implements PipelineNode {
         Step step = new Step();
         step.setName("run");
         step.setImage(image);
+        // 复用构建节点的路径解析规则，留空或填写「.」时使用共享工作区根目录。
         step.setWorkingDir(BuildStep.workDir(ctx.value("workDir")));
         step.setScript(script);
         // 资源上限：留空 = 一个字都不写（集群默认照旧生效）

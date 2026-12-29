@@ -107,6 +107,7 @@ public class CoreV1ResourceQuotaConverter implements CommonConverter<ResourceQuo
     /** DTO → hard（只写非 null 项；顺序与 MODELED_HARD_KEYS 一致便于比对） */
     private Map<String, Quantity> toHard(ResourceQuotaDTO dto) {
         Map<String, Quantity> hard = new LinkedHashMap<>();
+        // Pod 和 PVC 按整数计数，CPU、内存按基础单位换算，未填写的限制不写入。
         putCount(hard, "pods", dto.getPods());
         putDecimal(hard, "limits.cpu", dto.getLimitsCpu());
         putDecimal(hard, "limits.memory", dto.getLimitsMemory());

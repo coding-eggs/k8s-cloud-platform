@@ -18,7 +18,7 @@ class EsLogClientTest {
             path.set(p);
             body.set(b);
             return "{\"hits\":{\"hits\":[]}}";
-        }, "http://es:9200");
+        });
 
         client.search("otel-logs-2026.10.19", Map.of("size", 1));
 

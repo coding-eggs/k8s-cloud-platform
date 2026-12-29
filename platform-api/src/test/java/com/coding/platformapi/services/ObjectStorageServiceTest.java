@@ -18,6 +18,7 @@ import com.coding.platformapi.components.ComponentRecipeCatalog;
 import com.coding.platformapi.configs.ObjectStorageProperties;
 import com.coding.platformapi.controllers.ObjectStorageController;
 import com.coding.platformapi.k8s.K8sObjectStorageClient;
+import com.coding.platformapi.k8s.K8sServerGateway;
 import com.coding.platformapi.models.ObjectStorageBucketAnonymous;
 import com.coding.platformapi.models.ObjectStorageBucketQuota;
 import com.coding.platformapi.models.ObjectStorageBucketRef;
@@ -30,11 +31,15 @@ import com.coding.platformapi.models.ObjectStorageQuery;
 import com.coding.platformapi.models.ObjectStorageQuotaView;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.aop.aspectj.annotation.AspectJProxyFactory;
+import org.springframework.http.HttpMethod;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.context.request.RequestContextHolder;
@@ -46,6 +51,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -335,8 +341,10 @@ class ObjectStorageServiceTest {
         assertThat(captor.getValue().getQuotaBytes()).isEqualTo(1073741824L);
     }
 
+    /** 执行面确认本次创建的桶才允许补偿。 */
     @Test
     void createBucketRollsBackWhenTheQuotaCannotBeApplied() {
+        when(s3.createBucket(anyString(), anyString(), anyString())).thenReturn(true);
         when(buckets.countActiveByTenant("c1", "t_acme")).thenReturn(0);
         doThrow(new RuntimeException("boom")).when(s3)
                 .setBucketQuota(anyString(), anyString(), anyString(), anyLong());
@@ -348,6 +356,62 @@ class ObjectStorageServiceTest {
                 ComponentRecipeCatalog.seaweedS3InClusterEndpoint(),
                 ObjectStorageService.bucketName("t_acme", "logs"));
         verify(buckets, never()).insert(any());
+    }
+
+    /** 复用已有桶或旧执行面未返回创建标志时，配额失败不能删除同名桶。 */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void quotaFailureWithoutOwnershipNeverDeletesBucket(boolean missingReceipt) {
+        K8sServerGateway gateway = mock(K8sServerGateway.class);
+        Mockito.doReturn(missingReceipt ? null : Boolean.FALSE).when(gateway).exchange(
+                eq(HttpMethod.POST), eq("/object-storage/buckets/create"), isNull(), any(), any());
+        doThrow(new IllegalStateException("private-quota")).when(gateway).exchange(
+                eq(HttpMethod.POST), eq("/object-storage/buckets/quota"), isNull(), any(), any());
+        ObjectStorageService storage = new ObjectStorageService(buckets, credentials, quotas,
+                new K8sObjectStorageClient(gateway), components, clusters, properties);
+
+        CloudPlatformException failure = assertThrows(CloudPlatformException.class,
+                () -> storage.createBucket(quotaRequest(), "admin"));
+        verify(gateway, never()).exchange(any(), eq("/object-storage/buckets/delete"), any(), any(), any());
+        assertThat(failure.getCode()).isEqualTo(5000);
+        assertThat(failure.getMsg()).contains("容量", "核对").doesNotContain("已回滚", "private-quota");
+        verify(buckets, never()).insert(any());
+    }
+
+    /** 删除的回执不明确时不能宣称回滚成功，失败原文不出现在提示和日志。 */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void failedCompensationReportsUncertainty(CapturedOutput output) {
+        when(s3.createBucket(anyString(), anyString(), anyString())).thenReturn(true);
+        doThrow(new IllegalStateException("private-quota")).when(s3)
+                .setBucketQuota(anyString(), anyString(), anyString(), anyLong());
+        doThrow(new IllegalStateException("private-cleanup")).when(s3)
+                .deleteBucket(anyString(), anyString(), anyString());
+
+        assertThatThrownBy(() -> service.createBucket(quotaRequest(), "admin"))
+                .isInstanceOfSatisfying(CloudPlatformException.class, failure -> {
+                    assertThat(failure.getCode()).isEqualTo(5000);
+                    assertThat(failure.getMsg()).contains("容量", "核对").doesNotContain("已回滚", "private-");
+                });
+        assertThat(output.getAll()).doesNotContain("private-quota", "private-cleanup");
+        verify(s3).deleteBucket("c1", ComponentRecipeCatalog.seaweedS3InClusterEndpoint(),
+                ObjectStorageService.bucketName("t_acme", "logs"));
+        verify(buckets, never()).insert(any());
+    }
+
+    /** 建桶调用没有收到成功回执时，保留执行面业务码，不进入配额或补偿流程。 */
+    @Test
+    void lostCreationReceiptDoesNotGrantDeletionRights() {
+        CloudPlatformException lost = new CloudPlatformException(10017, "无法确认远端状态");
+        doThrow(lost).when(s3).createBucket(anyString(), anyString(), anyString());
+        assertThatThrownBy(() -> service.createBucket(quotaRequest(), "admin")).isSameAs(lost);
+        verify(s3, never()).deleteBucket(any(), any(), any());
+        verify(s3, never()).setBucketQuota(any(), any(), any(), any());
+        verify(buckets, never()).insert(any());
+    }
+
+    private ObjectStorageCreateBucket quotaRequest() {
+        return new ObjectStorageCreateBucket("c1", "t_acme", "logs", null, 1024L);
     }
 
     @Test
@@ -523,5 +587,38 @@ class ObjectStorageServiceTest {
         q.setTenantId(tenantId);
         q.setMaxBuckets(max);
         return q;
+    }
+
+    /** 补偿前台账已由另一请求接管，或地址已切换，都不能按同名桶删除。 */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void quotaFailureRechecksOwnershipBeforeCompensation(boolean endpointChanged) {
+        when(s3.createBucket(anyString(), anyString(), anyString())).thenReturn(true);
+        Mockito.doAnswer(call -> {
+            if (endpointChanged) {
+                when(clusters.objectStorageUrl("c1")).thenReturn("https://other.invalid");
+            } else {
+                when(buckets.selectActiveByBucket(anyString(), anyString()))
+                        .thenReturn(row("other", "t_acme", "logs"));
+            }
+            throw new IllegalStateException("private-quota");
+        }).when(s3).setBucketQuota(anyString(), anyString(), anyString(), anyLong());
+
+        assertThatThrownBy(() -> service.createBucket(quotaRequest(), "admin"))
+                .hasMessageContaining("核对").hasMessageNotContaining("已回滚");
+        verify(s3, never()).deleteBucket(any(), any(), any());
+        verify(buckets, never()).insert(any());
+    }
+
+    /** 建桶后存储地址变化时，不能向其他同名桶写配额或发起删除。 */
+    @Test
+    void changedEndpointBeforeQuotaStopsBothWrites() {
+        when(clusters.objectStorageUrl("c1")).thenReturn("https://original.invalid", "https://other.invalid");
+        when(s3.createBucket(anyString(), anyString(), anyString())).thenReturn(true);
+        assertThatThrownBy(() -> service.createBucket(quotaRequest(), "admin"))
+                .hasMessageContaining("核对").hasMessageNotContaining("已回滚");
+        verify(s3, never()).setBucketQuota(any(), any(), any(), any());
+        verify(s3, never()).deleteBucket(any(), any(), any());
+        verify(buckets, never()).insert(any());
     }
 }

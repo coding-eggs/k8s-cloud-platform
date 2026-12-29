@@ -2,6 +2,7 @@ package com.coding.platformapi.components.install;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.k8s.GatewayListenerRules;
 import com.coding.common.models.k8s.dto.GatewayListenerDTO;
 import com.coding.common.models.k8s.dto.ReleaseInstallSpecDTO;
@@ -183,6 +184,7 @@ public final class HarborInstallHandler implements ComponentInstallHandler {
             String gcNote = refreshHarborGcSchedule(task, harbor);
             // 保留网关和垃圾回收提示的优先顺序，随后展示两类项目同步结果。
             String projectNote = joinNotes(publicNote, tenantNote);
+            // 先合并垃圾回收和项目同步提示，最终把网关提示排在最前。
             return joinNotes(gatewayNote, joinNotes(gcNote, projectNote));
         }
     }
@@ -244,8 +246,10 @@ public final class HarborInstallHandler implements ComponentInstallHandler {
         out.setHttpProxy(http == null ? asString(prev.get("httpProxy")) : http);
         out.setHttpsProxy(httpsProxy == null ? asString(prev.get("httpsProxy")) : httpsProxy);
         out.setNoProxy(bypass == null ? asString(prev.get("noProxy")) : bypass);
+        // 对合并后的代理地址检查凭据、查询参数和片段，历史值也要通过校验。
         InstallSupport.requireSafeAddress("Harbor HTTP 代理", out.getHttpProxy());
         InstallSupport.requireSafeAddress("Harbor HTTPS 代理", out.getHttpsProxy());
+        // 免代理列表也先校验，两个代理都为空时再清空列表。
         InstallSupport.requireSafeAddress("Harbor 免代理", out.getNoProxy());
         if (isBlank(out.getHttpProxy()) && isBlank(out.getHttpsProxy())) {
             out.setNoProxy("");
@@ -288,13 +292,13 @@ public final class HarborInstallHandler implements ComponentInstallHandler {
         }
     }
 
-    /** 读证书/私钥文件；读不到直接报清楚路径，别等到 helm 那步再说证书不存在 */
+    /** Helm 执行前区分证书和私钥读取失败，内部文件路径不进入错误提示。 */
     private static String readCertificateFile(String path, String what) {
         try {
             return Files.readString(Path.of(path.trim()));
         } catch (Exception e) {
-            throw new CloudPlatformException(EnumResponseType.ERROR,
-                    what + "文件读不到：" + path + "（" + e.getMessage() + "）");
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR,
+                    what + "文件读不到，请检查文件配置和读取权限", e);
         }
     }
 
@@ -547,7 +551,7 @@ public final class HarborInstallHandler implements ComponentInstallHandler {
             // 查询或解析异常均按未取得存量卷处理，后续仍检查新卷供应能力。
             return storageClassesByClaim(list);
         } catch (Exception ex) {
-            log.warn("读取命名空间 {} 的 PVC 失败，跳过 Harbor 存储类对齐：{}", namespace, ex.getMessage());
+            log.warn("读取 PVC 失败，跳过 Harbor 存储类对齐", FailureDiagnostics.diagnostic(ex));
             return Map.of();
         }
     }
@@ -627,6 +631,7 @@ public final class HarborInstallHandler implements ComponentInstallHandler {
     /** 节点匿名拉取需要平台项目公开可读，设置失败时仍继续同步租户项目。 */
     private String ensureHarborPlatformPublic(InstallTask task, HarborInstallRequest harbor) {
         try {
+            // 按本次安装的访问地址和 HTTPS 开关设置平台项目公开读，避免读取旧入口。
             harborRegistry.ensurePlatformPublic(task.clusterId(), HarborValues.harborAuthority(harbor),
                     Boolean.TRUE.equals(harbor.getHttps()));
             return null;
@@ -648,9 +653,8 @@ public final class HarborInstallHandler implements ComponentInstallHandler {
             }
             return null;
         } catch (Exception e) {
-            String note = "镜像项目/凭据同步失败：" + e.getMessage() + "（见「镜像项目」面板，可重试）";
-            log.warn("组件 {} 安装成功，但 Harbor 租户同步失败: {}", task.id(), e.getMessage());
-            return note;
+            log.warn("组件 {} 安装成功，但 Harbor 租户同步失败", task.id(), FailureDiagnostics.diagnostic(e));
+            return "镜像项目/凭据同步失败（见「镜像项目」面板，可重试）";
         }
     }
 

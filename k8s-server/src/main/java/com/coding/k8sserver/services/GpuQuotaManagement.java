@@ -1,5 +1,6 @@
 package com.coding.k8sserver.services;
 
+import com.coding.common.exception.BusinessValidationException;
 import com.coding.common.models.k8s.dto.GpuNamespaceQuota;
 import com.coding.common.models.k8s.dto.GpuNamespaceQuota.*;
 import com.coding.common.models.k8s.dto.GpuRequestOptions;
@@ -42,7 +43,7 @@ public class GpuQuotaManagement {
     }
 
     private static final String KEY = "requests." + DraInventory.PREFIX;
-    private static IllegalArgumentException invalid(String reason) { return new IllegalArgumentException(reason); }
+    private static IllegalArgumentException invalid(String reason) { return new BusinessValidationException(reason); }
 
     private static long revision(ResourceQuota live) {
         if (live == null) {
@@ -64,12 +65,16 @@ public class GpuQuotaManagement {
 
     /** 将申请的 GPU 配额写入目标范围。 */
     public View apply(Change change) {
+        // 先读取当前命名空间 UID，防止将旧页面的配额申请写入同名新空间。
         Target t = target(change.clusterId(),change.namespace());
+        // 从线上读取平台约定的 ResourceQuota，后续校验和写入使用同一份旧对象。
         ResourceQuota live = GpuNativeQuota.read(t.client,t.ns);
+        // 同名配额必须由平台专用标识确认归属，未创建时版本按零处理。
         long revision = revision(live);
         if (!t.uid.equals(change.namespaceUid()) || !Objects.equals(change.revision(),revision)) {
             throw invalid("命名空间或配额版本已变化，请刷新");
         }
+        // 按本次观察到的 GPU 供给检查申请的规格和容量。
         GpuQuotaRules rules = GpuQuotaRules.observe(t.client);
         Map<String, Long> hard = limits(live);
         Map<String, BigDecimal> requested = change.limits() == null ? Map.<String,BigDecimal>of() : change.limits();
@@ -78,6 +83,7 @@ public class GpuQuotaManagement {
                 if (!hard.containsKey(KEY + id) || requested.containsKey(id)) {
                     throw invalid("撤销规格无效 " + id);
                 }
+                // 撤销将原规格上限设为零，保留该规格的限制项。
                 hard.put(KEY + id,0L);
             }
         }
@@ -91,6 +97,7 @@ public class GpuQuotaManagement {
             long target = value.longValueExact();
             // 修复 DeviceClass 时可原样重放旧上限，容量下降不改写已生效的配额。
             if (!Objects.equals(hard.get(KEY + id), target)) {
+                // 只校验发生变化的上限，按规格对应的集群可分配卡数判断。
                 GpuCapacity.checkLimit(id, target, rules.allocatable(id));
             }
             hard.put(KEY + id, target);
@@ -99,29 +106,36 @@ public class GpuQuotaManagement {
             throw invalid("请选择 GPU 规格");
         }
         for (String id : requested.keySet()) {
+            // 对本次明确申请的规格逐项核验或补建 DeviceClass，即使额度未变也执行。
             rules.ensureClass(t.client,id);
         }
         if (!hard.equals(limits(live))) {
+            // 只在限制项有变化时提交配额，携带原对象和本次核实的空间 UID。
             GpuNativeQuota.apply(t.client,t.ns,t.uid,hard,live);
         }
+        // 重新读取配额状态，写入成功后仍可能处于等待生效状态。
         return view(t,rules);
     }
 
     /** 读取当前 GPU 配额。 */
     public View read(Query query) {
         Target t = target(query.clusterId(),query.namespace());
+        // 独立查询时重新观测供给，配额状态与规格说明使用同一套规则。
         return view(t,GpuQuotaRules.observe(t.client));
     }
 
-    /** 读取当前 GPU 配额。 */
+    /** 调用方已获取供给快照时复用其规则，命名空间和配额仍从集群读取。 */
     View read(Query query,GpuQuotaRules rules) { return view(target(query.clusterId(),query.namespace()),rules); }
 
     private static View view(Target t,GpuQuotaRules rules) {
         ResourceQuota live = GpuNativeQuota.read(t.client,t.ns);
+        // 先核对同名配额归属并取得版本，避免把外部资源当作平台额度。
         long revision = revision(live);
         Map<String, Long> hard = limits(live);
+        // 合并当前发现的规格和已有额度中的规格，供给消失后仍显示存量限制。
         TreeSet<String> ids = new TreeSet<>(rules.ids());
         hard.keySet().forEach(key -> ids.add(key.substring(KEY.length())));
+        // 将实际状态与目标限制、命名空间 UID 一起核对，未生效时不展示剩余额度。
         boolean ready = live == null || GpuNativeQuota.effective(live,t.ns,t.uid,hard);
         Map<String, GpuQuotaRules.QuotaSpec> specs = rules.describe(t.client, ids);
         ArrayList<GpuNamespaceQuota.Row> rows = new ArrayList<Row>();
@@ -152,6 +166,7 @@ public class GpuQuotaManagement {
         GpuQuotaRules rules = GpuQuotaRules.observe(client);
         View view;
         if (query.namespace() == null) {
+            // 尚未指定命名空间时只展示集群发现的规格，配额和已用量留空。
             Map<String, GpuQuotaRules.QuotaSpec> specs = rules.describe(client, rules.ids());
             view = new View(null,0,"NEW",null,rules.ids().stream()
                     .map(id -> new Row(id,DraInventory.PREFIX+id,mode(specs.get(id).state(),null),null,null,null,

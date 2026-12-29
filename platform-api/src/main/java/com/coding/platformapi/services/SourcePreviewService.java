@@ -9,7 +9,10 @@ import com.coding.data.models.system.PlatformPipelineRun;
 import com.coding.platformapi.models.PipelineFileChangeDTO;
 import com.coding.platformapi.models.PipelineFilePatchDTO;
 import com.coding.platformapi.models.PipelineSourceRefDTO;
+import com.coding.platformapi.outbound.BoundedQueryExecutor;
+import com.coding.platformapi.outbound.BoundedQueryExecutor.Deadline;
 import com.coding.platformapi.outbound.OutboundProxy;
+import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.eclipse.jgit.api.FetchCommand;
 import org.eclipse.jgit.api.Git;
@@ -37,6 +40,7 @@ import org.eclipse.jgit.transport.http.HttpConnectionFactory2;
 import org.eclipse.jgit.transport.http.JDKHttpConnectionFactory;
 import org.eclipse.jgit.treewalk.CanonicalTreeParser;
 import org.eclipse.jgit.treewalk.filter.PathFilter;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -59,10 +63,10 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -119,6 +123,20 @@ public class SourcePreviewService {
     /** 一次最多回多少条文件变更（多的只算总数，界面标「另有 N 个未显示」）。 */
     private final int maxFiles;
 
+    private static final int DEFAULT_CONCURRENCY = 16;
+    private static final int DEFAULT_PER_REQUEST = 4;
+    private static final long DEFAULT_BATCH_TIMEOUT_MS = 30_000L;
+
+    private final BoundedQueryExecutor queries;
+    private final long batchTimeoutMs;
+
+    /** 使用默认的批次限制，单条 Git 命令超时仍由调用方提供。 */
+    public SourcePreviewService(CredentialService credentials, PlatformPipelineRunMapper runMapper,
+                                OutboundProxy proxy, int timeoutMs, int maxFiles) {
+        this(credentials, runMapper, proxy, timeoutMs, maxFiles,
+                DEFAULT_CONCURRENCY, DEFAULT_PER_REQUEST, DEFAULT_BATCH_TIMEOUT_MS);
+    }
+
     /**
      * 配置源码预览的 Git 访问限制，同时设置 JGit 进程内共享的 HTTP 连接工厂。
      * 连接工厂按平台出站策略为每个目标选择代理。
@@ -128,12 +146,25 @@ public class SourcePreviewService {
      * @param proxy 为 Git HTTP 请求选择代理或直连
      * @param timeoutMs Git 访问超时，输入毫秒，转换为整秒后至少为 5 秒
      * @param maxFiles 差异清单最多展示的文件数，最小为 1
+     * @param concurrency 当前 API 实例可同时解析的 Git 节点总数
+     * @param perRequest 单次源码预览同时解析的节点数
+     * @param batchTimeoutMs 排队和所有节点共同使用的等待上限，单位毫秒
      */
+    @Autowired
     public SourcePreviewService(CredentialService credentials,
                                 PlatformPipelineRunMapper runMapper,
                                 OutboundProxy proxy,
                                 @Value("${platform.pipeline.preview.timeout-ms:30000}") int timeoutMs,
-                                @Value("${platform.pipeline.preview.max-files:200}") int maxFiles) {
+                                @Value("${platform.pipeline.preview.max-files:200}") int maxFiles,
+                                @Value("${platform.pipeline.preview.max-concurrent:16}") int concurrency,
+                                @Value("${platform.pipeline.preview.max-per-request:4}") int perRequest,
+                                @Value("${platform.pipeline.preview.batch-timeout-ms:30000}") long batchTimeoutMs) {
+        if (batchTimeoutMs < 1) {
+            throw new IllegalArgumentException("源码预览整批超时必须为正数");
+        }
+        this.batchTimeoutMs = batchTimeoutMs;
+        this.queries = new BoundedQueryExecutor(concurrency, perRequest,
+                Thread.ofVirtual().name("source-preview-", 0).inheritInheritableThreadLocals(false).factory());
         this.credentials = credentials;
         this.runMapper = runMapper;
         this.timeoutSeconds = Math.max(5, timeoutMs / 1000);
@@ -168,9 +199,11 @@ public class SourcePreviewService {
         if (!StringUtils.hasText(node.repo())) {
             throw new CloudPlatformException(EnumResponseType.PIPELINE_INVALID, "这个节点没有填仓库地址");
         }
+        // 按所选 Git 节点的连接和当前租户解析远程查询凭据。
         CredentialsProvider cred = credentialsFor(node.connectionId(), tenantId);
         Map<String, Ref> refs;
         try {
+            // 先规范化节点仓库地址，再一次列出远程引用供分支和标签筛选。
             refs = listRemote(normalizeRepo(node.repo()), cred);
         } catch (Exception e) {
             throw new CloudPlatformException(EnumResponseType.PIPELINE_INVALID,
@@ -226,40 +259,77 @@ public class SourcePreviewService {
         if (nodes.isEmpty()) {
             return List.of();
         }
-        // ⚠️ **并行**：每个节点是一次网络往返，超时是按**每条命令**算的（默认 30s）。
-        //    串行的话 N 个 git 节点最坏就是 N × 30s —— 界面上就是「一直在解析仓库」。
-        //    虚拟线程：这活全是阻塞 IO，不值得占一个平台线程池。
-        List<PipelineSourceRefDTO> out = new ArrayList<>(nodes.size());
-        try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
-            List<Future<PipelineSourceRefDTO>> futures = new ArrayList<>(nodes.size());
-            for (GitNode node : nodes) {
-                String pin = pins == null ? null : pins.get(node.nodeId());
-                futures.add(pool.submit(
-                        () -> resolveOne(pipelineId, node, callerTenantId, pin, withDiff)));
-            }
-            for (int i = 0; i < nodes.size(); i++) {
-                GitNode node = nodes.get(i);
-                PipelineSourceRefDTO dto;
-                try {
-                    dto = futures.get(i).get();
-                } catch (InterruptedException e) {
-                    // 恢复当前线程的中断标记，让外层任务仍能感知取消信号。
-                    Thread.currentThread().interrupt();
-                    dto = PipelineSourceRefDTO.failed(node.nodeId(), node.repo(), node.revision(),
-                            "解析被中断");
-                } catch (ExecutionException e) {
-                    // resolveOne 自己兜异常；走到这里说明是没料到的运行时错误 —— 也别让整次预览塌掉
-                    dto = PipelineSourceRefDTO.failed(node.nodeId(), node.repo(), node.revision(),
-                            "解析出错：" + messageOf(e.getCause() == null ? e : e.getCause()));
-                }
-                if (dto.error() != null) {
-                    // 返回给调用方的错误可能带有远端地址和连接信息，日志只标识本次解析中的节点顺序。
-                    log.warn("解析 git 节点源码失败，当前为第 {} 个 Git 节点", i + 1);
-                }
-                out.add(dto);
+        // 同一画布只查一次历史，首个拿到提交的节点负责查询。没有成功解析的节点时不访问历史表。
+        PreviewBatch batch = new PreviewBatch(callerTenantId, withDiff, queries.deadline(batchTimeoutMs),
+                new FutureTask<>(() -> loadRecentRuns(pipelineId)));
+        List<NodeQuery> queriesInOrder = new ArrayList<>(nodes.size());
+        for (GitNode node : nodes) {
+            String pin = pins == null ? null : pins.get(node.nodeId());
+            queriesInOrder.add(new NodeQuery(node, batch, pin));
+        }
+        // 等待容量的时间也计入整批超时。完成后按画布顺序读取结果，单个失败不影响其他节点。
+        queries.execute(queriesInOrder.stream().map(query -> query.task).toList(), batch.deadline());
+        List<PipelineSourceRefDTO> results = new ArrayList<>(nodes.size());
+        for (NodeQuery query : queriesInOrder) {
+            PipelineSourceRefDTO row = query.result();
+            results.add(row);
+            if (row.error() != null) {
+                // 只记录节点在画布中的顺序，错误原文可能包含仓库地址或连接信息。
+                log.warn("解析 git 节点源码失败，当前为第 {} 个 Git 节点", results.size());
             }
         }
-        return out;
+        return results;
+    }
+
+    /** 停机时通知仍在执行的只读查询结束，临时仓库仍由创建它的线程清理。 */
+    @PreDestroy
+    void shutdown() {
+        queries.close();
+    }
+
+    /**
+     * 同一次解析共享的只读输入和历史查询，不能跨流水线或租户复用。
+     *
+     * @param tenantId 本次调用的租户身份
+     * @param withDiff 是否额外下载提交并计算文件变更
+     * @param deadline 所有节点共用的截止时间
+     * @param recent 只在需要对比基线时执行的最近成功记录查询
+     */
+    private record PreviewBatch(String tenantId, boolean withDiff, Deadline deadline,
+                                FutureTask<List<PlatformPipelineRun>> recent) {
+    }
+
+    /** 每个节点持有独立结果。已确认的提交不会因为后续读取历史或下载变更超时而丢失。 */
+    private final class NodeQuery {
+        private final GitNode node;
+        private final FutureTask<PipelineSourceRefDTO> task;
+        private volatile Resolved commit;
+        private volatile Baseline base = new Baseline(null, "none", null);
+
+        private NodeQuery(GitNode node, PreviewBatch batch, String pin) {
+            this.node = node;
+            this.task = new FutureTask<>(() -> resolveOne(this, batch, pin));
+        }
+
+        /** 超时后只读已完成的结果或已确认的提交，不再等待后台线程清理临时仓库。 */
+        private PipelineSourceRefDTO result() {
+            if (task.state() == Future.State.SUCCESS) {
+                return task.resultNow();
+            }
+            if (task.state() == Future.State.FAILED && !(task.exceptionNow() instanceof CancellationException)) {
+                log.warn("解析 git 节点源码失败，异常类型 {}", task.exceptionNow().getClass().getSimpleName());
+                return PipelineSourceRefDTO.failed(node.nodeId(), node.repo(), node.revision(), "解析出错");
+            }
+            String reason = Thread.currentThread().isInterrupted() ? "解析被中断" : "源码解析超时或已取消";
+            Resolved known = commit;
+            if (known == null) {
+                return PipelineSourceRefDTO.failed(node.nodeId(), node.repo(), node.revision(), reason);
+            }
+            // 已通过连接校验且解析出了 SHA，只有附加信息缺失，仍允许调用方使用该提交。
+            Baseline baseline = base;
+            return PipelineSourceRefDTO.resolved(node.nodeId(), node.repo(), node.revision(), known.kind(),
+                    known.sha(), shortSha(known.sha()), baseline.sha(), baseline.kind(), baseline.runName(), reason);
+        }
     }
 
     /** 触发时落库用：任何失败都不抛出（预览不是运行的前提）。走轻的那一档，不下载对象。 */
@@ -287,8 +357,10 @@ public class SourcePreviewService {
     public PipelineSourceRefDTO diff(DiffTarget target, String callerTenantId) {
         CredentialsProvider cred;
         try {
+            // 历史运行只保留连接标识，查询差异时仍按当前身份解析可用凭据。
             cred = credentialsFor(target.connectionId(), callerTenantId);
         } catch (RuntimeException e) {
+            // 凭据不可用时保留运行已记录的提交及基线，附上本次无法比较的原因。
             return PipelineSourceRefDTO.resolved(target.nodeId(), target.repo(), target.revision(),
                     target.kind(), target.sha(), shortSha(target.sha()),
                     target.baseSha(), target.baseKind(), target.baseRunName(),
@@ -297,8 +369,10 @@ public class SourcePreviewService {
 
         RepoSession session;
         try {
+            // 按历史仓库地址创建本次查询专用的临时会话，读取提交和比较差异共用它。
             session = new RepoSession(normalizeRepo(target.repo()), cred, timeoutSeconds);
         } catch (RuntimeException e) {
+            // 临时仓库创建失败时仍返回已知提交和基线，只有变更明细不可用。
             return PipelineSourceRefDTO.resolved(target.nodeId(), target.repo(), target.revision(),
                     target.kind(), target.sha(), shortSha(target.sha()),
                     target.baseSha(), target.baseKind(), target.baseRunName(),
@@ -356,14 +430,17 @@ public class SourcePreviewService {
         }
         CredentialsProvider cred;
         try {
+            // 用当前调用者的租户身份校验仓库连接，再读取文件补丁。
             cred = credentialsFor(connectionId, callerTenantId);
         } catch (RuntimeException e) {
+            // 连接不可用时只返回当前文件的预览失败结果。
             return PipelineFilePatchDTO.failed(path, "连接不可用：" + messageOf(e));
         }
         RepoSession session;
         try {
             session = new RepoSession(normalizeRepo(repo), cred, timeoutSeconds);
         } catch (RuntimeException e) {
+            // 临时仓库未能建立时直接返回失败，避免继续读取提交。
             return PipelineFilePatchDTO.failed(path, "创建临时仓库失败：" + messageOf(e));
         }
         // 预览结束后关闭仓库会话，异常退出也走同一清理路径。
@@ -372,11 +449,13 @@ public class SourcePreviewService {
                 return PipelineFilePatchDTO.failed(path,
                         "取不到提交信息（可能是不允许按 sha 浅取的仓库）");
             }
+            // 仅比较所选文件，超过行数上限时在补丁结果中标记截断。
             PatchText p = session.patchOf(baseSha, sha, path, MAX_PATCH_LINES);
             String error = p.text() == null && !p.binary()
                     ? "这个文件在两个提交之间没有变化" : null;
             return new PipelineFilePatchDTO(path, p.text(), p.truncated(), p.binary(), error);
         } catch (Exception e) {
+            // 读取异常与文件没有变更分别处理，异常保留为该文件的失败原因。
             return PipelineFilePatchDTO.failed(path, "取不到补丁：" + messageOf(e));
         } finally {
             session.close();
@@ -403,41 +482,49 @@ public class SourcePreviewService {
 
     // ------------------------------------------------------------------ 单节点
 
-    private PipelineSourceRefDTO resolveOne(String pipelineId, GitNode node,
-                                            String callerTenantId, String pin, boolean withDiff) {
+    /** 先验证连接并确认目标提交，再按需查询基线和变更清单。单个节点失败不阻断其他节点。 */
+    private PipelineSourceRefDTO resolveOne(NodeQuery query, PreviewBatch batch, String pin) {
+        GitNode node = query.node;
         String repo = node.repo();
         if (!StringUtils.hasText(repo)) {
             return PipelineSourceRefDTO.failed(node.nodeId(), "", node.revision(), "这个节点没有填仓库地址");
         }
         CredentialsProvider cred;
         try {
-            cred = credentialsFor(node.connectionId(), callerTenantId);
+            // 按本批预览的调用者身份核对当前 Git 节点使用的连接。
+            cred = credentialsFor(node.connectionId(), batch.tenantId());
         } catch (RuntimeException e) {
+            // 先检查预览是否已超时或取消，再决定能否返回单节点的连接错误。
+            batch.deadline().check();
             return PipelineSourceRefDTO.failed(node.nodeId(), repo, node.revision(),
                     "连接不可用：" + messageOf(e));
         }
 
+        // 凭据服务可能在取消后才返回，不能接着执行 Git 命令或读取基线。
+        batch.deadline().check();
         String url = normalizeRepo(repo);
-        String sha;
-        String kind;
+        Resolved resolved;
         try {
             // 指定提交后直接使用该 SHA，跳过分支和标签解析。前面的连接检查仍然执行。
-            if (StringUtils.hasText(pin)) {
-                sha = pin.trim();
-                kind = "pinned";
-            } else {
-                Resolved resolved = resolveRef(url, node.revision(), cred);
-                sha = resolved.sha();
-                kind = resolved.kind();
-            }
+            resolved = StringUtils.hasText(pin) ? new Resolved(pin.trim(), "pinned")
+                    : resolveRef(url, node.revision(), cred);
         } catch (Exception e) {
+            // 取消或超时优先于仓库解析错误，已过期的任务不再生成普通失败结果。
+            batch.deadline().check();
             return PipelineSourceRefDTO.failed(node.nodeId(), repo, node.revision(),
                     "解析仓库失败：" + messageOf(e));
         }
 
-        // 轻的那一档到此为止：基线只能来自库里记录的上次成功运行（父提交要浅取才知道）
-        if (!withDiff) {
-            Baseline base = baseline(pipelineId, node, null);
+        // 远程解析完成后再次检查期限，避免过期任务继续读取提交基线。
+        batch.deadline().check();
+        query.commit = resolved;
+        String sha = resolved.sha();
+        String kind = resolved.kind();
+        // 轻量解析只查上次成功的提交，不下载对象。
+        if (!batch.withDiff()) {
+            // 未请求差异时只查已有运行基线，无需创建临时仓库。
+            Baseline base = baseline(batch, node, null);
+            // 返回完整提交、展示短码及可用基线，跳过提交内容和文件变更查询。
             return PipelineSourceRefDTO.resolved(node.nodeId(), repo, node.revision(), kind, sha,
                     shortSha(sha), base.sha(), base.kind(), base.runName(), null);
         }
@@ -447,26 +534,31 @@ public class SourcePreviewService {
         try {
             session = new RepoSession(url, cred, timeoutSeconds);
         } catch (RuntimeException e) {
-            Baseline base = baseline(pipelineId, node, null);
+            // 创建临时仓库失败后仍尝试从已有运行记录取得比较基线。
+            Baseline base = baseline(batch, node, null);
+            // 保留已解析的提交标识和基线，将临时仓库故障作为差异不可用的原因。
             return PipelineSourceRefDTO.resolved(node.nodeId(), repo, node.revision(), kind, sha,
                     shortSha(sha), base.sha(), base.kind(), base.runName(),
                     "创建临时仓库失败：" + messageOf(e));
         }
         // 预览结束后关闭仓库会话，异常退出也走同一清理路径。
         try {
+            batch.deadline().check();
             CommitInfo info = session.readCommit(sha);
-            Baseline base = baseline(pipelineId, node, info == null ? null : info.parentSha());
+            // 没有可复用的运行记录时，仍使用本次提交的第一个父提交。
+            Baseline base = baseline(batch, node, info == null ? null : info.parentSha());
+            query.base = base;
+            batch.deadline().check();
             DiffResult diff = null;
             String warning = info == null
                     ? "取不到提交信息（可能是不允许按 sha 浅取的仓库）" : null;
-            // 与基线相同 = 这次没有新代码，没必要再下一棵树
-            if (info != null && StringUtils.hasText(base.sha()) && !base.sha().equals(sha)) {
-                try {
-                    diff = session.diff(base.sha(), sha, maxFiles);
-                } catch (Exception e) {
-                    // 差异计算失败仍返回提交和基线。此时文件数为零，调用方需结合 warning 判断变更清单是否可用。
-                    warning = "变更清单不可用：" + messageOf(e);
-                }
+            // 能读取目标提交且基线不同时才下载基线。失败时保留两端的 SHA 和已取得的提交信息。
+            boolean compare = info != null && StringUtils.hasText(base.sha()) && !base.sha().equals(sha);
+            try {
+                diff = compare ? session.diff(base.sha(), sha, maxFiles) : null;
+            } catch (Exception e) {
+                batch.deadline().check();
+                warning = "变更清单不可用：" + messageOf(e);
             }
             return new PipelineSourceRefDTO(node.nodeId(), repo, node.revision(), kind, sha,
                     shortSha(sha),
@@ -538,24 +630,38 @@ public class SourcePreviewService {
 
     // ------------------------------------------------------------------ 基线
 
-    /**
-     * 对比基线取同节点、同仓库、同分支或标签的最近一次成功提交，没有则退回父提交
-     * （「最后一个提交改了什么」）。两者都没有就 {@code none}。
-     */
-    private Baseline baseline(String pipelineId, GitNode node, String parentSha) {
-        if (StringUtils.hasText(pipelineId)) {
-            List<PlatformPipelineRun> recent;
-            try {
-                recent = runMapper.listRecentSucceeded(pipelineId, RECENT_RUNS);
-            } catch (RuntimeException e) {
-                log.warn("取最近成功运行失败，跳过历史基线，异常类型 {}", e.getClass().getSimpleName());
-                recent = List.of();
-            }
-            for (PlatformPipelineRun run : recent) {
-                String sha = shaOfNode(run.getSourceJson(), node);
-                if (isFullSha(sha)) {
-                    return new Baseline(sha, "last-success", run.getRunName());
-                }
+    /** 单次画布解析共享最近的成功运行，读取失败时所有节点都按没有历史处理。 */
+    private List<PlatformPipelineRun> loadRecentRuns(String pipelineId) {
+        if (!StringUtils.hasText(pipelineId)) {
+            return List.of();
+        }
+        try {
+            return runMapper.listRecentSucceeded(pipelineId, RECENT_RUNS);
+        } catch (RuntimeException e) {
+            log.warn("取最近成功运行失败，跳过历史基线，异常类型 {}", e.getClass().getSimpleName());
+            return List.of();
+        }
+    }
+
+    /** 共享查询结果后仍逐节点匹配仓库和版本。未命中时退回父提交。 */
+    private Baseline baseline(PreviewBatch batch, GitNode node, String parentSha) {
+        batch.deadline().check();
+        // FutureTask 只执行一次。首个节点查询，其余节点等待同一份结果。
+        batch.recent().run();
+        List<PlatformPipelineRun> recent;
+        try {
+            recent = batch.recent().get();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new CancellationException("历史基线查询被中断");
+        } catch (ExecutionException failed) {
+            throw new IllegalStateException("历史基线查询失败", failed.getCause());
+        }
+        batch.deadline().check();
+        for (PlatformPipelineRun run : recent) {
+            String sha = shaOfNode(run.getSourceJson(), node);
+            if (isFullSha(sha)) {
+                return new Baseline(sha, "last-success", run.getRunName());
             }
         }
         if (StringUtils.hasText(parentSha)) {

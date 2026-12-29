@@ -10,7 +10,7 @@
  * 纯子串搜索做不到这一点 —— `/workloads/{name}` 这类模式也要能命中 `/workloads/list`。
  *
  * <p>读 `/permission/catalog|match` = platform:role:read；写 create/update/delete/reload = platform:role:manage。
- * 写操作后失效共享缓存并重拉目录；后端提交后通知网关刷新接口规则。
+ * 写操作后失效共享缓存并重拉目录。接口规则变更后，后端刷新本地并通知网关及其他 API 实例。
  */
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { usePaletteAction } from '@/composables/usePaletteAction'
@@ -213,8 +213,8 @@ async function onDelete(group: PermissionGroup, rule: PermissionRuleView): Promi
 
 function reportRefresh(action: string, result: import('@/api').RuleRefresh) {
   if (result === 'NOT_REQUIRED') ElMessage.success(action)
-  else if (result === 'NOTIFIED') ElMessage.success(action + '，已通知网关刷新权限规则')
-  else ElMessage.warning(action + '，网关刷新通知未送达，请等待定时刷新或手动重载')
+  else if (result === 'NOTIFIED') ElMessage.success(action + '，已发送权限规则刷新通知')
+  else ElMessage.warning(action + '，部分权限规则仍待刷新，请等待定时刷新或手动重载，无需重复提交')
 }
 
 const reloading = ref(false)

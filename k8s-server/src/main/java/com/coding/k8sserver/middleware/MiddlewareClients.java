@@ -20,6 +20,7 @@ final class MiddlewareClients {
     KubernetesClient namespaced(String tenantId, String clusterId, String namespace) {
         ResourceAccessResolver.AccessContext ctx =
                 access.resolveNamespacedAccessOrPlatform(tenantId, clusterId, namespace);
+        // 以校验后的访问模式选择客户端，不能直接用请求携带的租户标识选择凭据。
         KubernetesClient client = ctx.adminMode()
                 ? clients.getAdminClient(clusterId)
                 : clients.getTenantClient(clusterId, ctx.tenantId());

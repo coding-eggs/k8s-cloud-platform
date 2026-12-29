@@ -127,12 +127,16 @@ public class AuditAspect {
                 ? user.getUsername() : sessionUsername());
         r.setActorDisplayName(user == null ? null : user.getDisplayName());
 
+        // 取出并移除本次请求中业务层已解析的审计目标。
         AuditTargetResolver.ResolvedTarget resolvedTarget = targetResolver.takeResolvedTarget();
+        // 业务层未提供目标时才按审计注解或方法参数解析名称。
         r.setTargetName(resolvedTarget != null ? resolvedTarget.name()
                 : targetResolver.resolveTarget(pjp, auditable.target()));
 
+        // 名称和作用域使用同一来源，避免把已解析的目标与请求中的范围混用。
         AuditTargetResolver.Scope scope = resolvedTarget != null ? resolvedTarget.scope()
                 : targetResolver.resolveScope(pjp, auditable.scope());
+        // 代管租户取自认证上下文，优先于业务目标所属的租户。
         String hat = authContext.hatTenantId();
         // 请求参数中的租户不能作为已核实的代管身份。
         r.setTenantId(hat != null ? hat : resolvedTarget != null ? scope.tenantId() : null);
@@ -143,8 +147,10 @@ public class AuditAspect {
         AuditTrail.mode(r, SecurityContextHolder.getContext().getAuthentication(), hat);
         if (error instanceof CloudPlatformException cpe) {
             r.setErrorCode(String.valueOf(cpe.getCode()));
-            r.setErrorMsg(action.matches("(?i).*(secret|credential|token|password|exec|cert).*")
-                    ? "敏感操作失败" : truncate(cpe.getMsg(),512));
+            // 创建账号也会下发初始口令，动作名本身不包含 password。
+            boolean sensitive = AuditAction.MIDDLEWARE_USER_CREATE.equals(action)
+                    || action.matches("(?i).*(secret|credential|token|password|exec|cert).*");
+            r.setErrorMsg(sensitive ? "敏感操作失败" : truncate(cpe.getMsg(), 512));
         } else if (error != null) {
             r.setErrorMsg(error.getClass().getSimpleName());
         }

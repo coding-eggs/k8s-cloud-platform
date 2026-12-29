@@ -3,6 +3,7 @@ package com.coding.platformapi.security;
 import com.coding.common.components.permission.PermissionRegistry;
 import com.coding.common.components.permission.PlatformServices;
 import com.coding.data.mapper.auth.PlatformPermissionMapper;
+import com.coding.data.models.auth.PlatformPermission;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Bean;
@@ -25,12 +26,19 @@ public class PermissionRegistryFactory {
     /** 创建端点与权限码的映射表。 */
     @Bean
     public PermissionRegistry permissionRegistry() {
-        List<PermissionRegistry.Rule> rules = permissionMapper.selectAllActive().stream()
+        // 启动读取失败仍中断初始化，不能用空规则继续启动。
+        PermissionRegistry registry = fromActiveRows(permissionMapper.selectAllActive());
+        log.info("PermissionRegistry loaded {} API rules", registry.rules().size());
+        return registry;
+    }
+
+    /** 启动、写前校验、运行时刷新及租户明细复核共用同一套服务和权限域筛选。 */
+    public static PermissionRegistry fromActiveRows(List<PlatformPermission> rows) {
+        List<PermissionRegistry.Rule> rules = rows.stream()
                 .filter(p -> "API".equals(p.getDomain()))
                 .map(PermissionRegistry.Rule::from)
                 .filter(r -> PlatformServices.API.equals(r.service()))
                 .toList();
-        log.info("PermissionRegistry loaded {} API rules", rules.size());
         return new PermissionRegistry(rules);
     }
 }

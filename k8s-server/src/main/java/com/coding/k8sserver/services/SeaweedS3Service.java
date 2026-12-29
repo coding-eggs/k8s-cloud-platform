@@ -2,6 +2,7 @@ package com.coding.k8sserver.services;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.objectstorage.ObjectBucketDTO;
 import com.coding.common.models.objectstorage.ObjectBucketStatDTO;
 import com.coding.common.models.objectstorage.ObjectCredentialDTO;
@@ -71,8 +72,9 @@ public class SeaweedS3Service {
 
     // ==================== 配置文件 ====================
 
-    /** 组件安装前调用：确保配置 Secret 里有 platform-admin（已存在则原样保留，不轮换） */
+    /** 安装前仅在缺少 S3 配置键时初始化管理身份，已有配置留给实际访问时核对。 */
     public void ensureConfigSecret(String clusterId) {
+        // 安装前使用目标集群的管理端客户端检查配置 Secret，已有配置键时不轮换。
         ensureConfig(clientFactory.getAdminClient(clusterId));
     }
 
@@ -82,6 +84,7 @@ public class SeaweedS3Service {
                 && existing.getData().containsKey(SeaweedS3ConfigObjects.CONFIG_KEY)) {
             return;
         }
+        // 缺少配置键时生成一对新凭据，初始配置仅包含平台管理身份。
         String json = SeaweedS3ConfigObjects.adminOnly(
                 SeaweedS3ConfigObjects.randomAccessKey(), SeaweedS3ConfigObjects.randomSecretKey());
         applySecret(client, properties.getConfigSecret(), SeaweedS3ConfigObjects.CONFIG_KEY, json,
@@ -102,7 +105,7 @@ public class SeaweedS3Service {
     }
 
     /**
-     * 确认运行中的 S3 网关**确实挂载了平台配置文件**。
+     * 检查 S3 网关 Deployment 的 Pod 模板是否声明了引用平台配置 Secret 的卷。
      *
      * <p>升级前装的老部署挂的是 chart 自带的随机凭证 Secret，此时平台改配置不会生效 —— 必须先在
      * 组件页重放一次（recipe 已改成 {@code s3.existingConfigSecret}）。这里提前给出可执行的提示，
@@ -129,8 +132,9 @@ public class SeaweedS3Service {
     // ==================== S3 客户端 ====================
 
     private MinioClient client(KubernetesClient k8s, String endpoint) {
-        // 每次操作前确认网关挂的是平台配置文件：否则平台改配置不生效，只会得到一句没上下文的 403
+        // 先核对网关模板中的配置卷，防止平台使用与网关不同来源的凭据。
         assertPlatformConfigMounted(k8s);
+        // 从当前网关配置中取得平台管理凭据，不能用桶级凭据替代。
         String[] admin = SeaweedS3ConfigObjects.findCredentials(configJson(k8s),
                 SeaweedS3ConfigObjects.ADMIN_IDENTITY);
         if (admin == null) {
@@ -164,19 +168,21 @@ public class SeaweedS3Service {
         }
     }
 
-    /** 建桶；桶已存在且属于我们 → 视为成功（幂等） */
-    public void createBucket(String clusterId, String endpoint, String bucket) {
+    /** 幂等建桶。只有 makeBucket 明确成功才允许调用方在后续失败时补偿。 */
+    public boolean createBucket(String clusterId, String endpoint, String bucket) {
         KubernetesClient k8s = clientFactory.getAdminClient(clusterId);
         MinioClient minio = client(k8s, endpoint);
         try {
             if (minio.bucketExists(BucketExistsArgs.builder().bucket(bucket).build())) {
-                return;
+                return false;
             }
             minio.makeBucket(MakeBucketArgs.builder().bucket(bucket).build());
+            return true;
         } catch (ErrorResponseException e) {
             String code = e.errorResponse() == null ? "" : e.errorResponse().code();
+            // 检查后也可能有其他请求抢先完成创建，冲突仍算幂等成功。
             if ("BucketAlreadyOwnedByYou".equals(code) || "BucketAlreadyExists".equals(code)) {
-                return;
+                return false;
             }
             throw s3Error("建桶", e);
         } catch (Exception e) {
@@ -184,7 +190,7 @@ public class SeaweedS3Service {
         }
     }
 
-    /** 删桶；桶不存在视为成功（幂等）。非空桶会被 S3 拒绝，错误信息原样带回 */
+    /** 删桶时将不存在视为成功，非空桶保留清空对象的提示。 */
     public void deleteBucket(String clusterId, String endpoint, String bucket) {
         KubernetesClient k8s = clientFactory.getAdminClient(clusterId);
         try {
@@ -243,15 +249,18 @@ public class SeaweedS3Service {
     /**
      * 开/关某个桶的匿名读：改 S3 配置里的 {@code anonymous} 身份，然后滚动网关（配置只在启动时读）。
      *
-     * <p>只影响这一个桶：其它桶不在该身份的 actions 里，照旧要签名。
-     * 只给 {@code Read}，不给 {@code List} —— 知道完整 key 才能下载，列不出目录。
+     * <p>仅修改目标桶的 Read 和 List 条目，保留匿名身份上其他动作。开启时只添加 Read。
      */
     public void setAnonymousRead(String clusterId, String bucket, boolean enabled) {
         KubernetesClient k8s = clientFactory.getAdminClient(clusterId);
+        // 先确认网关模板引用了平台管理的配置 Secret，再更新匿名授权。
         assertPlatformConfigMounted(k8s);
+        // 清除该桶的旧读权限和列举权限，开启时只补回读取权限。
         String updated = SeaweedS3ConfigObjects.setAnonymousRead(configJson(k8s), bucket, enabled);
+        // 将修改后的整份身份配置写回网关使用的 Secret。
         applySecret(k8s, properties.getConfigSecret(), SeaweedS3ConfigObjects.CONFIG_KEY, updated,
                 "platform.coding/component", "seaweedfs");
+        // 配置写入成功后触发网关滚动更新，此处不等新 Pod 就绪。
         rollS3(k8s);
         log.info("对象存储：桶 {} 匿名读 -> {}", bucket, enabled);
     }
@@ -271,6 +280,7 @@ public class SeaweedS3Service {
         if (endpoint == null || endpoint.isBlank()) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "请求没有带对象存储地址");
         }
+        // 配额接口使用网关配置中的平台管理身份为请求签名。
         String[] admin = SeaweedS3ConfigObjects.findCredentials(configJson(k8s),
                 SeaweedS3ConfigObjects.ADMIN_IDENTITY);
         if (admin == null) {
@@ -280,6 +290,7 @@ public class SeaweedS3Service {
         String body = "{\"quota_size\":" + Math.max(quotaBytes, 0)
                 + ",\"quota_unit\":\"B\",\"quota_enabled\":" + (quotaBytes > 0) + "}";
         try {
+            // 将字节数和启用状态提交到桶的配额扩展接口，返回非 2xx 状态码时报告设置失败。
             int status = SeaweedSigV4.putJsonQuery(endpoint.trim(), "/" + bucket, "seaweedfs-quota",
                     body.getBytes(StandardCharsets.UTF_8), admin[0], admin[1]);
             if (status / 100 != 2) {
@@ -412,16 +423,19 @@ public class SeaweedS3Service {
     /**
      * 发放凭据：写配置里的 bucket-scoped identity + 凭据 Secret，然后滚动 S3 网关。
      *
-     * @return accessKey（secretKey 只在 Secret 里）
+     * @return 访问密钥标识，完整凭据另存于 Secret
      */
     public String addCredential(String clusterId, String endpoint, String identityName,
                                 String secretName, List<String> actions) {
         KubernetesClient k8s = clientFactory.getAdminClient(clusterId);
+        // 发放前先检查网关模板使用的配置，避免写入未被引用的 Secret。
         assertPlatformConfigMounted(k8s);
         String accessKey = SeaweedS3ConfigObjects.randomAccessKey();
         String secretKey = SeaweedS3ConfigObjects.randomSecretKey();
+        // 以新凭据和本次授权动作替换同名身份，其他身份沿用现有配置。
         String updated = SeaweedS3ConfigObjects.upsertIdentity(configJson(k8s), identityName,
                 accessKey, secretKey, actions);
+        // 先更新网关身份配置，再将同一对凭据写入独立 Secret。
         applySecret(k8s, properties.getConfigSecret(), SeaweedS3ConfigObjects.CONFIG_KEY, updated,
                 "platform.coding/component", "seaweedfs");
 
@@ -436,14 +450,16 @@ public class SeaweedS3Service {
                 .addToStringData(ACCESS_KEY, accessKey)
                 .addToStringData(SECRET_KEY, secretKey)
                 .build();
+        // 将同一对 accessKey 和 secretKey 保存到凭据 Secret，供后续授权读取。
         k8s.secrets().inNamespace(properties.getNamespace()).resource(secret)
                 .fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply();
 
+        // 两份 Secret 都写入后才请求重启网关，调用方只接收访问密钥标识。
         rollS3(k8s);
         return accessKey;
     }
 
-    /** 读取凭据（AK/SK）；Secret 不存在 → 报错（说明已被清理） */
+    /** 从指定 Secret 读取凭据，Secret 不存在或凭据字段不完整时报告错误。 */
     public ObjectCredentialDTO readCredential(String clusterId, String secretName) {
         KubernetesClient k8s = clientFactory.getAdminClient(clusterId);
         Secret secret = k8s.secrets().inNamespace(properties.getNamespace()).withName(secretName).get();
@@ -452,6 +468,7 @@ public class SeaweedS3Service {
             throw new CloudPlatformException(EnumResponseType.ERROR,
                     "凭据 Secret 不存在或已被清理：" + properties.getNamespace() + "/" + secretName);
         }
+        // 授权读取时从凭据 Secret 解码两项，缺失任一项都不会返回部分凭据。
         return new ObjectCredentialDTO(decode(secret, ACCESS_KEY), decode(secret, SECRET_KEY));
     }
 
@@ -460,12 +477,14 @@ public class SeaweedS3Service {
         KubernetesClient k8s = clientFactory.getAdminClient(clusterId);
         // 配置可能本来就缺失（组件被重装过）：不因此阻止吊销，Secret 仍要清掉
         try {
+            // 从当前网关配置中移除指定名称的身份，保留其余身份的配置。
             String updated = SeaweedS3ConfigObjects.removeIdentity(configJson(k8s), identityName);
             applySecret(k8s, properties.getConfigSecret(), SeaweedS3ConfigObjects.CONFIG_KEY, updated,
                     "platform.coding/component", "seaweedfs");
         } catch (CloudPlatformException e) {
-            log.warn("吊销凭据时读取 S3 配置失败，仅清理 Secret: {}", e.getMessage());
+            log.warn("吊销凭据时读取 S3 配置失败，仅清理 Secret", FailureDiagnostics.diagnostic(e));
         }
+        // 即使上面的配置操作抛出平台业务异常，也继续尝试删除独立凭据。
         k8s.secrets().inNamespace(properties.getNamespace()).withName(secretName).delete();
         rollS3(k8s);
     }
@@ -488,7 +507,7 @@ public class SeaweedS3Service {
                 .fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply();
     }
 
-    /** 滚动 S3 网关：容器只在启动时读配置，所以改完必须重启（无状态，秒级） */
+    /** 通过修改 Pod 模板的重启时间注解触发网关滚动更新，不等待所有副本就绪。 */
     private void rollS3(KubernetesClient client) {
         Deployment dep = client.apps().deployments().inNamespace(properties.getNamespace()).withName(properties.getS3Deployment()).get();
         if (dep == null) {
@@ -507,24 +526,17 @@ public class SeaweedS3Service {
         return new String(Base64.getDecoder().decode(secret.getData().get(key)), StandardCharsets.UTF_8);
     }
 
+    /** 只映射已知的 S3 业务拒绝原因，服务端的 message 和未知错误码可能包含请求内容。 */
     private static CloudPlatformException s3Error(String action, Exception e) {
-        String message = e.getMessage();
-        if (e instanceof ErrorResponseException ere && ere.errorResponse() != null) {
-            String code = ere.errorResponse().code();
-            String detail = ere.errorResponse().message();
-            // 常见可执行提示：非空桶、无此桶、无权限
-            if ("BucketNotEmpty".equals(code)) {
-                message = "桶里还有对象，请先清空（S3 不允许删除非空桶）";
-            } else if ("NoSuchBucket".equals(code)) {
-                message = "桶不存在（可能已被外部删除）";
-            } else if ("NoSuchKey".equals(code)) {
-                message = "对象不存在";
-            } else if ("AccessDenied".equals(code)) {
-                message = "S3 拒绝访问：" + detail;
-            } else {
-                message = code + (detail == null || detail.isBlank() ? "" : "：" + detail);
-            }
-        }
-        return new CloudPlatformException(EnumResponseType.ERROR, action + "失败：" + message);
+        String code = e instanceof ErrorResponseException response && response.errorResponse() != null
+                ? response.errorResponse().code() : null;
+        String reason = switch (code) {
+            case "BucketNotEmpty" -> "桶里还有对象，请先清空（S3 不允许删除非空桶）";
+            case "NoSuchBucket" -> "桶不存在（可能已被外部删除）";
+            case "NoSuchKey" -> "对象不存在";
+            case "AccessDenied" -> "S3 拒绝访问，请核对访问权限";
+            case null, default -> "请核对对象存储状态";
+        };
+        return FailureDiagnostics.technical(EnumResponseType.ERROR, action + "失败：" + reason, e);
     }
 }

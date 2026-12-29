@@ -3,6 +3,7 @@ package com.coding.platformapi.services;
 import com.coding.common.audit.AuditTrail;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.app.AppExecutionContext;
 import com.coding.common.models.app.AppObjectRefDTO;
 import com.coding.common.models.app.AppObjectStatusDTO;
@@ -176,26 +177,35 @@ public class AppReleaseService {
         List<String> problems = new ArrayList<>(plan.errors);
         List<String> added = List.of();
         List<String> removed = List.of();
+        // 未选中发布项时跳过功能检查，否则对比线上与计划快照区分阻断项和告警。
         AppFeatureGate.Report gate = plan.selected.isEmpty() ? null
                 : featureGate.release(app, plan.live, plan.next, plan.selected);
         if (plan.errors.isEmpty() && plan.required.isEmpty() && !plan.selected.isEmpty()) {
             problems.addAll(gate.problems());
+            // 把目标快照的渲染约束和引用问题一并纳入预检。
             problems.addAll(pipeline.problems(app, plan.next));
+            // 只检查目标快照实际引用的依赖，未就绪的实例会阻止后续渲染。
             problems.addAll(dependencies.notReady(AppReleasePipeline.referencedDependencies(plan.next)));
             if (problems.isEmpty()) {
                 try {
                     int nextNo = nextReleaseNo(app.getId());
+                    // 用下一发布号和目标快照构造预览请求，渲染结果用于预估资源增删。
                     AppRenderResultDTO rendered = client.render(pipeline.buildRequest(app, nextNo, plan.next, true));
                     List<AppProblemDTO> renderProblems = rendered.getProblems() == null
                             ? List.of() : rendered.getProblems();
                     renderProblems.stream().filter(p -> "ERROR".equals(p.getSeverity()))
                             .forEach(p -> problems.add(p.getMessage()));
+                    // 用线上发布记录保存的对象标识作为差异基线。
                     Set<String> before = objectIds(liveObjects(app));
+                    // 从预览清单取相同格式的标识，双向比较得到新增和移除的资源。
                     Set<String> after = objectIds(rendered.getObjects());
                     added = after.stream().filter(x -> !before.contains(x)).toList();
                     removed = before.stream().filter(x -> !after.contains(x)).toList();
                 } catch (RuntimeException e) {
-                    problems.add("发布预检失败：" + e.getMessage());
+                    // 预检仍以问题列表返回。保留业务校验原因，解析或连接异常只记录脱敏诊断。
+                    log.warn("应用 {} 发布预检失败", app.getId(), FailureDiagnostics.diagnostic(e));
+                    String message = FailureDiagnostics.businessMessage(e, "请核对应用配置和集群状态");
+                    problems.add("发布预检失败：" + message);
                 }
             }
         }
@@ -209,6 +219,7 @@ public class AppReleaseService {
             }
         }
         if (!plan.selected.isEmpty()) {
+            // 引用的依赖处于降级状态时只补充告警，与未就绪的阻断项分开。
             warnings.addAll(dependencies.degraded(AppReleasePipeline.referencedDependencies(plan.next)));
             warnings.addAll(gate.warnings());
         }
@@ -384,8 +395,10 @@ public class AppReleaseService {
                 if (automatic != null && executions.selectActiveByApp(app.getId()) != null) {
                     throw error("目标应用有进行中或已中断的发布，请先处理已有发布");
                 }
+                // 在发布事务内执行本次操作附带的写入，版本冲突时和发布记录一起回滚。
                 writes.run();
                 if (automatic == null) {
+                    // 非自动发布可取代中断的执行，空出该应用的活动执行位置。
                     supersedeInterrupted(app.getId());
                 }
                 int releaseNo = nextReleaseNo(app.getId());
@@ -418,15 +431,20 @@ public class AppReleaseService {
                 execution.setOwnerId(leases.instanceId());
                 execution.setLeaseUntil(leases.nextLease(execution.getStartedAt()));
                 try {
+                    // 先保存本次发布的快照和来源，供执行各阶段按发布号读取。
                     releases.insert(release);
+                    // 同一事务创建带实例租约的待执行记录，活动执行冲突时一并回滚。
                     executions.insert(execution);
+                    // 将插入后取得的执行 ID 关联到当前请求的审计记录。
                     AuditTrail.execution(execution.getId());
                 } catch (DuplicateKeyException e) {
                     throw error("该应用已有进行中的发布，或发布号冲突，请刷新后重试");
                 }
                 if (automatic != null) {
+                    // 用新执行 ID 关联触发本次自动部署的任务。
                     automatic.bindExecution().accept(execution.getId());
                 }
+                // 按执行 ID 暂存授权信息，后续事务失败时用同一 ID 清除。
                 credentials.rememberExecution(execution.getId(), authorization);
                 remembered.set(execution.getId());
                 PlatformApplication patch = new PlatformApplication();
@@ -447,8 +465,8 @@ public class AppReleaseService {
     /**
      * 回滚 = 以历史快照为内容生成一条新发布（type=ROLLBACK），走与创建相同的执行路径；不倒回状态，也不改旧记录。
      *
-     * <p>快照原样取自源发布；引用在 RENDER 时重新解析，所以旧版本引用的实例已删除、或依赖未就绪，都在这里（校验）
-     * 或 PRECHECK 拦下，线上不变。
+     * 以源发布去除灰度配置后的快照为目标。回滚前校验依赖变更和实例删除情况，
+     * 执行时再检查就绪状态并解析引用。
      *
      * <p>期望配置（desired）的处理：以「当前线上快照 vs 当前行」判断有没有未发布编辑——
      * <ul>
@@ -479,20 +497,25 @@ public class AppReleaseService {
         if (plannedLive == sourceReleaseNo && (maxNo == null || maxNo == plannedLive)) {
             throw error("发布 " + sourceReleaseNo + " 已经是线上版本");
         }
+        // 回滚也会创建新执行，先排除同一应用正在运行的发布。
         requireNoRunningExecution(app.getId());
+        // 根据线上快照检查是否仍在灰度，未结束灰度时禁止回滚。
         requireNoCanary(liveSnapshot(app));
         // 回滚只还原 stable：灰度是一段进行中的操作，不随历史版本复活
         AppSnapshot target = AppCanary.strip(AppSnapshot.parse(source.getSnapshotJson()));
         if (target.services().isEmpty()) {
             throw error("发布 " + sourceReleaseNo + " 不含任何服务，无法回滚");
         }
+        // 检查历史快照中的依赖与当前配置是否仍然匹配。
         List<String> problems = new ArrayList<>(changedDependencies(app, target));
         if (problems.isEmpty()) {
+            // 依赖配置未发生冲突时，再检查引用的实例是否已删除。
             problems.addAll(deletedDependencies(target));
         }
         String prefix = "无法回滚到发布 " + sourceReleaseNo + "：";
         if (problems.isEmpty()) {
             try {
+                // 按当前发布约束复核剥离灰度配置后的历史快照。
                 problems.addAll(pipeline.validate(app, target));
             } catch (CloudPlatformException denied) {
                 throw new CloudPlatformException(denied.getCode(), prefix + denied.getMessage(), denied);
@@ -501,11 +524,14 @@ public class AppReleaseService {
         if (!problems.isEmpty()) {
             throw error(prefix + String.join("；", problems));
         }
+        // 仅生成待同步的服务更新和补建清单，保留尚未发布的编辑。
         DesiredSync sync = syncDesired(app, target);
-        // 应用设置与服务同口径：没有未发布编辑（期望 = 线上）才同步为旧快照的值；有编辑的保留，回滚后仍是待发布
+        // 应用设置与服务草稿分开处理，先读取本次回滚前的设置。
         Map<String, Object> settingsNow = AppSnapshot.parseMap(app.getSettingsJson());
+        // 当前设置与线上一致且与回滚目标不同时，才需要写入历史设置。
         boolean syncSettings = AppPending.changedFields(liveSnapshot(app).app(), settingsNow).isEmpty()
                 && !AppPending.changedFields(settingsNow, target.app()).isEmpty();
+        // 以历史快照创建新发布，在同一事务内按版本同步应用设置和服务草稿。
         return launch(app, authorization, plannedLive, target.toJson(), "ROLLBACK", sourceReleaseNo, note, operator,
                 () -> {
                     // 同步应用设置时携带原配置版本，将并发修改报告为冲突。
@@ -598,6 +624,7 @@ public class AppReleaseService {
     /** 快照里被引用、实例已删除的中间件依赖，每条点名。未被任何服务引用的不挡。 */
     private List<String> deletedDependencies(AppSnapshot target) {
         List<String> out = new ArrayList<>();
+        // 只查询回滚目标实际引用的依赖，已删除的实例会阻止回滚。
         Map<String, String> status = dependencies.statusOf(AppReleasePipeline.referencedDependencies(target));
         status.forEach((key, st) -> {
             if ("DELETED".equals(st)) {
@@ -630,6 +657,7 @@ public class AppReleaseService {
         if (latest == null) {
             return vsLive;
         }
+        // 再与最新一次发布的快照比较，排除失败发布遗留的配置差异。
         Set<String> vsLatest = AppPending.compute(AppSnapshot.parse(latest.getSnapshotJson()).services(), rows)
                 .stream().map(AppPending.Change::key).collect(Collectors.toSet());
         Set<String> pendingDelete = rows.stream().filter(r -> Boolean.TRUE.equals(r.getPendingDelete()))
@@ -675,6 +703,7 @@ public class AppReleaseService {
             if (!leftover && edited.contains(key)) {
                 continue;   // 有未发布编辑（含仍在线上的待删除）：保留
             }
+            // 普通记录与目标相同就跳过，遗留的待删除记录仍需清除删除标记。
             if (!leftover && AppPending.changedFields(AppSnapshot.parseMap(row.getDesiredJson()),
                     e.getValue()).isEmpty()) {
                 continue;   // 本就一致
@@ -743,6 +772,7 @@ public class AppReleaseService {
         if (r == null) {
             throw error("发布不存在：" + releaseNo);
         }
+        // 详情需要解析发布快照和对象清单，列表查询会省略这两项。
         return releaseView(app, r, true);
     }
 
@@ -754,6 +784,7 @@ public class AppReleaseService {
      */
     public AppExecutionView activeExecution(String appId, String tenantId) {
         PlatformApplication app = AppGuard.require(apps, appId, tenantId);
+        // 只转换该应用当前的活动执行，没有活动执行时不回退到历史记录。
         return executionView(executions.selectActiveByApp(app.getId()));
     }
 
@@ -780,11 +811,16 @@ public class AppReleaseService {
      * @param tenantId 租户标识
      */
     public AppOverviewView overview(String appId, String tenantId) {
+        // 在读取发布记录和集群状态前核对应用的租户归属。
         PlatformApplication app = AppGuard.require(apps, appId, tenantId);
+        // 以当前线上发布的快照为基线，未上线的草稿不计入已部署服务。
         AppSnapshot live = liveSnapshot(app);
+        // 读取服务草稿和待删除标记，后续与线上快照逐项比较。
         List<PlatformAppService> rows = services.selectByApp(app.getId());
+        // 将依赖变更传入服务差异计算，服务配置未改也可能因引用的依赖变化而待发布。
         List<AppPending.Change> changes = AppPending.compute(live.services(), rows,
                 AppPending.changedDependencies(live.dependencies(), dependencyRows.selectByApp(app.getId())));
+        // 解析应用级草稿，与线上应用设置单独比较。
         Map<String, Object> settings = AppSnapshot.parseMap(app.getSettingsJson());
         List<String> pendingKeys = new ArrayList<>();
         if (!AppPending.changedFields(live.app(), settings).isEmpty()) {
@@ -795,8 +831,11 @@ public class AppReleaseService {
                 .collect(Collectors.toMap(AppPending.Change::key, c -> c, (a, b) -> a));
         Map<String, Integer> nodePorts = new HashMap<>();
         Map<String, List<String>> podIssues = new HashMap<>();
+        // 查询线上工作负载状态，同时按对象名回填实际 NodePort 和 Pod 异常信息。
         Map<String, String> states = liveStates(app, nodePorts, podIssues);
+        // 只探测未标记删除的线上镜像，查询失败时省略新版本提示。
         Map<String, String> newTags = newTags(live, byKey, tenantId);
+        // 合并已分配的网关端口与实际监听状态，集群查询失败时仍展示端口。
         Map<String, AppOverviewView.Ingress> ingress = ingressOf(app, live);
 
         List<AppOverviewView.ServiceRow> serviceRows = new ArrayList<>();
@@ -809,7 +848,9 @@ public class AppReleaseService {
             Map<String, Object> liveDesired = live.services().get(row.getServiceKey());
             AppPending.Change change = byKey.get(row.getServiceKey());
             String objectName = AppObjectNames.objectName(app.getSlug(), row.getServiceKey());
+            // 已部署但缺少状态的服务显示 UNKNOWN，未上线的服务显示 NOT_RELEASED。
             String state = deployed ? states.getOrDefault(objectName, "UNKNOWN") : "NOT_RELEASED";
+            // 草稿切换镜像仓库后，不再展示原仓库的新版本提示。
             String offered = liveDesired != null && Objects.equals(liveDesired.get("imageRepo"), desired.get("imageRepo"))
                     ? newTags.get(row.getServiceKey()) : null;
             int at = offered == null ? -1 : offered.indexOf('@');
@@ -838,13 +879,16 @@ public class AppReleaseService {
                     ingress.get(c.key()), nodePorts.get(objectName), canaryRow(app, c.key(), liveDesired, states),
                     podIssues.getOrDefault(objectName, List.of())));
         }
+        // 按依赖键汇总当前实例状态，供依赖列表关联。
         Map<String, String> depStatus = dependencies.statusOf(dependencyRows.selectByApp(app.getId()));
+        // 组装依赖行时只取初始化日志尾部，并清理外部连接配置中的敏感字段。
         List<AppOverviewView.DependencyRow> depRows = dependencyRows.selectByApp(app.getId()).stream()
                 .map(d -> new AppOverviewView.DependencyRow(d.getDepKey(), d.getType(), d.getOwnership(),
                         d.getInstanceId(), depStatus.get(d.getDepKey()), d.getInitStatus(),
                         AppDependencyService.tail(d.getInitLog()), AppSnapshot.scrubExternal(d.getExternalJson()),
                         dependencies.codeOf(d)))
                 .toList();
+        // 分别返回活动执行和最近一次执行，同时带上草稿、线上设置及编辑版本。
         return new AppOverviewView(app.getId(), app.getStatus(), app.getLiveReleaseNo(),
                 serviceRows, depRows, pendingKeys,
                 executionView(executions.selectActiveByApp(app.getId())),
@@ -864,26 +908,30 @@ public class AppReleaseService {
         }
         Map<String, IngressListenerSetStatusDTO.Listener> byName = new HashMap<>();
         try {
+            // 同一命名空间的服务共享 ListenerSet，一次查询后按监听名称匹配。
             IngressListenerSetStatusDTO status = client.ingressListenerSetStatus(app.getClusterId(), app.getNamespace(),
                     IngressListenerSync.LISTENER_SET);
             if (status != null && status.getListeners() != null) {
                 status.getListeners().forEach(l -> byName.put(l.getName(), l));
             }
         } catch (RuntimeException e) {
-            log.debug("读取应用 {} 的 ListenerSet 状态失败：{}", app.getId(), e.getMessage());
+            log.debug("读取应用 {} 的 ListenerSet 状态失败", app.getId(), FailureDiagnostics.diagnostic(e));
         }
         Map<String, AppOverviewView.Ingress> out = new HashMap<>();
         for (PlatformIngressPort p : held) {
+            // 用端口和协议还原监听名称，避免把其他服务的状态关联到当前入口。
             IngressListenerSetStatusDTO.Listener l =
                     byName.get(IngressListenerSync.sectionName(p.getPort(), p.getProtocol()));
             Map<String, Object> published = live.services().get(p.getServiceKey());
             boolean https = "HTTPS".equals(p.getProtocol());
+            // HTTPS 端口仅预留或线上尚未切换到 HTTPS 时，入口仍显示待发布。
             if (IngressPortService.HTTPS_RESERVED.equals(p.getProtocol())
                     || (https && !"HTTPS".equals(AppServiceDesired.gatewayProtocol(published)))) {
                 out.put(p.getServiceKey(), new AppOverviewView.Ingress(p.getPort(), "HTTPS", false, false,
                         "PendingRelease", "网关 HTTPS 端口已预留，待发布", null, null));
                 continue;
             }
+            // 已下发的 HTTPS 监听还需与平台配置匹配，匹配后才展示域名。
             boolean matches = https && l != null && matchesPlatformHttps(p, l);
             if (https && l != null && l.isProgrammed() && !matches) {
                 out.put(p.getServiceKey(), new AppOverviewView.Ingress(p.getPort(), p.getProtocol(), false, false,
@@ -922,10 +970,11 @@ public class AppReleaseService {
                     probes.put(key, new AppImageUpdates.Probe(String.valueOf(repo), String.valueOf(tag)));
                 }
             });
+            // 按租户批量查询线上标签的新版本，空结果与查询异常都不产生提示。
             Map<String, String> out = imageUpdates.newTags(probes, tenantId);
             return out == null ? Map.of() : out;
         } catch (RuntimeException e) {
-            log.warn("新版本提示查询失败（忽略）：{}", e.getMessage());
+            log.warn("新版本提示查询失败（忽略）", FailureDiagnostics.diagnostic(e));
             return Map.of();
         }
     }
@@ -960,6 +1009,7 @@ public class AppReleaseService {
             throw error("目标应用正在删除或已有未结束的发布");
         }
         AppSnapshot live = liveSnapshot(app);
+        // 先找出相对线上已变化的依赖，自动部署还需检查目标服务是否引用这些依赖。
         Set<String> changedDeps = AppPending.changedDependencies(live.dependencies(), dependencyRows.selectByApp(app.getId()));
         Map<String, PlatformAppService> stored = new HashMap<>();
         services.selectByApp(app.getId()).forEach(row -> stored.put(row.getServiceKey(), row));
@@ -1093,6 +1143,7 @@ public class AppReleaseService {
         AppSnapshot live = liveSnapshot(app);
         // 原始草稿保留版本号，自动部署复核和正式写回都以这次读取为准。
         List<PlatformAppService> stored = services.selectByApp(app.getId());
+        // 按服务键索引原始草稿，供校验构建产物归属和应用镜像覆盖。
         Map<String, PlatformAppService> storedByKey = indexServices(stored);
         // 忽略空项和重复勾选，保留用户选择顺序，供补选提示和提交说明使用。
         List<String> selected = selectedKeys == null ? List.of()
@@ -1239,6 +1290,7 @@ public class AppReleaseService {
         Map<String, PlatformAppService> rowsByKey = indexServices(rows);
         // 链路追踪、网格等应用级变更独立于服务，用户可以只勾选应用设置。
         Map<String, Object> settings = AppSnapshot.parseMap(app.getSettingsJson());
+        // 单独计算应用设置的字段差异，供校验是否选中了有效的应用级变更。
         List<String> appFields = AppPending.changedFields(live.app(), settings);
         return new ReleaseChanges(changes, byKey, rowsByKey, settings, appFields);
     }
@@ -1395,16 +1447,14 @@ public class AppReleaseService {
         return release == null ? List.of() : parseObjects(release.getObjectsJson());
     }
 
-    /**
-     * 现读线上对象状态：对象名 → state。查询失败不让概览整页失败，状态记 UNKNOWN。
-     * 顺带把 NodePort 类型 Service 的实际 nodePort 填进 {@code nodePorts}（对象名 → 端口）。
-     */
+    /** 从线上灰度配置组装权重、匹配条件和灰度节点状态，未开启灰度时不返回灰度行。 */
     private static AppOverviewView.Canary canaryRow(PlatformApplication app, String key,
                                                     Map<String, Object> liveDesired, Map<String, String> states) {
         AppCanary.Spec spec = AppCanary.of(liveDesired);
         if (spec == null) {
             return null;
         }
+        // 按灰度节点键生成实际对象名，避免将稳定版的状态展示为灰度状态。
         String name = AppObjectNames.objectName(app.getSlug(), AppCanary.nodeKey(key));
         return new AppOverviewView.Canary(spec.weight(),
                 spec.header() == null ? null : spec.header().name(),
@@ -1413,9 +1463,13 @@ public class AppReleaseService {
                 spec.external());
     }
 
-    /** 查询应用关联资源的实时状态。 */
+    /**
+     * 按对象名返回线上工作负载状态，并分别回填 Service 的实际 NodePort 和工作负载的 Pod 异常。
+     * 执行面状态查询失败时保留已有结果，未取得状态的对象由概览负责显示。
+     */
     private Map<String, String> liveStates(PlatformApplication app, Map<String, Integer> nodePorts,
                                            Map<String, List<String>> podIssues) {
+        // 只读取线上发布记录中的对象清单，尚未发布的草稿不发起状态查询。
         List<AppObjectRefDTO> objects = liveObjects(app);
         Map<String, String> out = new HashMap<>();
         if (objects.isEmpty()) {
@@ -1424,23 +1478,28 @@ public class AppReleaseService {
         try {
             AppStatusRequestDTO req = new AppStatusRequestDTO();
             req.setClusterId(app.getClusterId());
+            // 从应用记录恢复租户和命名空间分配信息，供执行面校验资源归属。
             req.setContext(AppExecutionContext.from(app));
             req.setObjects(objects);
+            // 一次查询整份清单，工作负载和同名 Service 的结果分别处理。
             AppStatusResultDTO result = client.status(req);
             if (result != null && result.getObjects() != null) {
                 for (AppObjectStatusDTO s : result.getObjects()) {
+                    // 按工作负载名收集状态和 Pod 异常，稳定版与灰度版使用各自的对象名。
                     if ("Deployment".equals(s.getKind()) || "StatefulSet".equals(s.getKind())) {
                         out.put(s.getName(), s.getState());
                         if (s.getPodIssues() != null && !s.getPodIssues().isEmpty()) {
                             podIssues.put(s.getName(), s.getPodIssues());
                         }
                     } else if ("Service".equals(s.getKind()) && s.getNodePort() != null) {
+                        // 从 Service 的实时结果取实际端口，避免用草稿中的期望值代替。
                         nodePorts.put(s.getName(), s.getNodePort());
                     }
                 }
             }
         } catch (RuntimeException e) {
-            log.warn("应用 {} 概览读取对象状态失败：{}", app.getId(), e.getMessage());
+            // 保留已收集的结果，由概览对缺少状态的已部署对象显示 UNKNOWN。
+            log.warn("应用 {} 概览读取对象状态失败", app.getId(), FailureDiagnostics.diagnostic(e));
         }
         return out;
     }

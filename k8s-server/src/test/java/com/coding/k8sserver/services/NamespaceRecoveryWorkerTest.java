@@ -30,10 +30,16 @@ import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
 import io.fabric8.kubernetes.client.dsl.Resource;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.SimpleTransactionStatus;
+import org.springframework.transaction.support.TransactionTemplate;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
@@ -250,8 +256,9 @@ class NamespaceRecoveryWorkerTest {
         doReturn(pod).when(client).resource(any(Pod.class));
         doReturn(pod).when(pod).dryRun();
         assertThatThrownBy(() -> worker.verifyPodAdmission(client, "demo")).hasMessageContaining("仍允许");
-        when(pod.create()).thenThrow(new KubernetesClientException("unrelated rejection", 403, null));
-        assertThatThrownBy(() -> worker.verifyPodAdmission(client, "demo")).hasMessageContaining("无法验证");
+        when(pod.create()).thenThrow(new KubernetesClientException("r12-private-rejection", 403, null));
+        assertThatThrownBy(() -> worker.verifyPodAdmission(client, "demo"))
+                .hasMessageContaining("无法验证").hasMessageNotContaining("r12-private");
         doThrow(new KubernetesClientException(
                 "exceeded quota: platform-recovery, requested: count/pods=1",403,null)).when(pod).create();
         worker.verifyPodAdmission(client, "demo");
@@ -320,5 +327,54 @@ class NamespaceRecoveryWorkerTest {
         binding.getSubjects().removeLast();
         binding.getRoleRef().setKind("Role");
         assertThatThrownBy(() -> NamespaceRecoveryWorker.requireBinding(binding,"tn-demo","admin")).hasMessageContaining("角色");
+    }
+
+    /** 原事务先回滚，再锁定并核对状态，独立事务只写安全原因。 */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void recoveryFailureIsRedactedWithoutChangingTheTransactionBoundary(CapturedOutput output) {
+        PlatformTenantNamespace row = allocation("DELETING");
+        when(allocations.lock("a")).thenReturn(row);
+        when(namespace.get()).thenThrow(new KubernetesClientException("r12-private-body", 503, null));
+        PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
+        SimpleTransactionStatus first = new SimpleTransactionStatus();
+        SimpleTransactionStatus second = new SimpleTransactionStatus();
+        when(transactions.getTransaction(any())).thenReturn(first, second);
+        NamespaceRecoveryWorker recovering = new NamespaceRecoveryWorker(allocations, tenants, templates, clients,
+                new TransactionTemplate(transactions));
+
+        assertThatThrownBy(() -> recovering.retry("a", "DELETING"))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("重试未完成");
+        ArgumentCaptor<String> message = ArgumentCaptor.forClass(String.class);
+        InOrder order = inOrder(transactions, allocations);
+        order.verify(allocations).lock("a");
+        order.verify(allocations).attempted("a");
+        order.verify(transactions).rollback(first);
+        order.verify(allocations).lock("a");
+        order.verify(allocations).transition(eq("a"), eq("DELETING"), message.capture());
+        order.verify(transactions).commit(second);
+        assertThat(message.getValue()).isNotBlank().doesNotContain("r12-private");
+        assertThat(output.getAll()).doesNotContain("r12-private");
+    }
+
+    /** 平台自身的回收保护提示仍可读，过期任务不能覆盖新状态。 */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void recoveryReasonRequiresTheOriginalState(boolean changed) {
+        PlatformTenantNamespace row = allocation("STOPPING");
+        row.setNamespaceUid(null);
+        PlatformTenantNamespace latest = changed ? allocation("ACTIVE") : row;
+        when(allocations.lock("a")).thenReturn(row, latest);
+        when(allocations.due()).thenReturn(List.of("a"));
+        NamespaceRecoveryWorker recovering = new NamespaceRecoveryWorker(allocations, tenants, templates, clients,
+                new TransactionTemplate(mock(PlatformTransactionManager.class)));
+
+        recovering.reconcile();
+
+        if (changed) {
+            verify(allocations, never()).transition(anyString(), anyString(), any());
+        } else {
+            verify(allocations).transition("a", "STOPPING", "缺少原空间 UID");
+        }
     }
 }

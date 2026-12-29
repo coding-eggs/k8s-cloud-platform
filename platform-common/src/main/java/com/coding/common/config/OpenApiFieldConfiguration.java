@@ -33,6 +33,7 @@ public class OpenApiFieldConfiguration {
         for (Annotation annotation : type.getCtxAnnotations()) {
             if (annotation instanceof io.swagger.v3.oas.annotations.media.Schema field
                     && !field.description().isBlank()) {
+                // 先还原共享模型自身的描述，当前字段的说明只写在引用外层，避免影响其他引用。
                 restoreModelDescription(type, context, schema.get$ref(), field.description());
                 return new ComposedSchema().addAllOfItem(schema).description(field.description());
             }

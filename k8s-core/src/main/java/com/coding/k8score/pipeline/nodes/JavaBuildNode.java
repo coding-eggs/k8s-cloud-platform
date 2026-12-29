@@ -88,17 +88,21 @@ public class JavaBuildNode implements PipelineNode {
         String profile = ctx.value("mavenProfile");
         String skip = ctx.value("skipTests");
         List<EnvVar> env = new ArrayList<>();
+        // 仅在命令允许传入 Maven 配置时校验并注入所选 Profile。
         if (MavenBuildParameters.allowsProfile(command) && !profile.isEmpty()) {
             MavenBuildParameters.validateProfile(profile);
             env.add(BuildStep.env("MAVEN_PROFILE", profile));
         }
         String defaultCommand = DEFAULT_COMMAND;
+        // 默认命令仅在明确选择不跳过时执行测试，已选 Profile 通过环境变量引用。
         if (command.isEmpty()) {
             defaultCommand = "mvn -B" + ("false".equals(skip) ? "" : " -DskipTests")
                     + (profile.isEmpty() ? "" : " -P\"${MAVEN_PROFILE}\"") + " package";
         } else if (MavenBuildParameters.allowsSkipTests(command)) {
+            // 自定义命令允许接收测试开关时只提供变量，不改写用户命令。
             env.add(BuildStep.env("SKIP_TESTS", Boolean.toString("true".equals(skip))));
         }
+        // 与其他构建节点共用镜像、工作区和缓存处理，显式命令优先于这里生成的默认命令。
         return BuildStep.render(ctx, DEFAULT_IMAGE, defaultCommand, env);
     }
 }

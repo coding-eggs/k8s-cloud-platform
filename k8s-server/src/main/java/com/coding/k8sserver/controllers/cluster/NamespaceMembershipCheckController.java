@@ -35,6 +35,7 @@ public class NamespaceMembershipCheckController implements AccessBoundaryAware {
     @Operation(summary = "检查租户成员变更涉及的 CA 签名密钥")
     @PostMapping("/namespace/check-ca-membership")
     public ResponseData<Void> checkCaMembership(@RequestParam("tenantId") String tenantId) {
+        // 检查签名密钥前先核对调用方是否有权访问目标租户。
         access.assertTenantOrPlatform(tenantId);
         caGuard.checkMembership(tenantId);
         return new ResponseData<>();

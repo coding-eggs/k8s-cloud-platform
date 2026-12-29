@@ -2,6 +2,7 @@ package com.coding.k8sserver.middleware;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.middleware.MiddlewareUserView;
 import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.api.model.SecretBuilder;
@@ -46,12 +47,14 @@ public class MysqlUserAdapter implements MiddlewareUserAdapter {
      */
     @Override
     public List<MiddlewareUserView> list(KubernetesClient client, MiddlewareUserRef ref) {
+        // 从同一份实例 Secret 读取账号和角色，用于筛选数据库查询结果并补齐角色。
         Secret usersSecret = UsersSecret.read(client, ref.namespace(), ref.instanceName());
         Map<String, String> platformUsers = UsersSecret.passwords(usersSecret);
         Map<String, String> roles = UsersSecret.roles(usersSecret);
 
         List<MiddlewareUserView> out = new ArrayList<>();
         out.add(view(BUILTIN, "管理员", true, ref));
+        // 内置管理员单列，其他账号须在数据库和平台记录中同时存在，且不属于系统用户。
         for (String username : queryUsers(client, ref)) {
             if (BUILTIN.equals(username) || SYSTEM_USERS.contains(username)
                     || !platformUsers.containsKey(username)) {
@@ -69,8 +72,10 @@ public class MysqlUserAdapter implements MiddlewareUserAdapter {
      */
     @Override
     public String create(KubernetesClient client, MiddlewareUserRef ref, String username, String password, String role) {
+        // 创建前排除内置和系统账号，避免把保留名称当作普通业务用户。
         requireNotBuiltin(username);
         requireRole(role);
+        // 将建号和按角色授权的语句一起交给目标实例执行，授权范围为所有数据库。
         execSql(client, ref, createSql(username, password, role));
         return password;
     }
@@ -83,6 +88,7 @@ public class MysqlUserAdapter implements MiddlewareUserAdapter {
     @Override
     public void drop(KubernetesClient client, MiddlewareUserRef ref, String username) {
         requireNotBuiltin(username);
+        // 删除限定为该用户名对应的 % 主机账号，其他主机下的同名账号不受影响。
         execSql(client, ref, dropSql(username));
     }
 
@@ -93,6 +99,7 @@ public class MysqlUserAdapter implements MiddlewareUserAdapter {
      */
     @Override
     public String changePassword(KubernetesClient client, MiddlewareUserRef ref, String username, String newPassword) {
+        // 先修改数据库中的口令，内置账号成功后还要同步 Operator 的凭据。
         execSql(client, ref, alterPasswordSql(username, newPassword));
         if (BUILTIN.equals(username)) {
             // 内置账号的"事实来源"是 operator 的 Secret，改完要写回去
@@ -163,6 +170,7 @@ public class MysqlUserAdapter implements MiddlewareUserAdapter {
     // ---------- 执行 ----------
 
     private List<String> queryUsers(KubernetesClient client, MiddlewareUserRef ref) {
+        // 仅查询主机为 % 的账号，再从命令输出中去重并排除 MySQL 系统账号。
         return parseUsers(execSql(client, ref,
                 "SELECT user FROM mysql.user WHERE host = '%'"));
     }
@@ -178,17 +186,10 @@ public class MysqlUserAdapter implements MiddlewareUserAdapter {
                     password + "\n" + sql + "\n",
                     "sh", "-c", "read -r P; export MYSQL_PWD=\"$P\"; exec mysql -uroot -N -B");
         } catch (CloudPlatformException e) {
-            // mysql 的报错可能回显语句片段；口令会被 AuditAspect 写进审计 errorMsg，必须先抹掉
-            throw new CloudPlatformException(EnumResponseType.ERROR, redact(e.getMessage(), password));
+            // SQL 错误可能包含 root 口令之外的新用户口令、授权语句等内容。
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR,
+                    "MySQL 账号操作失败，请核对账号状态和数据库权限", e);
         }
-    }
-
-    /** 把消息里的口令替换成 ***（public 供单测）。 */
-    static String redact(String message, String secret) {
-        if (message == null || secret == null || secret.isEmpty()) {
-            return message;
-        }
-        return message.replace(secret, "***");
     }
 
     private static String readRootPassword(KubernetesClient client, MiddlewareUserRef ref) {

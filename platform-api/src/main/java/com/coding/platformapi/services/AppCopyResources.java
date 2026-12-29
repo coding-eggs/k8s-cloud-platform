@@ -58,6 +58,7 @@ final class AppCopyResources {
                                 case "configMap" -> "CONFIG_MAP";
                                 default -> "CLUSTER_TRUST_BUNDLE";
                             };
+                            // 从对应投射来源提取引用名，保留来源序号和类型以便绑定时精确回写。
                             field(result, map(sources.get(i).get(kind)), "name",
                                     path + ".sources[" + i + "]." + kind + ".name", resource);
                         }

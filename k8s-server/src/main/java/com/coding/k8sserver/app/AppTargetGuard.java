@@ -67,8 +67,11 @@ public class AppTargetGuard {
                 || !ctx.appId().equals(appId)) {
             throw deny("发布目标不完整或不匹配，请核对应用与命名空间分配");
         }
+        // 先核对调用者是否有权以该租户身份执行应用操作。
         access.assertTenantOrPlatform(ctx.tenantId());
+        // 用当前应用记录比对任务携带的执行上下文，拒绝已删除或目标已变更的应用。
         PlatformApplication app = applications.selectById(ctx.appId());
+        // 重新查询目标空间的分配记录，后续同时比对分配 ID 和命名空间 UID。
         PlatformTenantNamespace allocation = allocations.selectByTenantClusterNs(ctx.tenantId(), cluster, namespace);
         // 执行上下文、分配记录和命名空间 UID 必须同时匹配，防止旧任务作用于同名新空间。
         if (app == null || app.getDeletedAt() != null || !ctx.equals(AppExecutionContext.from(app))
@@ -76,7 +79,7 @@ public class AppTargetGuard {
                 || !ctx.namespaceUid().equals(allocation.getNamespaceUid())) {
             throw deny("应用原命名空间分配已失效或变更");
         }
-        // Namespace UID is a cluster-scoped read. Ordinary resource operations always use the tenant SA.
+        // 命名空间 UID 由管理端客户端读取，应用资源操作使用租户的服务账号。
         Namespace ns =
                 AuditTrail.verifying(() -> clients.getAdminClient(cluster).namespaces().withName(namespace).get());
         if (ns == null || ns.getMetadata().getDeletionTimestamp() != null
@@ -85,6 +88,7 @@ public class AppTargetGuard {
         }
         AuditTrail.target(ctx.tenantId(), cluster, namespace);
         log.info("应用执行身份 app={} cluster={} namespace={} tenant={} identity=tenant-sa", appId, cluster, namespace, ctx.tenantId());
+        // 通过归属校验后仍使用应用所属租户的凭据执行集群操作。
         return clients.getTenantClient(cluster, ctx.tenantId());
     }
 
@@ -173,6 +177,7 @@ public class AppTargetGuard {
                 throw deny("应用资源缺少元数据");
             }
             validate(ctx, meta.getNamespace(), obj.getApiVersion(), obj.getKind(), meta.getName());
+            // 清单没有线上 UID，此处先核对应用标签，下一轮再校验集群中的同名对象。
             requireOwner(ctx, obj, null);
         }
         Map<ObjectKey, PlatformApplicationResource> index = ledger(ctx);
@@ -185,6 +190,7 @@ public class AppTargetGuard {
             }
             String uid = expectedUid(index, obj.getKind(), name, obj.getApiVersion());
             if (live != null) {
+                // 核对线上对象的应用标签，台账记录了 UID 时还要排除同名重建。
                 requireOwner(ctx, live, uid);
             }
         }
@@ -204,6 +210,7 @@ public class AppTargetGuard {
     }
 
     List<AppObjectRefDTO> retainedRefs(KubernetesClient client, AppExecutionContext ctx, String manifest) {
+        // 保留对象沿用历史台账的 UID 校验，不能将同名重建的对象直接记为已发布。
         return refs(client, ctx, manifest, ledger(ctx));
     }
 
@@ -216,6 +223,7 @@ public class AppTargetGuard {
             if (live == null || !StringUtils.hasText(live.getMetadata().getUid())) {
                 throw deny("无法确认已发布资源的 UID：" + obj.getKind());
             }
+            // 新写入和保留的资源都要核对应用标签，保留资源还须匹配台账中已有的 UID。
             requireOwner(ctx, live, uid);
             AppObjectRefDTO ref = new AppObjectRefDTO();
             ref.setNamespace(ctx.namespace());
@@ -233,6 +241,7 @@ public class AppTargetGuard {
      * @param client 访问目标集群的客户端
      */
     public void deleteOwned(KubernetesClient client, AppExecutionContext ctx, AppObjectRefDTO ref) {
+        // 先从应用台账取得预期 UID，缺少记录时停止删除，历史记录无 UID 时还要核对管理标签。
         String uid = expectedUid(ledger(ctx), ref.getKind(), ref.getName(), ref.getApiVersion());
         Resource<GenericKubernetesResource> resource = client.genericKubernetesResources(ref.getApiVersion(), ref.getKind())
                 .inNamespace(ctx.namespace()).withName(ref.getName());
@@ -240,6 +249,7 @@ public class AppTargetGuard {
         if (live == null) {
             return;
         }
+        // 删除前核对线上对象的应用标签和台账中已有的 UID，避免误删同名对象。
         requireOwner(ctx, live, uid);
         if (!StringUtils.hasText(uid) && !"true".equals(live.getMetadata().getLabels().get("platform.coding/managed"))) {
             throw deny("历史资源缺少 UID 和平台管理标签，无法确认归属：" + ref.getName());
@@ -247,6 +257,7 @@ public class AppTargetGuard {
         if (!StringUtils.hasText(live.getMetadata().getResourceVersion())) {
             throw deny("无法确认待删除对象版本");
         }
+        // 按刚核实的资源版本发起删除，校验后发生的并发修改会使本次删除失败。
         resource.lockResourceVersion(live.getMetadata().getResourceVersion()).delete();
     }
 }

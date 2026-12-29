@@ -185,8 +185,11 @@ final class WebhookMaintenance {
     private static List<Map<String, Object>> patch(Hook hook, int index, Request r) {
         String base = "/webhooks/" + index;
         List<Map<String, Object>> patch = new ArrayList<>();
+        // 先核对 UID，避免同名重建的 Webhook 配置收到旧请求。
         patch.add(operation("test", "/metadata/uid", r.uid()));
+        // 再核对读取时的资源版本，配置已经变化时整份补丁都不应生效。
         patch.add(operation("test", "/metadata/resourceVersion", r.resourceVersion()));
+        // 最后确认该位置仍对应目标 Webhook，后续更新和删除都使用这个位置。
         patch.add(operation("test", base + "/name", r.name()));
         switch (r.action()) {
             case UPDATE -> {
@@ -202,6 +205,7 @@ final class WebhookMaintenance {
                     throw error("停用条件已存在或匹配条件已达上限");
                 }
                 Map<String, String> marker = Map.of("name", PAUSE, "expression", "false");
+                // 没有匹配条件时创建列表，已有条件时仅追加平台停用标记。
                 patch.add(hook.conditions().isEmpty()
                         ? operation("add", base + "/matchConditions", List.of(marker))
                         : operation("add", base + "/matchConditions/-", marker));
@@ -212,6 +216,7 @@ final class WebhookMaintenance {
                 }
                 for (int i = 0; i < hook.conditions().size(); i++) {
                     if (PAUSE.equals(hook.conditions().get(i).getName())) {
+                        // 恢复时只删除平台添加的停用条件，保留原来的匹配规则。
                         patch.add(Map.of("op", "remove", "path", base + "/matchConditions/" + i));
                         break;
                     }

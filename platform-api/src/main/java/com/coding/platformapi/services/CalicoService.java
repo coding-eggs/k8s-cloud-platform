@@ -393,7 +393,7 @@ public class CalicoService {
         try {
             return loader.get();
         } catch (Exception e) {
-            log.warn("Calico 派生查询降级（源不可用）: {}", e.getMessage());
+            log.warn("Calico 派生查询降级（源不可用），异常类型={}", e.getClass().getSimpleName());
             return null;
         }
     }

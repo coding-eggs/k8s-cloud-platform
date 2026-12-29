@@ -2,10 +2,11 @@ package com.coding.platformapi.services;
 
 import com.coding.common.components.jwt.ComponentAuthorization;
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.models.app.AppGatewayHttps;
 import com.coding.common.models.app.NodePortUseDTO;
 import com.coding.common.models.k8s.dto.CalicoHostEndpointStatusDTO;
-import com.coding.common.models.k8s.dto.ComponentInstallResultDTO;
 import com.coding.common.models.k8s.dto.ComponentInstallResultDTO.ReleaseStatusDTO;
+import com.coding.common.models.k8s.dto.ComponentInstallResultDTO;
 import com.coding.common.models.k8s.dto.GatewayListenerDTO;
 import com.coding.common.models.k8s.dto.GpuOperatorPolicy;
 import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO;
@@ -13,11 +14,12 @@ import com.coding.common.models.k8s.dto.NodeGpuDTO;
 import com.coding.common.models.k8s.dto.PersistentVolumeClaimDTO;
 import com.coding.common.models.k8s.dto.ReleaseInstallSpecDTO;
 import com.coding.common.models.k8s.dto.StorageClassDTO;
+import com.coding.common.models.objectstorage.ObjectCredentialDTO;
 import com.coding.data.mapper.system.PlatformAppServiceMapper;
 import com.coding.data.mapper.system.PlatformComponentOperationMapper;
 import com.coding.data.mapper.system.PlatformMiddlewareExposeMapper;
-import com.coding.data.models.system.PlatformAppService;
 import com.coding.data.models.auth.PlatformTenant;
+import com.coding.data.models.system.PlatformAppService;
 import com.coding.data.models.system.PlatformComponentOperation;
 import com.coding.data.models.system.PlatformIngressPort;
 import com.coding.data.models.system.PlatformMiddlewareExpose;
@@ -27,8 +29,8 @@ import com.coding.platformapi.components.HboneWindows;
 import com.coding.platformapi.components.ReleaseSpec;
 import com.coding.platformapi.components.ValueTemplate;
 import com.coding.platformapi.components.install.CalicoInstallHandler;
-import com.coding.platformapi.components.install.ComponentInstallHandler;
 import com.coding.platformapi.components.install.ComponentInstallHandler.Prepared;
+import com.coding.platformapi.components.install.ComponentInstallHandler;
 import com.coding.platformapi.components.install.CsiNfsInstallHandler;
 import com.coding.platformapi.components.install.GpuInstallHandler;
 import com.coding.platformapi.components.install.HarborInstallHandler;
@@ -55,20 +57,33 @@ import com.coding.platformapi.models.ComponentStatusDTO;
 import com.coding.platformapi.models.EsConfig;
 import com.coding.platformapi.models.HarborInstallRequest;
 import com.coding.platformapi.models.IstioHttpsInstallRequest;
-import com.coding.common.models.app.AppGatewayHttps;
+import com.coding.platformapi.models.ObjectStorageBucketView;
 import com.coding.platformapi.models.OtelInstallRequest;
 import com.coding.platformapi.models.SeaweedInstallRequest;
 import com.coding.platformapi.models.SecretRef;
-import com.coding.common.models.objectstorage.ObjectCredentialDTO;
-import com.coding.platformapi.models.ObjectStorageBucketView;
 import com.coding.platformapi.models.TempoStorageConfig;
 import com.coding.platformapi.models.ThanosInstallRequest;
 import com.coding.platformapi.registry.HarborInstallLocator;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -79,6 +94,8 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.InOrder;
 import org.mockito.Mockito;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.dao.DuplicateKeyException;
@@ -88,19 +105,6 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 import tools.jackson.databind.json.JsonMapper;
-
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.Arrays;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -1406,7 +1410,8 @@ class ComponentInstallServiceTest {
                 "http://gateway:8090/api/alert/webhook"), "admin");
 
         verify(mapper, timeout(5000)).updateById(ArgumentMatchers.argThat(
-                op -> "FAILED".equals(op.getStatus()) && op.getMessage().contains("告警联动")));
+                op -> "FAILED".equals(op.getStatus()) && op.getMessage().contains("组件已安装")
+                        && op.getMessage().contains("告警联动") && !op.getMessage().contains("subjectaccessreviews")));
     }
 
     @Test
@@ -3232,7 +3237,7 @@ class ComponentInstallServiceTest {
                 "SUCCESS".equals(o.getStatus())
                         && o.getMessage() != null
                         && o.getMessage().contains("镜像项目/凭据同步失败")
-                        && o.getMessage().contains("harbor unreachable")));
+                        && !o.getMessage().contains("harbor unreachable")));
     }
 
     @Test
@@ -3395,7 +3400,8 @@ class ComponentInstallServiceTest {
         service().apply(req, "admin");
         verify(mapper, timeout(3000)).updateById(ArgumentMatchers.argThat(o ->
                 "SUCCESS".equals(o.getStatus()) && o.getMessage().contains("GC 定时任务刷新失败")
-                        && o.getMessage().contains("tenant sync") && !o.getMessage().contains("secret response")));
+                        && o.getMessage().contains("镜像项目/凭据同步失败")
+                        && !o.getMessage().contains("tenant sync") && !o.getMessage().contains("secret response")));
     }
 
     @Test
@@ -3704,7 +3710,7 @@ class ComponentInstallServiceTest {
 
     /** 证书文件配了却读不到：直接报路径，别等到 helm 那步才发现 Secret 没写上 */
     @Test
-    void missingCertificateFileFailsWithThePath(@TempDir Path dir) {
+    void missingCertificateFileReportsTypeWithoutPath(@TempDir Path dir) {
         HarborInstallHandler svc = harborHandler(dir.resolve("nope.pem").toString(), "");
 
         HarborInstallRequest out = new HarborInstallRequest();
@@ -3712,7 +3718,7 @@ class ComponentInstallServiceTest {
         out.setHttps(true);
 
         assertThatThrownBy(() -> svc.applyHarborDefaults(out))
-                .hasMessageContaining("nope.pem");
+                .hasMessageContaining("Harbor 证书").hasMessageNotContaining("nope.pem");
     }
 
     /** 未指定操作时按安装处理。数据库生成的主键必须传给同一个异步任务。 */
@@ -3901,7 +3907,7 @@ class ComponentInstallServiceTest {
     /** Secret 写入失败后不能继续准备其他资源，也不能提交组件操作。 */
     @Test
     void secretFailureStopsBeforeRemainingSecretsAndDispatch() throws InterruptedException {
-        doThrow(new IllegalStateException("管理台凭据写入失败")).when(client)
+        doThrow(new CloudPlatformException(5000, "管理台凭据写入失败")).when(client)
                 .applySeaweedAdminSecret("c1", "platform-storage", "platform-seaweedfs-admin");
 
         submitAndWait(service(), seaweedRequest(true));
@@ -4119,7 +4125,8 @@ class ComponentInstallServiceTest {
 
         PlatformComponentOperation done = completedOperation("SUCCESS");
         assertThat(done.getMessage()).contains("未能设置公共项目匿名拉取")
-                .containsSubsequence("升级完成", "网关写入失败", "GC 定时任务刷新失败", "租户不可用")
+                .containsSubsequence("升级完成", "网关写入失败", "GC 定时任务刷新失败", "镜像项目/凭据同步失败")
+                .doesNotContain("租户不可用")
                 .doesNotContain("GC 原始响应", "公开读失败", "raw-upstream");
         InOrder order = Mockito.inOrder(harborRegistry);
         order.verify(harborRegistry).ensurePlatformPublic("c1", "harbor.example.com", true);
@@ -4670,5 +4677,186 @@ class ComponentInstallServiceTest {
         verify(mapper).updateById(ArgumentMatchers.argThat(op -> "FAILED".equals(op.getStatus())
                 && op.getId().equals(1L) && op.getFinishedAt() != null));
         Mockito.verifyNoInteractions(authorization, client);
+    }
+
+    /** 写凭证后的未知异常可能含 Secret 内容，不进入操作摘要和日志。 */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void unknownInstallFailureIsNotStoredOrLogged(CapturedOutput output) throws InterruptedException {
+        doThrow(new IllegalStateException("private-install")).when(client)
+                .applySeaweedAdminSecret("c1", "platform-storage", "platform-seaweedfs-admin");
+        submitAndWait(service(), seaweedRequest(true));
+        PlatformComponentOperation done = completedOperation("FAILED");
+        assertThat(done.getMessage()).contains("失败").doesNotContain("private-install");
+        assertThat(done.getLogTail()).isNull();
+        assertThat(output.getAll()).doesNotContain("private-install");
+        verify(client, never()).applyComponent(any(), any(), any(), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @ExtendWith(OutputCaptureExtension.class)
+    void harborFileFailuresIdentifyFieldButHidePath(boolean key, @TempDir Path dir, CapturedOutput output)
+            throws Exception {
+        Path certificate = dir.resolve("private-cert-path");
+        if (key) {
+            Files.writeString(certificate, "fixture-cert");
+        }
+        HarborInstallHandler handler = new HarborInstallHandler(null, null, null, null, null, "default",
+                certificate.toString(), dir.resolve("private-key-path").toString());
+        HarborInstallRequest request = new HarborInstallRequest();
+        request.setHttps(true);
+        assertThatThrownBy(() -> handler.applyHarborDefaults(request)).isInstanceOf(CloudPlatformException.class)
+                .hasMessageContaining(key ? "私钥" : "证书").hasMessageNotContaining("private-");
+        assertThat(output.getAll()).doesNotContain("private-cert-path", "private-key-path");
+    }
+
+    /** 四个集群已占满名额时，另一个集群的 OTel 必须在创建桶和记录之前被拒绝。 */
+    @Test
+    void capacityIsSharedAcrossClustersAndCheckedBeforeTempoProvisioning() throws Exception {
+        when(clusterService.requireProfile(anyString())).thenReturn("BUSINESS");
+        when(clusterService.requireProfile("c1")).thenReturn("MANAGEMENT");
+        when(clusterService.requireName("c1")).thenReturn("coding-cluster");
+        when(components.status("c1")).thenReturn(List.of(healthy("cert-manager")));
+        prepareTempoBucket();
+        when(objectStorage.listBuckets("c1", "tenant-a")).thenReturn(List.of());
+        CountDownLatch started = new CountDownLatch(4);
+        CountDownLatch release = new CountDownLatch(1);
+        when(client.applyComponent(any(), any(), any(), any())).thenAnswer(call -> {
+            started.countDown();
+            assertThat(release.await(10, TimeUnit.SECONDS)).isTrue();
+            return successResult();
+        });
+        ComponentInstallService installs = service();
+        ExecutorService workers = (ExecutorService) ReflectionTestUtils.getField(installs, "executor");
+        assertThat(workers).isNotNull();
+        try {
+            for (int i = 0; i < 4; i++) {
+                installs.apply(new ComponentApplyRequest("busy-" + i, "metrics-server", "INSTALL", null, Map.of()),
+                        "admin");
+            }
+            assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+            ComponentApplyRequest request = new ComponentApplyRequest("c1", "otel-operator", "INSTALL", null, Map.of());
+            OtelInstallRequest otel = baseOtel();
+            otel.setTempoStorage(new TempoStorageConfig());
+            request.setOtel(otel);
+            assertThatThrownBy(() -> installs.apply(request, "admin"))
+                    .isInstanceOf(CloudPlatformException.class).hasMessageContaining("繁忙");
+            verify(objectStorage, never()).createBucket(any(), any());
+            verify(objectStorage, never()).issueCredential(any(), any());
+            verify(mapper, Mockito.times(4)).insert(any());
+
+            // 复用外部 GPU 没有后台安装任务，不占用安装名额。
+            GpuOperatorPreflightDTO preflight = gpuPreflight();
+            preflight.setPluginState("EXTERNAL");
+            preflight.setReportedGpuNodes(1);
+            assertThat(installs.apply(new ComponentApplyRequest("c1", "gpu-operator", "REUSE", null, Map.of()),
+                    "admin")).isEqualTo(1L);
+        } finally {
+            release.countDown();
+            workers.shutdown();
+            assertThat(workers.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+        }
+        verify(client, Mockito.times(4)).applyComponent(any(), eq("metrics-server"), any(), any());
+    }
+
+    /** 入库失败后可以继续接收新任务，不能慢慢耗尽安装名额。 */
+    @Test
+    void pendingWriteFailureReleasesCapacityForRetry() throws Exception {
+        ComponentInstallService installs = service();
+        when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
+        ComponentApplyRequest request = new ComponentApplyRequest("c1", "metrics-server", "INSTALL", null, Map.of());
+        doThrow(new IllegalStateException("insert failed")).when(mapper).insert(any());
+        for (int i = 0; i < 6; i++) {
+            assertThatThrownBy(() -> installs.apply(request, "admin")).hasMessage("insert failed");
+        }
+        doAnswer(call -> {
+            call.getArgument(0, PlatformComponentOperation.class).setId(1L);
+            return 1;
+        }).when(mapper).insert(any());
+        when(client.applyComponent(any(), any(), any(), any())).thenReturn(successResult());
+        submitAndWait(installs, request);
+        completedOperation("SUCCESS");
+    }
+
+    /** Spring 配置的一份名额从入库前开始计数。停机时已受理的请求仍能投递并完成记账。 */
+    @Test
+    void shutdownDuringInsertLetsTheAdmittedInstallFinishAndRejectsNewWork() throws Exception {
+        when(clusterService.requireProfile(anyString())).thenReturn("BUSINESS");
+        when(client.applyComponent(any(), any(), any(), any())).thenReturn(successResult());
+        CountDownLatch writing = new CountDownLatch(1);
+        CountDownLatch resume = new CountDownLatch(1);
+        doAnswer(call -> {
+            PlatformComponentOperation operation = call.getArgument(0);
+            if ("c1".equals(operation.getClusterId())) {
+                writing.countDown();
+                assertThat(resume.await(6, TimeUnit.SECONDS)).isTrue();
+            }
+            operation.setId(1L);
+            return 1;
+        }).when(mapper).insert(any());
+        ComponentApplyRequest first = new ComponentApplyRequest("c1", "metrics-server", "INSTALL", null, Map.of());
+        ComponentApplyRequest other = new ComponentApplyRequest("c2", "metrics-server", "INSTALL", null, Map.of());
+        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext();
+             ExecutorService callers = Executors.newVirtualThreadPerTaskExecutor()) {
+            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test",
+                    Map.of("platform.components.install.max-concurrent", 1)));
+            registerInstallDependencies(context, new ComponentRecipeCatalog());
+            context.register(ComponentInstallService.class);
+            context.scan("com.coding.platformapi.components.install");
+            context.refresh();
+            ComponentInstallService installs = context.getBean(ComponentInstallService.class);
+            Future<Long> accepted = callers.submit(() -> installs.apply(first, "admin"));
+            try {
+                assertThat(writing.await(3, TimeUnit.SECONDS)).isTrue();
+                assertThatThrownBy(() -> installs.apply(other, "admin"))
+                        .isInstanceOf(CloudPlatformException.class).hasMessageContaining("繁忙");
+                // 模拟容器结束等待，已登记的准备阶段要继续执行，不能因关闭执行器留下 PENDING。
+                assertThat(callers.submit(() -> stopWithInterrupt(installs)).get(2, TimeUnit.SECONDS)).isTrue();
+            } finally {
+                resume.countDown();
+            }
+            assertThat(accepted.get(3, TimeUnit.SECONDS)).isEqualTo(1L);
+            installs.shutdown();
+            completedOperation("SUCCESS");
+            assertThatThrownBy(() -> installs.apply(other, "admin"))
+                    .isInstanceOf(CloudPlatformException.class).hasMessageContaining("繁忙");
+            verify(mapper).insert(any());
+            verify(client).applyComponent(eq("c1"), eq("metrics-server"), any(), any());
+        }
+    }
+
+    private static boolean stopWithInterrupt(ComponentInstallService installs) {
+        Thread.currentThread().interrupt();
+        installs.shutdown();
+        return Thread.currentThread().isInterrupted();
+    }
+
+    /** 工作线程在集群调用中失败后也要归还名额，新的安装能继续下发。 */
+    @Test
+    void failedWorkerReleasesTheOnlySlotForAnotherInstall() throws Exception {
+        when(clusterService.requireProfile(anyString())).thenReturn("BUSINESS");
+        AtomicReference<Thread> worker = new AtomicReference<>();
+        CountDownLatch dispatched = new CountDownLatch(1);
+        when(client.applyComponent(any(), any(), any(), any())).thenAnswer(call -> {
+            worker.set(Thread.currentThread());
+            dispatched.countDown();
+            throw new IllegalStateException("r15-private-install");
+        }).thenReturn(successResult());
+        ComponentInstallService installs = service();
+        installs.configureCapacity(1);
+        try {
+            installs.apply(new ComponentApplyRequest("c1", "metrics-server", "INSTALL", null, Map.of()), "admin");
+            assertThat(dispatched.await(3, TimeUnit.SECONDS)).isTrue();
+            // 等第一份任务完成失败记账并退出，避免下一次申请和 finally 释放名额竞态。
+            worker.get().join(3000);
+            assertThat(worker.get().isAlive()).isFalse();
+            completedOperation("FAILED");
+            installs.apply(new ComponentApplyRequest("c2", "metrics-server", "INSTALL", null, Map.of()), "admin");
+        } finally {
+            installs.shutdown();
+        }
+        verify(client).applyComponent(eq("c2"), eq("metrics-server"), any(), any());
+        verify(mapper).updateById(ArgumentMatchers.argThat(operation -> "SUCCESS".equals(operation.getStatus())));
     }
 }

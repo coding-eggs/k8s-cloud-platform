@@ -2,6 +2,12 @@ package com.coding.platformapi.trace;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import java.io.IOException;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -9,14 +15,9 @@ import org.springframework.test.web.client.ExpectedCount;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
-import java.net.URLDecoder;
-import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.stream.IntStream;
-
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withException;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
@@ -491,12 +492,12 @@ class TempoTraceClientTest {
     }
 
     @Test
-    void aTempo400CarriesItsResponseBodyInTheMessage() {
-        // 只报「HTTP 400」等于把排障线索扔掉：Tempo 的正文才是 TraceQL 出错位置
+    void aTempo400RetainsOnlyTheTraceQlErrorPosition() {
+        // 保留语法错误位置，避免展示错误体中的查询原文。
         server.expect(request -> { })
                 .andRespond(withStatus(HttpStatus.BAD_REQUEST)
                         .contentType(MediaType.TEXT_PLAIN)
-                        .body("parse error at line 1, col 2049: syntax error: unexpected $end"));
+                .body("parse error at line 1, col 2049: syntax error: unexpected $end private-traceql"));
 
         TraceSearchRequest req = new TraceSearchRequest();
         req.setStart(1000L);
@@ -504,7 +505,7 @@ class TempoTraceClientTest {
 
         assertThatThrownBy(() -> client.search(req))
                 .hasMessageContaining("HTTP 400")
-                .hasMessageContaining("unexpected $end");
+                .hasMessageContaining("line 1, col 2049").hasMessageNotContaining("private-traceql");
     }
 
     @Test
@@ -530,5 +531,14 @@ class TempoTraceClientTest {
     void anInvalidTraceIdIsRejected() {
         assertThatThrownBy(() -> client.get("../../etc/passwd"))
                 .hasMessageContaining("traceId");
+    }
+
+    @Test
+    void queryFailureDoesNotEchoRequestOrTraceContent() {
+        server.expect(request -> { }).andRespond(withException(new IOException("private-tempo")));
+        assertThatThrownBy(() -> client.search(new TraceSearchRequest()))
+                .hasMessageContaining("Tempo").hasMessageNotContaining("private-tempo")
+                .hasMessageNotContaining("http://");
+        server.verify();
     }
 }

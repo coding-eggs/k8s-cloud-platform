@@ -6,10 +6,11 @@ import com.coding.data.models.auth.PlatformPermission;
 import com.coding.platformapi.models.PermissionGroup;
 import com.coding.platformapi.models.PermissionMatchRequest;
 import com.coding.platformapi.models.PermissionMatchResponse;
+import com.coding.platformapi.security.PermissionRuleNotifications;
+import com.coding.platformapi.security.PermissionRuleReloader;
 import com.coding.common.components.permission.PermissionRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
 import java.util.List;
 import java.util.Set;
@@ -43,7 +44,8 @@ class PermissionMatchServiceTest {
             .map(p -> PermissionRegistry.Rule.from(p))
             .toList());
     PermissionService svc = new PermissionService(
-            mapper, mock(PermissionRowWriter.class), registry, mock(RequestMappingHandlerMapping.class));
+            mapper, mock(PermissionRowWriter.class), registry, mock(PermissionRuleReloader.class),
+            mock(PermissionRuleNotifications.class));
 
     @BeforeEach
     void setUp() {

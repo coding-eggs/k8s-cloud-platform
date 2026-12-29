@@ -4,11 +4,12 @@ import com.coding.data.mapper.auth.PlatformPermissionMapper;
 import com.coding.data.models.auth.PlatformPermission;
 import com.coding.platformapi.models.PermissionGroup;
 import com.coding.platformapi.models.PermissionRuleView;
+import com.coding.platformapi.security.PermissionRuleNotifications;
+import com.coding.platformapi.security.PermissionRuleReloader;
 import org.assertj.core.groups.Tuple;
 import com.coding.common.components.permission.PermissionRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
 import java.util.List;
 
@@ -27,7 +28,7 @@ class PermissionCatalogServiceTest {
     PlatformPermissionMapper mapper = mock(PlatformPermissionMapper.class);
     PermissionService svc = new PermissionService(
             mapper, mock(PermissionRowWriter.class), new PermissionRegistry(List.of()),
-            mock(RequestMappingHandlerMapping.class));
+            mock(PermissionRuleReloader.class), mock(PermissionRuleNotifications.class));
 
     @BeforeEach
     void setUp() {

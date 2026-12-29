@@ -117,17 +117,33 @@ public class WorkloadService {
                 req.getContainerName().trim(), req.getImage().trim());
     }
 
-    /**历史版本列表（新→旧），纯透传：Deployment 取 ReplicaSet、STS/DS 取 ControllerRevision 的归一在 k8s-core */
-    public List<WorkloadRevisionDTO> revisions(String name, String tenantId, String clusterId, String namespace) {
-        return workloadClient.revisions(name, tenantId, clusterId, namespace);
+    /** 只请求列表中选定实例的历史，实际资源归属由执行面核对。 */
+    public List<WorkloadRevisionDTO> revisions(String name, String tenantId, String clusterId, String namespace,
+                                               String kind, String uid) {
+        validateHistoryTarget(kind, uid);
+        return workloadClient.revisions(name, tenantId, clusterId, namespace, kind, uid);
     }
 
-    /**回滚到指定版本，纯透传（版本是否存在由 k8s-server 判，它才看得到集群里的历史） */
+    /** 回滚使用与历史查询一致的对象身份，执行面重新核对线上对象及版本。 */
     public WorkloadDTO rollback(String name, WorkloadRollbackRequest req) {
         if (req.getRevision() == null) {
             throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION, "必须指定要回滚到的版本号");
         }
-        return workloadClient.rollback(name, req.getTenantId(), req.getClusterId(), req.getNamespace(), req.getRevision());
+        validateHistoryTarget(req.getKind(), req.getUid());
+        // 租户和集群限定访问范围，类型和 UID 限定该范围内允许回滚的具体实例。
+        return workloadClient.rollback(name, req.getTenantId(), req.getClusterId(), req.getNamespace(),
+                req.getKind(), req.getUid(), req.getRevision());
+    }
+
+    /** 旧页面只传名称时无法确定用户选中了哪个实例，不能继续下发。 */
+    private void validateHistoryTarget(String kind, String uid) {
+        if (!StringUtils.hasText(kind) || !StringUtils.hasText(uid)) {
+            throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,
+                    "请刷新工作负载列表后重新选择对象");
+        }
+        if (!Set.of("deployment", "statefulset", "daemonset").contains(kind.toLowerCase(Locale.ROOT))) {
+            throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION, "不支持的工作负载类型");
+        }
     }
 
     /**查询 YAML（只读展示）：跨 kind 由 k8s-server 按 name 解析，本层纯组装 DTO */
@@ -152,30 +168,34 @@ public class WorkloadService {
 
     /**列出工作负载（三种 kind 合并）并填充各自对外暴露的 NodePort/LB Service 端口 */
     public List<WorkloadDTO> list(WorkloadDTO query) {
+        // 在查询限定的范围内取得工作负载，随后批量查询可关联的服务。
         List<WorkloadDTO> workloads = k8s.list(query);
 
-        //查询nodePort 和 loadbalancer 的svc列表
+        // 限定在工作负载查询使用的租户、集群和命名空间内。
         ServiceDTO svc = new ServiceDTO();
         svc.setTenantId(query.getTenantId());
         svc.setClusterId(query.getClusterId());
         svc.setNamespace(query.getNamespace());
         svc.setFieldSelector("spec.type="+ ServiceType.NodePort.getType());
 
+        // 列表先查询 NodePort 类型的服务，作为所有工作负载共用的候选。
         List<ServiceDTO> nodePortList = k8s.list(svc);
         svc.setFieldSelector("spec.type="+ ServiceType.LoadBalancer.getType());
+        // 同一范围再查询 LoadBalancer 服务，避免按工作负载逐个读取。
         List<ServiceDTO> loadBalancerList = k8s.list(svc);
 
-        //svcList
+        // 两类候选合并后统一按选择器匹配，无需逐个查询 Pod。
         List<ServiceDTO> serviceList = Stream.concat(nodePortList.stream(), loadBalancerList.stream())
                 .toList();
 
         for (WorkloadDTO w : workloads) {
+            // 用工作负载的选择器匹配两类候选服务，保留有端口信息的结果。
             w.setExposedServices(exposeFor(w, serviceList));
         }
         return workloads;
     }
 
-    /**查询单个工作负载（跨 kind）并填充对外暴露端口 */
+    /** 跨类型查询工作负载详情，并补充同一范围内选择器匹配的 Service 和端口。 */
     public WorkloadDTO get(WorkloadDTO query) {
         WorkloadDTO w = k8s.get(query);
         if (w == null) {
@@ -186,14 +206,14 @@ public class WorkloadService {
         q.setClusterId(query.getClusterId());
         q.setNamespace(query.getNamespace());
 
+        // 详情使用当前范围内全部 Service 作为候选，不像列表只查询两种对外暴露类型。
         w.setExposedServices(exposeFor(w, k8s.list(q)));
         return w;
     }
 
     /**
-     * 计算某工作负载对外暴露的 Service：类型须为 NodePort/LB，且 service.selector 命中该工作负载的任一真实 Pod。
-     * Pod 归属 = 工作负载 matchLabels ⊆ pod.labels（等价于按 matchLabels 做 labelSelector 查询），取 Pod 实际 labels 匹配，
-     * 而非读 podTemplate。只保留已分配 nodePort 的端口。
+     * 将候选 Service 的选择器与工作负载选择器比对，候选类型由调用方决定。
+     * 只收录声明了服务端口的条目，未分配 NodePort 时仍保留服务端口。
      */
     private List<WorkloadDTO.ExposedService> exposeFor(WorkloadDTO w, List<ServiceDTO> services) {
         Map<String, String> matchLabels = w.getSelector();
@@ -203,6 +223,7 @@ public class WorkloadService {
 
         List<WorkloadDTO.ExposedService> out = new ArrayList<>();
         for (ServiceDTO s : services) {
+            // Service 选择器的每一项都要在工作负载选择器中匹配，空选择器不参与关联。
             if (!selectorMatches(s.getSelector(), w.getSelector())) {
                 continue;
             }
@@ -246,15 +267,19 @@ public class WorkloadService {
 
     /** 创建工作负载（kind 在 body）。 */
     public WorkloadDTO create(WorkloadDTO dto) {
+        // 先检查模板字段和卷引用，按资源类型整理不适用的配置。
         validator.validate(dto);
+        // 新建没有原模板，按本次配置检查网格、固定 IP 和观测组件需求。
         requireComponentsForTemplate(dto, null);
         // 只有新建的卷模板需要供应新卷。已有 PVC 挂载和编辑其他字段不受此检查影响。
         if (dto.getVolumeClaimTemplates() != null && !dto.getVolumeClaimTemplates().isEmpty()) {
             List<StorageClassProvisionerDTO> classes = storageClasses.provisioners(dto.getClusterId());
             for (PvcTemplateDTO claim : dto.getVolumeClaimTemplates()) {
+                // 每个卷模板都按目标集群提供的存储类检查，未指定时走默认类规则。
                 StorageClassService.requireClass(classes, claim.getStorageClassName(), "创建工作负载卷模板");
             }
         }
+        // 使用非默认服务账号时按需追加平台拉取凭据，保留原有引用。
         ensureRegistryPullSecret(dto.getPodTemplate());
         return k8s.create(dto);
     }
@@ -262,6 +287,7 @@ public class WorkloadService {
     /** 更新工作负载（整 spec 替换，保留 selector/name）。 */
     public WorkloadDTO update(WorkloadDTO dto) {
         if (Boolean.TRUE.equals(dto.getReplicasOnly())) {
+            // 仅修改副本数的请求直接下发，跳过整份 Pod 模板的校验和改写。
             return k8s.update(dto);
         }
         if (dto.getPodTemplate() == null) {
@@ -270,8 +296,10 @@ public class WorkloadService {
         validator.validate(dto);
         // 只有新规格里出现了依赖组件的开关才去读线上现值比对 —— 绝大多数编辑不多打一次集群
         if (templateOpensAnything(dto)) {
+            // 读取线上模板作为比较基线，只对本次新启用的能力执行门禁检查。
             requireComponentsForTemplate(dto, k8s.get(dto));
         }
+        // 完整更新沿用创建时的拉取凭据补充规则，同名引用不重复追加。
         ensureRegistryPullSecret(dto.getPodTemplate());
         return k8s.update(dto);
     }
@@ -289,14 +317,17 @@ public class WorkloadService {
         if (nt != null && CalicoService.addsValues(nt.getStaticIps(), ot == null ? null : ot.getStaticIps())) {
             featureGuard.require(next.getClusterId(), "network", "为工作负载指定 Calico 固定 IP");
         }
+        // 合并工作负载和模板标签，同名键以 Pod 模板为准。
         Map<String, String> nl = templateLabels(next);
         Map<String, String> ol = ot == null ? null : ot.getLabels();
+        // 比对前后数据面模式和 waypoint 选择，新增网格依赖时才要求组件可用。
         if (ComponentFeatureGuard.opensAmbient(labelOf(nl, LABEL_DATAPLANE_MODE), labelOf(ol, LABEL_DATAPLANE_MODE),
                 labelOf(nl, LABEL_USE_WAYPOINT), labelOf(ol, LABEL_USE_WAYPOINT))) {
             featureGuard.require(next.getClusterId(), ComponentFeatureGuard.AMBIENT_MESH, "将工作负载纳入 ambient 网格");
         }
         Map<String, Object> na = nt == null ? null : nt.getAnnotations();
         Map<String, Object> oa = ot == null ? null : ot.getAnnotations();
+        // 分别解析新旧注解中的采集方式，已有功能关闭时不触发新接入检查。
         requireOtel(next.getClusterId(), otelUsage(oa), otelUsage(na));
     }
 
@@ -320,6 +351,7 @@ public class WorkloadService {
             return false;
         }
         Map<String, String> l = templateLabels(dto);
+        // 预判目标配置是否涉及网格、固定 IP 或观测能力，决定是否需要额外读取线上模板。
         return ComponentFeatureGuard.opensAmbient(labelOf(l, LABEL_DATAPLANE_MODE), null, labelOf(l, LABEL_USE_WAYPOINT), null)
                 || CalicoService.addsValues(pt.getStaticIps(), null)
                 || !OtelInjection.Usage.OFF.equals(otelUsage(pt.getAnnotations()));
@@ -511,6 +543,7 @@ public class WorkloadService {
         }
         // 与整对象更新复用相同判据。调整采样率、关闭已有采集不要求组件可用。
         Map<String, Object> current = existing.getPodTemplate().getAnnotations();
+        // 将实际注解与本次注入计划分别转换为使用状态，按新增的采集功能检查依赖。
         requireOtel(req.getClusterId(), otelUsage(current), otelUsage(plan.podAnnotations()));
         Map<String, Object> annotations = existing.getPodTemplate().getAnnotations() == null
                 ? new LinkedHashMap<>()
@@ -525,19 +558,25 @@ public class WorkloadService {
         existing.getPodTemplate().setAnnotations(annotations.isEmpty() ? null : annotations);
 
         if (plan.logMountDir() != null) {
+            // 文件采集挂到指定容器，未指定容器名时取第一个普通容器。
             ContainerDTO container = targetContainer(existing, req.getContainerName());
+            // 在 Pod 模板上准备共享日志卷，遇到同名且非 emptyDir 的卷时拒绝覆盖。
             ensureLogVolume(existing.getPodTemplate());
+            // 将该卷以可写方式挂到采集目录，已有同名挂载时更新路径。
             ensureLogMount(container, plan.logMountDir());
         } else {
+            // 不再使用文件采集时，按平台日志卷名清理卷和各容器挂载。
             removeLogVolumeAndMounts(existing.getPodTemplate());
         }
 
         String name = plan.env().get(OTEL_SERVICE_NAME_ENV);
         if (name != null) {
+            // 将观测服务名写入选定容器，已有同名环境变量时覆盖其值。
             setServiceNameEnv(existing, req.getContainerName(), name);
         }
         // 采样率：有就写工作负载级 env（覆盖组件默认），没有则移除，回到组件采样率
         setSamplingEnvs(existing, req.getContainerName(), plan.env());
+        // 将注解、卷挂载和环境变量修改合并到同一份工作负载后提交更新。
         return k8s.update(existing);
     }
 
@@ -646,7 +685,7 @@ public class WorkloadService {
         container.setVolumeMounts(mounts);
     }
 
-    /** 切回应用日志/关闭：移除平台卷与所有容器上的同名挂载（用户同名卷在 ensure 时会拒绝，不会走到这里） */
+    /** 停用文件日志时，按平台约定的卷名移除卷及普通容器、初始化容器上的对应挂载。 */
     private static void removeLogVolumeAndMounts(PodTemplateDTO podTemplate) {
         PodSpecDTO spec = podTemplate.getSpec();
         if (spec == null) {
@@ -721,7 +760,8 @@ public class WorkloadService {
         try {
             candidates = gatewayService.waypointRefs(req.getTenantId(), req.getClusterId(), req.getNamespace());
         } catch (Exception e) {
-            log.warn("校验 waypoint「{}」失败（放行）：{}", name, e.getMessage());
+            log.warn("校验 waypoint 失败，沿用原放行策略，集群={}，命名空间={}，异常类型={}",
+                    req.getClusterId(), req.getNamespace(), e.getClass().getSimpleName());
             return;
         }
         WaypointRefDTO hit = candidates.stream().filter(r -> name.equals(r.getName())).findFirst().orElse(null);

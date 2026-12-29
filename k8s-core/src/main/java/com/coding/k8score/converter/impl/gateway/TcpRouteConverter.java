@@ -100,6 +100,7 @@ public class TcpRouteConverter {
             dto.setParentRefs(GatewaySpecUtil.parentRefs(spec));
             dto.setRules(GatewaySpecUtil.l4Rules(spec));
         }
+        // 路由是否被各父资源接受取自 status.parents，不能只看期望挂载关系。
         dto.setParentStatuses(GatewaySpecUtil.parentStatuses(GatewaySpecUtil.statusOf(res)));
         return dto;
     }
@@ -118,6 +119,7 @@ public class TcpRouteConverter {
         if (liveSpec != null) {
             outSpec.putAll(liveSpec);
         }
+        // 已建模的父引用和规则列表按表单整体替换，其他顶层字段沿用线上配置。
         for (String key : MODELED_SPEC_KEYS) {
             if (dtoSpec.containsKey(key)) {
                 outSpec.put(key, dtoSpec.get(key));

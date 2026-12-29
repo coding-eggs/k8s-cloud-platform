@@ -12,6 +12,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.*;
@@ -27,7 +29,8 @@ class WorkloadOperationsSchedulingTest {
     private final WorkloadOperations ops = new WorkloadOperations(client, converter);
     private final WorkloadDTO body = new WorkloadDTO();
     private final Deployment live = new DeploymentBuilder()
-            .withNewMetadata().withName("web").withNamespace("team").withResourceVersion("17").endMetadata()
+            .withNewMetadata().withName("web").withNamespace("team").withUid("web-uid")
+            .withResourceVersion("17").endMetadata()
             .withNewSpec().withReplicas(1).withNewTemplate().withNewSpec()
             .addNewContainer().withName("app").withImage("v1").endContainer()
             .endSpec().endTemplate().endSpec().build();
@@ -76,23 +79,99 @@ class WorkloadOperationsSchedulingTest {
 
     @Test
     void rollbackChecksHistoricalTemplateInsteadOfCurrentOne() {
-        ReplicaSet history = new ReplicaSetBuilder().withNewMetadata()
+        ReplicaSet history = new ReplicaSetBuilder().withNewMetadata().withNamespace("team")
                 .addToAnnotations(WorkloadOperations.REVISION_ANNOTATION, "1")
-                .addNewOwnerReference().withKind("Deployment").withName("web").withController(true).endOwnerReference()
+                .addNewOwnerReference().withKind("Deployment").withName("web").withUid("web-uid")
+                .withController(true).endOwnerReference()
                 .endMetadata().withNewSpec().withNewTemplate().withNewSpec().withNodeName("master")
                 .endSpec().endTemplate().endSpec().build();
-        MixedOperation<ReplicaSet, ReplicaSetList, RollableScalableResource<ReplicaSet>> sets = mock();
-        NonNamespaceOperation<ReplicaSet, ReplicaSetList, RollableScalableResource<ReplicaSet>> historyNs = mock();
-        when(apps.replicaSets()).thenReturn(sets);
-        when(sets.inNamespace("team")).thenReturn(historyNs);
-        when(historyNs.list()).thenReturn(new ReplicaSetListBuilder().withItems(history).build());
+        stubDeploymentHistory(history);
         WorkloadOperations guarded = ops.withSchedulingGuards(spec -> {
             if ("master".equals(spec.getNodeName())) {
                 throw new IllegalArgumentException("blocked");
             }
         });
-        assertThatThrownBy(() -> guarded.rollback("team", "web", 1)).hasMessage("blocked");
+        assertThatThrownBy(() -> guarded.rollback("team", "web", "deployment", "web-uid", 1, ignored -> {}))
+                .hasMessage("blocked");
         verify(ns, never()).resource(any(Deployment.class));
+    }
+
+    /** 无效记录不能把版本不存在变成服务异常，也不能让当前 Deployment 被写回。 */
+    @Test
+    void rollbackWithoutMatchingRevisionKeepsNotFoundAndDoesNotWrite() {
+        stubDeploymentHistory(history("invalid", "bad"), history("2", "v2"));
+
+        assertThatThrownBy(() -> ops.rollback("team", "web", "deployment", "web-uid", 7L, ignored -> {}))
+                .isInstanceOfSatisfying(CloudPlatformException.class, failure -> {
+                    assertThat(failure.getCode()).isEqualTo(10002);
+                    assertThat(failure.getMsg()).contains("web", "版本 7");
+                });
+        assertThat(live.getSpec().getTemplate().getSpec().getContainers().getFirst().getImage()).isEqualTo("v1");
+        verify(ns, never()).resource(any(Deployment.class));
+        verify(resource, never()).serverSideApply();
+    }
+
+    /** 越过无效记录后，用命中的历史模板依次通过 Pod、调度和更新检查，再写入一次。 */
+    @Test
+    void rollbackAfterInvalidRevisionStillChecksTheSelectedTemplateBeforeWriting() {
+        stubDeploymentHistory(history("invalid", "bad"), history(" 130 ", "v130"));
+        List<String> steps = new ArrayList<>();
+        WorkloadOperations guarded = ops.withPodGuard((k8s, namespace, spec, scaleOnly) -> {
+            assertThat(namespace).isEqualTo("team");
+            assertThat(scaleOnly).isFalse();
+            steps.add("pod-" + spec.getContainers().getFirst().getImage());
+        }).withSchedulingGuards(spec -> steps.add("schedule-" + spec.getContainers().getFirst().getImage()),
+                (previous, updated) -> {
+                    Deployment before = (Deployment) previous;
+                    Deployment after = (Deployment) updated;
+                    assertThat(before.getSpec().getTemplate().getSpec().getContainers().getFirst().getImage())
+                            .isEqualTo("v1");
+                    steps.add("update-" + after.getSpec().getTemplate().getSpec().getContainers().getFirst().getImage());
+                });
+        when(ns.resource(live)).thenReturn(resource);
+        when(resource.serverSideApply()).thenAnswer(call -> {
+            steps.add("apply");
+            return live;
+        });
+        when(converter.revert(live)).thenReturn(body);
+
+        assertThat(guarded.rollback("team", "web", "deployment", "web-uid", 130L, ignored -> {})).isSameAs(body);
+        assertThat(steps).containsExactly("pod-v130", "schedule-v130", "update-v130", "apply");
+        verify(resource).serverSideApply();
+    }
+
+    /** 即使候选模板排在无效记录后面，Pod 校验拒绝时仍不能写入集群。 */
+    @Test
+    void rollbackAfterInvalidRevisionHonorsPodGuardRejection() {
+        stubDeploymentHistory(history("invalid", "bad"), history("2", "v2"));
+        CloudPlatformException denied = new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED);
+        WorkloadOperations guarded = ops.withPodGuard((k8s, namespace, spec, scaleOnly) -> {
+            assertThat(spec.getContainers().getFirst().getImage()).isEqualTo("v2");
+            throw denied;
+        });
+
+        assertThatThrownBy(() -> guarded.rollback("team", "web", "deployment", "web-uid", 2L, ignored -> {}))
+                .isSameAs(denied);
+        verify(ns, never()).resource(any(Deployment.class));
+        verify(resource, never()).serverSideApply();
+    }
+
+    private ReplicaSet history(String revision, String image) {
+        return new ReplicaSetBuilder().withNewMetadata().withNamespace("team")
+                .addToAnnotations(WorkloadOperations.REVISION_ANNOTATION, revision)
+                .addNewOwnerReference().withKind("Deployment").withName("web").withUid("web-uid")
+                .withController(true).endOwnerReference()
+                .endMetadata().withNewSpec().withNewTemplate().withNewSpec()
+                .addNewContainer().withName("app").withImage(image).endContainer()
+                .endSpec().endTemplate().endSpec().build();
+    }
+
+    private void stubDeploymentHistory(ReplicaSet... history) {
+        MixedOperation<ReplicaSet, ReplicaSetList, RollableScalableResource<ReplicaSet>> sets = mock();
+        NonNamespaceOperation<ReplicaSet, ReplicaSetList, RollableScalableResource<ReplicaSet>> historyNs = mock();
+        when(apps.replicaSets()).thenReturn(sets);
+        when(sets.inNamespace("team")).thenReturn(historyNs);
+        when(historyNs.list()).thenReturn(new ReplicaSetListBuilder().withItems(history).build());
     }
 
     @Test

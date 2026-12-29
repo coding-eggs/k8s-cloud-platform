@@ -177,6 +177,7 @@ public class ImagePushNode implements PipelineNode {
             throw new CloudPlatformException(EnumResponseType.PIPELINE_INVALID,
                     "镜像名（仓库路径）必填，如 proj/app");
         }
+        // Dockerfile 路径和构建上下文分别取值，修改上下文不会自动修改 Dockerfile 路径。
         String dockerfile = ctx.value("dockerfile").isEmpty() ? "Dockerfile" : ctx.value("dockerfile");
         String context = ctx.value("context").isEmpty() ? "." : ctx.value("context");
 
@@ -287,10 +288,12 @@ public class ImagePushNode implements PipelineNode {
      * 把三样都摊出来 —— **上下文目录里有没有 {@code platform-web} 那个子目录，一眼就知道**。
      *
      * <p>两个路径用的是**同一套归一化规则**（相对共享 workspace 的根），
-     * 所以直接借 {@link BuildStep#workDir}：留空 = workspace 根、{@code ./} 与前后的 {@code /} 都抹掉。
+     * 因此复用 {@link BuildStep#workDir}，去掉开头的 {@code ./} 和尾部斜杠，空串和单点均表示工作区根目录。
      */
     private static String contextBanner(String context, String dockerfile) {
+        // 日志中的上下文按共享工作区解析，用于核对 COPY 和 ADD 查找文件的起点。
         String ctxDir = BuildStep.workDir(context);
+        // Dockerfile 路径同样相对工作区展示，不再拼接上面的构建上下文。
         String dfPath = BuildStep.workDir(dockerfile);
         return "echo \"构建上下文：" + ctxDir + "（COPY/ADD 的路径都相对它）\"\n"
                 + "ls -A " + GitCloneNode.shellQuote(ctxDir) + " | head -20\n"

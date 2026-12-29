@@ -1,5 +1,6 @@
 package com.coding.k8score.operations.core;
 
+import com.coding.common.exception.BusinessValidationException;
 import com.coding.common.models.k8s.dto.GpuDeviceClass;
 import com.coding.common.models.k8s.dto.GpuDeviceClass.*;
 import com.coding.common.models.k8s.dto.NodeDTO;
@@ -38,8 +39,11 @@ public final class GpuDeviceClassOperations {
      * @param client 访问目标集群的客户端
      */
     static Inventory inventory(KubernetesClient client, List<NodeDTO> nodes, boolean complete) {
+        // 从节点整卡资源建立当前供给目录，后面用它核对设备类的选择条件。
         GpuQuotaRules rules = GpuQuotaRules.from(nodes);
+        // 读取实际设备类，列表不可读时保留未知状态，不能据此认定缺失。
         Map<String, GenericKubernetesResource> actual = DraInventory.readClasses(client);
+        // 合并当前供给和平台管理的历史规格，设备暂时消失后仍能查看原设备类。
         TreeSet<String> ids = new TreeSet<>(rules.ids());
         if (actual != null) {
             actual.forEach((id, item) -> {
@@ -48,14 +52,17 @@ public final class GpuDeviceClassOperations {
                 }
             });
         }
+        // 批量收集各规格的配额引用，读取失败和确实没有引用需要分开表示。
         Map<String, List<GpuDeviceClass.Quota>> quotas =
                 ids.isEmpty() ? Map.<String, List<Quota>>of() : quotas(client, ids);
         TreeMap<String, GpuDeviceClass.Summary> classes = new TreeMap<String, Summary>();
         for (String id : ids) {
             List<GpuDeviceClass.Quota> refs = quotas == null ? List.<Quota>of() : quotas.getOrDefault(id, List.of());
             if (rules.ids().contains(id)) {
+                // 使用当前供给生成的规格核对线上设备类，配额可读性另行记录。
                 classes.put(id, new Summary(DraInventory.classState(actual, id, rules.requireSpec(id)), quotas != null, refs));
             } else {
+                // 没有当前供给时从历史对象还原规格，切片清单不完整时保留供给未知状态。
                 NodeGpuDTO.Resource spec = historicalSpec(actual.get(id));
                 classes.put(id, spec == null ? new Summary("CLASS_CONFLICT", quotas != null, refs)
                         : new Summary(complete ? "NO_DEVICES" : "SUPPLY_UNKNOWN", quotas != null, refs,
@@ -93,7 +100,7 @@ public final class GpuDeviceClassOperations {
 
     static void validateId(String id) {
         if (id == null || !id.matches("[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?")) {
-            throw new IllegalArgumentException("无效的 DeviceClass 名称");
+            throw new BusinessValidationException("无效的 DeviceClass 名称");
         }
     }
 
@@ -153,6 +160,7 @@ public final class GpuDeviceClassOperations {
         validateId(id);
         GenericKubernetesResource actual =
                 client.genericKubernetesResources(DraInventory.api("DeviceClass", "deviceclasses")).withName(id).get();
+        // 已不在当前供给中的规格，只允许查看仍由平台管理的设备类。
         boolean supplied = rules.ids().contains(id);
         if (!supplied && !DraInventory.managed(actual)) {
             throw new IllegalArgumentException("该规格已不存在或不属于平台，请刷新目录");
@@ -160,6 +168,7 @@ public final class GpuDeviceClassOperations {
         if (actual != null) {
             actual.getMetadata().setManagedFields(null);
         }
+        // 当前规格取自节点供给，历史规格必须能由设备类选择器反向核实。
         NodeGpuDTO.Resource spec = supplied ? rules.requireSpec(id) : historicalSpec(actual);
         if (spec == null) {
             return new Detail(id, "CLASS_CONFLICT", null, Serialization.asYaml(actual), null);

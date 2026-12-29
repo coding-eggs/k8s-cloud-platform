@@ -1,8 +1,10 @@
 package com.coding.k8sserver.chart;
 
-import org.junit.jupiter.api.Test;
-
 import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -147,5 +149,18 @@ class ManifestInspectorTest {
 
         assertThat(inspect(manifest))
                 .anyMatch(v -> v.type().equals("INVALID_OBJECT") && v.blocking());
+    }
+
+    /** YAML 解析器可能把失败行写入异常，预检结果只能提供安全的格式提示。 */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void malformedYamlKeepsBlockingResultAndHidesInput(CapturedOutput output) {
+        List<Violation> result = inspect("kind: Secret\nstringData: [private-token, }");
+        assertThat(result).singleElement().satisfies(error -> {
+            assertThat(error.type()).isEqualTo("INVALID_OBJECT");
+            assertThat(error.blocking()).isTrue();
+            assertThat(error.message()).contains("YAML").doesNotContain("private-");
+        });
+        assertThat(output.getAll()).doesNotContain("private-");
     }
 }

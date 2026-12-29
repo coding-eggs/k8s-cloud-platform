@@ -46,9 +46,10 @@ final class ExternalGatewayReconciler {
             if (!chart.equals(release.getChartCode()) || release.getGatewayListeners() == null) {
                 continue;
             }
-            // Helm 批次开始前，先检查两方合并后是否会发生名称、端口或域名冲突。
+            // 先校验本次提交的监听器，再结合现有网关检查两方配置是否冲突。
             GatewayListenerRules.validate(release.getGatewayListeners(), harbor);
             try {
+                // 按当前网关合并监听器，涉及 Harbor 时还要核对入口 Service 的端口映射。
                 checkPlan(factory.getAdminClient(request.getClusterId()), release, harbor);
             } catch (KubernetesClientException failure) {
                 log.warn("集群 {} 预检 external-gateway 失败，状态码 {}", request.getClusterId(), failure.getCode());
@@ -83,9 +84,11 @@ final class ExternalGatewayReconciler {
             // 冲突后重新读取，不能沿用上一次的 UID、监听和证书配置。
             GenericKubernetesResource current = read(client, request.getNamespace(), request.getName());
             try {
+                // 基于本轮快照合并监听并写回，平台网关还需验证现有对象的归属。
                 reconcile(client, request, current, platform, merge);
                 return true;
             } catch (KubernetesClientException failure) {
+                // 只重试版本冲突和创建时的特定版本字段错误，其他失败或达到次数上限时直接抛出。
                 retryConflict(failure, attempt, current == null);
             }
         }
@@ -179,6 +182,7 @@ final class ExternalGatewayReconciler {
         if (!platform && !merge) {
             return incoming;
         }
+        // 合并模式只调整 Harbor 监听，平台网关全量更新时保留已识别的 Harbor 监听。
         return ExternalGatewayObjects.reconcileListeners(current, incoming, merge);
     }
 

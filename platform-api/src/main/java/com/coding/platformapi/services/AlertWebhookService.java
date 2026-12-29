@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.data.models.k8s.PlatformAlertEvent;
 import com.coding.platformapi.configs.AlertWebhookTokenCheck;
 import com.coding.platformapi.models.AlertWebhookRequest;
@@ -86,7 +87,7 @@ public class AlertWebhookService {
             stored = e.stored();
             outcome = Outcome.RETRY;
         } catch (Exception e) {
-            log.error("告警落库整体失败（cluster={}）", clusterId, e);
+            log.error("告警落库整体失败（cluster={}）", clusterId, FailureDiagnostics.diagnostic(e));
             return new Receipt(Outcome.RETRY, 0);
         }
 
@@ -95,7 +96,7 @@ public class AlertWebhookService {
             try {
                 dispatch.dispatch(clusterId, stored);
             } catch (Exception e) {
-                log.error("触发告警投递失败（cluster={}）", clusterId, e);
+                log.error("触发告警投递失败（cluster={}）", clusterId, FailureDiagnostics.diagnostic(e));
             }
         }
         return new Receipt(outcome, stored.size());

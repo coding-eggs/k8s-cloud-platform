@@ -7,9 +7,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 权限点行单行写事务：每方法一条语句，返回即提交。
- * 独立 bean 让 {@code @Transactional} 走代理 —— 调用方（PermissionService）在这些方法
- * <b>返回后</b>（= 提交后）才重读 DB 并热换运行时规则表，提交失败则运行时不受影响（DB 与运行时不漂移）。
+ * 通过独立 Bean 的事务代理写入权限行，更新和软删除还会登记提交后的授权缓存清理。
+ * {@link PermissionService} 在写入返回后另行刷新本地规则，刷新失败不能回滚已提交的写入。
  */
 @Service
 @RequiredArgsConstructor
@@ -26,12 +25,14 @@ class PermissionRowWriter {
     @Transactional
     void update(PlatformPermission row) {
         permMapper.updateByPrimaryKeySelective(row);
+        // 在更新事务内登记受影响的授权缓存键，提交后再清理。
         invalidation.permission(row.getId());
     }
 
     @Transactional
     void softDelete(String id) {
         permMapper.softDeleteById(id);
+        // 软删除后按权限点 ID 查找受影响的授权视图，回滚时不清理缓存。
         invalidation.permission(id);
     }
 }

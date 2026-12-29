@@ -53,6 +53,7 @@ public class KafkaUserAdapter implements MiddlewareUserAdapter {
      */
     @Override
     public List<MiddlewareUserView> list(KubernetesClient client, MiddlewareUserRef ref) {
+        // 取本实例已登记的账号名，再与集群标签匹配的 KafkaUser 取交集。
         Map<String, String> platformUsers = UsersSecret.passwords(
                 UsersSecret.read(client, ref.namespace(), ref.instanceName()));
 
@@ -76,8 +77,11 @@ public class KafkaUserAdapter implements MiddlewareUserAdapter {
      */
     @Override
     public String create(KubernetesClient client, MiddlewareUserRef ref, String username, String password, String role) {
+        // 先确认实例已提供 SCRAM 监听，后续创建的用户依赖这种认证方式。
         requireScramListener(client, ref);
+        // 同时检查 KafkaUser 和同名 Secret，避免接管已有账号或凭据。
         requireUserAbsent(client, ref, username);
+        // 将新账号关联到目标 Kafka 实例，实际凭据由 Strimzi 生成。
         client.genericKubernetesResources(USER_CRD).inNamespace(ref.namespace())
                 .resource(userCr(username, ref.instanceName()))
                 .fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply();
@@ -128,14 +132,19 @@ public class KafkaUserAdapter implements MiddlewareUserAdapter {
     public String changePassword(KubernetesClient client, MiddlewareUserRef ref, String username, String newPassword) {
         // Strimzi 只在创建时生成 SCRAM 凭据：删了重建就是"重置口令"（新口令也是 operator 生成）
         requireScramListener(client, ref);
+        // 重置会删除并重建用户，因此只允许操作本实例凭据记录中的账号。
         if (!UsersSecret.passwords(UsersSecret.read(client, ref.namespace(), ref.instanceName())).containsKey(username)) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "只能重置当前实例中由平台创建的 Kafka 账号");
         }
+        // 删除前再核对线上 KafkaUser 的集群标签。
         drop(client, ref, username);
+        // 等待旧用户和同名 Secret 都被回收，避免重建后读取到旧口令。
         awaitGone(client, ref, username);
+        // 重新绑定原实例，让 Strimzi 为同名用户生成新凭据。
         client.genericKubernetesResources(USER_CRD).inNamespace(ref.namespace())
                 .resource(userCr(username, ref.instanceName()))
                 .fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply();
+        // 核对新 Secret 的集群归属后返回实际口令，供平台同步凭据。
         return awaitSecret(client, ref, username);
     }
 

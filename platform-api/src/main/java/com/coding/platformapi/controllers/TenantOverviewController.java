@@ -56,6 +56,7 @@ public class TenantOverviewController {
     @Operation(summary = "租户概览快照",
             description = "按命名空间采样，汇总成功的数据并标注失败原因。明细与概览权限一致时一并返回。")
     public ResponseData<TenantOverviewDTO> overview(@RequestBody TenantOverviewRequest req) {
+        // 概览要求显式选择租户，令牌自带租户时必须与所选租户一致。
         String tid = ctx.requireContext(tokenTenantId(), req.getTenantId());
         return new ResponseData<>(overviewService.overview(tid));
     }
@@ -69,6 +70,7 @@ public class TenantOverviewController {
     @PostMapping("/summary")
     @Operation(summary = "租户概览计数卡", description = "应用 / 中间件 / CI / 告警计数（无读权限的块为 null）+ 命名空间数 / 成员数；生效租户裁决同 /tenant/overview")
     public ResponseData<ScopeSummaryView> summary(@RequestBody TenantOverviewRequest req) {
+        // 汇总前先核对令牌租户与请求租户，避免按未确认的范围统计。
         String tid = ctx.requireContext(tokenTenantId(), req.getTenantId());
         return new ResponseData<>(scopeSummaryService.tenant(tid));
     }
@@ -83,6 +85,7 @@ public class TenantOverviewController {
     @Operation(summary = "租户概览资源明细（per-namespace）",
             description = "每行回带 clusterId + quotaState（配额三档判定在后端一处）；与 /tenant/overview 同源，两边数字一致")
     public ResponseData<List<NamespaceStatEntry>> breakdown(@RequestBody TenantOverviewRequest req) {
+        // 明细与概览使用相同的租户核对规则，平台代管也需明确指定租户。
         String tid = ctx.requireContext(tokenTenantId(), req.getTenantId());
         return new ResponseData<>(overviewService.breakdown(tid));
     }
@@ -97,7 +100,9 @@ public class TenantOverviewController {
     @Operation(summary = "租户 CPU 用量曲线（核）",
             description = "按租户命名空间集合聚合的**一条**「租户合计」曲线；clusterId 缺省=租户全部集群，传则限定到该集群")
     public ResponseData<MetricSeriesResponse> cpuMetrics(@RequestBody TenantOverviewRequest req) {
+        // 先核对请求中的租户，再查该租户的命名空间分配。
         String tid = ctx.requireContext(tokenTenantId(), req.getTenantId());
+        // CPU 查询按集群分别限定命名空间，避免合并其他集群的同名空间。
         return new ResponseData<>(metricsService.tenantCpu(tid, scope(tid, req.getClusterId()), req.getStart(), req.getEnd()));
     }
 
@@ -111,7 +116,9 @@ public class TenantOverviewController {
     @Operation(summary = "租户内存用量曲线（字节）",
             description = "同 /metrics/cpu，单位为字节")
     public ResponseData<MetricSeriesResponse> memoryMetrics(@RequestBody TenantOverviewRequest req) {
+        // 租户身份必须与请求一致，平台代管时由请求明确给出目标租户。
         String tid = ctx.requireContext(tokenTenantId(), req.getTenantId());
+        // 内存查询沿用该租户的集群分配关系，指定集群没有分配时传空列表。
         return new ResponseData<>(metricsService.tenantMemory(tid, scope(tid, req.getClusterId()), req.getStart(), req.getEnd()));
     }
 

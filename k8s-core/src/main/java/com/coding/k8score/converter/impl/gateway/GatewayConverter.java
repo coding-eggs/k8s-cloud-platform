@@ -142,6 +142,7 @@ public class GatewayConverter {
                 outSpec.remove(key);
             }
         }
+        // 监听器需要逐个合并，避免整体替换时丢失表单未覆盖的 TLS 和路由配置。
         outSpec.put("listeners", mergeListeners(GatewaySpecUtil.listOf(liveSpec == null ? null : liveSpec.get("listeners")),
                 GatewaySpecUtil.listOf(dtoSpec.get("listeners"))));
         res.setAdditionalProperty("spec", outSpec);
@@ -153,10 +154,12 @@ public class GatewayConverter {
         List<Map<String, Object>> out = new ArrayList<>();
         for (int i = 0; i < in.size(); i++) {
             Map<String, Object> dto = in.get(i);
+            // 优先使用同名监听器，名称未匹配时才沿用线上相同位置的配置。
             Map<String, Object> base = findByListenerName(live, GatewaySpecUtil.asStr(dto.get("name")));
             if (base == null) {
                 base = i < live.size() ? live.get(i) : Map.of();
             }
+            // 结果按表单顺序生成，表单未提交的监听器不再写回。
             out.add(overlayListener(base, dto));
         }
         return out;
@@ -202,6 +205,7 @@ public class GatewayConverter {
             out.remove(key); // 表单清空整个子对象 → 移除
             return;
         }
+        // 将线上子对象和表单值同时交给对应的合并逻辑，只替换已建模字段。
         out.put(key, overlay.apply(GatewaySpecUtil.mapOf(base.get(key)), dtoChild, modeledKeys));
     }
 
@@ -210,11 +214,12 @@ public class GatewayConverter {
         return overlayKeys(live, dto, modeledKeys);
     }
 
-    /** allowedRoutes：覆盖 namespaces / kinds；namespaces 内再覆盖 from / selector（selector 可含未建模的 matchExpressions）。 */
+    /** 先合并 allowedRoutes 下的 namespaces 和 kinds，再在 namespaces 中覆盖 from 和 selector。 */
     private Map<String, Object> overlayAllowedRoutes(Map<String, Object> live, Map<String, Object> dto, List<String> modeledKeys) {
         Map<String, Object> out = overlayKeys(live, dto, modeledKeys);
         Map<String, Object> dtoNs = GatewaySpecUtil.mapOf(dto.get("namespaces"));
         if (dtoNs != null) {
+            // 命名空间层保留其他字段，from 和整个 selector 按本次表单覆盖或清除。
             out.put("namespaces", overlayKeys(GatewaySpecUtil.mapOf(live == null ? null : live.get("namespaces")), dtoNs, MODELED_NAMESPACES_KEYS));
         }
         return out;
@@ -297,6 +302,7 @@ public class GatewayConverter {
         if (ns != null) {
             Map<String, Object> nsm = new LinkedHashMap<>();
             GatewaySpecUtil.putStr(nsm, "from", ns.getFrom());
+            // 标签和表达式都为空时省略选择器，其他命名空间约束仍可单独保留。
             GatewaySpecUtil.putNonEmpty(nsm, "selector", toSelectorMap(ns.getSelector()));
             if (!nsm.isEmpty()) {
                 m.put("namespaces", nsm);

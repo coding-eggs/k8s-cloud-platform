@@ -2,6 +2,9 @@ package com.coding.platformapi.services;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
@@ -96,17 +99,20 @@ class ApplicationDeployCredentialsTest {
 
     /** Redis 只是优化：不通时退化成仅内存，不抛 */
     @Test
-    void redisFailureDegradesToMemoryOnly() {
-        doThrow(new RedisConnectionFailureException("down")).when(values)
+    @ExtendWith(OutputCaptureExtension.class)
+    void redisFailureDegradesToMemoryOnly(CapturedOutput output) {
+        doThrow(new RedisConnectionFailureException("r12-private-redis")).when(values)
                 .set(anyString(), anyString(), any(Duration.class));
-        when(values.get(anyString())).thenThrow(new RedisConnectionFailureException("down"));
-        when(redis.delete(anyString())).thenThrow(new RedisConnectionFailureException("down"));
+        when(values.get(anyString())).thenThrow(new RedisConnectionFailureException("r12-private-redis"));
+        when(redis.delete(anyString())).thenThrow(new RedisConnectionFailureException("r12-private-redis"));
 
-        credentials.rememberExecution(7L, "Bearer opaque");
-        assertThat(credentials.getExecution(7L)).isEqualTo("Bearer opaque");
+        credentials.rememberExecution(7L, "Bearer r12-private-authorization");
+        assertThat(credentials.getExecution(7L)).isEqualTo("Bearer r12-private-authorization");
         assertThat(credentials.getExecution(8L)).isNull();
         credentials.forgetExecution(7L);
         assertThat(credentials.getExecution(7L)).isNull();
+        assertThat(output.getAll()).contains("发布凭据写", "发布凭据读", "发布凭据删", "执行 7")
+                .doesNotContain("r12-private");
     }
 
     @Test

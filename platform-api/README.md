@@ -69,7 +69,7 @@ Kubernetes API Server ── K8s RBAC（第二道闸）
 - **RBAC 模板**：模板 CRUD，模板规则序列化为 JSON 存储
 
 ### 2.3 权限体系（表驱动，本模块独有）
-- **权限点管理**：`platform_permission` 表的 CRUD + **热加载**（事务提交后刷新本地规则并通知全部网关，未送达时由网关定时重载补偿）
+- **权限点管理**支持增删改查 `platform_permission`。涉及 API 域的写事务提交后，刷新本地规则并分别通知网关和其他 API 实例。
 - **角色管理**：自定义角色 CRUD + 权限勾选全量重存；可分配权限集合由后端 `/role/permission/assignable` 下发，**前端不得自行按前缀过滤**
 - **用户管理**：用户 CRUD + 平台域角色授予
 - **当前用户上下文**：`/user/me`（含服务端可信算出的权限闭包）、`/user/my-tenants`
@@ -112,6 +112,8 @@ platform-api/src/main/java/com/coding/platformapi/
 │   ├── OpenApiConfig.java / GlobalExceptionHandler.java
 ├── security/
 │   ├── PermissionRegistryFactory.java     # 启动时从 platform_permission（API 域、service=platform-api）加载
+│   ├── PermissionRuleReloader.java        # 写前端点覆盖校验、本地规则重载和定时补偿
+│   ├── PermissionRuleNotifications.java   # 分频道通知网关与 API 实例，接收其他实例的重读信号
 │   ├── PermissionCrossCheckRunner.java    # 启动期 fail-closed 校验（端点 × 权限行）
 │   ├── MvcEndpoints.java                  # 枚举真实 MVC 端点（交叉校验与权限点管理的写前校验共用）
 │   └── TenantContextResolver.java         # 生效租户解析（自管 vs 代管）
@@ -147,7 +149,13 @@ platform-api/src/main/java/com/coding/platformapi/
 ### 4.2 授权：表驱动，ANY-of，默认拒绝 —— **判定在平台网关**
 2026-11-04 起接口级判定上收到 [platform-gateway](../platform-gateway/README.md)：本模块的过滤器链只要求**已登录**
 （`anyRequest().authenticated()`），403 审计也在网关写。⚠️ 前提是本服务端口只对网关开放（NetworkPolicy），
-否则等于对所有登录用户全开。权限表本模块仍加载：`/permission/match` 按 URL 反查、启动交叉校验（§4.3）都要用。
+否则等于对所有登录用户全开。本模块启动时加载规则并交叉校验（§4.3）。`/permission/match` 从库中取有效行，复用运行时的 URL 匹配判据。
+
+权限写入后，`NOT_REQUIRED` 表示未涉及 API 域。`NOTIFIED` 表示本地重载成功，且 Redis 在网关与 API 两个频道都报告了订阅者，不能据此确认每个实例均已生效。`PENDING` 表示数据已提交，但本地刷新或任一频道的投递尚未确认。此时等待定时刷新，或手动调用 `POST /permission/reload`，无需重复提交写操作。手动重载本地失败仍返回错误，不发通知。
+
+网关沿用 `platform:rbac:api-rules:reload`。各 API 实例订阅 `platform:rbac:api-rules:reload:platform-api`，忽略自身的广播。收到信号后只重读数据库，不转发。API 启动加载后按 `platform.permissions.reload-interval` 定时重读，默认间隔 60 秒。读取或校验失败时保留上次成功的快照。
+
+租户概览合并命名空间明细前，先比较两个端点的本地权限码集合。集合非空且相同时，每份概览再查一次有效权限。只有数据库中两个端点的权限码也与本地一致，才返回 `breakdown`。无法确认时仅返回概览，明细继续通过独立端点鉴权。
 
 网关的判定顺序（`platform-common` 的 `PermissionDecider`，本模块与网关原先共用同一份）：
 
@@ -301,6 +309,6 @@ mvn -pl platform-api test
 5. **PersistentVolume 的跨租户收窄在本模块**（`k8s-server` 侧声明为 `UPSTREAM`，不做边界判定）：`PersistentVolumeService` 按 `claimRef.namespace` 过滤，让租户只看到属于自己的 PV。**改这一族时务必保留该过滤。**
 6. **角色权限不变量是单向的**：`TENANT` 角色只能持 `tenant:` 族 code；`PLATFORM` 角色**两族都可持**（`code=admin` 的硬编码豁免已删除）。可分配集合一律由 `/role/permission/assignable` 下发。
 7. **权限 code 不唯一**：同一 `code` 可对应多个 URL 行（ANY-of）。因此勾选一个 code 必须把该 code 的**全部行**都落 `platform_role_permission` 关联，否则运行时按行 id 查闭包会漏掉未关联的 URL。
-8. **权限表热加载的并发边界**：写操作是"DB 提交后重读整表并原子换表"，双管理员并发编辑的竞态在本平台规模下**显式接受**（已在 `PermissionService` 注释中记录）。
+8. **权限表热加载的并发边界**仅限单个 API 实例。提交后刷新、手动重载、订阅回调和定时任务串行读库，校验通过后原子替换同一份快照。管理员并发编辑仍沿用原写事务，实例之间通过广播和定时刷新同步。
 9. **`/list-all` 的隐藏语义**：不要给 `/list` 加"namespace 可空 = 全部"的隐式分支 —— 那会把危险语义藏进"漏传参数"里（一个拼错参数的调用就从"看不见"变成"看见全集群"），而且写操作会跟着一起放开。
 10. **CORS 已 `allowCredentials=true`**，`allowedOrigins` 用 pattern 回显请求 Origin（字面量 `*` 与 credentials 不能共存）。

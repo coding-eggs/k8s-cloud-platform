@@ -1,7 +1,13 @@
 package com.coding.common.security;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
 import com.coding.data.models.system.TokenUserInfo;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -84,5 +90,21 @@ class AuthContextTest {
 
     private static void clearAuth() {
         SecurityContextHolder.clearContext();
+    }
+
+    /** DEBUG 下解析无效 data 时不回显声明内容，仍不产生用户身份。 */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void malformedClaimDoesNotAppearInDiagnostics(CapturedOutput output) {
+        Logger logger = (Logger) LoggerFactory.getLogger(AuthContext.class);
+        Level previous = logger.getLevel();
+        try {
+            logger.setLevel(Level.DEBUG);
+            Jwt token = jwt(Map.of("data", "r12-private-claim"));
+            assertThat(auth.current(new JwtAuthenticationToken(token, List.of()))).isNull();
+            assertThat(output.getAll()).contains("data claim").doesNotContain("r12-private");
+        } finally {
+            logger.setLevel(previous);
+        }
     }
 }

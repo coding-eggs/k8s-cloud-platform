@@ -63,6 +63,7 @@ public class CredentialController {
     @PostMapping("/list")
     public ResponseData<List<CredentialView>> list(
             @RequestBody(required = false) CredentialListRequest request) {
+        // 缺少请求体时只放宽类型筛选，列表仍按登录身份中的租户范围查询。
         return new ResponseData<>(credentialService.list(
                 request == null ? null : request.getType(), auth.hatTenantId()));
     }
@@ -79,6 +80,7 @@ public class CredentialController {
     @PostMapping("/test")
     @Auditable(action = AuditAction.CREDENTIAL_TEST, target = "#request.id")
     public ResponseData<CredentialTestResult> test(@RequestBody CredentialTestRequest request) {
+        // 测试连接使用调用者的租户身份校验归属，防止借用其他租户的连接。
         return new ResponseData<>(credentialService.test(request, auth.hatTenantId()));
     }
 
@@ -92,6 +94,7 @@ public class CredentialController {
     @PostMapping("/create")
     @Auditable(action = AuditAction.CREDENTIAL_CREATE, target = "#request.name")
     public ResponseData<CredentialView> create(@RequestBody CredentialCreateRequest request) {
+        // 将调用者的租户身份单独传入，创建时不能把表单里的目标租户当成调用者。
         return new ResponseData<>(credentialService.create(request, auth.hatTenantId()));
     }
 
@@ -106,6 +109,7 @@ public class CredentialController {
     @PostMapping("/update")
     @Auditable(action = AuditAction.CREDENTIAL_UPDATE, target = "#request.id")
     public ResponseData<CredentialView> update(@RequestBody CredentialUpdateRequest request) {
+        // 用登录身份校验原凭据的可操作范围，再应用表单中的新配置。
         return new ResponseData<>(credentialService.update(request, auth.hatTenantId()));
     }
 
@@ -119,6 +123,7 @@ public class CredentialController {
     @PostMapping("/delete")
     @Auditable(action = AuditAction.CREDENTIAL_DELETE, target = "#request.id")
     public ResponseData<Void> delete(@RequestBody CredentialIdRequest request) {
+        // 凭据 ID 只定位记录，由登录身份中的租户限定可删除范围。
         credentialService.delete(request.getId(), auth.hatTenantId());
         return new ResponseData<>(null);
     }

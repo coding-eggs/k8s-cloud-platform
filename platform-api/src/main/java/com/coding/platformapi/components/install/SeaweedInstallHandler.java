@@ -47,6 +47,7 @@ public final class SeaweedInstallHandler implements ComponentInstallHandler {
         SeaweedInstallRequest seaweed = resolveSeaweed(form.request().getSeaweed(), saved);
         // 存储类必须指定，卷容量要带单位，副本数按子组件分别限制。
         requireSeaweed(seaweed);
+        // 校验合并后的 S3 地址，阻止将凭据、查询参数或片段带入安装配置。
         InstallSupport.requireSafeAddress("SeaweedFS S3", seaweed.getS3Endpoint());
         // 失败尝试可用于表单回填，但不能据此认为卷已经创建。
         SeaweedInstallRequest old = history.lastSuccess() == null ? null : resolveSeaweed(null, saved);
@@ -117,12 +118,16 @@ public final class SeaweedInstallHandler implements ComponentInstallHandler {
         // 副本数只取正整数，本次值无效时依次回退到快照值和默认值 1。
         out.setMasterReplicas(firstPositive(requested == null ? null : requested.getMasterReplicas(),
                 positiveOrNull(prev.get("masterReplicas")), 1));
+        // 数据卷副本数优先使用本次正整数，其次取快照中的有效值，默认一个副本。
         out.setVolumeReplicas(firstPositive(requested == null ? null : requested.getVolumeReplicas(),
                 positiveOrNull(prev.get("volumeReplicas")), 1));
+        // S3 网关独立解析副本数，不沿用数据卷的副本配置。
         out.setS3Replicas(firstPositive(requested == null ? null : requested.getS3Replicas(),
                 positiveOrNull(prev.get("s3Replicas")), 1));
+        // 管理界面保留显式关闭的选择，历史值也未指定时默认关闭。
         out.setAdminEnabled(firstBoolean(requested == null ? null : requested.getAdminEnabled(),
                 prev.get("adminEnabled") instanceof Boolean b ? b : null, false));
+        // 请求和快照都没有 S3 地址时，使用配方推导出的集群内地址。
         out.setS3Endpoint(firstNonBlank(requested == null ? null : requested.getS3Endpoint(),
                 asString(prev.get("s3Endpoint")),
                 // 表单默认值 = 集群内地址；**不能**拿平台的拨号配置当默认值（开发环境那条 port-forward

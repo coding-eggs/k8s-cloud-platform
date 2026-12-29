@@ -34,11 +34,13 @@ public class ListenerSetService {
 
     /** 列出 ListenerSet。 */
     public List<ListenerSetDTO> list(ListenerSetDTO query) {
+        // 为当前查询范围内的平台 ListenerSet 补充应用或中间件端口归属。
         return enrich(k8s.list(query), query.getClusterId());
     }
 
     /** 跨全部命名空间列出 ListenerSet（平台侧）。 */
     public List<ListenerSetDTO> listAll(ListenerSetDTO query) {
+        // 跨命名空间查询仍按每个 ListenerSet 所属空间匹配端口分配。
         return enrich(k8s.listAll(query), query.getClusterId());
     }
 
@@ -55,6 +57,7 @@ public class ListenerSetService {
         if (d == null) {
             return null;
         }
+        // 详情复用列表的归属解析规则，在原对象上回填监听器信息。
         enrich(List.of(d), clusterId);
         return d;
     }
@@ -89,6 +92,7 @@ public class ListenerSetService {
             }
             String cluster = d.getClusterId() != null ? d.getClusterId() : clusterId;
             Map<Integer, PlatformIngressPort> byPort = new HashMap<>();
+            // 只取当前命名空间的有效端口记录，防止把同名服务的端口归属混用。
             List<PlatformIngressPort> rows = ports.activeInNamespace(cluster, d.getNamespace());
             for (PlatformIngressPort r : rows == null ? List.<PlatformIngressPort>of() : rows) {
                 byPort.put(r.getPort(), r);

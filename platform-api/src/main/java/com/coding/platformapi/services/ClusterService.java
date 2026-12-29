@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.exception.FailureDiagnostics;
 import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
@@ -121,6 +122,7 @@ public class ClusterService {
         cluster.setCreatedAt(now);
         cluster.setUpdatedAt(now);
         try {
+            // 先登记集群，管理集群的并发创建由唯一约束限制，后续开通失败仍能用该记录重试。
             clusterMapper.insert(cluster);
         } catch (DuplicateKeyException e) {
             // 生成列 management_lock 的唯一键兜住了并发创建
@@ -129,6 +131,7 @@ public class ClusterService {
         }
 
         try {
+            // 使用已登记的集群标识执行开通，失败时将记录标记为 ERROR。
             adminClient.provisionCluster(cluster.getClusterId());
         } catch (Exception e) {
             // 开通失败：标记 ERROR，可通过 /cluster/provision 幂等重试
@@ -136,14 +139,16 @@ public class ClusterService {
             err.setClusterId(cluster.getClusterId());
             err.setStatus(K8sCluster.ClusterStatus.ERROR);
             clusterMapper.updateByPrimaryKeySelective(err);
-            log.error("集群 {} K8s 侧开通失败", cluster.getClusterId(), e);
             if (e instanceof CloudPlatformException cpe) {
+                log.error("集群 {} K8s 侧开通失败，业务码={}", cluster.getClusterId(), cpe.getCode());
                 throw cpe;
             }
-            throw new CloudPlatformException(EnumResponseType.ERROR, "集群 K8s 侧开通失败: " + e.getMessage());
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR,
+                    "集群已登记，K8s 侧开通失败，请核对集群状态后重新开通", e);
         }
         // 开通成功后刷新 API 能力（best-effort，失败不阻塞创建）
         refreshCapabilityQuietly(cluster.getClusterId());
+        // 重读开通后的集群状态，补充探测版本并在返回前移除 kubeconfig。
         return sanitize(clusterMapper.selectByPrimaryKey(cluster.getClusterId()));
     }
 
@@ -188,6 +193,7 @@ public class ClusterService {
 
     /** 集群详情。 */
     public K8sCluster get(ClusterKeyRequest req) {
+        // 检查集群存在且未删除，再从返回记录中移除连接配置。
         return sanitize(require(req.getClusterId()));
     }
 
@@ -230,12 +236,16 @@ public class ClusterService {
         upd.setImageRegistryProject(req.getImageRegistryProject() == null
                 ? null : req.getImageRegistryProject().trim());
         upd.setUpdatedAt(new Date(System.currentTimeMillis()));
+        // 集群角色和配置在生命周期锁内更新，后续连接处理不占用写事务。
         saveLifecycleChange(upd);
         // kubeconfig 变化 → 旧连接作废，显式失效缓存（不依赖下面的能力探测是否成功）；能力可能变则附带重探
         if (kubeconfigChanged) {
+            // 先让旧客户端失效，避免能力探测失败后仍复用旧凭据。
             evictClientQuietly(req.getClusterId());
+            // 重新读取 API 能力，失败不回滚已保存的连接配置。
             refreshCapabilityQuietly(req.getClusterId());
         }
+        // 返回数据库中的最新配置及探测结果，清除 kubeconfig 后才交给调用方。
         return sanitize(clusterMapper.selectByPrimaryKey(req.getClusterId()));
     }
 
@@ -248,6 +258,7 @@ public class ClusterService {
         upd.setClusterId(req.getClusterId());
         upd.setEnabled(req.getEnabled());
         upd.setUpdatedAt(new Date(System.currentTimeMillis()));
+        // 通过生命周期锁核验当前集群角色，避免并发停用管理集群。
         saveLifecycleChange(upd);
         log.info("集群 {} 启用状态变更为 {}", req.getClusterId(), req.getEnabled());
         if (req.getEnabled() == 1) {
@@ -257,6 +268,7 @@ public class ClusterService {
             // 立即回收接收请求的执行面连接；其余副本按库中配置版本与启停状态自行失效。
             evictClientQuietly(req.getClusterId());
         }
+        // 重新读取最终启用状态，返回时仍移除集群连接凭据。
         return sanitize(clusterMapper.selectByPrimaryKey(req.getClusterId()));
     }
 
@@ -277,8 +289,11 @@ public class ClusterService {
      * 重新执行 K8s 侧开通（幂等）：创建失败重试 / 集群数据面重建后恢复
      */
     public K8sCluster provision(ClusterKeyRequest req) {
+        // 重新开通前拒绝已删除或已停用的集群。
         requireEnabled(req.getClusterId());
+        // 对原集群标识重试执行面开通，复用已登记的连接配置。
         adminClient.provisionCluster(req.getClusterId());
+        // 重读开通结果并移除 kubeconfig，响应不携带连接密文。
         return sanitize(clusterMapper.selectByPrimaryKey(req.getClusterId()));
     }
 
@@ -300,7 +315,7 @@ public class ClusterService {
         try {
             doRefresh(clusterId);
         } catch (Exception e) {
-            log.warn("集群 {} API 能力刷新失败（保持旧值）：{}", clusterId, e.getMessage());
+            log.warn("集群 {} API 能力刷新失败（保持旧值）", clusterId, FailureDiagnostics.diagnostic(e));
         }
     }
 
@@ -331,7 +346,7 @@ public class ClusterService {
             return cache.get(CLUSTER_KEY_PREFIX + clusterId, AGGREGATE_TTL, SNAPSHOT_TYPE,
                     () -> loadSnapshot(clusterId));
         } catch (Exception e) {
-            log.warn("集群 {} 资源快照不可用，概览聚合数据暂不可用", clusterId, e);
+            log.warn("集群 {} 资源快照不可用，概览聚合数据暂不可用", clusterId, FailureDiagnostics.diagnostic(e));
             return null;
         }
     }
@@ -385,6 +400,7 @@ public class ClusterService {
      * <p>能力/组件状态不在本响应里：组件清单走 {@code /cluster/components}（S1.2 起是唯一出处）。
      */
     public ClusterOverviewDTO overview(String clusterId) {
+        // 先确认集群记录有效，再尝试获取可能暂不可用的运行快照。
         K8sCluster cluster = require(clusterId);
         ClusterSnapshotDTO snap = snapshot(clusterId);
 
@@ -396,23 +412,30 @@ public class ClusterService {
             try {
                 // 与资源明细共用完整性校验。空空间应有零值行，缺数时整段降级。
                 List<NamespaceSnapshotDTO> slices = clusterRows(clusterId, snap);
+                // 只用已通过完整性检查的命名空间切片计算集群资源总量。
                 ClusterTotalDTO total = NamespaceStatMerge.total(slices);
                 // PV 是 cluster-scoped：任何单个 ns 切片里都没有它，从集群键的 storage 补
                 total.setPvCount(snap.getStorage() == null ? 0 : snap.getStorage().getPvCount());
                 out.setResourceTotal(total);
                 out.setResourceCapacity(snap.getNodeCapacity());
                 out.setStorage(snap.getStorage());
+                // 合并各空间的异常 Pod 明细，按概览展示上限截取。
                 out.setAbnormalPods(NamespaceStatMerge.abnormalPods(slices, NamespaceStatMerge.ABNORMAL_POD_CAP));
+                // 异常总数独立汇总，避免用截断后的明细条数替代。
                 out.setAbnormalPodTotal(NamespaceStatMerge.abnormalTotal(slices));
+                // 按原因合并各命名空间的异常计数，供概览展示分类分布。
                 out.setAbnormalPodReasonCounts(NamespaceStatMerge.abnormalReasonCounts(slices));
+                // 不健康工作负载使用独立的展示上限，与异常 Pod 列表分开。
                 out.setUnhealthyWorkloads(NamespaceStatMerge.unhealthyWorkloads(slices, NamespaceStatMerge.UNHEALTHY_WORKLOAD_CAP));
+                // 从原始切片汇总不健康工作负载总数，保留超出列表上限的部分。
                 out.setUnhealthyWorkloadTotal(NamespaceStatMerge.unhealthyTotal(slices));
+                // 按节点 Ready 状态汇总数量，资源压力不会单独改变 Ready 计数。
                 out.setNodeSummary(nodeSummary(snap.getNodeHealth()));
+                // 关注列表还包含有资源压力的 Ready 节点，范围比未就绪节点更广。
                 out.setUnhealthyNodes(unhealthyNodes(snap.getNodeHealth()));
             } catch (Exception e) {
-                //ns 切片不可用（采样失败 / 网关异常）→ 聚合派生段整体降级为 null（前端「—」），
-                // 与 snap == null 同语义；绝不因此让 /cluster/overview 500（基本信息与能力摘要不受影响）。
-                log.warn("集群 {} 的命名空间统计不完整，概览聚合数据暂不可用", clusterId, e);
+                // 切片不完整时停止聚合，保留已经取得的集群版本、运行时和采样时间等信息。
+            log.warn("集群 {} 的命名空间统计不完整，概览聚合数据暂不可用", clusterId, FailureDiagnostics.diagnostic(e));
             }
         }
         return out;
@@ -499,7 +522,7 @@ public class ClusterService {
                     .toList();
         } catch (Exception e) {
             //ns 切片不可用 → 明细整体降级为 null（前端「—」），绝不让 /cluster/resource-breakdown 500。
-            log.warn("集群 {} 的命名空间统计不完整，资源明细暂不可用", clusterId, e);
+            log.warn("集群 {} 的命名空间统计不完整，资源明细暂不可用", clusterId, FailureDiagnostics.diagnostic(e));
             return null;
         }
     }
@@ -542,7 +565,7 @@ public class ClusterService {
         try {
             adminClient.evictClusterClient(clusterId);
         } catch (Exception e) {
-            log.warn("集群 {} client 缓存失效失败（下次访问/重启后自愈）：{}", clusterId, e.getMessage());
+            log.warn("集群 {} client 缓存失效失败（下次访问或重启后自愈）", clusterId, FailureDiagnostics.diagnostic(e));
         }
     }
 
@@ -580,14 +603,15 @@ public class ClusterService {
                 .orElse(null);
     }
 
-    /** 组件防护只针对回调入口所在集群，不限制业务集群自身的网关配置。 */
-    // 只在数据库写入阶段持锁。连接探测、客户端失效和能力刷新在事务外执行。
+    /** 在同一事务内锁定集群生命周期记录、核验当前角色及启用状态并写入变更。 */
     private void saveLifecycleChange(K8sCluster patch) {
         tx.executeWithoutResult(status -> {
             String id = patch.getClusterId();
             // 先加锁再读取当前角色和启用状态，后续校验与更新在同一事务中完成。
             clusterMapper.lockLifecycle(id);
+            // 读取加锁后的有效记录，避免用锁外旧状态决定能否变更角色或停用。
             K8sCluster current = require(id);
+            // 历史记录未填角色时按业务集群判断，再检查管理集群的唯一性和启停限制。
             String role = normalizeRole(current.getClusterRole());
             boolean disable = Integer.valueOf(0).equals(patch.getEnabled());
             boolean changeRole = patch.getClusterRole() != null && !role.equals(patch.getClusterRole());
@@ -602,6 +626,7 @@ public class ClusterService {
                     throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION,"已经存在管理集群，全局只允许一个 MANAGEMENT");
                 }
             }
+            // 在生命周期锁所在事务中写入已通过校验的变更字段。
             clusterMapper.updateByPrimaryKeySelective(patch);
         });
     }
@@ -622,10 +647,7 @@ public class ClusterService {
         return cluster;
     }
 
-    /**
-     * 对外不暴露 kubeconfig（即使是密文也不下发）
-     */
-    /** 画像归一：空 → BUSINESS；只接受两个值（避免库里出现第三个拼写） */
+    /** 空角色按业务集群处理，显式值只接受 BUSINESS 或 MANAGEMENT。 */
     static String normalizeRole(String raw) {
         if (!StringUtils.hasText(raw)) {
             return "BUSINESS";
@@ -701,7 +723,7 @@ public class ClusterService {
                 }
             }
         } catch (RuntimeException unavailable) {
-            log.warn("集群 {} 无法探测版本和运行时，保留上次结果", id, unavailable);
+            log.warn("集群 {} 无法探测版本和运行时，保留上次结果", id, FailureDiagnostics.diagnostic(unavailable));
         }
         for (ComponentStatusDTO row : components) {
             if (!"istio".equals(row.getCode()) && !"calico".equals(row.getCode())) {
@@ -739,6 +761,7 @@ public class ClusterService {
     }
 
     private K8sCluster sanitize(K8sCluster cluster) {
+        // 先还原可展示的探测版本，返回前清除 kubeconfig，即使是密文也不下发。
         cluster.setProbedVersions(observations(cluster));
         cluster.setKubeconfig(null);
         return cluster;

@@ -1,6 +1,7 @@
 package com.coding.platformapi.services;
 
 import com.coding.common.audit.AuditTargetResolver;
+import com.coding.common.exception.FailureDiagnostics;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
@@ -115,22 +116,13 @@ public class ObjectStorageService {
                     "容量上限必须大于 0（留空 = 不限）");
         }
 
-        s3.createBucket(req.getClusterId(), endpoint(req.getClusterId()), bucket);
-
-        // 容量上限由 SeaweedFS 自己执行（每桶 quota，超限写入 403）：建桶后立刻写进去。
-        // 写失败就回滚刚建的空桶 —— 不要留一个"说了有限额、实际没限"的桶。
+        String clusterId = req.getClusterId();
+        String creationEndpoint = endpoint(clusterId);
+        // 幂等成功可能只是复用了现有桶，只有本次新建的桶才允许在配额失败时清理。
+        boolean created = s3.createBucket(clusterId, creationEndpoint, bucket);
         if (req.getQuotaBytes() != null) {
-            try {
-                s3.setBucketQuota(req.getClusterId(), endpoint(req.getClusterId()), bucket, req.getQuotaBytes());
-            } catch (RuntimeException e) {
-                try {
-                    s3.deleteBucket(req.getClusterId(), endpoint(req.getClusterId()), bucket);
-                } catch (RuntimeException cleanup) {
-                    log.warn("回滚刚建的桶 {} 失败（需人工清理）：{}", bucket, cleanup.getMessage());
-                }
-                throw new CloudPlatformException(EnumResponseType.ERROR,
-                        "容量上限设置失败，已回滚本次建桶：" + e.getMessage());
-            }
+            // 确认同一存储地址上的配额写入成功，再登记平台台账。
+            setInitialQuota(req, creationEndpoint, bucket, created);
         }
 
         PlatformObjectBucket row = new PlatformObjectBucket();
@@ -149,6 +141,40 @@ public class ObjectStorageService {
         log.info("对象存储：租户 {} 在集群 {} 建桶 {}（操作者 {}）",
                 req.getTenantId(), req.getClusterId(), bucket, operator);
         return toView(row, 0);
+    }
+
+    /** 延续每次写入前的存储可用性检查，并避免向切换后的同名桶写入配额。 */
+    private void setInitialQuota(ObjectStorageCreateBucket req, String creationEndpoint, String bucket, boolean created) {
+        String clusterId = req.getClusterId();
+        try {
+            if (creationEndpoint.equals(endpoint(clusterId))) {
+                s3.setBucketQuota(clusterId, creationEndpoint, bucket, req.getQuotaBytes());
+                return;
+            }
+        } catch (RuntimeException failure) {
+            // 清理失败或无法确认归属时，不能提示已回滚或引导用户直接重试。
+            boolean removed = created && rollbackNewBucket(clusterId, creationEndpoint, bucket);
+            String message = removed ? "容量上限设置失败，已回滚本次建桶" : "容量上限设置失败，请先核对存储桶和配额状态";
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR, message, failure);
+        }
+        // 地址已切换时不再尝试清理，避免在另一个存储系统中操作同名桶。
+        throw new CloudPlatformException(EnumResponseType.ERROR, "对象存储地址已变化，请核对存储桶和配额状态");
+    }
+
+    /** 仅对仍指向同一地址、尚未登记的桶尝试一次删除。清理故障不能覆盖配额故障。 */
+    private boolean rollbackNewBucket(String clusterId, String creationEndpoint, String bucket) {
+        try {
+            // 重新核对存储可用性、地址和台账，避免误删其他请求已接管的同名桶。
+            if (!creationEndpoint.equals(endpoint(clusterId))
+                    || buckets.selectActiveByBucket(clusterId, bucket) != null) {
+                return false;
+            }
+            s3.deleteBucket(clusterId, creationEndpoint, bucket);
+            return true;
+        } catch (RuntimeException cleanup) {
+            log.warn("新建桶配额失败后清理未确认，需人工核对", FailureDiagnostics.diagnostic(cleanup));
+            return false;
+        }
     }
 
     /**
@@ -171,12 +197,15 @@ public class ObjectStorageService {
                 .collect(Collectors.toSet());
         // 单次最多统计 50 个桶：每桶是一次递归列举，别让一个请求把网关拖死
         List<String> target = bucketNames.stream().distinct().filter(allowed::contains).limit(50).toList();
+        // 只向通过组件检查的 S3 入口查询可见桶，没有匹配项时不请求执行面。
         return target.isEmpty() ? List.of() : s3.bucketStats(clusterId, endpoint(clusterId), target);
     }
 
     /** 删除指定存储桶。 */
     public void deleteBucket(ObjectStorageBucketRef req, String operator) {
+        // 管理端按桶 ID 取得台账，后续以台账中的集群和物理桶名为准。
         PlatformObjectBucket bucket = requireBucket(req.getBucketId(), null);
+        // 清理使用集群配置的原有 S3 入口，不以当前组件探测是否通过为前提。
         String endpoint = configuredEndpoint(bucket.getClusterId());
         // 先删 S3 桶：非空会被拒，错误信息由 k8s-server 归一（"桶里还有对象"）
         s3.deleteBucket(bucket.getClusterId(), endpoint, bucket.getBucket());
@@ -187,7 +216,7 @@ public class ObjectStorageService {
                         credential.getIdentityName(), credential.getSecretName());
             } catch (Exception e) {
                 // 凭据清理失败不阻断删桶（桶已经删了），但要留痕
-                log.warn("删桶 {} 时吊销凭据 {} 失败: {}", bucket.getBucket(), credential.getId(), e.getMessage());
+                log.warn("删桶时吊销凭据 {} 失败", credential.getId(), FailureDiagnostics.diagnostic(e));
             }
             // 即使远端清理抛出异常，平台仍将该凭据标记为已吊销。
             credentials.revoke(credential.getId(), new Date());
@@ -197,9 +226,10 @@ public class ObjectStorageService {
             try {
                 s3.setAnonymousRead(bucket.getClusterId(), bucket.getBucket(), false);
             } catch (Exception e) {
-                log.warn("删桶 {} 时关闭匿名读失败: {}", bucket.getBucket(), e.getMessage());
+                log.warn("删桶时关闭匿名读失败", FailureDiagnostics.diagnostic(e));
             }
         }
+        // 远端桶删除成功后再软删除台账，凭据和匿名读清理失败不撤销删桶结果。
         buckets.softDelete(bucket.getId(), new Date());
         log.info("对象存储：删除桶 {}（操作者 {}）", bucket.getBucket(), operator);
     }
@@ -261,11 +291,11 @@ public class ObjectStorageService {
     }
 
     /**
-     * 发放凭据：每个桶一组，权限是 bucket-scoped（Read/Write/List/Tagging）。
-     *
-     * <p>返回里带 secretKey —— **只在发放这一刻返回一次给管理员**；台账只存 accessKey。
+     * 为指定桶发放独立身份，权限限于该桶的读取、写入、列举和标签操作。
+     * 签发时返回核验过的凭据，台账保存访问标识和 Secret 名称，后续查看时再按权限读取 Secret。
      */
     public ObjectCredentialDTO issueCredential(ObjectStorageBucketRef req, String operator) {
+        // 根据目标桶确定集群和所属租户，签发的权限仅覆盖该物理桶。
         PlatformObjectBucket bucket = requireBucket(req.getBucketId(), null);
         String clusterId = bucket.getClusterId();
         String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
@@ -280,7 +310,9 @@ public class ObjectStorageService {
                 "List:" + bucket.getBucket(),
                 "Tagging:" + bucket.getBucket());
 
+        // 确认对象存储可用后解析入口，失败补偿也使用这次选定的地址。
         String s3Endpoint = endpoint(clusterId);
+        // 在执行面创建桶级身份和配套 Secret，返回的访问标识用于回读核对。
         String accessKey = s3.createCredential(clusterId, s3Endpoint, identity, secretName, actions);
 
         PlatformObjectCredential row = new PlatformObjectCredential();
@@ -301,6 +333,7 @@ public class ObjectStorageService {
                     || isBlank(issued.getSecretKey())) {
                 throw new CloudPlatformException(EnumResponseType.ERROR, "对象存储凭据读取不完整，请重试");
             }
+            // Secret 与签发结果一致后才登记凭据，写入未成功时进入本次签发的补偿流程。
             if (credentials.insert(row) != 1) {
                 throw new CloudPlatformException(EnumResponseType.ERROR, "对象存储凭据保存失败，请重试");
             }
@@ -316,7 +349,9 @@ public class ObjectStorageService {
     /** 写入可能已提交但响应丢失。远端撤销后核对本次身份，再同步对应台账。 */
     private void revokeUndelivered(PlatformObjectCredential row, String s3Endpoint) {
         try {
+            // 按本次签发的身份和 Secret 名称撤销，保留同桶其他凭据。
             s3.revokeCredential(row.getClusterId(), s3Endpoint, row.getIdentityName(), row.getSecretName());
+            // 远端回收后重读台账，核对身份一致才标记这次未交付的记录。
             PlatformObjectCredential saved = credentials.selectById(row.getId());
             if (saved != null && row.getIdentityName().equals(saved.getIdentityName())
                     && row.getSecretName().equals(saved.getSecretName())) {
@@ -334,20 +369,25 @@ public class ObjectStorageService {
      * @param tenantId 租户标识
      */
     public ObjectCredentialDTO viewCredential(ObjectStorageCredentialRef req, String tenantId) {
+        // 先核对凭据台账和租户归属，再按记录中的集群和 Secret 取值。
         PlatformObjectCredential row = requireCredential(req.getCredentialId(), tenantId);
+        // 把实际凭据读取留在授权后的查看入口，列表查询不返回 Secret 内容。
         return s3.getCredential(row.getClusterId(), row.getSecretName());
     }
 
     /** 撤销对象存储访问凭据。 */
     public void revokeCredential(ObjectStorageCredentialRef req, String operator) {
+        // 根据管理员指定的凭据 ID 取回身份和 Secret 名，避免从请求接收远端目标。
         PlatformObjectCredential row = requireCredential(req.getCredentialId(), null);
+        // 在该凭据所属集群的 S3 入口撤销对应身份并清理 Secret。
         s3.revokeCredential(row.getClusterId(), configuredEndpoint(row.getClusterId()),
                 row.getIdentityName(), row.getSecretName());
+        // 单独撤销凭据时，只有远端调用返回后才标记台账已撤销。
         credentials.revoke(row.getId(), new Date());
         log.info("对象存储：吊销凭据 {}（操作者 {}）", row.getIdentityName(), operator);
     }
 
-    // ==================== 对象（只读） ====================
+    // ==================== 桶内对象读写 ====================
 
     /**
      * 按当前租户范围查询存储桶内的对象。
@@ -356,6 +396,7 @@ public class ObjectStorageService {
      */
     public ObjectListResultDTO listObjects(ObjectStorageObjectQuery req, String tenantId) {
         PlatformObjectBucket bucket = requireBucket(req.getBucketId(), tenantId);
+        // 以核验后的物理桶名为查询目标，前缀、分隔符和分页位置由请求指定。
         return s3.listObjects(bucket.getClusterId(), endpoint(bucket.getClusterId()), bucket.getBucket(),
                 req.getPrefix(), req.getAfter(), req.getMaxKeys(), req.getDelimiter());
     }
@@ -378,8 +419,11 @@ public class ObjectStorageService {
             throw new CloudPlatformException(EnumResponseType.ERROR,
                     "文件超过 " + properties.getMaxUploadMb() + "MB，控制台不支持上传，请用 SDK/客户端直连");
         }
+        // 去掉对象键开头的斜杠，拒绝空键和以斜杠结尾的目录标记。
         String key = requireKey(req.getKey());
+        // 上传前记录归属已核实的桶和实际对象键，失败时审计也能定位目标。
         setObjectAuditTarget(bucket, key);
+        // 对象流直接传给桶所属集群的 S3 入口，长度使用已校验的声明值。
         s3.uploadObject(bucket.getClusterId(), endpoint(bucket.getClusterId()), bucket.getBucket(),
                 key, req.getContentType(), size, in);
     }
@@ -410,8 +454,10 @@ public class ObjectStorageService {
     public void setBucketQuota(ObjectStorageBucketQuota req, String tenantId, String operator) {
         PlatformObjectBucket bucket = requireBucket(req.getBucketId(), tenantId);
         Long quotaBytes = req.getQuotaBytes() != null && req.getQuotaBytes() > 0 ? req.getQuotaBytes() : null;
+        // 取消容量限制时向 S3 发送零，设置上限时传实际字节数。
         s3.setBucketQuota(bucket.getClusterId(), endpoint(bucket.getClusterId()),
                 bucket.getBucket(), quotaBytes == null ? 0 : quotaBytes);
+        // S3 成功后再更新台账，无上限在台账中保存为空值。
         buckets.updateQuota(bucket.getId(), quotaBytes, new Date());
         log.info("对象存储：桶 {} 的容量上限改为 {}（操作者 {}）",
                 bucket.getBucket(), quotaBytes == null ? "不限" : quotaBytes + " 字节", operator);
@@ -419,9 +465,13 @@ public class ObjectStorageService {
 
     /** 删除单个对象（v1 不做按前缀批量删：S3 的"目录"只是前缀，误点会删一片） */
     public void deleteObject(ObjectStorageObjectRef req, String tenantId) {
+        // 先核对桶的租户归属，再以台账记录确定删除位置。
         PlatformObjectBucket bucket = requireBucket(req.getBucketId(), tenantId);
+        // 清理键名前导斜杠，拒绝用空键或目录标记发起删除。
         String key = requireKey(req.getKey());
+        // 将实际物理桶和规范化后的对象键登记为审计目标。
         setObjectAuditTarget(bucket, key);
+        // 使用原集群入口只删除指定对象，不展开同名前缀下的其他对象。
         s3.deleteObject(bucket.getClusterId(), configuredEndpoint(bucket.getClusterId()),
                 bucket.getBucket(), key);
     }
@@ -438,6 +488,7 @@ public class ObjectStorageService {
      */
     public ObjectStatDTO statObject(ObjectStorageObjectRef req, String tenantId) {
         PlatformObjectBucket bucket = requireBucket(req.getBucketId(), tenantId);
+        // 通过桶的归属校验后，按实际集群入口和物理桶名查元数据。
         return s3.statObject(bucket.getClusterId(), endpoint(bucket.getClusterId()),
                 bucket.getBucket(), req.getKey());
     }
@@ -448,6 +499,7 @@ public class ObjectStorageService {
      */
     public ObjectStatDTO requireDownloadable(ObjectStorageObjectRef req, String tenantId) {
         PlatformObjectBucket bucket = requireBucket(req.getBucketId(), tenantId);
+        // 在开始传输前读取对象大小，超过控制台限制时仍能返回业务错误。
         ObjectStatDTO stat = s3.statObject(bucket.getClusterId(), endpoint(bucket.getClusterId()),
                 bucket.getBucket(), req.getKey());
         if (stat != null && stat.getSize() > maxDownloadBytes()) {
@@ -459,7 +511,9 @@ public class ObjectStorageService {
 
     /** 控制台下载：把 k8s-server 的对象流原样透传给浏览器（权限/大小由 {@link #requireDownloadable} 先校验） */
     public void download(ObjectStorageObjectRef req, String tenantId, OutputStream out) {
+        // 流式输出阶段沿用先前确定的租户，重新检查桶记录及归属。
         PlatformObjectBucket bucket = requireBucket(req.getBucketId(), tenantId);
+        // 按台账中的集群和物理桶名打开对象流，直接写入调用方的输出流。
         s3.download(bucket.getClusterId(), endpoint(bucket.getClusterId()), bucket.getBucket(), req.getKey(), out);
     }
 
@@ -473,6 +527,7 @@ public class ObjectStorageService {
     public List<String> reconcile(String clusterId) {
         requireCluster(clusterId);
         List<String> missing = new ArrayList<>();
+        // 遍历执行面实际可见的桶，仅报告缺少有效台账的名称，不自动认领。
         for (ObjectBucketDTO remote : s3.listBuckets(clusterId, endpoint(clusterId))) {
             if (buckets.selectActiveByBucket(clusterId, remote.getName()) == null) {
                 missing.add(remote.getName());

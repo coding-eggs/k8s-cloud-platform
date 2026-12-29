@@ -2,6 +2,7 @@ package com.coding.k8sserver.middleware;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.middleware.MiddlewareUserView;
 import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.api.model.SecretBuilder;
@@ -56,12 +57,14 @@ public class RabbitmqUserAdapter implements MiddlewareUserAdapter {
      */
     @Override
     public List<MiddlewareUserView> list(KubernetesClient client, MiddlewareUserRef ref) {
+        // 使用同一份 Secret 区分平台登记的账号，并读取这些账号记录的角色。
         Secret usersSecret = UsersSecret.read(client, ref.namespace(), ref.instanceName());
         Map<String, String> platformUsers = UsersSecret.passwords(usersSecret);
         Map<String, String> roles = UsersSecret.roles(usersSecret);
 
         List<MiddlewareUserView> builtin = new ArrayList<>();
         List<MiddlewareUserView> created = new ArrayList<>();
+        // 以管理接口返回的用户为准，未在平台登记的账号统一归入内置组并排在前面。
         for (String username : parseUsers(call(client, ref, "GET", "/api/users", null))) {
             if (platformUsers.containsKey(username)) {
                 created.add(view(username, roles.getOrDefault(username, ""), false, ref));
@@ -82,7 +85,9 @@ public class RabbitmqUserAdapter implements MiddlewareUserAdapter {
     public String create(KubernetesClient client, MiddlewareUserRef ref, String username, String password, String role) {
         requireNotBuiltin(username);
         requireRole(role);
+        // 先写账号和管理标签，只有管理员角色带 administrator 标签。
         call(client, ref, "PUT", "/api/users/" + username, userBody(password, role));
+        // 再按角色设置默认虚拟主机的读写和配置权限，这一步与建号分开执行。
         call(client, ref, "PUT", "/api/permissions/" + VHOST_PATH + "/" + username, permissions(role));
         return password;
     }
@@ -173,8 +178,8 @@ public class RabbitmqUserAdapter implements MiddlewareUserAdapter {
             // 解析和账号过滤共用原异常边界，损坏的响应仍返回相同的业务错误。
             addVisibleUsers(JSON.readTree(json), out);
         } catch (Exception e) {
-            throw new CloudPlatformException(EnumResponseType.ERROR,
-                    "解析 RabbitMQ 用户列表失败：" + e.getMessage());
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR,
+                    "解析 RabbitMQ 用户列表失败，请检查服务响应格式", e);
         }
         return out;
     }
@@ -238,14 +243,14 @@ public class RabbitmqUserAdapter implements MiddlewareUserAdapter {
                     HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             if (response.statusCode() / 100 != 2) {
                 throw new CloudPlatformException(EnumResponseType.ERROR,
-                        "RabbitMQ 拒绝了请求（HTTP " + response.statusCode() + "）：" + brief(response.body()));
+                        "RabbitMQ 拒绝了请求（HTTP " + response.statusCode() + "）");
             }
             return response.body();
         } catch (CloudPlatformException e) {
             throw e;
         } catch (Exception e) {
-            throw new CloudPlatformException(EnumResponseType.ERROR,
-                    "调用 RabbitMQ 管理接口失败（" + base + "）：" + e.getMessage());
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR,
+                    "调用 RabbitMQ 管理接口失败，请检查服务状态", e);
         }
     }
 
@@ -276,13 +281,5 @@ public class RabbitmqUserAdapter implements MiddlewareUserAdapter {
         client.secrets().inNamespace(ref.namespace())
                 .resource(new SecretBuilder(current).withData(data).build())
                 .createOrReplace();
-    }
-
-    private static String brief(String body) {
-        if (body == null) {
-            return "";
-        }
-        String oneLine = body.replaceAll("\\s+", " ").trim();
-        return oneLine.length() <= 300 ? oneLine : oneLine.substring(0, 300) + "…";
     }
 }

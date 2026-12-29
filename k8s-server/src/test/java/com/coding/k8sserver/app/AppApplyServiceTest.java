@@ -1,31 +1,31 @@
 package com.coding.k8sserver.app;
 
+import com.coding.common.exception.BusinessValidationException;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.app.AppApplyRequestDTO;
 import com.coding.common.models.app.AppExecutionContext;
 import com.coding.common.models.app.AppObjectRefDTO;
 import com.coding.common.models.app.AppPruneRequestDTO;
+import com.coding.k8score.factory.KubernetesClientFactory;
+import com.coding.k8sserver.components.TenantSchedulingGuard;
+import com.coding.k8sserver.helm.HelmResult;
 import com.coding.k8sserver.kube.ManifestApplier;
 import com.coding.k8sserver.services.BusinessCredentials;
 import io.fabric8.kubernetes.client.KubernetesClient;
-import com.coding.k8sserver.components.TenantSchedulingGuard;
-import com.coding.k8sserver.helm.HelmResult;
-import static org.mockito.Mockito.mock;
-import com.coding.k8score.factory.KubernetesClientFactory;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
-import org.mockito.Mockito;
-
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.mockito.Mockito;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 
 /** 验证应用清单提交及 Helm 失败的传播。 */
 class AppApplyServiceTest {
@@ -64,7 +64,7 @@ class AppApplyServiceTest {
         req.setManifest("apiVersion: v1\nkind: ConfigMap\n");
 
         assertThatThrownBy(() -> svc.apply(req))
-                .hasMessageContaining("boom");
+                .hasMessageContaining("清单写入失败").hasMessageNotContaining("boom");
     }
 
     @Test
@@ -75,7 +75,7 @@ class AppApplyServiceTest {
         request.setContext(new AppExecutionContext("app", "t", "c1", "ns", "id", "uid"));
         request.setManifest("metadata: {labels: {platform.io/gpu-spec: rtx}}");
         String reason = "主容器 GPU 规格 rtx 配额不足";
-        Mockito.doThrow(new IllegalArgumentException(reason)).when(gpu).check("c1", "t", request.getManifest(), null);
+        Mockito.doThrow(new BusinessValidationException(reason)).when(gpu).check("c1", "t", request.getManifest(), null);
         assertThatThrownBy(() -> new AppApplyService(helm(true), mock(AppTargetGuard.class), gpu, mock(TenantSchedulingGuard.class), Mockito.mock(BusinessCredentials.class, Mockito.RETURNS_DEEP_STUBS)).apply(request))
                 .isInstanceOfSatisfying(CloudPlatformException.class, e -> {
                     assertThat(e.getCode()).isEqualTo(EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION.getCode());
@@ -317,5 +317,23 @@ class AppApplyServiceTest {
         new AppApplyService(recording(sent), mock(AppTargetGuard.class), null, mock(TenantSchedulingGuard.class), Mockito.mock(BusinessCredentials.class, Mockito.RETURNS_DEEP_STUBS)).apply(mixed());
 
         assertThat(sent).containsExactly(MIXED);
+    }
+
+    /** 回放 GPU 清单时的参数解析故障使用固定提示，不能改变校验业务码。 */
+    @Test
+    void replayNeverEchoesGpuParserInput() {
+        AppGpuRelease gpu = mock(AppGpuRelease.class);
+        AppApplyRequestDTO request = new AppApplyRequestDTO();
+        request.setClusterId("c1");
+        request.setContext(new AppExecutionContext("app", "t", "c1", "ns", "id", "uid"));
+        request.setManifest("metadata: {labels: {platform.io/gpu-spec: rtx}}");
+        Mockito.doThrow(new IllegalArgumentException("private-manifest"))
+                .when(gpu).check("c1", "t", request.getManifest(), null);
+        AppApplyService service = new AppApplyService(helm(true), mock(AppTargetGuard.class), gpu,
+                mock(TenantSchedulingGuard.class), mock(BusinessCredentials.class, Mockito.RETURNS_DEEP_STUBS));
+        assertThatThrownBy(() -> service.apply(request)).isInstanceOfSatisfying(CloudPlatformException.class, e -> {
+            assertThat(e.getCode()).isEqualTo(1005);
+            assertThat(e.getMsg()).contains("GPU").doesNotContain("private-");
+        });
     }
 }

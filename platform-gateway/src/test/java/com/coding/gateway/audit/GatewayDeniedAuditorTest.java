@@ -4,7 +4,10 @@ import com.coding.data.mapper.system.PlatformAuditLogMapper;
 import com.coding.data.models.system.PlatformAuditLog;
 import com.coding.gateway.security.GatewayAuthorizationManager;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -105,5 +108,19 @@ class GatewayDeniedAuditorTest {
 
         StepVerifier.create(auditor.record(MockServerWebExchange.from(MockServerHttpRequest.post("/x")), alice()))
                 .verifyComplete();
+    }
+
+    /** 拒绝审计写入失败时仍完成请求，不把 URI、驱动参数或附带异常输出到日志。 */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void failedAuditWritePreservesDenialAndHidesParameters(CapturedOutput output) {
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/api/r12-private-path?key=r12-private-query"));
+        RuntimeException failure = new IllegalStateException("r12-private-sql");
+        failure.addSuppressed(new IllegalStateException("r12-private-suppressed"));
+        when(mapper.insert(any(PlatformAuditLog.class))).thenThrow(failure);
+        StepVerifier.create(auditor.record(exchange, alice())).verifyComplete();
+        assertThat(recorded().getResult()).isEqualTo("DENIED");
+        assertThat(output.getAll()).contains("审计", "IllegalStateException").doesNotContain("r12-private");
     }
 }

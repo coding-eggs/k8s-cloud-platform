@@ -114,6 +114,7 @@ public class AlertDeliveryService {
             // 整封邮件共享等待预算，避免多条告警逐条累加最长等待时间。
             long deadline = System.nanoTime() + LOCK_WAIT.toNanos();
             for (Long id : ids) {
+                // 逐个尝试取得事件锁，未取得的事件不会进入本批投递。
                 acquire(id, deadline, held);
             }
             if (held.isEmpty()) {
@@ -128,6 +129,7 @@ public class AlertDeliveryService {
             List<Pending> pending = new ArrayList<>();
             events.stream().filter(event -> held.containsKey(event.getId()))
                     .map(event -> claim(event, active)).filter(row -> row != null).forEach(pending::add);
+            // 使用重新核对后的渠道类型选择发送器，缺少实现时只记录投递失败。
             NotificationSender sender = active.getType() == null ? null : senders.get(active.getType());
             if (sender == null) {
                 pending.forEach(row -> fail(row, DeliveryMessages.UNSUPPORTED, 0));
@@ -151,6 +153,7 @@ public class AlertDeliveryService {
         }
         try {
             Duration remaining = Duration.ofNanos(Math.max(0L, deadline - System.nanoTime()));
+            // 用整批剩余的等待时间取得当前事件的锁，成功后按事件 ID 保存以便统一释放。
             held.put(eventId, locks.acquire(lockKey(eventId), remaining));
         } catch (RuntimeException error) {
             // 未取得锁不领取，保留同状态后续推送的处理机会，不允许无锁发送。
@@ -271,6 +274,7 @@ public class AlertDeliveryService {
 
     private boolean owns(Pending row, int attempts) {
         try {
+            // 按待投递记录中的事件 ID 复核锁归属，失锁时记为校验失败。
             locks.requireOwnership(lockKey(row.event().getId()));
             return true;
         } catch (RuntimeException error) {

@@ -48,6 +48,7 @@ public class CachedPermissionClosureResolver implements JwtPermissionResolver {
         if (!StringUtils.hasText(username)) {
             return null;
         }
+        // 按用户和租户缓存直接授权，未命中时只加载该范围内的角色与权限。
         AuthorizationView direct =
                 cache.guardedGet(key(username, tenantId), ttl, TYPE, () -> closureService.directView(username, tenantId));
         if (direct == null || !direct.requiresDelegation()) {
@@ -56,9 +57,11 @@ public class CachedPermissionClosureResolver implements JwtPermissionResolver {
         if (tenantId == null) {
             return null;
         }
-        // Do not copy platform grants into every tenant cache. Revoking a role evicts only the base key.
+        // 代管时租户缓存不复制平台角色权限，撤销平台角色只需清理平台授权缓存。
+        // 停用的租户不接受代管，先单独查询其启用状态。
         boolean enabled = cache.guardedGet(tenantKey(tenantId), ttl, new TypeReference<Boolean>() {},
                 () -> closureService.enabledTenant(tenantId));
+        // 重新取平台授权视图，只有持有平台角色时才提取其中的租户权限码。
         return enabled ? AuthorizationView.delegated(view(username, null)) : null;
     }
 

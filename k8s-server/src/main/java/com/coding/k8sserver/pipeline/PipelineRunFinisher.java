@@ -1,5 +1,6 @@
 package com.coding.k8sserver.pipeline;
 
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.k8s.ResourceType;
 import com.coding.common.models.k8s.dto.PipelineRunDTO;
 import com.coding.common.models.pipeline.PipelineRunSnapshotDTO;
@@ -60,7 +61,7 @@ public class PipelineRunFinisher {
                         snapshot.runYaml());
             }
         } catch (Exception e) {
-            log.warn("抓运行快照失败（对象先留着，等重试）{}/{}", namespace, runName, e);
+            log.warn("抓运行快照失败（对象先留着，等重试）{}/{}", namespace, runName, FailureDiagnostics.diagnostic(e));
             return false;
         }
 
@@ -69,7 +70,7 @@ public class PipelineRunFinisher {
             try {
                 archivedStatus = archive.persist(snapshot); // 重投时以已提交的终态决定工作区去留
             } catch (Exception e) {
-                log.warn("归档落库失败（**对象不删**，等重试）{}/{}", namespace, runName, e);
+                log.warn("归档落库失败（**对象不删**，等重试）{}/{}", namespace, runName, FailureDiagnostics.diagnostic(e));
                 return false;
             }
         } else {
@@ -80,7 +81,7 @@ public class PipelineRunFinisher {
             try {
                 archive.markLost(runName);
             } catch (Exception e) {
-                log.warn("运行对象已不在，但结案落库失败（等重投）{}/{}", namespace, runName, e);
+                log.warn("运行对象已不在，但结案落库失败（等重投）{}/{}", namespace, runName, FailureDiagnostics.diagnostic(e));
                 return false;
             }
         }
@@ -91,6 +92,7 @@ public class PipelineRunFinisher {
         // 凭据 Secret 跟它一起走：里面是可解的 git token / registry 认证，
         // 跑完了没有任何留着的理由（此前没人回收，每跑一次攒一份）
         deleteCredsSecret(clusterId, namespace, runName);
+        // 仅确认归档为成功时立即回收工作区，其余情况对可定位的工作区续期保留。
         releaseWorkspace(clusterId, namespace, workspaceClaim, "SUCCEEDED".equals(archivedStatus));
         return true;
     }
@@ -100,7 +102,7 @@ public class PipelineRunFinisher {
         try {
             return runOps(clusterId).workspaceClaimName(namespace, runName);
         } catch (Exception e) {
-            log.warn("读运行的工作区绑定失败（不影响归档）{}/{}", namespace, runName, e);
+            log.warn("读运行的工作区绑定失败（不影响归档）{}/{}，异常类型={}", namespace, runName, e.getClass().getSimpleName());
             return null;
         }
     }
@@ -123,7 +125,7 @@ public class PipelineRunFinisher {
                 runOps(clusterId).refreshWorkspaceRetention(namespace, claim);
             }
         } catch (Exception e) {
-            log.warn("处理工作区 PVC 失败（交给 TTL）{}/{}", namespace, claim, e);
+            log.warn("处理工作区 PVC 失败（交给 TTL）{}/{}", namespace, claim, FailureDiagnostics.diagnostic(e));
         }
     }
 
@@ -149,7 +151,7 @@ public class PipelineRunFinisher {
         } catch (Exception e) {
             // 抓不到就照常取消 —— 用户点的是「取消」，不能因为抢抓失败而卡住；
             // 代价是那次运行的日志可能不全（spec §4.2 已写明这条取舍）
-            log.warn("取消前抢抓日志失败（继续取消）{}/{}", namespace, runName, e);
+            log.warn("取消前抢抓日志失败（继续取消）{}/{}", namespace, runName, FailureDiagnostics.diagnostic(e));
         }
         runOps(clusterId).cancel(namespace, runName);
     }
@@ -159,7 +161,7 @@ public class PipelineRunFinisher {
             operationsFactory.getAdminNamespacedOperation(ResourceType.PIPELINE_RUN, clusterId)
                     .delete(namespace, runName);
         } catch (Exception e) {
-            log.warn("删运行对象失败（下次重投再试）{}/{}", namespace, runName, e);
+            log.warn("删运行对象失败（下次重投再试）{}/{}", namespace, runName, FailureDiagnostics.diagnostic(e));
         }
     }
 
@@ -173,7 +175,7 @@ public class PipelineRunFinisher {
         try {
             runOps(clusterId).deleteCredsSecret(namespace, runName);
         } catch (Exception e) {
-            log.warn("删凭据 Secret 失败（多留一会儿，不影响归档）{}/{}", namespace, runName, e);
+            log.warn("删凭据 Secret 失败（多留一会儿，不影响归档）{}/{}", namespace, runName, FailureDiagnostics.diagnostic(e));
         }
     }
 

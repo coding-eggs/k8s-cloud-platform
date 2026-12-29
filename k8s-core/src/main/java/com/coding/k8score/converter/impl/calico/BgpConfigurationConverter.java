@@ -64,11 +64,15 @@ public class BgpConfigurationConverter {
         putBool(spec, "nodeToNodeMeshEnabled", dto.getNodeToNodeMeshEnabled());
         putStr(spec, "asNumber", dto.getAsNumber());
         putInt(spec, "listenPort", dto.getListenPort());
+        // 三类 Service 地址段分别写入各自的 CIDR 列表，未配置的列表不生成对应字段。
         putServiceBlocks(spec, "serviceClusterIPs", dto.getServiceClusterIPs());
         putServiceBlocks(spec, "serviceExternalIPs", dto.getServiceExternalIPs());
         putServiceBlocks(spec, "serviceLoadBalancerIPs", dto.getServiceLoadBalancerIPs());
+        // 先写入团体名称和值的定义，前缀通告中的团体列表单独保留。
         putCommunities(spec, "communities", dto.getCommunities());
+        // 每条前缀通告按 CIDR 携带自己的团体列表，空列表不写入。
         putPrefixAds(spec, "prefixAdvertisements", dto.getPrefixAdvertisements());
+        // 节点互联口令只传 Secret 键引用，缺少 Secret 名称时省略整个引用。
         Map<String, Object> meshPassword = secretRefMap(dto.getNodeMeshPassword());
         if (meshPassword != null) {
             spec.put("nodeMeshPassword", meshPassword);

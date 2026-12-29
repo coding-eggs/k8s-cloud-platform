@@ -149,7 +149,7 @@ export interface WorkloadDetail {
  * 工作负载历史版本（回滚候选）。来源按 kind 分两条（K8s 自身机制）：
  * Deployment → 名下 ReplicaSet 的 deployment.kubernetes.io/revision 注解；
  * StatefulSet/DaemonSet → ControllerRevision 的 revision 字段与 data 里的 pod 模板。
- * 两条路都归一到本类型，前端只按 revision 选。
+ * 列表和回滚都携带工作负载的 kind、uid，revision 只在选定实例内有效。
  */
 export interface WorkloadRevision {
   revision: number

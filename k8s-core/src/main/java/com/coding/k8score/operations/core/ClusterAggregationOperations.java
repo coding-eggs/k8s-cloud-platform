@@ -132,7 +132,7 @@ public class ClusterAggregationOperations {
         try {
             runtimes = runtimeTypes(client.nodes().list().getItems());
         } catch (RuntimeException unavailable) {
-            log.debug("未能读取节点运行时", unavailable);
+            log.debug("未能读取节点运行时，异常类型={}", unavailable.getClass().getSimpleName());
         }
         return new ClusterEnvironment(serverVersion(), runtimes);
     }
@@ -142,7 +142,7 @@ public class ClusterAggregationOperations {
             VersionInfo version = client.getKubernetesVersion();
             return version == null ? null : version.getGitVersion();
         } catch (RuntimeException unavailable) {
-            log.debug("未能读取 API Server 版本", unavailable);
+            log.debug("未能读取 API Server 版本，异常类型={}", unavailable.getClass().getSimpleName());
             return null;
         }
     }
@@ -192,20 +192,20 @@ public class ClusterAggregationOperations {
             if (name == null || name.isBlank()) {
                 throw new IllegalStateException("集群返回了无名称的命名空间");
             }
+            // 只为未出现在资源样本里的空间补零，空快照沿用本次采样时间并换算为毫秒。
             byNs.computeIfAbsent(name, key -> NamespaceStatOperations.emptySnapshot(key, now * 1000L));
         }
         // 总量、明细和缓存切片共用按名称排序的完整名单。
         ClusterAggregateDTO out = assemble(objects, byNs);
+        // 版本读取失败时保留资源汇总，版本字段留空。
         out.setServerVersion(serverVersion());
+        // 计时从资源清单读取结束后开始，包含汇总和版本查询，不含前面的列表请求。
         warnIfSlow(objects, (System.nanoTime() - start) / 1_000_000);
         return out;
     }
 
     /**
-     * 慢聚合告警（性能可观测性）：大集群上这 10 次全量 list 本来就慢，而 platform-api 侧有 45s TTL 缓存兜着
-     * ——「慢」在接口耗时上因此看不出来。留一条<b>带对象规模</b>的日志，用来判断缓存是否生效、
-     * 以及哪一族大到需要改成窄查询（分页/只取必要字段）。阈值取 5s：低于它的聚合不值一提，
-     * 高于它说明这次没吃到缓存或集群真的很大。
+     * 聚合和版本查询耗时达到阈值时，记录本批各类资源数量。计时不包括读取资源清单的时间。
      */
     private static void warnIfSlow(ClusterObjects o, long millis) {
         if (millis < SLOW_AGGREGATE_MILLIS) {
@@ -244,6 +244,7 @@ public class ClusterAggregationOperations {
 
     /** 对已有的资源列表做纯内存计算，未提供命名空间名单时只统计资源所在空间。 */
     static ClusterAggregateDTO aggregate(ClusterObjects objects, long nowEpochSecond) {
+        // 以资源所在命名空间生成切片，再从同一批切片汇总明细和总量。
         return assemble(objects, namespaceSnapshots(objects, nowEpochSecond));
     }
 
@@ -257,6 +258,7 @@ public class ClusterAggregationOperations {
         BigDecimal memAllocatable = BigDecimal.ZERO;
         for (Node node : orEmpty(objects.nodes())) {
             nodeHealth.add(healthOf(node));
+            // 逐节点累计可分配的 CPU 和内存，容量缺失时不以物理总量代替。
             cpuAllocatable = add(cpuAllocatable, allocatableOf(node, "cpu"));
             memAllocatable = add(memAllocatable, allocatableOf(node, "memory"));
         }
@@ -326,6 +328,7 @@ public class ClusterAggregationOperations {
      * 都走这里，故两条采样路径不会漂移。空对象集 → 空 Map（无 ns 键，不凭空造 ns）。
      */
     public static Map<String, NamespaceSnapshotDTO> namespaceSnapshots(ClusterObjects objects, long nowEpochSecond) {
+        // 各类资源独立按命名空间分组，后续取键的并集，不能只从 Pod 推断空间名单。
         Map<String, List<Pod>> podsByNs = groupByNamespace(objects.pods());
         Map<String, List<Deployment>> depByNs = groupByNamespace(objects.deployments());
         Map<String, List<StatefulSet>> stsByNs = groupByNamespace(objects.statefulSets());
@@ -335,15 +338,18 @@ public class ClusterAggregationOperations {
         Map<String, List<PersistentVolumeClaim>> pvcByNs = groupByNamespace(objects.pvcs());
 
         Map<String, List<UnhealthyWorkloadDTO>> unhealthyByNs = new TreeMap<>();
+        // 仅将 Deployment 和 StatefulSet 纳入工作负载异常列表，DaemonSet 仍计入资源数量。
         collectUnhealthy(depByNs, KIND_DEPLOYMENT, unhealthyByNs);
         collectUnhealthy(stsByNs, KIND_STATEFULSET, unhealthyByNs);
 
         Map<String, NamespaceSnapshotDTO> out = new TreeMap<>();
         for (String ns : unionKeys(podsByNs, depByNs, stsByNs, dsByNs, svcByNs, quotaByNs, pvcByNs)) {
             NamespaceSnapshotDTO s = new NamespaceSnapshotDTO();
+            // 同一空间的资源数量、容器申请量和配额都从本批分组计算。
             s.setStat(rowOf(ns, podsByNs, depByNs, stsByNs, dsByNs, svcByNs, quotaByNs, pvcByNs));
             // 异常名单：排序 + 每 ns 封顶；但计数与 reason 分组必须取**全量**（在封顶之前算）
             List<AbnormalPodDTO> abnormal = abnormalOf(podsByNs.get(ns), nowEpochSecond);
+            // 展示名单按严重度和重启次数排序后截断，下面的总数和原因分组仍取完整列表。
             s.setAbnormalPods(sortAndCap(abnormal));
             s.setAbnormalPodCount(abnormal.size());
             s.setAbnormalPodReasonCounts(reasonCounts(abnormal));
@@ -369,7 +375,9 @@ public class ClusterAggregationOperations {
         List<Pod> pods = orEmpty(podsByNs.get(ns));
         acc.podCount = pods.size();
         for (Pod pod : pods) {
+            // 资源用量累计普通容器声明的请求和上限，不从运行阶段推算实际消耗。
             addPodResources(acc, pod);
+            // 状态计数使用与异常列表相同的原因判定，容器异常可覆盖 Pod 的阶段。
             countPhase(acc, pod);
         }
         acc.deployCount = orEmpty(depByNs.get(ns)).size();
@@ -456,7 +464,7 @@ public class ClusterAggregationOperations {
 
     // ==================== pods ====================
 
-    /** Pod 状态分桶（口径见 NamespaceStatDTO.podRunning 等字段注释）；各桶与异常互斥。 */
+    /** 按优先级最高的原因统计 Pod。仅有 Pending 原因时计入等待，Running 和 Succeeded 要求无异常。 */
     private static void countPhase(NsAcc acc, Pod pod) {
         String reason = abnormalReason(pod);
         String phase = pod.getStatus() == null ? null : pod.getStatus().getPhase();
@@ -533,7 +541,9 @@ public class ClusterAggregationOperations {
         if ("Pending".equals(phase) || "Failed".equals(phase) || "Unknown".equals(phase)) {
             best = phase;
         }
+        // 将普通容器中最严重的异常与 Pod 阶段比较，保留严重度更高的原因。
         best = worse(best, worstContainerReason(st.getContainerStatuses()));
+        // 初始化容器参与同一次比较，避免把具体的启动错误仅归为 Pending。
         return worse(best, worstContainerReason(st.getInitContainerStatuses()));
     }
 
@@ -736,15 +746,18 @@ public class ClusterAggregationOperations {
     private static void applyQuota(NsAcc acc, ResourceQuota rq) {
         Map<String, Quantity> hard = rq.getSpec() == null ? null : rq.getSpec().getHard();
         Map<String, Quantity> used = rq.getStatus() == null ? null : rq.getStatus().getUsed();
+        // 同一空间存在多条配额时逐项累加，所有配额均未声明的项保持为空。
         acc.quotaPodsHard = merge(acc.quotaPodsHard, base(hard, "pods"));
         acc.quotaPodsUsed = merge(acc.quotaPodsUsed, base(used, "pods"));
         acc.quotaPvcHard = merge(acc.quotaPvcHard, base(hard, "persistentvolumeclaims"));
         acc.quotaPvcUsed = merge(acc.quotaPvcUsed, base(used, "persistentvolumeclaims"));
+        // CPU 和内存的请求配额取自 spec，已用量单独读取控制器上报的 status。
         acc.quotaCpuHard = merge(acc.quotaCpuHard, rq.getSpec() == null ? null : base(rq.getSpec().getHard(), QUOTA_CPU));
         acc.quotaMemHard = merge(acc.quotaMemHard, rq.getSpec() == null ? null : base(rq.getSpec().getHard(), QUOTA_MEMORY));
         ResourceQuotaStatus st = rq.getStatus();
         acc.quotaCpuUsed = merge(acc.quotaCpuUsed, st == null ? null : base(st.getUsed(), QUOTA_CPU));
         acc.quotaMemUsed = merge(acc.quotaMemUsed, st == null ? null : base(st.getUsed(), QUOTA_MEMORY));
+        // limits 与 requests 分列统计，避免把资源上限计入请求配额。
         acc.quotaLimitCpuHard = merge(acc.quotaLimitCpuHard, rq.getSpec() == null ? null : base(rq.getSpec().getHard(), QUOTA_LIMIT_CPU));
         acc.quotaLimitMemHard = merge(acc.quotaLimitMemHard, rq.getSpec() == null ? null : base(rq.getSpec().getHard(), QUOTA_LIMIT_MEMORY));
         acc.quotaLimitCpuUsed = merge(acc.quotaLimitCpuUsed, st == null ? null : base(st.getUsed(), QUOTA_LIMIT_CPU));

@@ -69,9 +69,11 @@ public class SnapshotAutomationWorker {
     public void tick() {
         long now=System.currentTimeMillis();
         for (String id : records.due(now)) {
+            // 每个到期计划各用一个事务入队，单个计划失败不会中断其他计划。
             isolated(() -> enqueue(id,now));
         }
         for (String id : records.work()) {
+            // 每条运行记录单独推进，重新取当前时间判断本次处理是否已超时。
             isolated(() -> advance(id,System.currentTimeMillis()));
         }
     }
@@ -85,11 +87,13 @@ public class SnapshotAutomationWorker {
     }
 
     void enqueue(String id,long now) {
+        // 取锁后重新核对暂停状态和下次执行时间，避免其他调度实例重复生成同一批次。
         SnapshotPlan plan=records.lockPlan(id);
         if (plan==null || plan.isPaused() || plan.getNextAt()>now) {
             return;
         }
         SnapshotSchedule schedule=new SnapshotSchedule(plan.getLocalTime(),plan.getZoneId());
+        // 按计划时区取最近的到期点，跨过多个周期时本轮只生成一次运行。
         long due=schedule.latest(now);
         SnapshotRun run=new SnapshotRun();
         run.setId(UUID.randomUUID().toString().replace("-",""));
@@ -103,8 +107,11 @@ public class SnapshotAutomationWorker {
         run.setStartedAt(now);
         run.setDueAt(due);
         run.setSnapshotName("ss-"+plan.getId()+"-"+due);
+        // 先写入带分配标识和到期时间的待执行记录，再推进计划。
         records.insertRun(run);
+        // 下次时间从当前时刻推算，避免逐次补排已错过的周期。
         plan.setNextAt(schedule.next(now));
+        // 在同一事务中保存计划进度，更新失败时本次新增的运行记录一并回滚。
         records.schedule(plan);
     }
 
@@ -153,6 +160,7 @@ public class SnapshotAutomationWorker {
             } else {
                 // 超时后仍检查已创建资源的最终结果，不再创建验证卷或读取 Pod。
                 boolean elapsed = expired(run, now);
+                // 验证任务按读取结果区分完成和等待，快照任务直接使用创建流程返回的进度。
                 SnapshotProgress result = verifying
                         ? (ops.verify(run, readerImage, elapsed) ? SnapshotProgress.READY : SnapshotProgress.WAITING)
                         : ops.snapshot(run, plan, elapsed);
@@ -251,6 +259,7 @@ public class SnapshotAutomationWorker {
             if (records.verifying(old)>0 || !ops.prune(old)) {
                 done=false;
             } else {
+                // 仍在验证或清理未完成的旧快照保留记录，确认清理完成后才退出保留列表。
                 records.retire(old.getId());
             }
         }

@@ -1,5 +1,6 @@
 package com.coding.k8sserver.components.install;
 
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.image.ImageReference;
 import com.coding.common.models.k8s.dto.LonghornPlan;
 import com.coding.common.models.k8s.dto.LonghornPlan.Report;
@@ -154,7 +155,7 @@ final class LonghornPreflight {
                 pods.resource(created).delete();
             }
         } catch (Exception e) {
-            log.warn("Longhorn 节点 {} 预检失败", name, e);
+            log.warn("Longhorn 节点 {} 预检失败", name, FailureDiagnostics.diagnostic(e));
             return new Result(name, false, "无法完成预检，请检查节点连接和 kube-system 中创建、读取预检 Pod 的权限");
         }
     }

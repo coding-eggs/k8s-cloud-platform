@@ -194,16 +194,18 @@ class AuditAspectTest {
     }
 
     /** 敏感操作仅保存业务码和固定提示，不改变交给原调用方的异常。 */
-    @Test
-    void sensitiveFailureKeepsOnlyCodeAndSafeMessageInAudit() throws Throwable {
+    @ParameterizedTest
+    @ValueSource(strings = {AuditAction.ACCOUNT_PASSWORD, AuditAction.MIDDLEWARE_USER_CREATE,
+            AuditAction.MIDDLEWARE_USER_PASSWORD})
+    void sensitiveFailureKeepsOnlyCodeAndSafeMessageInAudit(String action) throws Throwable {
         Auditable password = mock(Auditable.class);
-        when(password.action()).thenReturn(AuditAction.ACCOUNT_PASSWORD);
+        when(password.action()).thenReturn(action);
         CloudPlatformException business = new CloudPlatformException(EnumResponseType.ERROR, "private-password");
 
         assertThatThrownBy(() -> aspect.around(deletePjp(null, business), password)).isSameAs(business);
 
         PlatformAuditLog row = capture();
-        assertThat(row.getAction()).isEqualTo(AuditAction.ACCOUNT_PASSWORD);
+        assertThat(row.getAction()).isEqualTo(action);
         assertThat(row.getResult()).isEqualTo("FAILED");
         assertThat(row.getErrorCode()).isEqualTo(String.valueOf(business.getCode()));
         assertThat(row.getErrorMsg()).isEqualTo("敏感操作失败");

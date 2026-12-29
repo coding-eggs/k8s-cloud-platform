@@ -46,19 +46,27 @@ public final class GpuRuntimeInventory {
         if (serverVersion != null) {
             result.setKubernetesVersion(serverVersion.getGitVersion());
         }
+        // 跨空间定位 Operator 和节点特征发现组件，读取失败时记录未能核实的范围。
         List<Deployment> deployments = read(result, "list deployments.apps（所有命名空间）",
                 () -> client.apps().deployments().inAnyNamespace().list().getItems());
+        // 节点级组件还需查看 DaemonSet，不能仅依据控制器 Deployment 判定。
         List<DaemonSet> daemonSets = read(result, "list daemonsets.apps（所有命名空间）",
                 () -> client.apps().daemonSets().inAnyNamespace().list().getItems());
+        // Pod 清单同时用于识别运行组件和计算各节点已申请的 GPU 量。
         List<Pod> pods = read(result, "list pods（所有命名空间）", () -> client.pods().inAnyNamespace().list().getItems());
+        // 仅按 GPU Operator 发布标签查询 Helm 历史，后续使用版本及归属标签判定管理方。
         List<Secret> revisions = read(result, "list secrets（gpu-operator，Helm release）",
                 () -> client.secrets().inNamespace(NS).withLabels(Map.of("owner", "helm", "name", RELEASE)).list().getItems());
+        // 区分读不到发布记录、确实没有发布和发现外部发布，不能统一视作未安装。
         result.setReleaseOwnership(releaseOwnership(clusterId, revisions));
+        // 将 Helm 发布归属与实际工作负载交叉核对，同名外部对象优先视作冲突。
         collectWorkloads(result, deployments, daemonSets, pods);
         if (listed != null) {
+            // 结合本批节点、Pod 和 DaemonSet 补充逐节点证据，未提供节点时跳过。
             GpuNodeEvidence.collectNodes(result, listed, pods, daemonSets);
         }
         if (listed != null && pods != null) {
+            // 节点和 Pod 清单都可用时才统计已申请量，读取异常不能当成零占用。
             Map<String, Map<String, Long>> allocated = GpuScheduling.allocated(pods);
             for (NodeDTO node : listed) {
                 if (node.getGpu() != null) {
@@ -118,7 +126,7 @@ public final class GpuRuntimeInventory {
         return "ABSENT".equals(release) ? "EXTERNAL" : release;
     }
 
-    /** An observed external object always wins; incomplete reads can never establish absence or ownership. */
+    /** 发现外部对象时优先判为外部管理。读取不完整时不能确认平台归属或断定资源不存在。 */
     private static String ownership(String a, String b) {
         if ("EXTERNAL".equals(a) || "EXTERNAL".equals(b)) {
             return "EXTERNAL";
@@ -146,7 +154,7 @@ public final class GpuRuntimeInventory {
             if (controller.isPresent() || (NS.equals(md.getNamespace()) && NS.equals(md.getName()))
                     || NS.equals(md.getLabels().get("app.kubernetes.io/name")) && NS.equals(md.getName())) {
                 String owner = workloadOwnership(md, release);
-                // A same-name controller without the chart's operator image is a collision.
+                // 同名控制器缺少预期的 Operator 镜像时视为外部对象。
                 if (controller.isEmpty()) {
                     owner = "EXTERNAL";
                 }

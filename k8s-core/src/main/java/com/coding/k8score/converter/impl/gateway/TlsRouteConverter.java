@@ -57,6 +57,7 @@ public class TlsRouteConverter {
                 .build());
 
         Map<String, Object> spec = new LinkedHashMap<>();
+        // 父引用指定挂载位置，域名列表独立保存，规则按四层后端引用转换。
         GatewaySpecUtil.putNonEmpty(spec, "parentRefs", GatewaySpecUtil.toParentRefMaps(dto.getParentRefs()));
         GatewaySpecUtil.putNonEmpty(spec, "hostnames", dto.getHostnames());
         GatewaySpecUtil.putNonEmpty(spec, "rules", GatewaySpecUtil.toL4RuleMaps(dto.getRules()));
@@ -92,6 +93,7 @@ public class TlsRouteConverter {
             dto.setHostnames(GatewaySpecUtil.asStringList(spec.get("hostnames")));
             dto.setRules(GatewaySpecUtil.l4Rules(spec));
         }
+        // 各父资源的接受情况来自状态区，未回报时保留空值。
         dto.setParentStatuses(GatewaySpecUtil.parentStatuses(GatewaySpecUtil.statusOf(res)));
         return dto;
     }
@@ -108,6 +110,7 @@ public class TlsRouteConverter {
         if (liveSpec != null) {
             outSpec.putAll(liveSpec);
         }
+        // 父引用、域名和规则按字段整体替换，表单清空时移除旧字段。
         for (String key : MODELED_SPEC_KEYS) {
             if (dtoSpec.containsKey(key)) {
                 outSpec.put(key, dtoSpec.get(key));

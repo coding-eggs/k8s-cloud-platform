@@ -56,6 +56,7 @@ public final class ExternalGatewayObjects {
      */
     public static GenericKubernetesResource build(String namespace, String name, String serviceName,
                                                   List<GatewayListenerDTO> listeners) {
+        // 先把监听表单转成网关规格，未指定模式的 HTTPS 监听默认终止 TLS，TLS 监听默认透传。
         return buildWithSpecs(namespace, name, serviceName, listenerSpecs(listeners));
     }
 
@@ -72,7 +73,7 @@ public final class ExternalGatewayObjects {
     /**
      * 按 listener 名合并：incoming 覆盖同名项，其余保留（顺序：先已有的，再新增的）。
      *
-     * <p>组件们（Harbor 的 443、以后 S3 的 443）各自只带自己那一条，靠这个函数并进 Istio 的端口表。
+     * <p>Harbor 更新时仅提供自己的 HTTPS 监听，其余监听从已有网关中保留。
      */
     public static List<Map<String, Object>> mergeByName(List<Map<String, Object>> existing,
                                                         List<Map<String, Object>> incoming) {

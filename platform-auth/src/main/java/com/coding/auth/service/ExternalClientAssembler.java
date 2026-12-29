@@ -101,8 +101,9 @@ final class ExternalClientAssembler {
      */
     RegisteredClient assemble(String id, String clientId, ClientType type, RegisteredClient existing,
                               ClientAdminRequest req, ClientSecrets out) {
-        // 授权方式决定是否需要回调和 PKCE，认证方式决定是否需要公钥地址或客户端密钥。
+        // 授权方式决定是否要求登录回调，以及后续 PKCE 配置的适用范围。
         Set<String> grants = resolveGrantTypes(type, existing, req);
+        // 合并认证方式，后续据此校验公钥地址并决定是否配置客户端密钥。
         Set<String> methods = resolveAuthenticationMethods(type, existing, req);
         boolean authCode = grants.contains(AUTH_CODE);
 
@@ -112,21 +113,24 @@ final class ExternalClientAssembler {
         Set<String> scopes = choose(req.getScopes(), existing == null ? null : existing.getScopes(), scopeChoices,
                 "不支持的 scope，可选 ");
 
-        // 两组回调各自沿用未提交的值。仅授权码模式要求至少有一个登录回调。
+        // 登录回调未提交时沿用旧值，授权码模式至少保留一个回调地址。
         Set<String> redirects = pick(req.getRedirectUris(), existing == null ? null : existing.getRedirectUris());
         if (authCode && redirects.isEmpty()) {
             throw invalid("授权码模式至少需要一个回调地址");
         }
+        // 登出回调独立合并，未提交时沿用旧值，允许显式清空。
         Set<String> postLogout = pick(req.getPostLogoutRedirectUris(),
                 existing == null ? null : existing.getPostLogoutRedirectUris());
 
-        // 先合并令牌时长，再根据本次授权和认证方式确定 PKCE、授权确认与共享公钥地址。
+        // 合并访问令牌和刷新令牌的有效期。
         TokenSettings tokens = resolveTokenSettings(existing, req);
+        // 合并授权确认选项，结合授权和认证方式校验 PKCE 与公钥地址。
         ClientSettings base = resolveClientSettings(type, existing, req, authCode, methods);
 
         // 只重建本次管理的签名和加密配置。原设置用于核对旧密钥是否仍可复用。
         Map<String, Object> settings = new LinkedHashMap<>(base.getSettings());
         settings.keySet().removeAll(TOKEN_FORM_SETTINGS);
+        // 先确定签名算法及密钥，即使最终输出加密令牌也需要签名。
         applyJws(type, base, req, settings, out);
         if (ClientTokenForms.JWE.equals(base.getSetting(CLIENT_SETTING_JWT_TYPE_KEY))) {
             // 加密令牌仍要先签名，切回 JWS 时不再写入 JWE 算法、密钥和版本标识。
@@ -157,6 +161,7 @@ final class ExternalClientAssembler {
     private static Set<String> resolveGrantTypes(ClientType type, RegisteredClient existing, ClientAdminRequest req) {
         Collection<String> saved = existing == null ? null : existing.getAuthorizationGrantTypes().stream()
                 .map(AuthorizationGrantType::getValue).toList();
+        // 在当前类型允许的授权方式之外，只放行原记录已有的选项。
         Set<String> grants = choose(req.getGrantTypes(), saved, allowedGrants(type), type + " 客户端的授权方式只能是 ");
         if (grants.isEmpty()) {
             throw invalid("至少选择一种授权方式");
@@ -175,6 +180,7 @@ final class ExternalClientAssembler {
         }
         Collection<String> saved = existing == null ? null : existing.getClientAuthenticationMethods().stream()
                 .map(ClientAuthenticationMethod::getValue).toList();
+        // 校验新增认证方式是否适用于该类型，未提交时沿用已登记的集合。
         Set<String> methods = choose(req.getClientAuthenticationMethods(), saved, allowedAuthMethods(type),
                 type + " 客户端的认证方式只能是 ");
         // 公共客户端固定使用 none。机密客户端可以同时登记 none，但不能缺少其他认证方式。
@@ -233,6 +239,7 @@ final class ExternalClientAssembler {
         if (methods.contains(PRIVATE_KEY_JWT) && !StringUtils.hasText(jwkUrl)) {
             throw invalid("private_key_jwt 认证必须填写对方的公钥地址（JWK Set URL）");
         }
+        // 令牌类型按请求、原设置、JWS 的顺序取首个非空值。
         String jwtType = firstText(req.getJwtType(), str(old, CLIENT_SETTING_JWT_TYPE_KEY), ClientTokenForms.JWS);
         if (!ClientTokenForms.JWS.equals(jwtType) && !ClientTokenForms.JWE.equals(jwtType)) {
             throw invalid("token 类型只能是 JWS 或 JWE");
@@ -257,8 +264,11 @@ final class ExternalClientAssembler {
     /** 更换 HMAC 算法或尚无密钥时才生成新密钥。同一算法复用原密文和版本标识。 */
     private void applyJws(ClientType type, ClientSettings base, ClientAdminRequest req, Map<String, Object> settings,
                           ClientSecrets out) {
+        // 保留原签名算法，后续据此判断能否复用已封装的密钥。
         String oldAlg = str(base, CLIENT_SETTING_JWS_SIG_ALG);
+        // 本次未指定签名算法时先保留原值，原值也为空才用默认算法。
         String algorithm = firstText(req.getJwsSigAlg(), oldAlg, ClientTokenForms.DEFAULT_JWS_ALG);
+        // 写入配置前校验合并后的算法，沿用旧值也要通过校验。
         ClientTokenForms.checkJwsAlg(algorithm);
         settings.put(CLIENT_SETTING_JWS_SIG_ALG, algorithm);
         if (!ClientTokenForms.isHmac(algorithm)) {
@@ -279,9 +289,13 @@ final class ExternalClientAssembler {
     /** 非对称加密使用对方公钥。对称加密按密钥管理算法和内容加密算法判断能否复用原密钥。 */
     private void applyJwe(ClientType type, ClientSettings base, ClientAdminRequest req, Map<String, Object> settings,
                           ClientSecrets out) {
+        // 记录原密钥管理算法，切换算法时不能直接复用原对称密钥。
         String oldAlg = str(base, CLIENT_SETTING_JWE_KEY_ALG_KEY);
+        // dir 模式还要比较原内容加密算法，判断是否需要换密钥。
         String oldEnc = str(base, CLIENT_SETTING_JWE_ENC_METHOD_KEY);
+        // 密钥管理算法只能来自本次请求或已有设置。
         String keyAlg = firstText(req.getJweKeyAlg(), oldAlg, null);
+        // 内容加密算法两处都未配置时使用默认值，再校验算法组合。
         String enc = firstText(req.getJweEncMethod(), oldEnc, ClientTokenForms.DEFAULT_ENC);
         // 使用本次合并后的公钥地址，不能在清空时回退到旧地址。
         ClientTokenForms.checkJwe(keyAlg, enc, base.getJwkSetUrl());

@@ -70,6 +70,7 @@ public class CertificateAccess {
     /** 挂载沿用 Secret 列表权限，工作负载编辑者不需要证书签发权限。 */
     public Scope mounts(MountQuery request) {
         CertificateRules.namespace(request.namespace());
+        // 先核实命名空间访问范围，再按当前视图确定查询权限时使用的租户。
         ResourceAccessResolver.AccessContext ctx =
                 access.resolveNamespacedAccess(request.tenantId(), request.clusterId(), request.namespace());
         String tenantId = ctx.adminMode() ? null : ctx.tenantId();
@@ -77,10 +78,12 @@ public class CertificateAccess {
             throw forbidden();
         }
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        // 挂载候选只检查 Secret 列表权限，无需取得证书管理权限。
         if (auth == null || !auth.isAuthenticated() || !(auth.getPrincipal() instanceof Jwt jwt)
                 || !permissions.permissions(username(jwt), tenantId).contains("tenant:secret:list")) {
             throw forbidden();
         }
+        // 权限通过后还要核对实际命名空间和分配，防止读取同名重建空间的凭据。
         return target(request.clusterId(), request.namespace(), tenantId);
     }
 
@@ -102,6 +105,7 @@ public class CertificateAccess {
         String cluster = request.clusterId(), ns = request.namespace();
         String tenantId = null;
         if (tenant) {
+            // 租户入口只接受已绑定租户的上下文，平台代管模式不能作为租户继续访问。
             ResourceAccessResolver.AccessContext ctx = access.resolveNamespacedAccess(null, cluster, ns);
             if (ctx.adminMode() || ctx.tenantId() == null) {
                 throw forbidden();
@@ -115,10 +119,12 @@ public class CertificateAccess {
             }
         }
         String code = tenant ? "tenant:certificate:" + (write ? "manage" : "read") : "platform:cluster:manage";
+        // 按令牌身份和当前租户重新查询权限，区分租户读写与平台集群管理。
         List<String> rights = permissions.permissions(username(jwt), tenantId);
         if (!rights.contains(code)) {
             throw forbidden();
         }
+        // 租户查询证书使用情况还需同时具备工作负载和 Pod 列表权限。
         if (tenant && request instanceof UsageQuery &&
                 !(rights.contains("tenant:workload:list") && rights.contains("tenant:pod:list"))) {
             throw forbidden();
@@ -132,6 +138,7 @@ public class CertificateAccess {
     }
 
     Scope target(String cluster, String ns, String tenantId) {
+        // 仅采用唯一、有效且未过期的分配，租户操作还要匹配租户和分配 ID。
         List<PlatformTenantNamespace> rows = allocations.selectByClusterAndNs(cluster, ns);
         PlatformTenantNamespace row = rows.size() == 1 ? rows.getFirst() : null;
         if (row != null && (!"ACTIVE".equals(row.getLifecycle()) ||
@@ -142,6 +149,7 @@ public class CertificateAccess {
             throw forbidden();
         }
         KubernetesClient client = clients.getAdminClient(cluster);
+        // 管理端读取实际命名空间的 UID，已有分配记录提供 UID 时必须与之相符。
         Namespace current = client.namespaces().withName(ns).get();
         if (current == null || current.getMetadata().getUid() == null || current.getMetadata().getDeletionTimestamp() != null) {
             throw invalid("命名空间不存在或正在删除");

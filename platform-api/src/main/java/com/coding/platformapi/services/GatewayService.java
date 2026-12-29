@@ -174,6 +174,7 @@ public class GatewayService {
         q.setTenantId(tenantId);
         q.setClusterId(clusterId);
         q.setNamespace(namespace);
+        // 先在租户和命名空间范围内查询 Gateway，再筛出带名称的 waypoint 并排序。
         return waypointRefsOf(k8s.list(q));
     }
 

@@ -123,6 +123,52 @@ class ElasticsearchRestTest {
                 + ".kibana_usage_counters_9.5.0_001（CLUSTER_RECOVERED）");
     }
 
+    /** 同一索引的两个未分配主分片都要计数，索引只展示一次并保留首个原因。 */
+    @Test
+    void redSummaryCountsEachPrimaryButNamesTheIndexOnce() {
+        JsonNode shards = json("""
+                [
+                  {"index":"orders","shard":"0","prirep":"p","state":"UNASSIGNED","unassigned.reason":"NODE_LEFT"},
+                  {"index":"orders","shard":"2","prirep":"p","state":"UNASSIGNED","unassigned.reason":"CLUSTER_RECOVERED"}
+                ]""");
+
+        assertThat(ElasticsearchRest.redSummary(shards)).isEqualTo("2 个主分片未分配：orders（NODE_LEFT）");
+    }
+
+    /** 多个索引交错返回时，副本、已启动分片和索引名无效的行都不参与主分片计数。 */
+    @Test
+    void redSummaryCountsOnlyValidUnassignedPrimaryRows() {
+        JsonNode shards = json("""
+                [
+                  {"index":"orders","shard":"0","prirep":"p","state":"UNASSIGNED"},
+                  {"index":"orders","shard":"0","prirep":"r","state":"UNASSIGNED"},
+                  {"index":"logs","shard":"1","prirep":"p","state":"UNASSIGNED","unassigned.reason":"NODE_LEFT"},
+                  {"index":"logs","shard":"2","prirep":"p","state":"STARTED"},
+                  {"index":"orders","shard":"2","prirep":"p","state":"UNASSIGNED","unassigned.reason":"NODE_LEFT"},
+                  {"index":" ","shard":"3","prirep":"p","state":"UNASSIGNED"},
+                  {"shard":"4","prirep":"p","state":"UNASSIGNED"}
+                ]""");
+
+        assertThat(ElasticsearchRest.redSummary(shards))
+                .isEqualTo("3 个主分片未分配：orders（原因未知）、logs（NODE_LEFT）");
+    }
+
+    /** 第四个索引不再列名，其两个主分片仍计入总数，末尾单独报告去重后的索引数。 */
+    @Test
+    void redSummaryCountsPrimariesBeyondTheIndexDisplayLimit() {
+        JsonNode shards = json("""
+                [
+                  {"index":"a","shard":"0","prirep":"p","state":"UNASSIGNED"},
+                  {"index":"b","shard":"0","prirep":"p","state":"UNASSIGNED"},
+                  {"index":"c","shard":"0","prirep":"p","state":"UNASSIGNED"},
+                  {"index":"d","shard":"0","prirep":"p","state":"UNASSIGNED"},
+                  {"index":"d","shard":"1","prirep":"p","state":"UNASSIGNED"}
+                ]""");
+
+        assertThat(ElasticsearchRest.redSummary(shards))
+                .isEqualTo("5 个主分片未分配：a（原因未知）、b（原因未知）、c（原因未知） 等 4 个索引");
+    }
+
     @Test
     void redSummaryCapsLongIndexLists() {
         JsonNode shards = json("""

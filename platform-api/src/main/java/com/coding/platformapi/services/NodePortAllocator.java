@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.k8s.dto.ServiceDTO;
 import com.coding.common.models.k8s.dto.ServicePortDTO;
 import com.coding.common.security.BusinessResourcePolicy;
@@ -82,6 +83,7 @@ public class NodePortAllocator {
      * {@code ownerId / key} 是实例 id / 端点 key —— 自己占着的不算冲突。
      */
     public int allocate(String clusterId, String namespace, String selfService, String ownerId, String key) {
+        // 汇总其他对象的实际占用和台账预留，再从剩余端口中随机选择。
         return pick(usedByOthers(clusterId, namespace, selfService, ownerId, key), random);
     }
 
@@ -100,6 +102,7 @@ public class NodePortAllocator {
         }
         Integer wanted = desired.get("nodePort") instanceof Number n ? n.intValue() : null;
         if (wanted != null) {
+            // 仅线上同一 Service 继续使用原端口时，才允许按保留旧端口的规则校验。
             BusinessResourcePolicy.checkNodePort(wanted, retained(reservations, app, name, wanted));
             // 显式指定的端口冲突时直接报错，只有未指定端口时才从空闲集合中选择。
             if (used.contains(wanted)) {
@@ -199,6 +202,7 @@ public class NodePortAllocator {
                 reservations = reservations(app.getClusterId());
             }
             String name = AppObjectNames.objectName(app.getSlug(), key);
+            // 发布前按实际占用再次核对端口，单有草稿预留不能证明可以沿用。
             BusinessResourcePolicy.checkNodePort(port, retained(reservations, app, name, port));
             if (reservations.stream().anyMatch(r -> r.port() == port && !r.matches(app.getNamespace(), name, app.getId(), key))) {
                 throw conflict("服务 " + key + " 的 NodePort " + port + " 已被占用或预留，请更换端口");
@@ -246,7 +250,7 @@ public class NodePortAllocator {
         try {
             live = client.usedNodePorts(clusterId);
         } catch (RuntimeException e) {
-            log.warn("读取集群 {} 已占用的 nodePort 失败：{}", clusterId, e.getMessage());
+            log.warn("读取集群 {} 已占用的 nodePort 失败", clusterId, FailureDiagnostics.diagnostic(e));
             throw error("读取集群已占用的 NodePort 失败，请稍后重试");
         }
         if (live == null) {
@@ -259,6 +263,7 @@ public class NodePortAllocator {
         }
         // 集群实际占用之外，还要计入应用期望配置和中间件暴露记录中预留的端口。
         for (PlatformAppService s : services.selectNodePortServicesInCluster(clusterId)) {
+            // 解析未发布的服务草稿，只把 NodePort 暴露方式下的端口加入预留集合。
             Integer p = AppServiceDesired.nodePort(AppSnapshot.parseMap(s.getDesiredJson()));
             if (p != null) {
                 out.add(new Reservation(p, null, null, s.getAppId(), s.getServiceKey()));

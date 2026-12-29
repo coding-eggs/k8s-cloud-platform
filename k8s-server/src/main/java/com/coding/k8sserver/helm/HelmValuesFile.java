@@ -1,5 +1,6 @@
 package com.coding.k8sserver.helm;
 
+import com.coding.common.exception.FailureDiagnostics;
 import lombok.extern.slf4j.Slf4j;
 
 import java.io.IOException;
@@ -39,7 +40,7 @@ public final class HelmValuesFile {
         try {
             Files.deleteIfExists(file);
         } catch (IOException | RuntimeException failure) {
-            log.warn("清理 Helm 临时参数文件失败", failure);
+            log.warn("清理 Helm 临时参数文件失败", FailureDiagnostics.diagnostic(failure));
         }
     }
 }

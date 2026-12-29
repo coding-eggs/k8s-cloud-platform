@@ -79,6 +79,7 @@ public class PipelineCapabilityService {
     }
 
     String tektonUnavailableReason(String clusterId) {
+        // 将 Tekton 的能力状态转换为阻断原因，探测失败也会给出不可用提示。
         return ComponentFeatureGuard.unavailableReason(tektonFlag(clusterId));
     }
 
@@ -86,7 +87,7 @@ public class PipelineCapabilityService {
         try {
             return componentService.flags(clusterId).get("ci");
         } catch (RuntimeException e) {
-            log.warn("无法探测集群 {} 的 Tekton 状态", clusterId, e);
+            log.warn("无法探测集群 {} 的 Tekton 状态，异常类型={}", clusterId, e.getClass().getSimpleName());
         }
         return new ComponentFlagDTO(false, "无法确认 Tekton Pipelines 状态，请重新探测", List.of());
     }
@@ -113,7 +114,8 @@ public class PipelineCapabilityService {
             return withPrerequisite(k8s.cacheStatus(clusterId, tenantId, namespace),
                     k8s.tektonScheduling(clusterId));
         } catch (Exception e) {
-            log.warn("探测集群 {} 的命名空间 {} 的构建缓存失败（只影响缓存那一行）", clusterId, namespace, e);
+            log.warn("探测集群 {} 的命名空间 {} 的构建缓存失败（只影响缓存那一行），异常类型={}",
+                    clusterId, namespace, e.getClass().getSimpleName());
             return null;
         }
     }
@@ -179,7 +181,7 @@ public class PipelineCapabilityService {
             }
             return reason != null ? reason : "创建流水线工作区需要可动态供应的默认 StorageClass";
         } catch (Exception e) {
-            log.warn("探测集群 {} 的 StorageClass 失败，按不可用处理", clusterId, e);
+            log.warn("探测集群 {} 的 StorageClass 失败，按不可用处理，异常类型={}", clusterId, e.getClass().getSimpleName());
             return "无法读取工作区 StorageClass，请重新探测";
         }
     }

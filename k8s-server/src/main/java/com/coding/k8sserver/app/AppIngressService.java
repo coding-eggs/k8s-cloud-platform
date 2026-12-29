@@ -57,6 +57,7 @@ public class AppIngressService {
             client.genericKubernetesResources(IngressListenerSetObjects.CRD)
                     .inNamespace(request.getNamespace()).withName(request.getName()).delete();
             if (IngressListenerSetObjects.isPlatformIngress(request)) {
+                // 平台入口清空后尝试撤销本空间对网关证书的跨命名空间引用授权。
                 AppGatewayGrant.revoke(client, request.getNamespace());
             }
             applyNamespaceLabels(client, request.getNamespace(), Map.of());
@@ -73,10 +74,13 @@ public class AppIngressService {
         AppGatewayHttps.Settings settings =
                 https ? ExternalGatewayObjects.applicationHttps(gateway) : AppGatewayHttps.DEFAULTS;
         if (https) {
+            // 先核对变更涉及的证书引用，再修改命名空间标签和授权。
             checkChangedTlsReferences(client, request, settings);
         }
         Map<String, String> labels = request.getNamespaceLabels() == null ? Map.of() : request.getNamespaceLabels();
+        // 授权使用更新标签后返回的命名空间对象，以便核对实际 UID。
         Namespace namespace = applyNamespaceLabels(client, ns, labels);
+        // 仅 HTTPS 监听需要准备证书引用授权，保留本次变更供写入失败时撤销。
         AppGatewayGrant.Change change = https ? AppGatewayGrant.ensure(client, ns, namespace, settings) : null;
         try {
             client.genericKubernetesResources(IngressListenerSetObjects.CRD)
@@ -85,6 +89,7 @@ public class AppIngressService {
         } catch (RuntimeException e) {
             if (change != null) {
                 try {
+                    // 仅撤销本次新建的授权或恢复原配置，清理异常附加到原始写入异常上。
                     change.rollback(client);
                 } catch (RuntimeException cleanup) {
                     e.addSuppressed(cleanup);
@@ -93,6 +98,7 @@ public class AppIngressService {
             throw e;
         }
         if (!https && IngressListenerSetObjects.isPlatformIngress(request)) {
+            // 平台入口切换为非 HTTPS 后，等监听写入成功再回收原证书引用授权。
             AppGatewayGrant.revoke(client, ns);
         }
         return true;
@@ -135,6 +141,7 @@ public class AppIngressService {
         }
         GenericKubernetesResource gateway = client.genericKubernetesResources(ExternalGatewayObjects.CRD)
                 .inNamespace(AppGatewayHttps.SECRET_NAMESPACE).withName("external-gateway").get();
+        // HTTPS 还要核对外部网关的应用监听配置，查不到网关时返回空状态。
         return gateway == null ? new IngressListenerSetStatusDTO()
                 : IngressListenerSetObjects.status(resource, ExternalGatewayObjects.applicationHttps(gateway));
     }

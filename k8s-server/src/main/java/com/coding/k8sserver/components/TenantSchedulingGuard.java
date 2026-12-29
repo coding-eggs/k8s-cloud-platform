@@ -78,6 +78,7 @@ public class TenantSchedulingGuard {
         if (name == null || name.isBlank()) {
             return;
         }
+        // 使用管理端客户端读取节点角色，节点不存在或正在删除时拒绝直接绑定。
         Node node = clients.getAdminClient(clusterId).nodes().withName(name).get();
         if (node == null || node.getMetadata() == null || node.getMetadata().getDeletionTimestamp() != null) {
             throw denied("无法确认指定节点 " + name + " 的角色，请重新选择工作节点");
@@ -96,6 +97,7 @@ public class TenantSchedulingGuard {
 
     private static Map<String, ?> podSpec(GenericKubernetesResource item) {
         Map<String, ?> spec = map(item.getAdditionalProperties().get("spec"));
+        // Pod 直接取自身规格，普通控制器取 Pod 模板，CronJob 还需先进入 Job 模板。
         return switch (item.getKind()) {
             case "Pod" -> spec;
             case "Deployment", "DaemonSet", "ReplicaSet", "StatefulSet", "Job", "ReplicationController" ->

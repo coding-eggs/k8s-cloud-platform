@@ -2,6 +2,7 @@ package com.coding.platformapi.components.install;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.k8s.dto.StorageClassDTO;
 import com.coding.platformapi.components.ComponentRecipeCatalog;
 import com.coding.platformapi.components.ReleaseSpec;
@@ -62,9 +63,9 @@ public final class CsiNfsInstallHandler implements ComponentInstallHandler, Comp
                 // 读取集群中的实际存储类，查询抛错时停止安装，避免误判为首次创建。
                 live = k8s.list(query);
             } catch (Exception ex) {
-                throw new CloudPlatformException(EnumResponseType.ERROR,
+                throw FailureDiagnostics.technical(EnumResponseType.ERROR,
                         "读不到集群里的存储类，无法确认 " + ComponentRecipeCatalog.CSI_NFS_STORAGE_CLASS
-                                + " 能否按本次的值更新：" + ex.getMessage());
+                                + " 能否按本次的值更新", ex);
             }
             // 核对 NFS 连接参数及回收策略，已有存储类的不可变字段不能原地修改。
             String problem = csiNfsStorageClassProblem(release, live == null ? List.of() : live);

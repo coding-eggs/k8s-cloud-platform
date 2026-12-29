@@ -45,15 +45,18 @@ public final class ThanosRetention {
         if (retention == null) {
             return null;
         }
+        // 分开读取三档保留期，未填写的档位跳过校验。
         String raw = text(retention.get("resolutionRaw"));
         String fiveMinutes = text(retention.get("resolution5m"));
         String oneHour = text(retention.get("resolution1h"));
 
+        // 先检查原始数据保留期，确保满足生成 5 分钟降采样块的时间要求。
         String problem = check(raw, "resolutionRaw", "原始数据保留期", MIN_RAW,
                 "Thanos 需要保留 40 小时以上的原始块才能做 5m 降采样");
         if (problem != null) {
             return problem;
         }
+        // 原始数据校验通过后，再检查 5 分钟数据能否保留到下一档降采样。
         problem = check(fiveMinutes, "resolution5m", "5m 降采样保留期", MIN_5M,
                 "Thanos 需要保留 10 天以上的 5m 块才能做 1h 降采样");
         if (problem != null) {

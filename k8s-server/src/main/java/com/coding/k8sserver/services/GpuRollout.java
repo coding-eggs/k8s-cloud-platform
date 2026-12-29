@@ -1,5 +1,6 @@
 package com.coding.k8sserver.services;
 
+import com.coding.common.exception.BusinessValidationException;
 import com.coding.common.models.k8s.dto.GpuNamespaceQuota.Row;
 import io.fabric8.kubernetes.api.model.IntOrString;
 import io.fabric8.kubernetes.api.model.apps.DeploymentStrategy;
@@ -43,7 +44,7 @@ public final class GpuRollout {
         if (!quotaShort && !supplyShort) {
             return;
         }
-        throw new IllegalArgumentException(name + " 滚动更新需先启动新副本，" + row.specId()
+        throw new BusinessValidationException(name + " 滚动更新需先启动新副本，" + row.specId()
                 + (quotaShort ? " 剩余配额不足" : " 集群整卡总量不足") + "。请预留 " + cards
                 + " 张卡及对应额度，或确认允许中断后选择「先释放再更新」。");
     }

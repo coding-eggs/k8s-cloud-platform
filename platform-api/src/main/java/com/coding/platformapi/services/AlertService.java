@@ -137,9 +137,11 @@ public class AlertService {
     @Transactional
     public List<PlatformAlertEventMapper.HandlingEntry> handling(long id, String action, String note) {
         TokenUserInfo actor = authContext.current();
+        // 将调用者可访问的租户作为锁定条件，避免越权读取或同时认领同一事件。
         if (mapper.lockEvent(id, alertTenant(actor)) == null) {
             throw new IllegalArgumentException("没有可访问的告警记录");
         }
+        // 在锁内读取处理历史，后续认领检查和写入共用同一事务。
         List<PlatformAlertEventMapper.HandlingEntry> entries = mapper.handling(id);
         if (action == null) {
             return entries;
@@ -176,12 +178,18 @@ public class AlertService {
         q.setCursorId(req.getCursorId());
         q.setLimit(clamp(req.getLimit()));
 
+        // 从认证上下文确定查询范围，只有有效的平台身份可以不限定租户。
         String tokenTenantId = alertTenant(authContext.current());
         q.setTenantId(tokenTenantId);
+        // 使用已限定的租户条件和分页游标查询本页事件。
         List<PlatformAlertEvent> rows = mapper.query(q);
+        // 按当前租户范围反查来源规则和分组，反查失败时保留告警列表。
         attachSources(rows, req.getClusterId(), tokenTenantId);
+        // 将通知标签中的渠道编码转换为显示名，渠道已删除时保留原编码。
         attachNotifyChannel(rows);
+        // 批量读取投递记录，每个事件只展示最近一次结果。
         attachDelivery(rows);
+        // 回填集群和租户名称，与通知正文使用同一套归属信息。
         attachOwnership(rows, req.getClusterId());
         return rows;
     }

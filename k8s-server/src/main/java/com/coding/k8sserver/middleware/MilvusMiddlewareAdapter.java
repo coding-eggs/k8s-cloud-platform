@@ -125,10 +125,12 @@ public class MilvusMiddlewareAdapter implements MiddlewareAdapter {
         boolean auth = Boolean.TRUE.equals(req.getAuthEnabled());
 
         Map<String, Object> components = new LinkedHashMap<>();
+        // 版本留空时采用 Milvus 默认版本，再根据请求指定的镜像源解析组件镜像。
         components.put("image", Images.resolve(IMAGE_PREFIX + versionOf(req), req));
         components.put("resources", resourcesOf(req));
         if (cluster) {
             Map<String, Object> queryNode = new LinkedHashMap<>();
+            // 集群模式只将请求的副本数写入 queryNode，至少保留一个查询节点。
             queryNode.put("replicas", Math.max(1, req.getReplicas() == null ? 1 : req.getReplicas()));
             components.put("queryNode", queryNode);
         }

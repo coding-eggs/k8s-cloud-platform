@@ -82,13 +82,16 @@ public class VolumeSnapshotService {
     /** 核对恢复所需的目标资源及约束。 */
     static void requireRestoreTarget(List<StorageClassProvisionerDTO> rows, String name, VolumeSnapshotDTO snapshot,
                                      VolumeSnapshotClassOptionsDTO options) {
+        // 先确认目标存储类可用，未指定名称时按集群默认类解析。
         StorageClassProvisionerDTO target = StorageClassService.requireClass(rows, name, "从快照恢复");
         if (target == null) {
             throw invalid("请选择与快照驱动匹配的存储类");
         }
         if (snapshotProblem(target) != null) {
+            // 优先报告存储类本身的不可用原因，其次报告快照能力问题。
             throw invalid(snapshotProblem(target));
         }
+        // 确认集群的快照 API 允许写入，再从快照类中查找来源驱动。
         VolumeSnapshotApi.requireWrite(options);
         List<VolumeSnapshotClassOptionDTO> classes =
                 options.getClasses() == null ? List.<VolumeSnapshotClassOptionDTO>of() : options.getClasses();
@@ -104,6 +107,7 @@ public class VolumeSnapshotService {
     }
 
     void requireVerification(String clusterId, String name, VolumeSnapshotDTO snapshot) {
+        // 同时读取目标存储类和当前快照类，按来源与目标的驱动校验恢复兼容性。
         requireRestoreTarget(storageClasses.provisioners(clusterId), name, snapshot, classClient.options(clusterId));
     }
 
@@ -181,9 +185,11 @@ public class VolumeSnapshotService {
             throw invalid(UNSUPPORTED + "（存储类 " + scName + " 不存在或没有 provisioner）。");
         }
         if (snapshotProblem(storageClass) != null) {
+            // 存储类或其快照能力不可用时先返回具体原因，停止后续快照类匹配。
             throw invalid(snapshotProblem(storageClass));
         }
         String provisioner = storageClass.getProvisioner();
+        // 由集群实际提供的快照类确定候选范围，后续按源卷驱动筛选。
         VolumeSnapshotClassOptionsDTO options = classClient.options(clusterId);
         VolumeSnapshotApi.requireWrite(options);
         List<VolumeSnapshotClassOptionDTO> all = options.getClasses() == null ? List.of() : options.getClasses();

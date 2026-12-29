@@ -43,6 +43,7 @@ public class SecretService {
      * @param namespace 资源所属的命名空间
      */
     public SecretDTO reveal(String name, String tenantId, String clusterId, String namespace) {
+        // 查看原值走独立的明文读取接口，仍使用请求的租户、集群和命名空间范围。
         return k8s.revealSecret(dto(name, tenantId, clusterId, namespace));
     }
 

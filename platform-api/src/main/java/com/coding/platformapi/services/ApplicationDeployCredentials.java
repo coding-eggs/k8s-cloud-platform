@@ -78,7 +78,7 @@ public class ApplicationDeployCredentials {
         try {
             redis.opsForValue().set(KEY_PREFIX + executionId, authorization, ttl);
         } catch (RuntimeException e) {
-            log.warn("发布凭据写 Redis 失败（执行 {}），仅本实例可续跑：{}", executionId, e.getMessage());
+            log.warn("发布凭据写 Redis 失败（执行 {}），仅本实例可续跑，异常类型={}", executionId, e.getClass().getSimpleName());
         }
     }
 
@@ -99,7 +99,7 @@ public class ApplicationDeployCredentials {
             }
             return shared;
         } catch (RuntimeException e) {
-            log.warn("发布凭据读 Redis 失败（执行 {}）：{}", executionId, e.getMessage());
+            log.warn("发布凭据读 Redis 失败（执行 {}），异常类型={}", executionId, e.getClass().getSimpleName());
             return null;
         }
     }
@@ -116,7 +116,7 @@ public class ApplicationDeployCredentials {
         try {
             redis.delete(KEY_PREFIX + executionId);
         } catch (RuntimeException e) {
-            log.warn("发布凭据删 Redis 失败（执行 {}），等 TTL 到期：{}", executionId, e.getMessage());
+            log.warn("发布凭据删 Redis 失败（执行 {}），等 TTL 到期，异常类型={}", executionId, e.getClass().getSimpleName());
         }
     }
 

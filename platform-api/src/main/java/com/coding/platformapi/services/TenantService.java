@@ -2,6 +2,7 @@ package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.k8s.dto.admin.AdminCleanupRequest;
 import com.coding.common.utils.K8sNaming;
 import com.coding.common.utils.ULIDGenerator;
@@ -81,7 +82,7 @@ public class TenantService {
             try {
                 harborRegistry.ensureForTenantOnInstalledClusters(tenant.getId());
             } catch (Exception e) {
-                log.warn("租户 {} 的 Harbor 项目同步失败（不阻塞创建）：{}", tenant.getId(), e.getMessage());
+                log.warn("租户 {} 的 Harbor 项目同步失败（不阻塞创建）", tenant.getId(), FailureDiagnostics.diagnostic(e));
             }
         }
         return tenant;
@@ -120,7 +121,7 @@ public class TenantService {
             try {
                 harborRegistry.onTenantStatusChanged(req.getId());
             } catch (Exception e) {
-                log.warn("租户 {} 的 Harbor 凭据状态同步失败：{}", req.getId(), e.getMessage());
+                log.warn("租户 {} 的 Harbor 凭据状态同步失败", req.getId(), FailureDiagnostics.diagnostic(e));
             }
         }
 
@@ -130,13 +131,13 @@ public class TenantService {
             try {
                 harborRegistry.ensureForTenantOnInstalledClusters(req.getId());
             } catch (Exception e) {
-                log.warn("租户 {} 启用后 Harbor 项目同步失败：{}", req.getId(), e.getMessage());
+                log.warn("租户 {} 启用后 Harbor 项目同步失败", req.getId(), FailureDiagnostics.diagnostic(e));
             }
             // 停用期间建的 Harbor 项目 / 凭据没有任何东西去铺设命名空间 —— 这里补一次
             try {
                 pullSecrets.resyncTenantEverywhere(req.getId());
             } catch (Exception e) {
-                log.warn("租户 {} 启用后拉取凭据下发失败：{}", req.getId(), e.getMessage());
+                log.warn("租户 {} 启用后拉取凭据下发失败", req.getId(), FailureDiagnostics.diagnostic(e));
             }
         }
         return tenantMapper.selectByPrimaryKey(req.getId());
@@ -176,7 +177,7 @@ public class TenantService {
         try {
             harborRegistry.onTenantDeleted(tenant.getId());
         } catch (Exception e) {
-            log.warn("租户 {} 的 Harbor 项目/凭据回收失败：{}", tenant.getId(), e.getMessage());
+            log.warn("租户 {} 的 Harbor 项目/凭据回收失败", tenant.getId(), FailureDiagnostics.diagnostic(e));
         }
         log.info("租户 {} 已删除并清理 K8s 侧对象", tenant.getId());
     }
@@ -199,7 +200,7 @@ public class TenantService {
             try {
                 adminClient.ensureTenantSa(cluster.getClusterId(), tenant.getServiceAccount());
             } catch (Exception e) {
-                log.warn("集群 {} 创建租户 SA 失败：{}", cluster.getClusterId(), e.getMessage());
+                log.warn("集群 {} 创建租户 SA 失败", cluster.getClusterId(), FailureDiagnostics.diagnostic(e));
             }
         }
     }

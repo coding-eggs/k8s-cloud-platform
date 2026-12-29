@@ -1,5 +1,6 @@
 package com.coding.platformapi.credential;
 
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.platformapi.outbound.OutboundProxy;
 import org.springframework.beans.factory.annotation.Autowired;
 import lombok.extern.slf4j.Slf4j;
@@ -78,6 +79,7 @@ public class CredentialProbeClient {
 
     /** 探测 Git 地址及所给凭据是否可用。 */
     public ProbeResult probeGit(String repoUrl, String username, String secret) {
+        // 探测仓库的引用查询端点，按 Git 的响应正文和重定向地址判断结果。
         return probe(CredentialProbe.gitProbeUrl(repoUrl), username, secret, true);
     }
 
@@ -147,13 +149,12 @@ public class CredentialProbeClient {
             // URI.create 对「不是绝对地址 / 含非法字符」抛这个：那是**地址格式**问题，不是网络问题。
             // 报成「网络不可达（请确认平台服务器能出站访问该地址）」会把管理员引去查平台出站策略，
             // 而且那句话会被写进 last_verify_error 长期显示在列表里 —— 错误归因的伤害。
-            log.warn("凭据测试地址格式非法 url={}", url, e);
+            log.warn("凭据测试地址格式非法", FailureDiagnostics.diagnostic(e));
             return ProbeResult.fail("地址格式不对：请填以 http:// 或 https:// 开头的完整地址");
         } catch (Exception e) {
             // 不可达是最需要提示到位的一类：平台服务器必须能出站访问该地址（spec §0.1 的环境提醒）
-            log.warn("凭据测试连接失败 url={}", url, e);
-            return ProbeResult.fail("网络不可达：" + e.getMessage()
-                    + "（请确认平台服务器能出站访问该地址）");
+            log.warn("凭据测试连接失败", FailureDiagnostics.diagnostic(e));
+            return ProbeResult.fail("网络不可达，请确认平台服务器能出站访问该地址");
         }
     }
 

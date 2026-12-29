@@ -84,10 +84,12 @@ public final class ThanosObjstoreObjects {
         StringBuilder yaml = new StringBuilder();
         yaml.append("type: S3\n");
         yaml.append("config:\n");
+        // 将桶、端点和凭据作为 YAML 字符串写入，避免特殊字符改变字段含义。
         yaml.append("  bucket: ").append(quote(bucket)).append('\n');
         yaml.append("  endpoint: ").append(quote(normalized)).append('\n');
         yaml.append("  access_key: ").append(quote(accessKey)).append('\n');
         yaml.append("  secret_key: ").append(quote(secretKey)).append('\n');
+        // 端点已去掉协议前缀，是否明文传输仍取决于原始地址是否使用 HTTP。
         yaml.append("  insecure: ").append(plaintext).append('\n');
         if (insecureSkipVerify) {
             yaml.append("  http_config:\n");

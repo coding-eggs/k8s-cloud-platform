@@ -3,6 +3,7 @@ package com.coding.platformapi.services;
 import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.pipeline.PipelineConnectionRef;
 import com.coding.common.utils.ULIDGenerator;
 import com.coding.data.mapper.auth.PlatformTenantMapper;
@@ -119,13 +120,16 @@ public class CredentialService {
      * @param hatTenantId 请求的租户帽；null = 平台管理员（全量）
      */
     public List<CredentialView> list(String type, String hatTenantId) {
+        // 按租户 ID 建立名称索引，供列表批量回填归属信息。
         Map<String, String> names = tenantMapper.listAll().stream()
                 .collect(Collectors.toMap(PlatformTenant::getId, PlatformTenant::getName,
                         (a, b) -> a));
+        // 按类型和当前身份筛选可见连接，再转换为不含明文的展示对象。
         List<CredentialView> out = mapper.selectAll().stream()
                 .filter(c -> type == null || type.equals(c.getType()))
                 .filter(c -> visibleTo(c, hatTenantId))
                 .map(CredentialService::toView).toList();
+        // 从托管项目记录反查凭据所属项目，手工连接没有关联时保持为空。
         Map<String, String> projects = projectByCredential();
         for (CredentialView v : out) {
             v.setTenantName(v.getTenantId() == null ? null : names.get(v.getTenantId()));
@@ -145,8 +149,11 @@ public class CredentialService {
      *                    {@code PipelineRunService} 那次修的是同一个原则：用调用者身份，不用目标租户。
      */
     public CredentialView create(CredentialCreateRequest req, String hatTenantId) {
+        // 先检查连接名称、类型和地址，后续按已识别的类型校验认证方式。
         validateCommon(req.getName(), req.getType(), req.getEndpoint());
+        // 按连接类型限制认证方式，匿名连接不能同时提交用户名或口令。
         validateAuthOnCreate(req.getType(), req.getAuthType(), req.getUsername(), req.getSecret());
+        // 平台 Harbor 的连接由项目同步维护，禁止通过手工表单重复创建。
         assertNotPlatformHarbor(req.getType(), req.getEndpoint());
         if (mapper.selectByName(req.getName()) != null) {
             throw new CloudPlatformException(EnumResponseType.CREDENTIAL_NAME_EXIST);
@@ -164,8 +171,11 @@ public class CredentialService {
             c.setSecretEncrypted(null);
             c.setSecretFingerprint(null);
         } else {
+            // 将用户名和口令按同一结构序列化，作为加密和指纹计算的共同输入。
             String json = toJson(new CredentialSecret(req.getUsername(), req.getSecret()));
+            // 持久化可用于后续连接的密文，列表视图不返回明文。
             c.setSecretEncrypted(cipher.encrypt(json));
+            // 按加密前的内容计算指纹，避免随机加密参数改变同一凭据的标识。
             c.setSecretFingerprint(CredentialCipher.fingerprint(json));
         }
         c.setDescription(req.getDescription());
@@ -196,10 +206,14 @@ public class CredentialService {
         if (old == null) {
             throw new CloudPlatformException(EnumResponseType.CREDENTIAL_NOT_EXIST);
         }
+        // 先核对原记录的归属和来源，租户不能修改其他租户或平台托管的连接。
         assertTangible(old, hatTenantId);
+        // 禁止通过编辑现有连接把目标地址切换到平台 Harbor。
         assertNotPlatformHarbor(req.getType(), req.getEndpoint());
+        // 校验修改后的名称、类型和地址，后续按新类型合并认证信息。
         validateCommon(req.getName(), req.getType(), req.getEndpoint());
 
+        // 同名记录可以是当前凭据，只有命中其他记录才拒绝保存。
         PlatformCredential byName = mapper.selectByName(req.getName());
         if (byName != null && !byName.getId().equals(old.getId())) {
             throw new CloudPlatformException(EnumResponseType.CREDENTIAL_NAME_EXIST);
@@ -222,9 +236,12 @@ public class CredentialService {
         c.setTenantId(old.getTenantId());
         c.setSource(old.getSource());
 
+        // 根据认证方式清除、保留或重建密文和指纹，未填写的字段按原配置合并。
         applyAuth(old, c, req);
 
+        // 将合并后的完整认证结果写回，切换到匿名时需清空原密文。
         mapper.update(c);
+        // 只返回连接展示信息，编辑后仍不回显凭据内容。
         return toView(c);
     }
 
@@ -239,6 +256,7 @@ public class CredentialService {
         if (old == null) {
             throw new CloudPlatformException(EnumResponseType.CREDENTIAL_NOT_EXIST);
         }
+        // 删除沿用编辑时的归属与来源检查，托管连接由 Harbor 同步流程维护。
         assertTangible(old, hatTenantId);
         mapper.deleteById(id);
     }
@@ -299,6 +317,7 @@ public class CredentialService {
                     "只能测试自己租户的连接");
         }
         if ("HARBOR".equals(c.getSource())) {
+            // 平台同步的连接在探测前还要确认对应 Harbor 入口可以使用。
             harborInstalls.requireEndpoint(c.getEndpoint());
         }
         CredentialSecret s = resolveSecret(req.getId());
@@ -310,17 +329,21 @@ public class CredentialService {
                         "探测 Git 凭据需要给出一个用于测试的仓库地址"
                       + "（凭据是按 host 配的，能不能用取决于具体仓库的权限）");
             }
+            // Git 探测使用请求指定的具体仓库，不能只按主机判断访问权限。
             result = probeClient.probeGit(req.getProbeUrl(), s.getUsername(), s.getSecret());
         } else {
             // ⚠️ 走分派表而不是自己判 type —— 手写的「哪些档的探测地址不是 <endpoint>/v2/」清单
             // 就是第二个真相源（S3.1 终审删掉 RegistryService.REGISTRY_TYPES 时反对的那个）
             CredentialRef ref = new CredentialRef(c.getId(), c.getName(), c.getType(),
                     c.getEndpoint(), s.getUsername(), s.getSecret());
+            // 由仓库类型确定探测地址、授权头和目标不存在时的提示。
             ProbeSpec spec = dialects.of(c.getType()).probeSpec(ref);
+            // 按选定的探测方式请求仓库，将结果转换为可展示的连接状态。
             result = probeClient.probeRegistry(spec.url(), s.getUsername(), s.getSecret(),
                     spec.notFoundMessage(), spec.authorizationHeader());
         }
 
+        // 成功时清除上次错误，失败时只将截断后的提示和校验时间写入台账。
         mapper.updateVerifyResult(c.getId(), result.ok(),
                 result.ok() ? null : truncate(result.message()), new Date());
         return new CredentialTestResult(result.ok(), result.message(), result.suggestedUrl());
@@ -348,6 +371,7 @@ public class CredentialService {
         if (!StringUtils.hasText(c.getSecretEncrypted())) {
             return new CredentialSecret(null, null);
         }
+        // 解密当前记录中的凭据组合，再按保存时的结构还原账号和口令。
         return fromJson(cipher.decrypt(c.getSecretEncrypted()));
     }
 
@@ -437,6 +461,7 @@ public class CredentialService {
         // 逐字段合并：哪个字段空就沿用旧值（旧值要解密一次才拿得到）
         boolean oldHadBasic = AUTH_BASIC.equals(old.getAuthType())
                 && StringUtils.hasText(old.getSecretEncrypted());
+        // 只有原认证方式为 Basic 且仍有密文时，才允许从原凭据补齐未填写的字段。
         CredentialSecret current = oldHadBasic
                 ? fromJson(cipher.decrypt(old.getSecretEncrypted()))
                 : new CredentialSecret(null, null);
@@ -457,8 +482,11 @@ public class CredentialService {
             target.setSecretFingerprint(old.getSecretFingerprint());
             return;
         }
+        // 仅在合并结果发生变化时，才重新序列化完整的账号和口令。
         String json = toJson(new CredentialSecret(username, secret));
+        // 加密合并后的凭据，避免把表单省略的字段误写为空。
         target.setSecretEncrypted(cipher.encrypt(json));
+        // 指纹与新密文使用同一份合并结果，避免变更后继续沿用旧指纹。
         target.setSecretFingerprint(CredentialCipher.fingerprint(json));
     }
 
@@ -526,8 +554,11 @@ public class CredentialService {
         c.setType("HARBOR");
         c.setEndpoint(normalizeEndpoint("HARBOR", endpoint));
         c.setAuthType(AUTH_BASIC);
+        // 将本次同步取得的机器人账号和口令作为一组保存。
         String json = toJson(new CredentialSecret(username, secret));
+        // 托管连接始终使用本次机器人凭据生成的密文。
         c.setSecretEncrypted(cipher.encrypt(json));
+        // 用同一份机器人凭据刷新指纹，保持与手工连接相同的计算口径。
         c.setSecretFingerprint(CredentialCipher.fingerprint(json));
         c.setDescription(description);
         c.setEnabled(1);
@@ -679,7 +710,7 @@ public class CredentialService {
             try {
                 return harborInstalls.endpointGate(endpoint, true);
             } catch (RuntimeException e) {
-                log.warn("无法探测流水线托管 Harbor 状态", e);
+                log.warn("无法探测流水线托管 Harbor 状态", FailureDiagnostics.diagnostic(e));
                 return new HarborInstallLocator.Gate("无法确认平台 Harbor 状态，请重新探测", null);
             }
         });

@@ -1,15 +1,21 @@
 package com.coding.k8score.operations.pipelinerun;
 
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.pipeline.PipelineStepRefDTO;
 import com.coding.k8score.pipeline.PipelineNodeRegistry;
 import com.coding.k8score.pipeline.PipelineRenderer;
 import com.coding.k8score.pipeline.nodes.AllNodes;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
 import io.fabric8.knative.pkg.apis.Condition;
 import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.PersistentVolumeClaim;
 import io.fabric8.kubernetes.api.model.PersistentVolumeClaimBuilder;
 import io.fabric8.kubernetes.api.model.StatusBuilder;
+import io.fabric8.kubernetes.client.ConfigBuilder;
+import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientBuilder;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.tekton.v1.ChildStatusReference;
 import io.fabric8.tekton.v1.ParamValue;
@@ -28,9 +34,18 @@ import com.coding.common.models.pipeline.PipelineConnectionRef;
 import io.fabric8.kubernetes.client.utils.Serialization;
 import io.fabric8.tekton.v1.PipelineTask;
 import io.fabric8.tekton.v1.WorkspacePipelineTaskBinding;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.charset.StandardCharsets;
@@ -597,26 +612,116 @@ class PipelineRunOperationsTest {
         assertThat(pr.getMetadata().getNamespace()).isEqualTo("ns1");
     }
 
+    /** 保留明确的权限拒绝和状态码，不把身份、凭据 Secret 或原始响应交给调用方。 */
     @Test
-    void theApiServersOwnWordsAreUsedWhenTheClusterRejectsTheCreate() {
-        // 2026-10-15：以前这条失败会塌成 k8s-server 兜底的那句「服务端异常」，
-        // 用户在页面上看不到任何线索（真环境撞到过）。现在把 K8s 的原话带出来
-        KubernetesClientException e =
-                new KubernetesClientException("boom", 403,
-                        new StatusBuilder()
-                                .withMessage("pipelineruns.tekton.dev \"x\" is forbidden: "
-                                        + "User \"system:serviceaccount:demo:sa\" cannot create resource")
-                                .build());
-
-        assertThat(PipelineRunOperations.apiMessage(e))
-                .isEqualTo("pipelineruns.tekton.dev \"x\" is forbidden: "
-                        + "User \"system:serviceaccount:demo:sa\" cannot create resource");
+    void apiRejectionRetainsRbacCategoryWithoutClusterIdentity() {
+        KubernetesClientException error = new KubernetesClientException("r12-private-url", 403,
+                new StatusBuilder().withMessage("pipelineruns.tekton.dev is forbidden: "
+                        + "User \"r12-private-account\" cannot create resource \"pipelineruns\"").build());
+        assertThat(PipelineRunOperations.apiMessage(error))
+                .contains("403", "RBAC").doesNotContain("r12-private");
     }
 
     @Test
-    void aClientExceptionWithoutStatusFallsBackToItsOwnMessage() {
-        assertThat(PipelineRunOperations.apiMessage(
-                new KubernetesClientException("socket closed")))
-                .isEqualTo("socket closed");
+    void rejectionWithoutStatusDoesNotExposeTransportDetails() {
+        assertThat(PipelineRunOperations.apiMessage(new KubernetesClientException("socket closed r12-private")))
+                .isNotBlank().doesNotContain("socket closed", "r12-private");
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {400, 403, 409, 422, 503})
+    void genericRejectionHasOnlySafeDiagnosticInformation(int status) {
+        KubernetesClientException error = new KubernetesClientException("r12-private-url", status,
+                new StatusBuilder().withMessage("r12-private-manifest").build());
+        assertThat(PipelineRunOperations.apiMessage(error))
+                .contains(Integer.toString(status)).doesNotContain("RBAC", "r12-private");
+    }
+
+    @Test
+    void quotaRejectionIsNotReportedAsAnAuthorizationFailure() {
+        KubernetesClientException error = new KubernetesClientException("r12-private-url", 403,
+                new StatusBuilder().withMessage("exceeded quota: r12-private-name").build());
+        assertThat(PipelineRunOperations.apiMessage(error))
+                .contains("403", "配额").doesNotContain("RBAC", "r12-private");
+    }
+
+    /** 用真实 Fabric8 客户端逐步触发三处拒绝，核对业务码、脱敏提示及本次创建资源的清理顺序。 */
+    @ParameterizedTest
+    @CsvSource({
+            "secrets, 创建凭据 Secret 失败, POST:secrets",
+            "persistentvolumeclaims, 准备工作区 PVC 失败, POST:secrets POST:persistentvolumeclaims DELETE:secrets",
+            "pipelineruns, 创建 PipelineRun 失败, POST:secrets POST:persistentvolumeclaims POST:pipelineruns "
+                    + "DELETE:persistentvolumeclaims DELETE:secrets"
+    })
+    @ExtendWith(OutputCaptureExtension.class)
+    void createRejectsWithoutLeakingClusterContent(String rejected, String stage, String writes, CapturedOutput output)
+            throws IOException {
+        PipelineRunDTO dto = runOf("""
+                {"nodes":[{"id":"checkout","type":"git","config":{"repo":"https://g/r.git","connectionId":"git"}}]}
+                """);
+        dto.setConnections(List.of(new PipelineConnectionRef("git", "https://g", "reader", "r12-private-token")));
+        List<String> requests = new CopyOnWriteArrayList<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> respondToCreate(exchange, rejected, requests));
+        server.start();
+        try (KubernetesClient client = new KubernetesClientBuilder().withConfig(new ConfigBuilder()
+                .withMasterUrl("http://127.0.0.1:" + server.getAddress().getPort()).build()).build()) {
+            PipelineNodeRegistry registry = AllNodes.registry();
+            PipelineRunOperations ops = new PipelineRunOperations(client, new PipelineRunConverter(),
+                    new PipelineCanvasOperations(registry, new PipelineRenderer(registry)));
+
+            assertThatThrownBy(() -> ops.create(dto)).isInstanceOfSatisfying(CloudPlatformException.class, failure -> {
+                assertThat(failure.getCode()).isEqualTo(EnumResponseType.K8S_OPERATION_REJECTED.getCode());
+                assertThat(failure.getMsg()).contains(stage, "403", "配额").doesNotContain("r12-private");
+            });
+            assertThat(requests).containsExactly(writes.split(" "));
+            assertThat(output.getAll()).contains("创建流水线资源失败").doesNotContain("r12-private");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    /** 只在工作区创建后返回带归属标签的 PVC，清理时仍须通过平台的所有权检查。 */
+    private static void respondToCreate(HttpExchange exchange, String rejected, List<String> requests)
+            throws IOException {
+        try (exchange) {
+            String method = exchange.getRequestMethod();
+            String path = exchange.getRequestURI().getPath();
+            String resource = path.contains("/secrets") ? "secrets"
+                    : path.contains("/persistentvolumeclaims") ? "persistentvolumeclaims" : "pipelineruns";
+            byte[] body = exchange.getRequestBody().readAllBytes();
+            if (!"GET".equals(method)) {
+                requests.add(method + ":" + resource);
+            }
+            if ("POST".equals(method) && rejected.equals(resource)) {
+                sendClusterResponse(exchange, 403, new StatusBuilder().withCode(403).withStatus("Failure")
+                        .withReason("Forbidden").withMessage("exceeded quota: r12-private-manifest").build());
+                return;
+            }
+            if ("GET".equals(method) && !requests.contains("POST:persistentvolumeclaims")) {
+                sendClusterResponse(exchange, 404, new StatusBuilder().withCode(404).withReason("NotFound").build());
+                return;
+            }
+            if ("GET".equals(method)) {
+                sendClusterResponse(exchange, 200, new PersistentVolumeClaimBuilder()
+                        .withNewMetadata().withName(path.substring(path.lastIndexOf('/') + 1)).withResourceVersion("1")
+                        .addToLabels("platform.pipeline/role", "workspace").endMetadata().build());
+                return;
+            }
+            if ("DELETE".equals(method)) {
+                sendClusterResponse(exchange, 200, new StatusBuilder().withCode(200).withStatus("Success").build());
+                return;
+            }
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(201, body.length);
+            exchange.getResponseBody().write(body);
+        }
+    }
+
+    private static void sendClusterResponse(HttpExchange exchange, int code, Object response) throws IOException {
+        byte[] data = Serialization.asJson(response).getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "application/json");
+        exchange.sendResponseHeaders(code, data.length);
+        exchange.getResponseBody().write(data);
     }
 }

@@ -91,11 +91,15 @@ public class UserService {
         Byte status = req.getStatus() == null ? u.getStatus() : req.getStatus().byteValue();
         boolean disabling = status != null && status != 1 && Byte.valueOf((byte) 1).equals(u.getStatus());
         if (disabling) {
+            // 仅在从启用切换到禁用时，拒绝当前登录者停用自己。
             assertNotSelf(u, "禁用");
+            // 目标持有平台管理员角色时，确认仍有其他已启用的管理员。
             assertNotLastAdmin(u, "禁用");
         }
+        // 昵称和邮箱去除首尾空白，留空字段按 null 写回，未指定的状态沿用原值。
         userMapper.updateProfile(u.getId(), trimToNull(req.getDisplayName()), trimToNull(req.getEmail()), status);
         if (req.getStatus() != null) {
+            // 只要请求带了状态字段，就清理平台及该用户各租户的授权缓存。
             invalidation.account(u.getUsername(), userTenantMapper.selectTenantIdsByUser(u.getId()));
         }
     }
@@ -106,13 +110,21 @@ public class UserService {
      */
     @Transactional
     public void delete(String userId) {
+        // 先取得目标账号，后续用库中的用户名和用户 ID 核对删除条件。
         PlatformUser u = requireUser(userId);
+        // 按当前登录用户名阻止删除自己的账号。
         assertNotSelf(u, "删除");
+        // 删除平台管理员前检查其他可用管理员，避免平台失去管理入口。
         assertNotLastAdmin(u, "删除");
+        // 成员关系删除前先收集租户范围，登记提交后要清理的平台及租户权限缓存。
         invalidation.account(u.getUsername(), userTenantMapper.selectTenantIdsByUser(u.getId()));
+        // 软删除用户行，保留历史记录引用的账号标识。
         userMapper.softDelete(u.getId());
+        // 先收回该账号的平台角色，租户内授权由各自的关联表清理。
         userRoleMapper.deleteByUser(u.getId());
+        // 解除账号在所有租户下的成员关系，不删除租户本身。
         userTenantMapper.deleteByUser(u.getId());
+        // 同一事务内清除租户角色关联，避免残留原成员授权。
         userTenantRoleMapper.deleteByUser(u.getId());
     }
 

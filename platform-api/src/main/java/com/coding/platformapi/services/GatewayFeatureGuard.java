@@ -46,6 +46,7 @@ public class GatewayFeatureGuard {
 
     /** 根据路由及其父级引用检查依赖条件。 */
     public void requireRoute(BaseResources body, List<ParentRefDTO> parents) {
+        // 仅在常规路由能力检查不通过时，再根据父引用判断是否使用独立控制器。
         requireRoutes(body.getClusterId(), "保存路由", () -> usesExternalGateways(body, parents));
     }
 
@@ -55,8 +56,11 @@ public class GatewayFeatureGuard {
      * @param clusterId 目标集群标识
      */
     public void requireTracing(String clusterId) {
+        // 先确认集群支持 Waypoint 所需的网格能力。
         features.require(clusterId, ComponentFeatureGuard.AMBIENT_MESH, "开启 Waypoint 链路追踪");
+        // 追踪数据还依赖观测采集组件，网格可用时仍需单独校验。
         features.require(clusterId, ComponentFeatureGuard.OTEL_COLLECTION, "开启 Waypoint 链路追踪");
+        // 最后核对集群实际提供 Gateway API，缺少版本信息时拒绝启用。
         requireApi(clusterId);
     }
 

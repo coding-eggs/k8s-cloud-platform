@@ -66,8 +66,10 @@ public class AppFeatureGate {
      */
     public void assertCanEnable(String clusterId, Map<String, Object> before, Map<String, Object> after) {
         if (newVolume(before, after)) {
+            // 首次启用持久化或更换存储类时，检查目标集群能否使用新的存储类。
             storageClasses.requireAvailable(clusterId, storageClass(after), "开启持久化");
         }
+        // 对比修改前后的配置，只检查本次新启用的功能所需组件。
         for (String code : AppServiceFeatures.newlyEnabled(before, after)) {
             guard.require(clusterId, code, "开启" + AppServiceFeatures.LABELS.getOrDefault(code, code));
         }
@@ -94,7 +96,8 @@ public class AppFeatureGate {
         try {
             candidates = gateways.waypointRefs(tenantId, clusterId, namespace);
         } catch (Exception e) {
-            log.warn("校验 waypoint「{}」失败（放行）：{}", name, e.getMessage());
+            log.warn("校验 waypoint 失败，沿用原放行策略，集群={}，命名空间={}，异常类型={}",
+                    clusterId, namespace, e.getClass().getSimpleName());
             return;
         }
         String problem = waypointProblem(name, namespace, candidates);
@@ -109,6 +112,7 @@ public class AppFeatureGate {
             guard.require(app.getClusterId(), code, "开启" + AppServiceFeatures.LABELS.getOrDefault(code, code));
         }
         if (!Objects.equals(AppSettings.waypoint(before), AppSettings.waypoint(after))) {
+            // 仅在 waypoint 选择变化时按应用所属租户、集群和命名空间核验新选择。
             assertWaypoint(app.getTenantId(), app.getClusterId(), app.getNamespace(), AppSettings.waypoint(after));
         }
     }
@@ -127,8 +131,10 @@ public class AppFeatureGate {
         for (String key : next.services().keySet()) {
             Map<String, Object> desired = next.effective(key);
             anyService |= desired.get("port") != null;
+            // 服务或应用设置被选中时，比较生效配置判断是否新增持久化需求。
             if ((appPicked || selected.contains(key)) && newVolume(live.effective(key), desired)) {
                 try {
+                    // 按目标配置检查存储类，失败原因归到当前服务的发布问题。
                     storageClasses.requireAvailable(app.getClusterId(), storageClass(desired), "开启持久化");
                 } catch (CloudPlatformException ex) {
                     problems.computeIfAbsent(ex.getMessage(), k -> new ArrayList<>()).add(key);
@@ -143,6 +149,7 @@ public class AppFeatureGate {
             }
             // 组件不可用时，只有本次选中且新启用的能力会产生阻断项，其他依赖只提示警告。
             boolean picked = appPicked || selected.contains(key);
+            // 只有选中的变更才计算新启用的功能，未选服务的组件问题只作提示。
             Set<? extends Object> newly =
                     picked ? AppServiceFeatures.newlyEnabled(live.effective(key), desired) : Set.of();
             for (String code : required) {
@@ -168,13 +175,14 @@ public class AppFeatureGate {
         String wp = AppSettings.waypoint(next.app());
         if (wp != null && anyService) {
             try {
+                // 用当前租户在目标命名空间能引用的 waypoint 校验选择，是否阻断取决于是否发布应用设置。
                 String problem = waypointProblem(wp, app.getNamespace(),
                         gateways.waypointRefs(app.getTenantId(), app.getClusterId(), app.getNamespace()));
                 if (problem != null) {
                     (appPicked ? outProblems : outWarnings).add("应用设置：" + problem);
                 }
             } catch (Exception ex) {
-                log.warn("发布前校验 waypoint 失败（跳过）：{}", ex.getMessage());
+                log.warn("应用 {} 发布前校验 waypoint 失败，跳过本次检查，异常类型={}", app.getId(), ex.getClass().getSimpleName());
             }
         }
         return new Report(outProblems, outWarnings);

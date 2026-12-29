@@ -36,6 +36,9 @@ thanos:
     url: ${THANOS_QUERY_URL:http://192.168.31.80:19090}
 
 platform:
+  permissions:
+    # 每个 API 实例在启动加载后按此间隔重读权限，补偿 Redis 漏收通知或本地刷新失败。
+    reload-interval: 60s
   overview:
     # 总览顶部「平台服务 x/y」探测的目标（服务名 → health URL）；值为空 = 不探测、不计入分母。
     # 只列 api 直接依赖、且可能单独挂掉的服务。auth 的 context-path 是 /auth。

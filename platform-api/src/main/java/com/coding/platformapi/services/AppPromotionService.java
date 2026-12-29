@@ -103,8 +103,11 @@ public class AppPromotionService {
      * @param tenantId 租户标识
      */
     public Options options(AppPromotionRequest request, String tenantId) {
+        // 检查来源应用归属，只有已绑定租户的应用可以提供晋级来源。
         PlatformApplication source = sourceApp(request.appId(), tenantId);
+        // 读取指定的成功发布快照，供列出该版本可晋级的镜像。
         AppSnapshot snapshot = sourceSnapshot(source, request.releaseNo());
+        // 目标只允许同租户下已有线上版本且未在删除的其他应用。
         List<Target> targets = apps.selectByTenant(source.getTenantId(), null).stream()
                 .filter(t -> Objects.equals(t.getTenantId(), source.getTenantId()) && !source.getId().equals(t.getId()))
                 .filter(t -> t.getLiveReleaseNo() != null && t.getLiveReleaseNo() > 0 && !"DELETING".equals(t.getStatus()))
@@ -192,9 +195,13 @@ public class AppPromotionService {
 
     private State state(PlatformApplication target, String requestHash, boolean lockRows) {
         String appId = target.getId();
+        // 生成预览时普通读取服务草稿，提交事务复核时加行锁。
         List<PlatformAppService> rows = lockRows ? services.selectByAppForUpdate(appId) : services.selectByApp(appId);
+        // 依赖记录与服务草稿采用相同的加锁方式，防止复核后绑定关系被修改。
         List<PlatformAppDependency> current = lockRows ? deps.selectByAppForUpdate(appId) : deps.selectByApp(appId);
+        // 获取目标应用的线上基线，晋级只替换选定服务的内容。
         AppSnapshot live = releaseService.liveSnapshot(target);
+        // 最新发布号也参与预览校验，失败或中断的发布同样可能占用版本号。
         int max = Objects.requireNonNullElse(releases.selectMaxNo(appId), 0);
         List<?> rowVersions = rows.stream().map(r -> Arrays.asList(r.getId(), r.getServiceKey(), r.getVersion(),
                 r.getPendingDelete())).toList();
@@ -211,8 +218,11 @@ public class AppPromotionService {
      * @param tenantId 租户标识
      */
     public Preview preview(AppPromotionRequest request, String tenantId) {
+        // 核对来源、目标和服务选择，并将本次绑定方案纳入请求摘要。
         Selection selected = selection(request, tenantId);
+        // 预览阶段不加写锁，记录目标应用的当前版本和依赖状态。
         State state = state(selected.target(), selected.requestHash(), false);
+        // 先按目标环境的配置生成计划，再检查依赖、组件能力和试渲染结果。
         return preflight(selected, state, plan(selected, state), false);
     }
 
@@ -225,16 +235,21 @@ public class AppPromotionService {
         PlatformApplication target = selected.target();
         List<String> problems = new ArrayList<>(plan.problems());
         List<String> warnings = new ArrayList<>();
+        // 对比目标线上依赖和当前绑定，识别尚未发布的连接变更。
         Set<String> changedAddresses = AppPending.changedDependencies(state.live().dependencies(), state.dependencies());
         List<String> pending = new ArrayList<>();
+        // 应用设置单独判断是否待发布，晋级不会自动带入这些草稿修改。
         if (!AppPending.changedFields(state.live().app(), AppSnapshot.parseMap(target.getSettingsJson())).isEmpty()) {
             pending.add(AppSettings.KEY);
         }
+        // 将连接变更纳入服务差异计算，一并列出受影响的目标服务。
         AppPending.compute(state.live().services(), state.rows(), changedAddresses)
                 .forEach(change -> pending.add(change.key()));
         try {
+            // 目标应用若已有正在运行的发布，本次晋级不能继续。
             releaseService.requireNoRunningExecution(target.getId());
             if (problems.isEmpty()) {
+                // 只核对晋级后快照实际引用的依赖，检查目标实例是否被删除或换绑。
                 List<PlatformAppDependency> referenced = AppReleasePipeline.referencedDependencies(plan.next());
                 Map<String,PlatformAppDependency> current = state.dependencies().stream()
                         .collect(Collectors.toMap(PlatformAppDependency::getDepKey, d -> d));
@@ -248,17 +263,22 @@ public class AppPromotionService {
                         warnings.add("目标依赖 " + saved.getDepKey() + " 有未发布的连接配置，本次沿用目标线上连接");
                     }
                 }
+                // 对比目标上线前后的能力需求，按本次选中的服务区分阻断项和告警。
                 AppFeatureGate.Report report = gate.release(target, state.live(), plan.next(), selected.keys());
                 problems.addAll(report.problems());
                 warnings.addAll(report.warnings());
+                // 引用实例未就绪会阻止晋级。
                 problems.addAll(dependencies.notReady(referenced));
+                // 降级实例只产生提示，不单独阻断试渲染。
                 warnings.addAll(dependencies.degraded(referenced));
+                // 提交时执行完整发布校验，预览时收集可展示的问题列表。
                 problems.addAll(submitting ? pipeline.validate(target, plan.next()) : pipeline.problems(target, plan.next()));
                 for (String key : selected.keys()) {
                     AppServiceDesired.warnings(plan.next().services().get(key))
                             .forEach(w -> warnings.add(key + "：" + w));
                 }
                 if (problems.isEmpty()) {
+                    // 用目标环境的下一发布号试渲染，按返回的严重程度区分错误和告警。
                     AppRenderResultDTO rendered =
                             client.render(pipeline.buildRequest(target, state.maxReleaseNo() + 1, plan.next(), true));
                     if (rendered.getProblems() != null) {
@@ -299,20 +319,27 @@ public class AppPromotionService {
         if (existing != null) {
             return existing;
         }
+        // 在事务外读取目标状态，先检查预览结果是否已经过期。
         State state = state(selected.target(), selected.requestHash(), false);
+        // 根据这一份目标状态重建晋级计划，避免直接采用客户端的预览内容。
         AppPromotionPlan plan = plan(selected, state);
         try {
+            // 先核对预览令牌，目标已变化时跳过后续集群检查。
             requireToken(request.previewToken(), state);
+            // 按提交模式重新执行预检，存在阻断项时不创建发布。
             Preview preview = preflight(selected, state, plan, true);
             if (!preview.problems().isEmpty()) {
                 throw error(String.join("；", preview.problems()));
             }
+            // 将目标草稿更新与新发布放到同一事务，来源发布号和晋级键随发布记录保存。
             return releaseService.launch(selected.target(), auth, preview.targetLiveReleaseNo(), plan.next().toJson(),
                     "PROMOTION", request.releaseNo(), request.note(), operator, () -> {
                         // launch 已锁定目标应用。锁服务与依赖后重读版本，集群调用全部已在事务前完成。
                         PlatformApplication fresh = AppGuard.require(apps, appId, selected.target().getTenantId());
+                        // 加锁重读草稿和依赖后再次核对令牌，捕获预检期间发生的修改。
                         requireToken(request.previewToken(), state(fresh, selected.requestHash(), true));
                         for (PlatformAppService patch : plan.patches()) {
+                            // 逐项按版本写回目标草稿，任一冲突都中止本次晋级。
                             if (services.updateWithVersion(patch) == 0) {
                                 throw error("目标服务草稿已修改，请重新预览");
                             }

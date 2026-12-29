@@ -21,6 +21,7 @@ final class AppGuard {
                 || (tenantId != null && !tenantId.equals(row.getTenantId()))) {
             throw new CloudPlatformException(EnumResponseType.APP_NOT_FOUND);
         }
+        // 未指定租户时额外核对命名空间分配和 UID，核对通过后登记实际的审计目标。
         checkOwnership(apps, row, tenantId);
         return row;
     }

@@ -58,8 +58,11 @@ public class HpaV2Converter implements CommonConverter<HorizontalPodAutoscaler, 
         HorizontalPodAutoscalerSpec spec = new HorizontalPodAutoscalerSpec();
         spec.setMinReplicas(in.getMinReplicas());
         spec.setMaxReplicas(in.getMaxReplicas());
+        // 伸缩目标由 API 版本、资源类型和名称定位，与下方对象指标引用的采集对象相互独立。
         spec.setScaleTargetRef(toCrossVersionRef(in.getScaleTargetRef()));
+        // 按指标来源选择对应结构，未配置指标时不生成空列表。
         spec.setMetrics(toMetricSpecs(in.getMetrics()));
+        // 扩容与缩容规则均未配置时省略整个 behavior。
         spec.setBehavior(toBehavior(in.getBehavior()));
 
         return new HorizontalPodAutoscalerBuilder()
@@ -135,6 +138,7 @@ public class HpaV2Converter implements CommonConverter<HorizontalPodAutoscaler, 
         for (HpaMetricSpecDTO m : metrics) {
             MetricSpec ms = new MetricSpec();
             ms.setType(m.getType());
+            // 同一条指标只取首个非空的来源配置，指标类型仍沿用表单中的值。
             if (m.getResource() != null) {
                 ResourceMetricSource r = new ResourceMetricSource();
                 r.setName(m.getResource().getName());
@@ -153,8 +157,11 @@ public class HpaV2Converter implements CommonConverter<HorizontalPodAutoscaler, 
                 ms.setPods(p);
             } else if (m.getObject() != null) {
                 ObjectMetricSource o = new ObjectMetricSource();
+                // 这里引用的是指标描述的对象，伸缩目标仍由 scaleTargetRef 指定。
                 o.setDescribedObject(toCrossVersionRef(m.getObject().getDescribedObject()));
+                // 将指标名和标签选择条件放在同一个标识中，供对象指标筛选时间序列。
                 o.setMetric(toMetricIdentifier(m.getObject().getMetricName(), m.getObject().getSelector()));
+                // 指标值和平均值按基础单位转成 Quantity，利用率沿用整数百分比。
                 o.setTarget(toMetricTarget(m.getObject().getTarget()));
                 ms.setObject(o);
             } else if (m.getExternal() != null) {

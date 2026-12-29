@@ -2,6 +2,7 @@ package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.k8s.dto.IngressListenerSetStatusDTO;
 import com.coding.common.models.middleware.MiddlewareExposeRequestDTO;
 import com.coding.data.mapper.system.PlatformMiddlewareExposeMapper;
@@ -116,9 +117,12 @@ public class MiddlewareExposeService {
                 out.add(new MiddlewareExposeView.Endpoint(ep.key(), ep.label(), target, ep.protocol(),
                         PlatformMiddlewareExpose.NODEPORT, r.getNodePort(), null, null, null));
             } else {
+                // 网关端口按实例和端点共同分配，同一实例的多个入口分别查询。
                 Integer port = ports.portOf(instance.getId(), ep.key());
+                // 通过端口推导监听名称，未分配端口时不关联监听状态。
                 IngressListenerSetStatusDTO.Listener l =
                         port == null ? null : listenerStatus.get(IngressListenerSync.sectionName(port));
+                // 合并监听原因和消息，查不到监听时仍保留端口并将状态留空。
                 String reason = l == null ? null : (nz(l.getReason()) + " " + nz(l.getMessage())).trim();
                 out.add(new MiddlewareExposeView.Endpoint(ep.key(), ep.label(), target, ep.protocol(),
                         PlatformMiddlewareExpose.GATEWAY, port,
@@ -154,20 +158,25 @@ public class MiddlewareExposeService {
         switch (target) {
             case PlatformMiddlewareExpose.GATEWAY -> toGateway(instance, ep);
             case PlatformMiddlewareExpose.NODEPORT -> {
+                // 先应用并保存 NodePort 配置，原网关入口在切换成功后才释放。
                 toNodePort(instance, ep, current);
                 if (wasGateway) {
                     releaseGateway(instance, ep.key());
                 }
             }
             case NONE -> {
+                // 关闭暴露时，先将目标实例和端点转换为执行面撤销请求。
                 client.exposeApply(request(instance, ep, NONE));
+                // 执行面返回后再删除该端点的暴露记录。
                 rows.deleteByKey(instance.getId(), ep.key());
                 if (wasGateway) {
+                    // 只有原先使用网关的端点才需要移除监听并释放端口。
                     releaseGateway(instance, ep.key());
                 }
             }
             default -> throw error("不支持的暴露方式：" + mode + "（可选 不暴露 / 网关 / NodePort）");
         }
+        // 重新读取暴露清单，使响应包含本次变更后的端口和实际监听状态。
         return list(instanceId, tenantId);
     }
 
@@ -188,7 +197,7 @@ public class MiddlewareExposeService {
             r.setInstanceName(instance.getName());
             client.exposeDeleteAll(r);
         } catch (RuntimeException e) {
-            log.warn("删除实例 {} 的对外暴露对象失败：{}", instance.getId(), e.getMessage());
+            log.warn("删除实例 {} 的对外暴露对象失败", instance.getId(), FailureDiagnostics.diagnostic(e));
         }
         try {
             List<PlatformIngressPort> held = ports.activeOfApp(instance.getId());
@@ -199,7 +208,7 @@ public class MiddlewareExposeService {
         } catch (RuntimeException e) {
             // 实例已删，端口不能挂在不存在的实例名下：照样释放（残留 listener 下次同命名空间同步时摘掉）
             ports.releaseApp(instance.getId());
-            log.warn("删除实例 {} 后同步 ListenerSet 失败：{}", instance.getId(), e.getMessage());
+            log.warn("删除实例 {} 后同步 ListenerSet 失败", instance.getId(), FailureDiagnostics.diagnostic(e));
         }
         rows.deleteByInstance(instance.getId());
     }
@@ -238,16 +247,20 @@ public class MiddlewareExposeService {
         Integer port = current != null && PlatformMiddlewareExpose.NODEPORT.equals(current.getMode())
                 ? current.getNodePort() : null;
         if (port == null) {
+            // 没有旧 NodePort 可沿用时，用实际 Service 名和实例端点标识排除自身占用后分配。
             port = nodePorts.allocate(instance.getClusterId(), instance.getNamespace(),
                     objectName(instance, ep), instance.getId(), ep.key());
         }
         MiddlewareExposeRequestDTO r = request(instance, ep, PlatformMiddlewareExpose.NODEPORT);
         r.setNodePort(port);
+        // 先将选定端口应用到集群，调用失败时不写入新的暴露记录。
         client.exposeApply(r);
+        // 记录已经下发的端口，后续切换或重复保存时用于判断能否沿用。
         save(instance, ep, PlatformMiddlewareExpose.NODEPORT, port);
     }
 
     private void releaseGateway(PlatformMiddlewareInstance instance, String key) {
+        // 仅移除当前实例该端点对应的监听，并通过回调释放相同归属的端口。
         listeners.syncReleasing(instance.getClusterId(), instance.getNamespace(),
                 p -> instance.getId().equals(p.getAppId()) && key.equals(p.getServiceKey()),
                 () -> ports.release(instance.getId(), key));
@@ -303,7 +316,7 @@ public class MiddlewareExposeService {
                 st.getListeners().forEach(l -> out.put(l.getName(), l));
             }
         } catch (RuntimeException e) {
-            log.debug("读取实例 {} 的 ListenerSet 状态失败：{}", instance.getId(), e.getMessage());
+            log.debug("读取实例 {} 的 ListenerSet 状态失败，异常类型={}", instance.getId(), e.getClass().getSimpleName());
         }
         return out;
     }

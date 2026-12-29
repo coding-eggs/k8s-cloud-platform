@@ -105,9 +105,10 @@ class AppInitServiceTest {
     @ParameterizedTest @ValueSource(ints = {0, 1, -1})
     void onlyTerminalJobsReleaseTheirScriptImmediately(int exit) {
         when(manifests.waitJob(client, "demo-init", "demo", Duration.ofMinutes(10)))
-                .thenReturn(new HelmResult(exit == 0, exit, "wait"));
+                .thenReturn(new HelmResult(exit == 0, exit, "private-wait-error"));
         AppInitResultDTO result = service.run(req);
         assertThat(result.isOk()).isEqualTo(exit == 0);
+        assertThat(result.getMessage()).doesNotContain("private-");
         assertThat(result.getLogTail()).isEqualTo("result");
         assertThat(calls).startsWith("POST jobs", "POST configmaps", "PATCH jobs/demo-init");
         assertThat(job.getSpec().getSuspend()).isTrue();

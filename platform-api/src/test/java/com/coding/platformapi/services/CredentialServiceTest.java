@@ -16,6 +16,7 @@ import com.coding.platformapi.models.CredentialTestRequest;
 import com.coding.platformapi.models.CredentialTestResult;
 import com.coding.platformapi.models.CredentialUpdateRequest;
 import com.coding.platformapi.models.CredentialView;
+import com.coding.platformapi.outbound.OutboundProxy;
 import com.coding.platformapi.registry.CredentialRef;
 import com.coding.platformapi.registry.DockerHubDialect;
 import com.coding.platformapi.registry.HarborDialect;
@@ -782,5 +783,22 @@ class CredentialServiceTest {
         c.setTenantId(tenantId);
         c.setSource(source);
         return c;
+    }
+
+    /** 使用真实探测客户端的格式校验，确认返回提示与失败回写保持一致。 */
+    @Test
+    void probeFailureWritesOnlyThePublicReason() {
+        when(mapper.selectById("c1")).thenReturn(stored("c1", "gitlab", "GIT", "https://g.example.com", "ci", "tok"));
+        CredentialService service = new CredentialService(mapper, cipher,
+                new CredentialProbeClient(OutboundProxy.disabled()), dialects, tenantMapper, projectMapper, harborInstalls);
+        CredentialTestRequest request = new CredentialTestRequest();
+        request.setId("c1");
+        request.setProbeUrl("https://bad host/r12-private-link");
+
+        CredentialTestResult result = service.test(request);
+
+        assertThat(result.getOk()).isFalse();
+        assertThat(result.getMessage()).contains("地址格式").doesNotContain("r12-private");
+        verify(mapper).updateVerifyResult(eq("c1"), eq(false), eq(result.getMessage()), any(Date.class));
     }
 }

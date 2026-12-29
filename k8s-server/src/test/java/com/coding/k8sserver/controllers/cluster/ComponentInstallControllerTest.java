@@ -399,7 +399,8 @@ class ComponentInstallControllerTest {
                     "code", 409, "reason", "Conflict", "message", "configuration changed"));
             ComponentInstallResultDTO result = controller(helm, api.client).apply(calicoRequest("INSTALL")).getData();
             assertThat(result.isSuccess()).isFalse();
-            assertThat(result.getMessage()).contains("Calico 已安装", "HostEndpoint", "configuration changed");
+            assertThat(result.getMessage()).contains("Calico 已安装", "HostEndpoint", "配置已变化", "刷新")
+                    .doesNotContain("configuration changed");
         }
     }
 
@@ -856,7 +857,9 @@ class ComponentInstallControllerTest {
             assertThat(result.getReleases()).extracting(ReleaseStatusDTO::getStatus)
                     .containsExactly("SUCCESS", "SUCCESS");
             assertThat(result.getReleases()).extracting(ReleaseStatusDTO::getMessage)
-                    .containsExactly("服务端预检警告（不阻断）：dry-run warning；monitors updated", null);
+                    .first().asString().contains("服务端预检警告（不阻断）", "monitors updated")
+                    .doesNotContain("dry-run warning");
+            assertThat(result.getReleases().getLast().getMessage()).isNull();
             monitors.verify(() -> IstioMonitors.reconcile(kube, false));
             monitors.verifyNoMoreInteractions();
         }
@@ -927,7 +930,7 @@ class ComponentInstallControllerTest {
 
         assertThat(result.isSuccess()).isFalse();
         assertThat(result.getReleases()).extracting(ReleaseStatusDTO::getStatus).containsExactly("FAILED");
-        assertThat(result.getMessage()).contains("Established", "deadline");
+        assertThat(result.getMessage()).contains("CRD 已写入", "Established").doesNotContain("deadline");
         Mockito.verify(helm, Mockito.never()).dryRunServer(anyString(), any(), any(), anyString(), anyString());
         ArgumentCaptor<Path> file = ArgumentCaptor.forClass(Path.class);
         Mockito.verify(helm).renderFull(anyString(), any(), file.capture(), anyString(), anyString(), any());
@@ -1104,7 +1107,8 @@ class ComponentInstallControllerTest {
         ComponentInstallResultDTO result = controller(helm).apply(req).getData();
 
         assertThat(result.isSuccess()).isFalse();
-        assertThat(result.getMessage()).isEqualTo("history unavailable");
+        assertThat(result.getMessage()).contains("失败").doesNotContain("history unavailable");
+        assertThat(result.getReleases().getFirst().getMessage()).isEqualTo(result.getMessage());
         assertThat(result.getReleases()).extracting(ReleaseStatusDTO::getStatus).containsExactly("FAILED");
         Mockito.verify(helm).hasSuccessfulRevision(anyString(), anyString(), anyString());
         Mockito.verifyNoMoreInteractions(helm);
@@ -1157,7 +1161,7 @@ class ComponentInstallControllerTest {
 
             Mockito.verify(auth).checkCurrent(true);
             assertThat(result.isSuccess()).isFalse();
-            assertThat(result.getMessage()).contains("Longhorn 服务端预检失败", "blocked");
+            assertThat(result.getMessage()).contains("Longhorn 服务端预检失败").doesNotContain("blocked");
             ArgumentCaptor<Path> file = ArgumentCaptor.forClass(Path.class);
             Mockito.verify(helm).dryRunServer(anyString(), any(), file.capture(), anyString(), anyString());
             assertThat(file.getValue()).doesNotExist();
@@ -1199,10 +1203,15 @@ class ComponentInstallControllerTest {
             ComponentInstallResultDTO result = controller(helm, api.client).apply(request).getData();
 
             assertThat(result.isSuccess()).isEqualTo(success);
-            assertThat(result.getMessage()).isEqualTo(success ? null : "uninstall output");
+            if (success) {
+                assertThat(result.getMessage()).isNull();
+                assertThat(result.getReleases().getFirst().getMessage()).isEqualTo("uninstall output");
+            } else {
+                assertThat(result.getMessage()).contains("卸载失败").doesNotContain("uninstall output");
+                assertThat(result.getReleases().getFirst().getMessage()).isEqualTo(result.getMessage());
+            }
             assertThat(result.getReleases()).extracting(ReleaseStatusDTO::getStatus)
                     .containsExactly(success ? "SUCCESS" : "FAILED");
-            assertThat(result.getReleases().getFirst().getMessage()).isEqualTo("uninstall output");
             Mockito.verify(helm).uninstall(anyString(), ArgumentMatchers.eq(LonghornPlan.RELEASE),
                     ArgumentMatchers.eq(LonghornPlan.NS));
             Mockito.verifyNoMoreInteractions(helm);
@@ -1285,7 +1294,7 @@ class ComponentInstallControllerTest {
             ComponentInstallResultDTO result = controller(helm, api.client).apply(req).getData();
 
             assertThat(result.isSuccess()).isFalse();
-            assertThat(result.getMessage()).isEqualTo("helm stopped");
+            assertThat(result.getMessage()).contains("安装失败").doesNotContain("helm stopped");
             String pods = "/api/v1/namespaces/kube-system/pods";
             assertThat(api.posted(pods)).contains("platform-longhorn-check-", "/mnt/longhorn", "n1");
             assertThat(api.written("DELETE", pods + "/disk-check")).isNotNull();

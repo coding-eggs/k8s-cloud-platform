@@ -26,9 +26,20 @@ import com.coding.platformapi.models.ClusterKeyRequest;
 import com.coding.platformapi.models.ClusterToggleRequest;
 import com.coding.platformapi.models.ClusterUpdateRequest;
 import com.coding.platformapi.models.ComponentStatusDTO;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.connection.RedisStringCommands;
@@ -41,21 +52,13 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.nio.charset.StandardCharsets;
-import java.time.Duration;
-import java.util.Arrays;
-import java.util.Collection;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -646,5 +649,22 @@ class ClusterServiceTest {
         toggle.setEnabled(0);
         svc.toggleEnabled(toggle);
         verify(clusterMapper).updateByPrimaryKeySelective(argThat(row -> Integer.valueOf(0).equals(row.getEnabled())));
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void provisioningFailurePreservesErrorStateAndOmitsTechnicalDetails(CapturedOutput output) {
+        ReflectionTestUtils.setField(svc, "AES_KEY", "test-aes-key");
+        ClusterCreateRequest request = new ClusterCreateRequest();
+        request.setClusterName("biz");
+        request.setKubeconfig("dummy");
+        doThrow(new IllegalStateException("private-provision")).when(adminClient).provisionCluster(anyString());
+        assertThatThrownBy(() -> svc.create(request)).isInstanceOfSatisfying(CloudPlatformException.class, failure -> {
+            assertThat(failure.getCode()).isEqualTo(5000);
+            assertThat(failure.getMsg()).contains("开通").doesNotContain("private-provision");
+        });
+        verify(clusterMapper).updateByPrimaryKeySelective(
+                argThat(row -> row.getStatus() == K8sCluster.ClusterStatus.ERROR));
+        assertThat(output.getAll()).doesNotContain("private-provision");
     }
 }

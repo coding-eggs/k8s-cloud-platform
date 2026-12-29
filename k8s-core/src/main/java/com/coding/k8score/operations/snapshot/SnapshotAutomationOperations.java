@@ -90,6 +90,7 @@ public class SnapshotAutomationOperations {
                 return SnapshotProgress.WAITING;
             }
             if (run.getSnapshotCursor()==null) {
+                // 创建前先记录同名资源空列表的版本，下一轮才能创建或据此核实丢失的创建响应。
                 run.setSnapshotCursor(SnapshotCreationReceipt.cursor(resources.list(SnapshotCreationReceipt.exactName(run.getSnapshotName()))));
                 return SnapshotProgress.WAITING;
             }
@@ -98,6 +99,7 @@ public class SnapshotAutomationOperations {
             if (snapshotClass == null) {
                 throw new IllegalStateException(SnapshotRunMessages.CLASS_MISSING);
             }
+            // 核对源 PVC 所用存储类与快照类的驱动，检查通过后才发起创建。
             StorageDriverReadiness.requireSnapshotDriver(observer,
                     pvc.getSpec() == null ? null : pvc.getSpec().getStorageClassName(), snapshotClass.getDriver());
             VolumeSnapshotDTO spec = new VolumeSnapshotDTO();
@@ -108,8 +110,10 @@ public class SnapshotAutomationOperations {
             spec.setLabels(labels(run,"VolumeSnapshot",run.getSnapshotName()));
             live = resources.resource(converter.convert(spec)).create();
             run.setSnapshotUid(live.getMetadata().getUid());
+            // 取得新快照 UID 后按该 UID 写入归属凭据，防止标记同名替换对象。
             seal(live,run);
         }
+        // 已有快照需要核实原 UID 或创建回执，恢复时还会用源卷和快照类校验模板。
         run.setSnapshotUid(recover(resources.withName(run.getSnapshotName()),live,run,run.getSnapshotUid(),
                 run.getSnapshotCursor(),item -> {
                     VolumeSnapshotDTO dto=converter.revert(item);
@@ -262,6 +266,7 @@ public class SnapshotAutomationOperations {
             // 只读挂载本次恢复卷，实际读取命令由固定的 reader 模板提供。
             pod = pods.resource(readerPod(run, image)).create();
             run.setPodUid(pod.getMetadata().getUid());
+            // 用集群返回的 Pod UID 写入本次验证的归属证明，后续清理按该身份核对。
             seal(pod, run);
         }
         // 创建响应丢失时必须能从原始事件和当前规格确认身份。
@@ -326,6 +331,7 @@ public class SnapshotAutomationOperations {
     }
 
     private ObjectMeta metadata(SnapshotRun run,String kind) {
+        // 验证卷和读取 Pod 共用任务派生名，创建意图按各自的资源类型分别生成。
         return new ObjectMetaBuilder().withNamespace(namespace).withName(verificationName(run))
                 .withLabels(labels(run,kind,verificationName(run))).build();
     }
@@ -369,8 +375,10 @@ public class SnapshotAutomationOperations {
     }
 
     private <T extends HasMetadata> String recover(Resource<T> named,T live,SnapshotRun run,String uid,String cursor,Predicate<T> template) {
+        // 先按已记录的 UID 或创建回执核实资源身份，不能仅凭任务标签确认归属。
         String identity=SnapshotCreationReceipt.resolve(named,live,run,uid,cursor,template);
         if (uid==null && !owned(live,run,null)) {
+            // 恢复丢失的创建响应后，只有尚未写入有效归属证明的对象才需要补写。
             seal(live,run);
         }
         return identity;
@@ -384,14 +392,17 @@ public class SnapshotAutomationOperations {
         PodResource pods=tenant.pods().inNamespace(namespace).withName(name);
         Pod pod=pods.get();
         if (pod!=null && run.getPodUid()==null && run.getId().equals(pod.getMetadata().getLabels().get(TOKEN))) {
+            // 丢失创建结果时，须结合 Pod 自己的游标和读取模板重新核实 UID。
             run.setPodUid(SnapshotCreationReceipt.resolve(pods,pod,run,null,run.getPodCursor(),item -> readerMatches(run,item)));
         }
+        // 当前验证 Pod 仍在删除过程中时，留待下次清理再处理其挂载的卷。
         if (deleteOwned(pod,run,run.getPodUid())) {
             return false;
         }
         Resource<PersistentVolumeClaim> claims=tenant.persistentVolumeClaims().inNamespace(namespace).withName(name);
         PersistentVolumeClaim pvc=claims.get();
         if (pvc!=null && run.getPvcUid()==null && run.getId().equals(pvc.getMetadata().getLabels().get(TOKEN))) {
+            // 验证卷使用自己的创建前游标和卷申请模板核实身份，不能复用 Pod 回执。
             run.setPvcUid(SnapshotCreationReceipt.resolve(claims,pvc,run,null,run.getPvcCursor(),item -> claimMatches(run,item)));
         }
         return !deleteOwned(pvc,run,run.getPvcUid());
@@ -407,7 +418,7 @@ public class SnapshotAutomationOperations {
         return !deleteOwned(snap,run,run.getSnapshotUid());
     }
 
-    /** A manually removed or replaced snapshot cannot count toward the retention minimum. */
+    /** 只有仍属于当前任务且已就绪的快照才计入保留数量，已删除或被替换的对象不计入。 */
     public boolean isRetainedReady(SnapshotRun run) {
         GenericKubernetesResource snap=tenant.genericKubernetesResources(SNAPSHOT).inNamespace(namespace).withName(run.getSnapshotName()).get();
         return run.getSnapshotUid()!=null && owned(snap,run,run.getSnapshotUid())

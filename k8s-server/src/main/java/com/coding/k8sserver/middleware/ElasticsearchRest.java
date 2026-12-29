@@ -2,6 +2,7 @@ package com.coding.k8sserver.middleware;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.middleware.EsIndexDetailDTO;
 import com.coding.common.models.middleware.EsIndexSummaryDTO;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -84,9 +85,11 @@ final class ElasticsearchRest {
      */
     static void deleteIndex(KubernetesClient client, String namespace, String name, String index) {
         requireSingleIndexName(index);
+        // 将已校验的单个索引名编码为一个路径段，避免名称中的特殊字符改变请求路径。
         HttpResponse<String> response = send(client, namespace, name, null, "DELETE",
                 "/" + encodeSegment(index), null, BROWSE_TIMEOUT);
         if (response.statusCode() / 100 != 2) {
+            // 从 ES 拒绝响应中提取可识别的业务原因，无法识别时回退到通用提示。
             String friendly = deleteRejection(index, response.body());
             throw new CloudPlatformException(EnumResponseType.ERROR, friendly != null ? friendly
                     : rejectedMessage(response));
@@ -94,7 +97,7 @@ final class ElasticsearchRest {
     }
 
     /**
-     * ES 拒绝删除时，认得出的两种情形给出说明；认不出返回 null（调用方原样带回 ES 的错误）。
+     * ES 拒绝删除时为已识别的冲突提供处理建议，其他原因只报告 HTTP 状态。
      *
      * <ul>
      *   <li><b>受限系统索引</b>（{@code security_exception} + {@code restricted indices}）：
@@ -172,7 +175,7 @@ final class ElasticsearchRest {
     }
 
     private static String rejectedMessage(HttpResponse<String> response) {
-        return "Elasticsearch 拒绝了请求（HTTP " + response.statusCode() + "）：" + snippet(response.body());
+        return "Elasticsearch 拒绝了请求（HTTP " + response.statusCode() + "）";
     }
 
     /** 发请求、拿响应，不判状态码（交给调用方：删除要按 ES 的错误体给说明）。 */
@@ -186,11 +189,15 @@ final class ElasticsearchRest {
             throw new CloudPlatformException(EnumResponseType.ERROR,
                     "读不到 Elasticsearch 实例的 CR：" + namespace + "/" + instanceName);
         }
+        // 从当前实例的 Secret 读取内置用户口令，供本次请求认证。
         String password = password(client, namespace, instanceName);
+        // 以实际实例配置决定访问协议，浏览和管理请求沿用相同的 TLS 口径。
         boolean https = ElasticsearchMiddlewareAdapter.tlsEnabled(specOf(cr));
+        // 只有 HTTPS 连接读取 CA，缺少信任材料时不能自动切到 HTTP。
         String caPem = https ? caPemOf(client, namespace, instanceName) : null;
         String base = baseUrl(https, namespace, instanceName);
 
+        // 将实例地址和操作路径拼成请求地址，认证头使用该实例的内置账号。
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(base + path))
                 .timeout(timeout)
                 .header("Authorization", basic(ElasticsearchUserAdapter.BUILTIN, password))
@@ -202,6 +209,7 @@ final class ElasticsearchRest {
                 default -> builder.method(method, HttpRequest.BodyPublishers.ofString(
                         body == null ? "" : JSON.writeValueAsString(body), StandardCharsets.UTF_8)).build();
             };
+            // 按本次连接的 TLS 设置创建客户端，响应状态码留给各操作分别处理。
             return httpClient(https, caPem, timeout).send(request,
                     HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         } catch (CloudPlatformException e) {
@@ -211,8 +219,8 @@ final class ElasticsearchRest {
             Thread.currentThread().interrupt();
             throw new CloudPlatformException(EnumResponseType.ERROR, "Elasticsearch 请求被中断");
         } catch (Exception e) {
-            throw new CloudPlatformException(EnumResponseType.ERROR,
-                    "调用 Elasticsearch 接口失败（" + base + "）：" + e.getMessage());
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR,
+                    "调用 Elasticsearch 接口失败，请检查服务状态", e);
         }
     }
 
@@ -298,6 +306,7 @@ final class ElasticsearchRest {
         JsonNode one = body == null ? null : body.get(index);
         EsIndexDetailDTO dto = new EsIndexDetailDTO();
         dto.setName(index);
+        // 只取指定索引的映射、设置和别名，缺失的段以空 JSON 对象展示。
         dto.setMapping(pretty(one == null ? null : one.get("mappings")));
         dto.setSettings(pretty(one == null ? null : one.get("settings")));
         // 别名连同各自的 filter 原样带出：那才是「这个别名看得见哪些文档」
@@ -306,15 +315,14 @@ final class ElasticsearchRest {
     }
 
     /**
-     * `_cat/shards` → 「N 个主分片未分配：名字（原因）…」。
-     * <p>只数 {@code prirep=p} 且 {@code state=UNASSIGNED} 的行：副本没分配只是少一份冗余（yellow），
-     * 主分片没分配才是数据不可读（red），两者不能混在一起说。
+     * 逐行统计未分配的主分片，按索引汇总原因。没有符合条件的分片时返回 {@code null}。
+     * <p>只统计索引名非空白、{@code prirep=p} 且 {@code state=UNASSIGNED} 的行。
      */
     static String redSummary(JsonNode shards) {
         if (shards == null || !shards.isArray()) {
             return null;
         }
-        // 索引 → 原因（一个索引多个主分片也只点名一次）
+        int unassignedPrimaryCount = 0;
         Map<String, String> byIndex = new LinkedHashMap<>();
         for (JsonNode row : shards) {
             if (!"p".equals(text(row, "prirep")) || !"UNASSIGNED".equals(text(row, "state"))) {
@@ -324,13 +332,15 @@ final class ElasticsearchRest {
             if (index == null || index.isBlank()) {
                 continue;
             }
+            // 同一索引的多个主分片分别计数，展示时只列一次索引并保留首个原因。
+            unassignedPrimaryCount++;
             String reason = blankToNull(text(row, "unassigned.reason"));
             byIndex.putIfAbsent(index, reason == null ? "原因未知" : reason);
         }
         if (byIndex.isEmpty()) {
             return null;
         }
-        StringBuilder out = new StringBuilder().append(byIndex.size()).append(" 个主分片未分配：");
+        StringBuilder out = new StringBuilder().append(unassignedPrimaryCount).append(" 个主分片未分配：");
         int named = 0;
         for (Map.Entry<String, String> e : byIndex.entrySet()) {
             if (named == MAX_NAMED_INDICES) {
@@ -356,11 +366,6 @@ final class ElasticsearchRest {
     private static String basic(String user, String password) {
         return "Basic " + Base64.getEncoder()
                 .encodeToString((user + ":" + password).getBytes(StandardCharsets.UTF_8));
-    }
-
-    private static String snippet(String body) {
-        String oneLine = body == null ? "" : body.replaceAll("\\s+", " ").trim();
-        return oneLine.length() <= 300 ? oneLine : oneLine.substring(0, 300) + "…";
     }
 
     @SuppressWarnings("unchecked")

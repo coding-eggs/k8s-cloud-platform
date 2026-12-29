@@ -1,15 +1,22 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.k8s.dto.StorageClassDTO;
 import com.coding.platformapi.components.ReleaseSpec;
 import com.coding.platformapi.components.install.CsiNfsInstallHandler;
-import org.junit.jupiter.api.Test;
-
+import com.coding.platformapi.components.install.InstallForm;
+import com.coding.platformapi.k8s.K8sClient;
+import com.coding.platformapi.models.ComponentApplyRequest;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * nfs-csi 存储类的下发前判定：比的是**集群里实际的**存储类，不是上次成功操作的快照。
@@ -101,5 +108,17 @@ class CsiNfsStorageClassCheckTest {
         assertThat(CsiNfsInstallHandler.csiNfsStorageClassProblem(
                 release("", "/home/data/nfsdata", "Delete"), List.of()))
                 .isEqualTo("请填写 NFS 服务地址和导出目录");
+    }
+
+    @Test
+    void unavailableStorageClassBlocksInstallWithoutEchoingKubernetesError() {
+        K8sClient client = mock(K8sClient.class);
+        when(client.list(any(StorageClassDTO.class))).thenThrow(new IllegalStateException("private-storage"));
+        InstallForm form = new InstallForm(new ComponentApplyRequest("c", "csi-driver-nfs", "INSTALL", null,
+                Map.of()), "admin", null, "INSTALL", null, Map.of(), null);
+        CsiNfsInstallHandler handler = new CsiNfsInstallHandler(client);
+        assertThatThrownBy(() -> handler.configureReleases(form, null, List.of(release("nfs", "/", "Retain"))))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("存储类")
+                .hasMessageNotContaining("private-storage");
     }
 }

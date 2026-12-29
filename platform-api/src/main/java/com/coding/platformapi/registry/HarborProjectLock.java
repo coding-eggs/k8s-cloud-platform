@@ -33,6 +33,7 @@ public class HarborProjectLock {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public <T> T withLock(String clusterId, String project, Supplier<T> action) {
         try {
+            // 集群和项目共同组成锁键，同一集群同名项目的变更串行执行。
             return locks.withLock(key(clusterId, project), WAIT_TIME, action);
         } catch (DistributedLockException e) {
             throw syncFailure(project, e);
@@ -46,6 +47,7 @@ public class HarborProjectLock {
      */
     public void requireOwnership(String clusterId, String project) {
         try {
+            // 用与加锁相同的集群和项目核验锁归属，避免失锁后继续写入。
             locks.requireOwnership(key(clusterId, project));
         } catch (DistributedLockException e) {
             throw syncFailure(project, e);

@@ -1,5 +1,6 @@
 package com.coding.k8sserver.app;
 
+import com.coding.common.exception.BusinessValidationException;
 import com.coding.common.models.k8s.dto.GpuNamespaceQuota.Row;
 import com.coding.k8score.operations.core.GpuQuotaRules;
 import java.util.*;
@@ -13,7 +14,7 @@ final class AppGpuPlacement {
         Map<String, Object> labels = map(workload.get("podLabels"));
         Object existing = labels.put(GpuQuotaRules.SPEC_LABEL, row.specId());
         if (existing != null && !existing.equals(row.specId())) {
-            throw new IllegalArgumentException("GPU 规格标记冲突");
+            throw new BusinessValidationException("GPU 规格标记冲突");
         }
         workload.put("podLabels", labels);
         ArrayList<Object> tolerations = new ArrayList<Object>();

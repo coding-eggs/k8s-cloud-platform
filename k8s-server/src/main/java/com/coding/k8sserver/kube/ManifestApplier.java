@@ -1,5 +1,6 @@
 package com.coding.k8sserver.kube;
 
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.k8score.operations.ServerSideApply;
 import com.coding.k8sserver.helm.HelmResult;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
@@ -251,7 +252,8 @@ public class ManifestApplier {
         try (KubernetesClient owned = open(kubeconfig)) {
             return waitJob(owned, job, namespace, timeout);
         } catch (RuntimeException e) {
-            return new HelmResult(false, -1, "无法打开集群连接：" + message(e));
+            log.warn("等待 Job 时连接集群失败", FailureDiagnostics.diagnostic(e));
+            return HelmResult.failed("无法打开集群连接，请核对任务状态");
         }
     }
 
@@ -269,11 +271,14 @@ public class ManifestApplier {
             if (hasCondition(done, "Complete")) {
                 return new HelmResult(true, 0, "Job 已完成：" + job);
             }
-            return new HelmResult(false, 1, "Job 失败：" + job + failedReason(done));
+            // 状态正文只供内部定位。退出码 1 表示任务已结束，允许调用方回收脚本。
+            String hint = "Job 失败：" + job;
+            return new HelmResult(false, 1, hint + failedReason(done), hint);
         } catch (KubernetesClientTimeoutException e) {
-            return new HelmResult(false, -1, "等待 Job 超时（" + timeout.toSeconds() + "s）：" + job);
+            return HelmResult.failed("等待 Job 超时（" + timeout.toSeconds() + "s）：" + job);
         } catch (RuntimeException e) {
-            return new HelmResult(false, -1, "等待 Job 失败：" + message(e));
+            log.warn("等待 Job 失败 job={} ns={}", job, namespace, FailureDiagnostics.diagnostic(e));
+            return HelmResult.failed("等待 Job 失败，请核对任务状态");
         }
     }
 
@@ -282,6 +287,7 @@ public class ManifestApplier {
         try (KubernetesClient owned = open(kubeconfig)) {
             return jobLogs(owned, job, namespace);
         } catch (RuntimeException e) {
+            log.debug("获取 Job 日志时连接集群失败", FailureDiagnostics.diagnostic(e));
             return "";
         }
     }
@@ -301,7 +307,7 @@ public class ManifestApplier {
                             .tailingLines(LOG_TAIL_LINES).getLog())
                     .orElse("");
         } catch (RuntimeException e) {
-            log.debug("取 Job 日志失败 job={} ns={}: {}", job, namespace, e.getMessage());
+            log.debug("取 Job 日志失败 job={} ns={}", job, namespace, FailureDiagnostics.diagnostic(e));
             return "";
         }
     }

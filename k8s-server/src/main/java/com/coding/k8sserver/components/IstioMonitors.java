@@ -1,5 +1,7 @@
 package com.coding.k8sserver.components;
 
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResourceList;
 import io.fabric8.kubernetes.api.model.HasMetadata;
@@ -73,7 +75,8 @@ public final class IstioMonitors {
         Deployment gateway = client.apps().deployments().inNamespace(NS).withName(GATEWAY).get();
         if (!belongsTo(gateway, GATEWAY)) {
             if (installingIstio) {
-                throw new IllegalStateException("未找到平台 Helm release 的 external-gateway Deployment");
+                throw new CloudPlatformException(EnumResponseType.ERROR,
+                        "未找到平台 Helm release 的 external-gateway Deployment");
             }
             return null;
         }
@@ -85,17 +88,23 @@ public final class IstioMonitors {
         boolean services = crds.withName("servicemonitors.monitoring.coreos.com").get() != null;
         OwnerReference istiod = null;
         if (pods || services) {
+            // 两类采集规则均可能引用 istiod，先核对其 Service 的 Helm 发布归属。
             istiod = owner(client.services().inNamespace(NS).withName("istiod").get(), "istiod");
         }
         if (pods) {
+            // 入口 PodMonitor 归属网关 Deployment，使用实际 UID 建立属主引用。
             ensure(client, Rule.INGRESS, owner(gateway, GATEWAY));
             NonNamespaceOperation<DaemonSet, DaemonSetList, Resource<DaemonSet>> daemonSets =
                     client.apps().daemonSets().inNamespace(NS);
+            // 核对 CNI DaemonSet 的发布归属后，将其设为对应 PodMonitor 的属主。
             ensure(client, Rule.CNI, owner(daemonSets.withName("istio-cni-node").get(), "istio-cni"));
+            // ztunnel 采集规则绑定自身 DaemonSet 的 UID，独立于 CNI 规则。
             ensure(client, Rule.ZTUNNEL, owner(daemonSets.withName("ztunnel").get(), "ztunnel"));
+            // Waypoint 的 PodMonitor 使用前面核实的 istiod Service 作为属主。
             ensure(client, Rule.WAYPOINT, istiod);
         }
         if (services) {
+            // 仅在集群已提供 ServiceMonitor 时维护 istiod 的服务采集规则。
             ensure(client, Rule.ISTIOD, istiod);
         }
         if (pods && services) {
@@ -103,7 +112,7 @@ public final class IstioMonitors {
         }
         String missing = !pods && !services ? "PodMonitor 和 ServiceMonitor" : (!pods ? "PodMonitor" : "ServiceMonitor");
         if (!installingIstio) {
-            throw new IllegalStateException("Prometheus 安装后缺少 " + missing + " CRD");
+            throw new CloudPlatformException(EnumResponseType.ERROR, "Prometheus 安装后缺少 " + missing + " CRD");
         }
         return "缺少 " + missing + " CRD，待平台安装 Prometheus 后补建采集规则";
     }
@@ -114,7 +123,7 @@ public final class IstioMonitors {
 
     private static OwnerReference owner(HasMetadata resource, String release) {
         if (!belongsTo(resource, release)) {
-            throw new IllegalStateException("缺少 Istio 采集规则属主，release=" + release);
+            throw new CloudPlatformException(EnumResponseType.ERROR, "缺少 Istio 采集规则属主，release=" + release);
         }
         return new OwnerReferenceBuilder().withApiVersion(resource.getApiVersion()).withKind(resource.getKind())
                 .withName(resource.getMetadata().getName()).withUid(resource.getMetadata().getUid()).build();
@@ -171,7 +180,8 @@ public final class IstioMonitors {
                     || !(endpoints.get(0) instanceof Map<?, ?> previous)
                     || !(rule.port.equals(previous.get("port")) || (rule == Rule.INGRESS && "metrics".equals(previous.get("port"))))
                     || !rule.path.equals(previous.get("path") == null ? "/metrics" : previous.get("path"))) {
-                throw new IllegalStateException("同名 " + result.getKind() + " " + NS + "/" + rule.name + " 有其他归属或采集配置，请核对");
+                throw new CloudPlatformException(EnumResponseType.ERROR,
+                        "同名 " + result.getKind() + " " + NS + "/" + rule.name + " 有其他归属或采集配置，请核对");
             }
             metadata = new ObjectMetaBuilder(meta);
             result.getAdditionalProperties().putAll(existing.getAdditionalProperties());

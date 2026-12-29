@@ -210,6 +210,7 @@ public class SnapshotAutomationService {
     @Transactional
     public void pause(Request q) {
         PlatformTenantNamespace scope = scope(q,"tenant:volumesnapshot:plan");
+        // 锁住计划后比对命名空间分配 ID，其他分配的计划统一按不存在处理。
         SnapshotPlan plan = records.lockPlan(q.id());
         if (plan==null || !scope.getId().equals(plan.getAllocationId())) {
             throw invalid("快照计划不存在");
@@ -283,13 +284,16 @@ public class SnapshotAutomationService {
     /** 按当前登录视图检查操作权限，再按请求中的租户、集群和命名空间查找有效分配。 */
     private PlatformTenantNamespace scope(Request q,String permission) {
         String hat=auth.hatTenantId();
+        // 租户视图必须与所选租户一致，没有租户身份时只允许平台视图继续。
         if (auth.current()==null || !has(auth.current().getUsername()) || !has(q.tenantId()) ||
                 (hat==null ? !auth.isPlatformSide() : !Objects.equals(hat,q.tenantId()))) {
             throw invalid("租户身份与所选空间不匹配");
         }
+        // 按当前账号及其登录视图检查权限，请求指定的目标租户不能替代调用者身份。
         if (!rights.permissions(auth.current().getUsername(),hat).contains(permission)) {
             throw invalid("无当前身份所需的快照权限");
         }
+        // 权限通过后按目标租户、集群和空间核对有效分配，过期或停止的分配不能使用。
         PlatformTenantNamespace row = allocations.selectByTenantClusterNs(q.tenantId(),q.clusterId(),q.namespace());
         if (row==null) {
             throw invalid("命名空间未分配、已过期或已停止");

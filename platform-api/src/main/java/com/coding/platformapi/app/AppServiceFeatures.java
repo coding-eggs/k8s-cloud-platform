@@ -45,6 +45,7 @@ public final class AppServiceFeatures {
         if (desired.get("port") != null && Boolean.TRUE.equals(desired.get("metricsEnabled"))) {
             out.add(SERVICE_MONITOR);
         }
+        // 以未接入观测为基线，分别判定当前配置需要的采集和日志能力。
         addOtel(out, OtelInjection.Usage.OFF, otelUsage(desired));
         if ("ambient".equals(dataplaneMode(desired)) || waypointName(desired) != null) {
             out.add(AMBIENT_MESH);
@@ -57,12 +58,16 @@ public final class AppServiceFeatures {
 
     /** 共享旗标的功能分别比较，避免旧功能掩盖新开启的功能。 */
     public static Set<String> newlyEnabled(Map<String, Object> before, Map<String, Object> after) {
+        // 从目标配置的全部依赖出发，缺少对比基线时直接使用这份集合。
         Set<String> out = new LinkedHashSet<>(required(after));
         if (before == null || after == null) {
             return out;
         }
+        // 排除修改前已依赖的组件，再单独核对共用组件的功能变化。
         out.removeAll(required(before));
+        // 按采集方式比较前后配置，避免已有采集能力掩盖本次新开的日志功能。
         addOtel(out, otelUsage(before), otelUsage(after));
+        // 切换到具体的 waypoint 或新启用 ambient 时，都要重新校验网格能力。
         String wp = waypointName(after);
         if ((wp != null && !wp.equals(waypointName(before)))
                 || ("ambient".equals(dataplaneMode(after)) && !"ambient".equals(dataplaneMode(before)))) {

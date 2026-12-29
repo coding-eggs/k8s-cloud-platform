@@ -30,6 +30,7 @@ public class CurrentUserQuery {
     /** 读取当前登录用户的信息。 */
     public TokenUserInfo me() {
         TokenUserInfo t = currentOrThrow();
+        // 用当前用户名和令牌中的租户范围重新解析权限，平台视图不传租户标识。
         t.setPermissions(permissionResolver.resolve(t.getUsername(), hatTenantId(t)));
         // 切回平台的资格单独按平台角色查询，当前权限列表仍按令牌中的租户上下文解析。
         if (t.getTenantInfo() != null) {

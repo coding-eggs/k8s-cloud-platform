@@ -72,6 +72,8 @@ class WorkloadServiceActionsTest {
         r.setTenantId("t1");
         r.setClusterId("c1");
         r.setNamespace("team-a");
+        r.setKind("statefulset");
+        r.setUid("web-uid");
         r.setRevision(revision);
         return r;
     }
@@ -110,25 +112,27 @@ class WorkloadServiceActionsTest {
                 .isInstanceOf(CloudPlatformException.class)
                 .hasMessageContaining("版本");
 
-        verify(workloadClient, never()).rollback(anyString(), any(), any(), any(), any());
+        verify(workloadClient, never()).rollback(anyString(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
     void rollback_passes_target_revision_through() {
-        when(workloadClient.rollback(anyString(), any(), any(), any(), any())).thenReturn(new WorkloadDTO());
+        when(workloadClient.rollback(anyString(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(new WorkloadDTO());
 
         svc.rollback("web", rollbackRequest(3L));
 
-        verify(workloadClient).rollback("web", "t1", "c1", "team-a", 3L);
+        verify(workloadClient).rollback("web", "t1", "c1", "team-a", "statefulset", "web-uid", 3L);
     }
 
     @Test
     void revisions_returns_what_the_cluster_says() {
         WorkloadRevisionDTO r = new WorkloadRevisionDTO();
         r.setRevision(2L);
-        when(workloadClient.revisions(anyString(), any(), any(), any())).thenReturn(List.of(r));
+        when(workloadClient.revisions(anyString(), any(), any(), any(), any(), any())).thenReturn(List.of(r));
 
-        assertThat(svc.revisions("web", "t1", "c1", "team-a")).extracting(WorkloadRevisionDTO::getRevision)
+        assertThat(svc.revisions("web", "t1", "c1", "team-a", "statefulset", "web-uid"))
+                .extracting(WorkloadRevisionDTO::getRevision)
                 .containsExactly(2L);
     }
 }

@@ -9,6 +9,9 @@ import com.coding.data.models.system.PlatformRegistryProject;
 import com.coding.platformapi.credential.CredentialSecret;
 import com.coding.platformapi.k8s.K8sLifecycleClient;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -18,7 +21,9 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -164,5 +169,37 @@ class RegistryPullSecretServiceTest {
                 eq(RegistryPullSecretService.SECRET_NAME), anyString());
         verify(k8s).ensureRegistryPullSecret(eq("c1"), eq("ns-b"),
                 eq(RegistryPullSecretService.SECRET_NAME), anyString());
+    }
+
+    /** 单租户读取失败、单空间下发失败都要继续下一项，明细仅保留范围和操作。 */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void resyncKeepsPartialSuccessAndProtectsFailureDetails(CapturedOutput output) {
+        when(allocations.listByCluster("c1")).thenReturn(List.of(
+                allocation("t1", "skip"), allocation("t2", "bad"), allocation("t2", "good")));
+        when(projects.selectByClusterAndTenant("c1", "t1")).thenThrow(new IllegalArgumentException("r12-private-sql"));
+        when(projects.selectByClusterAndTenant("c1", "t2")).thenReturn(robotProject("robot", "READY"));
+        when(credentials.selectById("robot")).thenReturn(credential("robot", "harbor.example.com"));
+        resolveReturns("robot", "user", "r12-private-secret");
+        doThrow(new IllegalStateException("r12-private-response")).when(k8s)
+                .ensureRegistryPullSecret(eq("c1"), eq("bad"), anyString(), anyString());
+
+        RegistryPullSecretService.ResyncResult result = service.resyncCluster("c1");
+
+        assertThat(result.applied()).isOne();
+        assertThat(result.failed()).isEqualTo(2);
+        assertThat(result.failures()).satisfiesExactly(
+                read -> assertThat(read).contains("t1", "凭据读取失败").doesNotContain("r12-private"),
+                write -> assertThat(write).contains("t2/bad", "下发失败").doesNotContain("r12-private"));
+        verify(k8s, never()).ensureRegistryPullSecret(anyString(), eq("skip"), anyString(), anyString());
+        verify(k8s).ensureRegistryPullSecret(eq("c1"), eq("good"), anyString(), anyString());
+        assertThat(output.getAll()).doesNotContain("r12-private");
+    }
+
+    private PlatformTenantNamespace allocation(String tenantId, String namespace) {
+        PlatformTenantNamespace row = new PlatformTenantNamespace();
+        row.setTenantId(tenantId);
+        row.setNamespace(namespace);
+        return row;
     }
 }

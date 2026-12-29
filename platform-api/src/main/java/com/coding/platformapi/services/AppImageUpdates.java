@@ -1,17 +1,18 @@
 package com.coding.platformapi.services;
 
 import com.coding.common.components.cache.RedisJsonCache;
+import com.coding.platformapi.outbound.BoundedQueryExecutor.Deadline;
 import com.coding.platformapi.registry.RegistrySuggestExecutor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.type.TypeReference;
 
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
 
 /**
  * 应用页的「有新版本」提示：对每个已发布服务问一次镜像仓库「线上 tag 之后有没有更晚推送的 tag」。
@@ -20,15 +21,13 @@ import java.util.concurrent.Callable;
  * 概览接口在发布进行时每几秒轮询一次，而 Harbor 是外部系统（连接 5s + 读 10s 才超时）。
  * 如果每次轮询、每个服务都实打实问一次 Harbor，一个挂掉的 Harbor 会把整个应用页拖死。三层约束：
  * <ol>
- *   <li><b>共享 TTL 缓存</b>（{@link #TTL}）：键 = 租户 + 仓库 + 线上 tag。TTL 内同一键最多问一次 Harbor，
- *       多个服务用同一镜像、多个浏览器同时在看，也只问一次；</li>
- *   <li><b>失败也缓存</b>（存空串）：Harbor 不可达时 TTL 内不再重试，而不是每次轮询重试一遍；</li>
- *   <li><b>冷缓存的总等待有上限</b>：未命中的查询并发跑，共用 {@link RegistrySuggestExecutor} 的 3 秒预算，
- *       超时按「没有新版本」处理。</li>
+ *   <li><b>共享 TTL 缓存</b>的键包括租户、仓库和线上 tag。同一实例内，授权相同的并发轮询共享在途查询。</li>
+ *   <li>确认没有更新或仓库调用报错时缓存空串，减少下一次轮询的压力。</li>
+ *   <li>超时、中断或停机时只返回已完成的结果，不把没查完的镜像缓存为没有新版本。</li>
  * </ol>
  * 代价是新 tag 最多晚一个 TTL 出现 —— 这是提示不是门禁，手填 tag 与发布都不依赖它。
  *
- * <p>租户可见性不在这里实现：{@link RegistryService#newerTag} 只用调用者可见的连接。
+ * <p>{@link RegistryService#newerTag(String, String, String, Deadline)} 只使用当前租户可见的连接。
  * 缓存键带租户，避免 A 租户缓存下来的结果被 B 租户读到。
  */
 @Slf4j
@@ -84,35 +83,25 @@ public class AppImageUpdates {
             keyOfService.put(e.getKey(), key);
         }
 
+        Deadline deadline = executor.deadline();
+        // 先批量读取已缓存的提示，未命中的镜像共享本次轮询的剩余时间。
         Map<String, String> resolved = new LinkedHashMap<>(
                 cache.getMany(byKey.keySet(), new TypeReference<String>() { }));
-        List<String> missKeys = byKey.keySet().stream().filter(k -> !resolved.containsKey(k)).toList();
-        if (!missKeys.isEmpty()) {
-            List<Callable<List<String>>> tasks = new ArrayList<>();
-            for (String k : missKeys) {
-                Probe p = byKey.get(k);
-                tasks.add(() -> {
-                    try {
-                        String tag = registry.newerTag(p.imageRepo(), p.liveTag(), hatTenantId);
-                        return tag == null ? List.<String>of() : List.of(tag);
-                    } catch (RuntimeException e) {
-                        // 一行、不带堆栈；结果按「没有新版本」缓存，TTL 内不再重试
-                        log.warn("新版本提示：查询镜像仓库失败 repo={}（{} 内不再重试）：{}",
-                                p.imageRepo(), TTL, e.getMessage());
-                        return List.<String>of();
-                    }
-                });
+        Map<String, Callable<List<String>>> tasks = new LinkedHashMap<>();
+        byKey.forEach((key, probe) -> {
+            if (!resolved.containsKey(key)) {
+                tasks.put(key, () -> lookup(probe, hatTenantId, deadline));
             }
-            List<List<String>> results = executor.allOf(tasks);
+        });
+        if (!tasks.isEmpty()) {
+            // 未完成的键不会出现在结果中，不向本次没有拿到结论的镜像写入两分钟的空缓存。
+            Map<String, List<String>> completed = executor.query(hatTenantId, tasks, deadline);
             Map<String, String> toStore = new LinkedHashMap<>();
-            for (int i = 0; i < missKeys.size(); i++) {
-                List<String> r = results.get(i);
-                // 失败 / 超时 / 没有新版本 在执行器里都是空列表 —— 一律存占位，TTL 内不再问
-                String value = r.isEmpty() ? NONE : r.get(0);
-                resolved.put(missKeys.get(i), value);
-                toStore.put(missKeys.get(i), value);
+            completed.forEach((key, tags) -> toStore.put(key, tags.isEmpty() ? NONE : tags.getFirst()));
+            resolved.putAll(toStore);
+            if (!toStore.isEmpty()) {
+                cache.setMany(toStore, TTL);
             }
-            cache.setMany(toStore, TTL);
         }
 
         Map<String, String> out = new LinkedHashMap<>();
@@ -123,5 +112,20 @@ public class AppImageUpdates {
             }
         });
         return out;
+    }
+
+    /** 普通故障沿用负缓存。取消和超时没有查询结论，由执行器从本批结果中排除。 */
+    private List<String> lookup(Probe probe, String tenantId, Deadline deadline) {
+        try {
+            String tag = registry.newerTag(probe.imageRepo(), probe.liveTag(), tenantId, deadline);
+            deadline.check();
+            return tag == null ? List.of() : List.of(tag);
+        } catch (CancellationException cancelled) {
+            throw cancelled;
+        } catch (RuntimeException failure) {
+            deadline.check();
+            log.warn("新版本提示查询镜像仓库失败，{} 内不再重试，异常类型={}", TTL, failure.getClass().getSimpleName());
+            return List.of();
+        }
     }
 }

@@ -1,5 +1,6 @@
 package com.coding.platformapi.middleware;
 
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.platformapi.models.ObjectStorageBucketRef;
 import com.coding.platformapi.services.ObjectStorageService;
 import lombok.extern.slf4j.Slf4j;
@@ -23,7 +24,7 @@ public final class MiddlewareBuckets {
             ref.setBucketId(bucketId);
             objectStorage.deleteBucket(ref, operator);
         } catch (RuntimeException e) {
-            log.warn("删除 Milvus 对象存储桶 {} 失败（需在对象存储页手工清理）：{}", bucketId, e.getMessage());
+            log.warn("删除 Milvus 对象存储桶 {} 失败（需在对象存储页手工清理）", bucketId, FailureDiagnostics.diagnostic(e));
         }
     }
 }

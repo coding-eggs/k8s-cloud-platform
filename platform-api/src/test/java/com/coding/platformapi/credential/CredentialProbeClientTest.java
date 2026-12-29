@@ -1,7 +1,11 @@
 package com.coding.platformapi.credential;
 
 import com.coding.platformapi.outbound.OutboundProxy;
+import java.io.IOException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -129,5 +133,23 @@ class CredentialProbeClientTest {
 
     private static String base64(String s) {
         return Base64.getEncoder().encodeToString(s.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** 同时保护原始 URL、传输异常和底层原因，保留格式错误与连接失败的区别。 */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void connectionFailuresNeverEchoInput(CapturedOutput output) {
+        ProbeResult malformed = client.probeGit("https://bad host/r12-private-repo", "ci", "r12-private-token");
+        assertThat(malformed.message()).contains("地址格式").doesNotContain("r12-private");
+        String url = "https://example.invalid/v2/?key=r12-private-query";
+        server.expect(requestTo(url)).andRespond(request -> {
+            throw new IOException("r12-private-response", new IllegalStateException("r12-private-cause"));
+        });
+
+        ProbeResult result = client.probeRegistry(url, "ci", "r12-private-token");
+        assertThat(result.ok()).isFalse();
+        assertThat(result.message()).contains("网络不可达").doesNotContain("r12-private", "example.invalid");
+        assertThat(output.getAll()).doesNotContain("r12-private", "example.invalid");
+        server.verify();
     }
 }

@@ -1,5 +1,6 @@
 package com.coding.k8sserver.app;
 
+import com.coding.common.exception.BusinessValidationException;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.app.AppGatewayHttps;
@@ -63,6 +64,7 @@ public final class AppWorkloadValues {
             throw new CloudPlatformException(EnumResponseType.ERROR, "请填写镜像：" + node.getKey());
         }
         boolean worker = "WORKER".equalsIgnoreCase(node.getKind());
+        // 先拒绝缺少 Secret 名称的引用，避免在分组时误当作普通变量。
         assertSecretRefs(params, node.getKey());
         String mode = worker ? "worker" : "service";
 
@@ -75,8 +77,11 @@ public final class AppWorkloadValues {
         workload.put("replicas", num(params.get("replicas"), 1));
         workload.put("command", strings(params.get("command")));
         workload.put("args", strings(params.get("args")));
+        // 在用户填写的明文变量之后追加依赖提供的普通值。
         List<Map<String, Object>> env = mergedEnv(params, inject);
+        // 将用户和依赖的凭据统一为 Secret 名称和键，模板无需接收口令原文。
         List<Map<String, Object>> secretEnv = mergedSecretEnv(params, inject);
+        // 单独保留引用其他变量的拼接值，容器中要等被引用的变量定义后才能展开。
         List<Map<String, Object>> inlineEnv = inlineEnv(inject);
         workload.put("env", env);
         workload.put("secretEnv", secretEnv);
@@ -87,12 +92,17 @@ public final class AppWorkloadValues {
         // 只覆盖「会进容器的配置」，不含 revision：revision 每次发布都变，会让没改配置的发布也滚动。
         // 配置文件以 subPath 挂载，ConfigMap 改了容器里也不会更新，必须靠这个哈希滚动 Pod
         workload.put("configHash", configHash(env, secretEnv, inlineEnv, files));
+        // 从节点参数中识别 GPU 请求，后续按请求的规格核对已生效额度。
         AppGpuRequest gpu = AppGpuRequest.from(params);
+        // GPU 规格匹配时，按额度对应的资源键把卡数写入主容器 limits。
         workload.put("resources", resources(params, gpu, approved));
+        // 仅后台进程或未启用持久化的服务可以按请求先释放 GPU 再更新。
         if (gpu != null && gpu.releaseFirst() && (worker || !bool(params.get("persistenceEnabled")))) {
             workload.put("gpuReleaseFirst", true);
         }
+        // 后台进程即使带有持久化参数，也不会启用此处的持久卷配置。
         workload.put("persistence", persistence(params, worker));
+        // 没有指定内存目标时用 0，模板据此省略该伸缩指标。
         workload.put("autoscaling", autoscaling(params));
         // 默认开：HTTP 服务需要探针；非 HTTP 服务由用户在节点里关掉
         workload.put("probe", Map.of(
@@ -103,32 +113,37 @@ public final class AppWorkloadValues {
                 "enabled", bool(params.get("metricsEnabled")),
                 "path", strOrDefault(params.get("metricsPath"), "/metrics")));
         // 通用注入参数（platform-api 由 desired.otel / desired.mesh 翻译而来，这里只透传，不做业务判断）。
-        // 不进 configHash：都在 Pod 模板 / Service 上，改了自然滚动；进哈希会让存量服务升级时无谓重启
+        // 这些字段直接体现在 Pod 模板或 Service 中，单独修改 Service 标签不应改变 Pod 的配置摘要。
         workload.put("podAnnotations", stringMap(params.get("podAnnotations")));
         workload.put("podLabels", stringMap(params.get("podLabels")));
         workload.put("serviceLabels", stringMap(params.get("serviceLabels")));
         workload.put("extraEnv", nameValues(params.get("extraEnv")));
-        // 调度：nodeSelector / tolerations 原样透传；affinity 与卷由 platform-api 翻成 K8s 原生结构后再给
+        // 节点选择和容忍项在这里整理，亲和性与卷使用 API 传入的 Kubernetes 结构。
         workload.put("nodeSelector", stringMap(params.get("nodeSelector")));
+        // 补齐默认操作符，空键只保留 Exists 类型的容忍项。
         workload.put("tolerations", tolerations(params));
         workload.put("affinity", params.get("podAffinity") instanceof Map<?, ?> a ? a : Map.of());
         if (gpu != null) {
+            // 已有调度条件组装完成后，再叠加获批 GPU 规格的节点限制。
             AppGpuPlacement.constrain(workload, approved);
         }
         workload.put("extraVolumes", maps(params.get("podVolumes")));
         workload.put("extraVolumeMounts", maps(params.get("podVolumeMounts")));
         String logMountDir = str(params.get("logMountDir"));
         workload.put("logVolume", Map.of("enabled", !logMountDir.isBlank(), "mountDir", logMountDir));
+        // 后台进程不暴露服务，即使参数中保留了原来的暴露方式也按 none 处理。
         String exposeType = worker ? "none" : strOrDefault(params.get("expose"), "none").toLowerCase();
         workload.put("expose", Map.of(
                 "type", exposeType,
                 "port", num(params.get("port"), 8080),
-                // 0 = 由集群自动分配；只在 nodeport 时有意义
+                // 非 NodePort 模式固定传 0，NodePort 模式缺少分配端口时还会被业务清单校验拒绝。
                 "nodePort", "nodeport".equals(exposeType) ? num(params.get("nodePort"), 0) : 0,
                 // Service 端口名：Istio 按端口名判协议，TCP 服务若叫 http 会被 waypoint 当 HTTP 解析（内部灰度设计 §4.4）
                 "portName", "tcp".equals(str(params.get("protocol")).toLowerCase()) ? "tcp" : "http"));
 
+        // 外部路由需同时指定监听集合和监听器名称，后台进程不生成路由。
         workload.put("route", route(params, worker));
+        // 内部网格路由还要求灰度配置有效，父资源为本服务的 Service。
         workload.put("meshRoute", meshRoute(params, worker));
 
         Map<String, Object> app = new LinkedHashMap<>();
@@ -153,13 +168,14 @@ public final class AppWorkloadValues {
         if (!("http".equals(kind) || "tcp".equals(kind)) || parentName.isBlank() || sectionName.isBlank()) {
             return Map.of("enabled", false);
         }
+        // 以服务端口构建后端，灰度参数按 HTTP 与 TCP 各自的条件转换。
         LinkedHashMap<String, Object> route = new LinkedHashMap<String, Object>(Map.of("enabled", true, "kind", kind, "parentName", parentName,
                 "sectionName", sectionName, "port", num(params.get("port"), 8080),
                 "canary", canary(r.get("canary"), "tcp".equals(kind))));
         // 域名由 Istio 组件管理的 HTTPS 监听限制，切换域名时无需重新发布应用。
         if (r.get("pathPrefix") != null) {
             if (!"http".equals(kind) || !(r.get("pathPrefix") instanceof String raw)) {
-                throw new IllegalArgumentException("路径前缀仅适用于 HTTPRoute，且必须为字符串");
+                throw new BusinessValidationException("路径前缀仅适用于 HTTPRoute，且必须为字符串");
             }
             String prefix = AppGatewayHttps.pathPrefix(raw);
             if (prefix != null) {
@@ -247,6 +263,7 @@ public final class AppWorkloadValues {
     private static String configHash(List<Map<String, Object>> env, List<Map<String, Object>> secretEnv,
                                      List<Map<String, Object>> inlineEnv, List<Map<String, Object>> files) {
         StringBuilder sb = new StringBuilder();
+        // 三类变量分组并按固定顺序参与摘要，区分明文、Secret 引用和拼接值。
         append(sb, "env", env);
         append(sb, "secretEnv", secretEnv);
         append(sb, "inlineEnv", inlineEnv);
@@ -304,6 +321,7 @@ public final class AppWorkloadValues {
             if (!bool(e.get("secret"))) {
                 continue;
             }
+            // 用户未指定 Secret 键时，按环境变量名读取对应条目。
             out.add(Map.of(
                     "name", str(e.get("name")),
                     "secretName", str(e.get("secretName")),
@@ -410,7 +428,7 @@ public final class AppWorkloadValues {
         limits.put("memory", strOrDefault(params.get("memoryLimit"), "1Gi"));
         if (gpu != null) {
             if (approved == null || !gpu.specId().equals(approved.specId())) {
-                throw new IllegalArgumentException("主容器 GPU 规格尚无已生效额度：" + gpu.specId());
+                throw new BusinessValidationException("主容器 GPU 规格尚无已生效额度：" + gpu.specId());
             }
             limits.put(approved.resourceKey(), Integer.toString(gpu.cards()));
         }

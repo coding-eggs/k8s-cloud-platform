@@ -3,6 +3,7 @@ package com.coding.platformapi.services;
 import com.coding.common.components.cache.RedisJsonCache;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.k8s.dto.StorageClassProvisionerDTO;
 import com.coding.common.models.middleware.EsIndexDetailDTO;
 import com.coding.common.models.middleware.EsIndexSummaryDTO;
@@ -545,12 +546,14 @@ public class MiddlewareService {
             MiddlewareCreateRequestDTO dto = createRequest(req, instance);
             // 追加此次授权的产品字段，存储密钥只随创建请求下发。
             prepared.configureCreate(dto);
+            // 为本次创建请求生成初始口令，实例规格台账不写入这个值。
             dto.setPassword(randomPassword());
             dto.setTenantId(target.tenantId());
             // 选用平台镜像源时按当前集群的镜像仓库改写。
             applyImageRegistry(dto, instance.getClusterId(), req.getImageSource());
             // 下发后仅明确的业务拒绝可判为创建失败，回执缺失时保留实例供核对。
             k8sCalled = true;
+            // 显式检查执行面回执，缺少确认时不能按创建成功处理。
             requireAcknowledged(client.create(req.getCode(), dto));
         } catch (RuntimeException failure) {
             // 先回收可确认尚未使用的资源，记账异常不能阻止这一步。
@@ -561,8 +564,10 @@ public class MiddlewareService {
                 markCreateFailed(instance, failure);
             }
             if (op != null) {
+                // 下发结果不明确时记录待核对状态，明确失败时只写入可展示的业务提示。
                 finish(op, uncertain ? UNKNOWN_STATUS : "FAILED",
-                        uncertain ? "创建结果未确认，请先核对实例状态" : failure.getMessage());
+                        uncertain ? "创建结果未确认，请先核对实例状态"
+                                : FailureDiagnostics.businessMessage(failure, "中间件实例创建失败"));
             }
             throw failure;
         }
@@ -724,7 +729,7 @@ public class MiddlewareService {
     /** 明确创建失败时将已插入的台账标记失败并软删除。 */
     private void markCreateFailed(PlatformMiddlewareInstance instance, RuntimeException failure) {
         instance.setStatus("FAILED");
-        instance.setMessage(failure.getMessage());
+        instance.setMessage(FailureDiagnostics.businessMessage(failure, "中间件实例创建失败"));
         instance.setUpdatedAt(new Date());
         instance.setDeletedAt(new Date());
         instances.updateById(instance);
@@ -754,14 +759,16 @@ public class MiddlewareService {
      * 集群读失败不整体失败 —— 台账和连接方式仍然有值，实时部分留空并带原因。
      */
     public MiddlewareInstanceDetail detail(String instanceId, String tenantId) {
+        // 先确认调用者能访问目标实例，后续用台账中的位置查询实际状态。
         PlatformMiddlewareInstance instance = requireInstance(instanceId, tenantId);
-        // 台账的 status 只在创建时写过 CREATING，之后没人回写（列表是每次现读的）。
-        // 详情页也必须现读一次，否则实例已经跑起来了还显示「创建中」。
+        // 创建时保存的状态不足以反映当前就绪情况，详情和列表都按集群实时结果刷新。
         refreshGroup(List.of(instance));
+        // 关联应用名称供详情展示，实例是否就绪仍以实时查询结果为准。
         fillAppNames(List.of(instance));
         MiddlewareInstanceDetail out = new MiddlewareInstanceDetail();
         out.setInstance(instance);
         out.setSpec(parseSpec(instance.getSpecJson()));
+        // 复用连接查询入口，按实例归属和产品定义生成连接说明。
         out.setConnection(connection(instanceId, tenantId));
         try {
             MiddlewareDetailRequestDTO req = new MiddlewareDetailRequestDTO();
@@ -773,7 +780,8 @@ public class MiddlewareService {
             req.setTenantId(instance.getTenantId());
             out.setLive(client.detail(instance.getCode(), req));
         } catch (RuntimeException e) {
-            out.setLiveError(e.getMessage());
+            log.warn("中间件实例实时状态读取失败", FailureDiagnostics.diagnostic(e));
+            out.setLiveError(FailureDiagnostics.businessMessage(e, "读取中间件实时状态失败，请检查集群连接"));
         }
         return out;
     }
@@ -802,6 +810,7 @@ public class MiddlewareService {
      */
     public List<EsIndexSummaryDTO> indices(String instanceId, String tenantId) {
         PlatformMiddlewareInstance instance = requireIndexableInstance(instanceId, tenantId);
+        // 从已校验的实例构造查询目标，交给对应产品返回索引列表。
         return client.indices(instance.getCode(), indexRequest(instance));
     }
 
@@ -1004,7 +1013,9 @@ public class MiddlewareService {
             // 只有执行面明确确认后才回写 IK、指标和 Kibana。
             requireAcknowledged(client.scale(instance.getCode(), dto));
         } catch (RuntimeException e) {
-            finish(op, e instanceof MiddlewareResultUnknownException ? UNKNOWN_STATUS : "FAILED", e.getMessage());
+            // 区分缺少执行确认和明确失败两种结果，已确认的台账回写另行处理。
+            finish(op, e instanceof MiddlewareResultUnknownException ? UNKNOWN_STATUS : "FAILED",
+                    FailureDiagnostics.businessMessage(e, "中间件规格调整失败，请核对实例状态"));
             throw e;
         }
         // 集群已确认。后续只核对并同步台账，任何回写异常都不得重新下发或改报集群执行失败。
@@ -1020,6 +1031,7 @@ public class MiddlewareService {
     private MiddlewareScaleRequestDTO scaleRequest(MiddlewareScaleRequest req, PlatformMiddlewareInstance instance,
                                                   Map<String, Object> spec, String tenantId, boolean enableMetrics) {
         MiddlewareScaleRequestDTO dto = new MiddlewareScaleRequestDTO();
+        // 读取创建快照中的镜像来源，扩容时仍按原有选择解析集群仓库。
         applyImageRegistry(dto, instance.getClusterId(), text(spec.get("imageSource")));
         dto.setClusterId(instance.getClusterId());
         dto.setCode(instance.getCode());
@@ -1199,7 +1211,9 @@ public class MiddlewareService {
             instance.setDeletedAt(new Date());
             instances.updateById(instance);
         } catch (RuntimeException e) {
-            finish(op, e instanceof MiddlewareResultUnknownException ? UNKNOWN_STATUS : "FAILED", e.getMessage());
+            // 删除回执不明确时保留待核对状态，避免把未知结果报告为明确失败。
+            finish(op, e instanceof MiddlewareResultUnknownException ? UNKNOWN_STATUS : "FAILED",
+                    FailureDiagnostics.businessMessage(e, "中间件删除失败，请核对实例状态"));
             throw e;
         }
         // 已完成的集群操作不因后续记账异常改报执行失败。
@@ -1275,6 +1289,7 @@ public class MiddlewareService {
         if (instance == null || instance.getDeletedAt() != null) {
             return "DELETED";
         }
+        // 单实例查询复用批量刷新逻辑，远端查询失败或缺少该实例时仍返回台账状态。
         refreshGroup(List.of(instance));
         return instance.getStatus();
     }

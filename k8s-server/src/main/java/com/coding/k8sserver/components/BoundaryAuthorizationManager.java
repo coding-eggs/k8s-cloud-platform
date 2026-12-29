@@ -66,9 +66,8 @@ public class BoundaryAuthorizationManager implements AuthorizationManager<Reques
 
         AccessBoundary boundary = AccessBoundaryAware.boundaryOf(target);
         if (boundary == null) {
-            log.error("[K8S] {} 未声明 AccessBoundary，拒绝（fail-closed）。"
-                            + "新增 controller / WebSocket handler 必须实现 AccessBoundaryAware：{} {}",
-                    target.getClass().getName(), ctx.getRequest().getMethod(), ctx.getRequest().getRequestURI());
+            log.error("[K8S] {} 未声明 AccessBoundary，拒绝请求，方法={}，请实现 AccessBoundaryAware",
+                    target.getClass().getName(), ctx.getRequest().getMethod());
             return new AuthorizationDecision(false);
         }
         if (boundary != AccessBoundary.PLATFORM) {
@@ -79,9 +78,8 @@ public class BoundaryAuthorizationManager implements AuthorizationManager<Reques
                 .map(GrantedAuthority::getAuthority)
                 .anyMatch(PlatformJwtAuthenticationConverter.PLATFORM_SCOPE_AUTHORITY::equals);
         if (!platformSide) {
-            log.warn("[K8S] Blocked: 调用方 {} 无平台侧身份（未获得当前平台视图授权），"
-                            + "访问平台侧端点 {} {}", auth.getName(),
-                    ctx.getRequest().getMethod(), ctx.getRequest().getRequestURI());
+            log.warn("[K8S] 调用方未获得平台视图授权，拒绝访问平台侧端点，处理器={}，方法={}",
+                    target.getClass().getName(), ctx.getRequest().getMethod());
         }
         return new AuthorizationDecision(platformSide);
     }
@@ -95,9 +93,9 @@ public class BoundaryAuthorizationManager implements AuthorizationManager<Reques
                 chain = mapping.getHandler(ctx.getRequest());
             } catch (Exception e) {
                 // 该 mapping 不认这个请求（方法不支持 / 媒体类型不支持等），继续试下一个
-                log.debug("[K8S] HandlerMapping {} 未匹配 {} {}: {}",
+                log.debug("[K8S] HandlerMapping {} 未匹配请求，方法={}，异常类型={}",
                         mapping.getClass().getSimpleName(), ctx.getRequest().getMethod(),
-                        ctx.getRequest().getRequestURI(), e.getMessage());
+                        e.getClass().getSimpleName());
                 continue;
             }
             if (chain == null || chain.getHandler() == null) {

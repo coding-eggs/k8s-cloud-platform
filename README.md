@@ -459,7 +459,8 @@ k8s-cloud-platform/
 
 - API 域按 `(服务, HTTP 方法, 服务内路径)` 映射到权限码，默认拒绝，**判定在 platform-gateway**；
   各服务启动期自检（api 的 `PermissionCrossCheckRunner`、auth 的 `InternalEndpointCrossCheckRunner`），
-  **漏配权限行 = 应用拒绝启动**。网关每 60s 重载权限表。
+  **漏配权限行 = 应用拒绝启动**。API 域规则写入提交后，当前 API 刷新本地规则并通过 Redis 通知网关和其他 API 实例。
+  两侧默认每 60 秒重读一次，补偿漏收的通知或上次刷新失败。写接口返回 `PENDING` 时数据已提交，无需重复写入。
 - ⚠️ api 自己只校验登录：api / auth 端口必须只对网关开放（NetworkPolicy），见 [platform-gateway/README.md](platform-gateway/README.md)。
 - 权限码**不在 token 里**（2026-10-09 起）：platform-api 在请求期现算权限闭包（30s TTL 缓存），
   角色变更后可能短暂读到旧权限。等缓存刷新后重新请求 `/user/me`，再核对菜单和实际操作。

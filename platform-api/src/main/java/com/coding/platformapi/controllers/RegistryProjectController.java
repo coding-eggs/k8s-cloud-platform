@@ -50,6 +50,7 @@ public class RegistryProjectController {
                     + "租户只看到自己那几行（V2026_10_29_4 起对租户开放）")
     @PostMapping("/list")
     public ResponseData<List<RegistryProjectView>> projects(@RequestBody RegistryProjectRequest request) {
+        // 目标集群取自请求，Harbor 项目的可见范围取自当前租户身份。
         return new ResponseData<>(harborRegistry.list(request.getClusterId(), auth.hatTenantId()));
     }
 

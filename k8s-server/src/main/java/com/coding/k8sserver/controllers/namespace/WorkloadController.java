@@ -1,5 +1,7 @@
 package com.coding.k8sserver.controllers.namespace;
 
+import com.coding.common.exception.BusinessValidationException;
+import com.coding.common.exception.FailureDiagnostics;
 import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.k8sserver.services.BusinessCredentials;
 import com.coding.k8sserver.services.BusinessPodPolicy;
@@ -21,6 +23,7 @@ import com.coding.k8sserver.components.TenantSchedulingGuard;
 import com.coding.k8sserver.components.ResourceAccessResolver.AccessContext;
 import com.coding.k8sserver.controllers.base.AbstractNamespacedResourceController;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -74,6 +77,7 @@ public class WorkloadController extends AbstractNamespacedResourceController<Wor
                         throw new CloudPlatformException(EnumResponseType.NAMESPACE_NOT_ACCESSIBLE,
                                 "旧模板未关闭 ServiceAccount 令牌挂载，请先检查并重新保存工作负载再扩容");
                     }
+                    // 按本次访问模式建立凭据检查范围，平台代管时不将空间所属租户当作调用身份。
                     BusinessPodPolicy.enforce(spec, ns, client, credentials.namespaceScope(clusterId, ctx.adminMode() ? null : ctx.tenantId()));
                 })
                 .withSchedulingGuards(spec -> scheduling.enforce(clusterId, spec),
@@ -105,8 +109,11 @@ public class WorkloadController extends AbstractNamespacedResourceController<Wor
         resolve(body.getTenantId(),body.getClusterId(),body.getNamespace());
         try {
             return new ResponseData<>(gpu.preview(body));
-        } catch (IllegalArgumentException invalid) {
+        } catch (BusinessValidationException invalid) {
             throw new CloudPlatformException(EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION, invalid.getMessage());
+        } catch (IllegalArgumentException technical) {
+            throw FailureDiagnostics.technical(EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION,
+                    "GPU 调度预览失败，请核对资源配置", technical);
         }
     }
 
@@ -117,8 +124,11 @@ public class WorkloadController extends AbstractNamespacedResourceController<Wor
     private static void checkGpu(Runnable check) {
         try {
             check.run();
-        } catch (IllegalArgumentException invalid) {
+        } catch (BusinessValidationException invalid) {
             throw new CloudPlatformException(EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION, invalid.getMessage());
+        } catch (IllegalArgumentException technical) {
+            throw FailureDiagnostics.technical(EnumResponseType.METHOD_ARGUMENT_NOT_VALID_EXCEPTION,
+                    "GPU 资源校验失败，请核对工作负载配置", technical);
         }
     }
 
@@ -198,17 +208,20 @@ public class WorkloadController extends AbstractNamespacedResourceController<Wor
      * @param tenantId 租户标识
      * @param clusterId 目标集群标识
      * @param namespace 资源所属的命名空间
+     * @param kind 列表中选定的工作负载类型
+     * @param uid 列表中选定的工作负载 UID
      * @return 封装在统一响应中的 WorkloadRevisionDTO 列表
      */
     @GetMapping("/{name}/revisions")
-    @Operation(summary = "历史版本列表（新→旧）", description = "Deployment 取 ReplicaSet 的 revision 注解；STS/DS 取 ControllerRevision")
-    public ResponseData<List<WorkloadRevisionDTO>> revisions(@PathVariable String name,
-                                                             @RequestParam(required = false) String tenantId,
-                                                             @RequestParam String clusterId,
-                                                             @RequestParam String namespace) {
+    @Operation(summary = "历史版本列表（新→旧）", description = "按工作负载类型和 UID 查询所属 ReplicaSet 或 ControllerRevision，排除重复版本号")
+    public ResponseData<List<WorkloadRevisionDTO>> revisions(
+            @PathVariable String name, @RequestParam(required = false) String tenantId,
+            @RequestParam String clusterId, @RequestParam String namespace,
+            @Parameter(description = "工作负载类型，deployment、statefulset 或 daemonset") @RequestParam String kind,
+            @Parameter(description = "工作负载列表返回的对象 UID") @RequestParam String uid) {
         AccessContext ctx = resolve(tenantId, clusterId, namespace);
-        return new ResponseData<>(ops(ctx, clusterId)
-                .revisions(namespace, name));
+        // 使用当前租户或平台身份的集群客户端，按选定实例查询历史。
+        return new ResponseData<>(ops(ctx, clusterId).revisions(namespace, name, kind, uid));
     }
 
     /**
@@ -221,15 +234,20 @@ public class WorkloadController extends AbstractNamespacedResourceController<Wor
      * @return 统一响应，数据类型为 WorkloadDTO
      */
     @PostMapping("/{name}/rollback")
-    @Operation(summary = "回滚到指定版本", description = "取该版本的 pod 模板覆盖到工作负载本身（与 kubectl rollout undo 同语义），触发滚动更新")
+    @Operation(summary = "回滚到指定版本",
+            description = "核对所选工作负载的类型和 UID，通过受管检查后使用唯一匹配的历史 Pod 模板触发滚动更新。")
     public ResponseData<WorkloadDTO> rollback(@PathVariable String name,
                                               @RequestParam(required = false) String tenantId,
                                               @RequestParam String clusterId,
                                               @RequestBody RollbackRequest body) {
         AccessContext ctx = resolve(tenantId, clusterId, body.getNamespace());
-        assertNotManaged(ctx, clusterId, body.getNamespace(), name);
-        WorkloadDTO item = ops(ctx, clusterId)
-                .rollback(body.getNamespace(), name, body.getRevision());
+        if (body.getRevision() == null) {
+            throw new CloudPlatformException(EnumResponseType.BEAN_VALIDATION_EXCEPTION, "必须指定要回滚到的版本号");
+        }
+        // 由执行层把按类型和 UID 核对过的对象交给原有受管检查，拒绝后不读取历史或执行写入。
+        WorkloadDTO item = ops(ctx, clusterId).rollback(body.getNamespace(), name, body.getKind(), body.getUid(),
+                body.getRevision(), live -> managedResourceGuard.assertMutable(
+                        live.getLabels(), live.getAnnotations(), live.getOwnerReferences()));
         stamp(item, clusterId, body.getNamespace(), ctx.tenantId());
         return new ResponseData<>(item);
     }
@@ -255,13 +273,23 @@ public class WorkloadController extends AbstractNamespacedResourceController<Wor
     /** 回滚请求体（局部 DTO，不入库） */
     @Schema(description = "工作负载版本回滚请求")
     public static class RollbackRequest {
-        @Schema(description = "命名空间名称")
+        @Schema(description = "命名空间名称", requiredMode = Schema.RequiredMode.REQUIRED)
         private String namespace;
-        @Schema(description = "回滚目标修订号")
+        @Schema(description = "与查询历史时一致的工作负载类型，deployment、statefulset 或 daemonset",
+                requiredMode = Schema.RequiredMode.REQUIRED)
+        private String kind;
+
+        @Schema(description = "查询历史时选定的工作负载 UID，同名重建后需要重新选择", requiredMode = Schema.RequiredMode.REQUIRED)
+        private String uid;
+        @Schema(description = "回滚目标修订号", requiredMode = Schema.RequiredMode.REQUIRED)
         private Long revision;
 
         public String getNamespace() { return namespace; }
         public void setNamespace(String namespace) { this.namespace = namespace; }
+        public String getKind() { return kind; }
+        public void setKind(String kind) { this.kind = kind; }
+        public String getUid() { return uid; }
+        public void setUid(String uid) { this.uid = uid; }
         public Long getRevision() { return revision; }
         public void setRevision(Long revision) { this.revision = revision; }
     }

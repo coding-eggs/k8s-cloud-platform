@@ -104,7 +104,7 @@ public final class BusinessPodPolicy {
         }
     }
 
-    /** 旧发布清单缺少该字段时只补这一项，保留未建模字段及原有文档顺序。 */
+    /** 复核清单并关闭 Pod 的服务账号令牌自动挂载，保留未建模字段及原有文档顺序。 */
     public static String manifest(String yaml, AppExecutionContext app, KubernetesClient client,
                                   BusinessCredentials credentials) {
         return manifest(yaml, app, client, credentials, false);
@@ -140,6 +140,7 @@ public final class BusinessPodPolicy {
                             int port = p.getNodePort();
                             if (port < BusinessResourcePolicy.NODE_PORT_MIN || port > BusinessResourcePolicy.NODE_PORT_MAX) {
                                 String name = svc.getMetadata().getName();
+                                // 端口超出当前范围时，查询同名 Service，确认本应用是否已经在使用该端口。
                                 Service live = client.services().inNamespace(app.namespace()).withName(name).get();
                                 boolean retained = live != null && live.getMetadata().getLabels() != null
                                         && app.appId().equals(live.getMetadata().getLabels().get("platform.coding/app"))
@@ -161,12 +162,14 @@ public final class BusinessPodPolicy {
             if (!app.namespace().equals(obj.getMetadata().getNamespace())) {
                 throw deny("应用目标命名空间不匹配");
             }
+            // 将模板转为 PodSpec 校验业务限制，只有令牌自动挂载设置会写回原始清单。
             enforce(K8S.convertValue(raw, PodSpec.class), app.namespace(), client, scope);
             if (!Boolean.FALSE.equals(raw.get("automountServiceAccountToken"))) {
                 raw.put("automountServiceAccountToken", false);
                 changed = true;
             }
         }
+        // 仅在修改过模板时重新输出 YAML，无须改动时保留原文。
         return changed ? objects.stream().map(K8S::asYaml)
                 .map(doc -> doc.replaceFirst("^---\\s*", "")).collect(Collectors.joining("\n---\n")) : yaml;
     }

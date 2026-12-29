@@ -38,10 +38,13 @@ public class SnapshotFailureNotifier {
                 continue;
             }
             try {
+                // 领取通知后重新读取对应的快照执行，使用实际运行记录中的失败信息。
                 SnapshotRun run=records.lockRun(id);
+                // 根据执行记录找到所属计划，渠道和通知范围均以该计划为准。
                 SnapshotPlan plan=records.lockPlan(run.getPlanId());
                 // 渠道配置可能在提交计划后发生变化，发送前再次核对归属。
                 NotificationChannel channel = requireChannel(plan);
+                // 按当前渠道类型选择发送器，找不到实现时进入投递失败处理。
                 NotificationSender sender = senders.stream().filter(s -> s.type().equals(channel.getType()))
                         .findFirst().orElseThrow();
                 // 按计划所属租户查询当前管理员的邮箱，避免沿用创建计划时的人员名单。
@@ -59,13 +62,17 @@ public class SnapshotFailureNotifier {
                         SnapshotRunMessages.FAILED);
                 event.setAnnotations(json.writeValueAsString(Map.of("summary", summary,
                         "description", "源 PVC " + plan.getPvcName())));
+                // 将本次失败封装为单条告警，用相同的事件标识关联通知上下文中的租户信息。
                 sender.send(channel,recipients,List.of(event),new NotifyContext(plan.getClusterId(),
                         Map.of(1L,plan.getTenantId()),Map.of(1L,plan.getTenantId()),Map.of()));
+                // 发送器正常返回后才登记为已发送。
                 records.noticeResult(id,"SENT",null);
             } catch (Exception error) {
                 // 发送器异常可能包含地址及收件人信息，保留投递状态和受控提示。
                 String reason = SnapshotRunMessages.noticeError(error.getMessage());
+                // 无可展示的失败原因时使用固定提示，通知记录不保存原始异常。
                 records.noticeResult(id, "FAILED", Objects.requireNonNullElse(reason, SnapshotRunMessages.DELIVERY_FAILED));
+                // 日志保留执行 ID 和过滤后的诊断信息，避免包含收件人及远端地址。
                 log.warn("快照失败通知投递未完成，run={}", id, SnapshotRunMessages.forLog(error));
             }
         }

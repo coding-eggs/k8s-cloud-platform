@@ -2,6 +2,7 @@ package com.coding.k8sserver.helm;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -125,6 +126,7 @@ public class HelmRunner {
      */
     public HelmResult render(String kubeconfig, Path chartDir, Path valuesFile, String namespace,
                              boolean upgrade) {
+        // 通用渲染使用预检发布名，按升级标志选择模板分支，输出沿用默认截断设置。
         return exec(kubeconfig, renderArgs(chartDir, valuesFile, namespace, upgrade));
     }
 
@@ -170,6 +172,7 @@ public class HelmRunner {
     /** 组件预检需要完整清单，避免大 Chart 的 DaemonSet 被日志截断。 */
     public HelmResult renderComponent(String kubeconfig, Path chartDir, Path valuesFile, String release,
                                       String namespace, boolean upgrade) {
+        // 组件预检用实际发布名渲染并关闭输出截断，供后续检查全部工作负载。
         return exec(kubeconfig, renderArgs(chartDir, valuesFile, namespace, upgrade, release), false);
     }
 
@@ -271,8 +274,10 @@ public class HelmRunner {
         // 先把「中止/被杀打断」留下的 pending-* 收尾，否则下面这句 upgrade 一律被拒：
         // Error: another operation (install/upgrade/rollback) is in progress
         ReleaseHistory history = history(kubeconfig, release, namespace);
+        // 遇到未完成的发布时优先回滚到已部署版本，无法恢复则终止本次升级。
         String recovered = recoverPendingRelease(kubeconfig, release, namespace, history);
         if (wait != null && recovered != null) {
+            // 恢复会增加版本号，组件就绪检查需要以恢复后的历史为基准。
             history = history(kubeconfig, release, namespace);
         }
         boolean deployed = recovered != null || history.hasSuccessfulRevision();
@@ -309,16 +314,19 @@ public class HelmRunner {
         if (wait != null) {
             return verifyComponent(kubeconfig, release, namespace, history, wait, result, marker);
         }
-        return recovered == null || result == null
-                ? result
-                : new HelmResult(result.ok(), result.exitCode(),
-                        recovered + "\n" + (result.output() == null ? "" : result.output()));
+        if (recovered == null || result == null) {
+            return result;
+        }
+        // 保留内部命令结果，向安装记录单独传递已经确认的恢复步骤。
+        return new HelmResult(result.ok(), result.exitCode(),
+                recovered + "\n" + (result.output() == null ? "" : result.output()), result.ok() ? null : recovered);
     }
 
     /** 核对组件发布结果。 */
     private HelmResult verifyComponent(String kubeconfig, String release, String namespace, ReleaseHistory before,
                                        ComponentWait wait, HelmResult upgrade, String marker) {
         long revision = before.latest() + 1;
+        // 升级命令成功后再按预期的新版本读取清单并等待组件就绪，失败时保留命令结果。
         HelmResult result = upgrade.ok()
                 ? awaitComponent(kubeconfig, release, namespace, revision, wait, Duration.ofMinutes(10))
                 : upgrade;
@@ -332,7 +340,8 @@ public class HelmRunner {
         boolean ours = upgrade.ok() ? "deployed".equals(current.state()) && marker.equals(current.description())
                 : "failed".equals(current.state()) && !upgrade.output().contains("another operation");
         if (current.latest() != revision || !ours) {
-            return new HelmResult(false, -1, result.output() + "。未确认本次写入的版本，已跳过回滚，请核对 Helm 历史。");
+            String skipped = "未确认本次写入的版本，已跳过回滚，请核对 Helm 历史。";
+            return new HelmResult(false, -1, result.output() + "。" + skipped, skipped);
         }
         long target = before.deployed() > 0 ? before.deployed() : before.superseded();
         List<String> args = new ArrayList<>(List.of("rollback", release, String.valueOf(target),
@@ -340,11 +349,14 @@ public class HelmRunner {
         args.addAll(SERVER_APPLY);
         HelmResult rollback = exec(kubeconfig, args);
         if (rollback.ok()) {
+            // 回滚会创建新版本，用新版本的清单检查恢复结果，不能直接读取历史目标版本。
             rollback = awaitComponent(kubeconfig, release, namespace, revision + 1, wait, Duration.ofMinutes(5));
         }
-        return new HelmResult(false, -1, result.output() + (rollback.ok()
-                ? "。已回滚到版本 " + target + "。" + rollback.output()
-                : "。回滚未完成，请核对 " + release + "。 " + rollback.output()));
+        // 回滚的原始输出只供内部处理，操作记录只说明是否恢复和目标版本。
+        String outcome = rollback.ok() ? "已回滚到版本 " + target : "回滚未完成，请核对 " + release;
+        String hint = result.failureHint() == null ? outcome : result.failureHint() + "。" + outcome;
+        String output = result.output() + "。" + outcome + (rollback.ok() ? "。" : "。 ") + rollback.output();
+        return new HelmResult(false, -1, output, hint);
     }
 
     private HelmResult awaitComponent(String kubeconfig, String release, String namespace, long revision,
@@ -352,14 +364,15 @@ public class HelmRunner {
         HelmResult manifest = exec(kubeconfig, List.of("get", "manifest", release, "--namespace", namespace,
                 "--revision", String.valueOf(revision)), false);
         if (!manifest.ok()) {
-            return new HelmResult(false, -1, "无法读取 " + release + " 的发布清单");
+            return HelmResult.failed("无法读取 " + release + " 的发布清单");
         }
         try {
+            // 将指定版本的清单和本次等待时限交给组件的就绪检查逻辑。
             return wait.await(manifest.output(), limit);
         } catch (RuntimeException e) {
             // 清单里可能有 Secret，不将解析器的原始报错写入操作记录。
             log.warn("组件 {} 就绪检查异常 {}", release, e.getClass().getSimpleName());
-            return new HelmResult(false, -1, "无法核验 " + release + " 的资源状态，请检查集群连接和清单");
+            return HelmResult.failed("无法核验 " + release + " 的资源状态，请检查集群连接和清单");
         }
     }
 
@@ -395,7 +408,7 @@ public class HelmRunner {
                 return new ReleaseHistory("", 0, 0, 0, "");
             }
             throw new CloudPlatformException(EnumResponseType.ERROR,
-                    "无法查询 " + release + " 的部署历史：" + truncate(result.output()));
+                    result.failureMessage("无法查询 " + release + " 的部署历史"));
         }
         String state = "";
         String description = "";
@@ -447,8 +460,7 @@ public class HelmRunner {
         HelmResult rollback = exec(kubeconfig, args);
         if (!rollback.ok()) {
             throw new CloudPlatformException(EnumResponseType.ERROR,
-                    "release " + release + " 卡在 " + state + "，自动收尾失败（回滚到 rev " + target
-                            + "）：" + rollback.output());
+                    rollback.failureMessage("release " + release + " 卡在 " + state + "，自动收尾失败（回滚到 rev " + target + "）"));
         }
         log.warn("release {} 处于 {}，已自动回滚到 rev {} 再继续安装", release, state, target);
         return "检测到 " + release + " 卡在 " + state + "，已自动回滚到 rev " + target;
@@ -483,7 +495,8 @@ public class HelmRunner {
         try {
             return run(command, args);
         } catch (Exception e) {
-            return new HelmResult(false, -1, "helm 执行失败: " + e.getMessage());
+            log.warn("Helm 拉取或读取 Chart 失败", FailureDiagnostics.diagnostic(e));
+            return HelmResult.failed("Helm 执行失败，请检查执行环境");
         }
     }
 
@@ -514,7 +527,8 @@ public class HelmRunner {
             command.add(kubeconfigFile.toString());
             return run(command, args, truncateOutput, limit);
         } catch (Exception e) {
-            return new HelmResult(false, -1, "helm 执行失败: " + e.getMessage());
+            log.warn("Helm 命令执行失败", FailureDiagnostics.diagnostic(e));
+            return HelmResult.failed("Helm 执行失败，请检查执行环境及集群配置");
         } finally {
             deleteQuietly(kubeconfigFile);
         }
@@ -540,7 +554,7 @@ public class HelmRunner {
         FutureTask<String> stderr = manifest ? readOutput(process.getErrorStream()) : null;
         try {
             if (!process.waitFor(limit.toMillis(), TimeUnit.MILLISECONDS)) {
-                return new HelmResult(false, -1, "helm 超时（" + limit.toSeconds() + " 秒）");
+                return HelmResult.failed("helm 超时（" + limit.toSeconds() + " 秒）");
             }
             int exit = process.exitValue();
             String output = stdout.get(5, TimeUnit.SECONDS);
@@ -551,8 +565,8 @@ public class HelmRunner {
             log.info("helm {} 退出码 {}（{} 字符输出）", logicalArgs.getFirst(), exit, output.length());
             return new HelmResult(exit == 0, exit, truncateOutput || exit != 0 ? truncate(output) : output);
         } catch (ExecutionException | TimeoutException failure) {
-            log.warn("Helm 输出读取未完成", failure);
-            return new HelmResult(false, -1, "Helm 输出读取未完成");
+            log.warn("Helm 输出读取未完成", FailureDiagnostics.diagnostic(failure));
+            return HelmResult.failed("Helm 输出读取未完成");
         } finally {
             if (process.isAlive()) {
                 process.destroyForcibly();

@@ -158,8 +158,11 @@ final class PipelineCanvasMask {
      * @param effectiveStatus 节点 id → 状态；**没有键 = 没轮到它 = 没成功**
      */
     static Plan plan(String canvasJson, Map<String, String> effectiveStatus, Set<String> masked) {
+        // 重试依据原运行保存的画布，当前编辑器里的后续修改不参与计算。
         Canvas c = parse(canvasJson);
+        // 收集本次画布的节点标识，限定后续构建邻接关系的范围。
         Set<String> all = idsOf(c);
+        // 用连线构造节点到直接上游的映射，供逐层追溯所有祖先。
         Map<String, Set<String>> parents = parentsOf(c, all);
 
         Set<String> frontier = new LinkedHashSet<>();
@@ -167,11 +170,13 @@ final class PipelineCanvasMask {
             if (n.finallyTask() || masked.contains(n.id()) || succeeded(effectiveStatus, n.id())) {
                 continue;
             }
+            // 只有全部上游都已成功的未成功节点才成为普通重试起点。
             if (allSucceeded(ancestorsOf(n.id(), parents), effectiveStatus)) {
                 frontier.add(n.id());
             }
         }
         Set<String> scope = new LinkedHashSet<>(frontier);
+        // 合并所有断点的下游节点，随后排除原运行已经屏蔽的部分。
         scope.addAll(descendants(frontier, c.edges(), all));
         scope.removeAll(masked);
 
@@ -221,6 +226,7 @@ final class PipelineCanvasMask {
                     .anyMatch(edge -> !ids.contains(edge.from()) || !ids.contains(edge.to()))) {
                 return Set.of();
             }
+            // 按画布中的有效连线建立上游映射，再沿父节点逐层收集目标节点的所有祖先。
             return ancestorsOf(nodeId, parentsOf(canvas, ids));
         } catch (CloudPlatformException e) {
             return Set.of();

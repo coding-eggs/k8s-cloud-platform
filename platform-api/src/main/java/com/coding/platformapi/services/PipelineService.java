@@ -119,6 +119,7 @@ public class PipelineService {
      * 连接 endpoint + 仓库路径 + tag）。交的是 endpoint-only 的 ref，不含凭据内容。
      */
     public String preview(String canvasJson) {
+        // 先核验画布引用的连接并只提取端点，使执行面能在不接收凭据内容的情况下预览清单。
         return k8s.render(canvasJson, previewConnections(canvasJson));
     }
 
@@ -257,15 +258,20 @@ public class PipelineService {
 
     /** 流水线详情（含画布 JSON）。 */
     public PipelineDTO get(String id) {
+        // 按 ID 取得已保存的流水线，权限判断使用记录中的实际归属。
         PlatformPipeline p = require(id);
+        // 在返回画布前核对原集群和命名空间的访问权。
         access.assertAccessible(p.getClusterId(), p.getNamespace());
         return toDto(p);
     }
 
     /** 新建流水线。 */
     public PipelineDTO create(PipelineDTO req) {
+        // 新建时以请求指定的集群和命名空间为归属，写入前先校验访问权。
         access.assertAccessible(req.getClusterId(), req.getNamespace());
+        // 先校验流水线名称，后续在同一命名空间内检查重名。
         validateName(req.getName());
+        // 使用执行面的渲染结果校验画布，连接或节点不可用时不落库。
         assertCanvasUsable(req.getCanvasJson());
         if (mapper.selectByKey(req.getClusterId(), req.getNamespace(), req.getName()) != null) {
             throw new CloudPlatformException(EnumResponseType.RESOURCE_EXIST,
@@ -279,7 +285,9 @@ public class PipelineService {
         p.setName(req.getName());
         p.setDescription(req.getDescription());
         p.setCanvasJson(req.getCanvasJson());
+        // 从当前登录身份取得创建人，不接受表单指定的账号。
         p.setCreatedBy(currentUsername());
+        // 名称、画布和归属检查通过后保存流水线定义，此处不创建运行。
         mapper.insert(p);
         return toDto(p);
     }
@@ -291,9 +299,13 @@ public class PipelineService {
      * 流水线的归属跟着它一生的所有运行，允许"搬走"等于允许把历史运行挂到别人的命名空间下。
      */
     public PipelineDTO update(PipelineDTO req) {
+        // 先读取原记录，更新只替换名称、描述和画布。
         PlatformPipeline p = require(req.getId());
+        // 按原集群和命名空间校验访问权，避免通过更新请求改变历史运行的归属。
         access.assertAccessible(p.getClusterId(), p.getNamespace());
+        // 新名称与创建时使用相同的格式限制，改名时再核对是否重名。
         validateName(req.getName());
+        // 保存前重新渲染本次画布，修改描述时也需通过连接和节点校验。
         assertCanvasUsable(req.getCanvasJson());
         if (!p.getName().equals(req.getName())
                 && mapper.selectByKey(p.getClusterId(), p.getNamespace(), req.getName()) != null) {
@@ -310,7 +322,9 @@ public class PipelineService {
 
     /** 删除流水线。 */
     public void delete(String id) {
+        // 按 ID 找回流水线所属的实际集群和命名空间。
         PlatformPipeline p = require(id);
+        // 使用库中记录的范围核验删除权限，不能只凭流水线 ID 删除。
         access.assertAccessible(p.getClusterId(), p.getNamespace());
         mapper.deleteById(id);
     }
@@ -337,6 +351,7 @@ public class PipelineService {
             String canvasJson) {
         List<PipelineConnectionRef> out = new ArrayList<>();
         for (PipelineCanvasRefs.Ref ref : PipelineCanvasRefs.scan(canvasJson)) {
+            // 按节点期望的连接类型和当前租户逐项核验，只提取渲染所需的端点信息。
             out.add(credentials.endpointOnlyRef(ref.id(), ref.expectedType(), auth.hatTenantId()));
         }
         return out;

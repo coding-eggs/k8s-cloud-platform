@@ -2,6 +2,7 @@ package com.coding.k8sserver.middleware;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.middleware.MiddlewareCreateRequestDTO;
 import com.coding.common.models.middleware.MiddlewareScaleRequestDTO;
 import com.coding.k8score.factory.KubernetesClientFactory;
@@ -48,9 +49,11 @@ public class NacosChartInstaller {
 
     /** 通过 Chart 创建 Nacos 实例。 */
     public void create(MiddlewareCreateRequestDTO req) {
+        // 按本次规格生成临时 Helm 参数，安装和清理共用同一文件路径。
         Path values = writeValues(valuesFor(req));
         // 安装结束后清理临时 values 文件，异常退出时也执行。
         try {
+            // 以实例名作为发布名安装到目标空间，发布标签记录对应的中间件实例标识。
             HelmResult r = helm.apply(clients.adminKubeconfig(req.getClusterId()),
                     charts.chartDir("middleware", "nacos", CHART_VERSION),
                     values, req.getName(), req.getNamespace(),
@@ -59,8 +62,7 @@ public class NacosChartInstaller {
                             "platform.coding/middleware-instance",
                             req.getInstanceId() == null ? "-" : req.getInstanceId())));
             if (!r.ok()) {
-                throw new CloudPlatformException(EnumResponseType.ERROR,
-                        "Nacos 安装失败：" + tail(r.output()));
+                throw new CloudPlatformException(EnumResponseType.ERROR, "Nacos 安装失败，请检查发布状态");
             }
         } finally {
             HelmValuesFile.delete(values);
@@ -74,10 +76,10 @@ public class NacosChartInstaller {
      * @param namespace 资源所属的命名空间
      */
     public void delete(String clusterId, String namespace, String release) {
+        // 按集群、命名空间和发布名卸载，输出包含 not found 时允许重复删除。
         HelmResult r = helm.uninstall(clients.adminKubeconfig(clusterId), release, namespace);
         if (!r.ok() && !r.output().contains("not found")) {
-            throw new CloudPlatformException(EnumResponseType.ERROR,
-                    "Nacos 卸载失败：" + tail(r.output()));
+            throw new CloudPlatformException(EnumResponseType.ERROR, "Nacos 卸载失败，请检查发布状态");
         }
     }
 
@@ -199,15 +201,8 @@ public class NacosChartInstaller {
         try {
             return HelmValuesFile.write("nacos-values-", content);
         } catch (IOException e) {
-            throw new CloudPlatformException(EnumResponseType.ERROR, "无法写临时 values：" + e.getMessage());
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR,
+                    "无法写入 Nacos 临时 values 文件，请检查存储空间及写入权限", e);
         }
-    }
-
-    private static String tail(String output) {
-        if (output == null) {
-            return "";
-        }
-        String s = output.strip();
-        return s.length() <= 800 ? s : s.substring(s.length() - 800);
     }
 }

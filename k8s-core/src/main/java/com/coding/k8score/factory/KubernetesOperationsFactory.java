@@ -379,7 +379,7 @@ public class KubernetesOperationsFactory {
                     .readValue(cluster.getCapability(), new TypeReference<Map<String, List<String>>>() {
                     });
         } catch (Exception e) {
-            log.warn("解析集群 {} capability 失败，按未探测处理：{}", clusterId, e.getMessage());
+            log.warn("解析集群 {} capability 失败，按未探测处理，异常类型={}", clusterId, e.getClass().getSimpleName());
             return Map.of();
         }
     }

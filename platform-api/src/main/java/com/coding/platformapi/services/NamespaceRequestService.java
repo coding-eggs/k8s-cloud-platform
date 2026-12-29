@@ -164,6 +164,7 @@ public class NamespaceRequestService {
         r.setId(UUID.nameUUIDFromBytes(submissionKey.getBytes(StandardCharsets.UTF_8)).toString());
         // 响应丢失后可重试原表单。命中时直接核对已提交内容，避免再次访问执行面。
         if (requests.submitted(r.getId()) != null) {
+            // 以同一提交标识查回原申请，内容一致才按重复提交返回。
             requireSameSubmission(r, requests.findForComparison(r.getId()));
             return;
         }
@@ -188,6 +189,7 @@ public class NamespaceRequestService {
 
         // GPU 选项查询可能阻塞，放在集群行锁之前。实际执行仍须复核快照、额度和版本。
         prepareQuotas(r);
+        // 新开空间在持锁状态下复核名称占用，命中同一次申请的重试时跳过重复写入。
         if (opening && !lockOpenName(r)) {
             return;
         }
@@ -220,6 +222,7 @@ public class NamespaceRequestService {
                 ? Objects.equals(request.getClusterId(), saved.getClusterId())
                         && Objects.equals(request.getNamespace(), saved.getNamespace())
                 : Objects.equals(request.getAllocationId(), saved.getAllocationId());
+        // 补齐已保存的配额明细后比较申请数值，目标或配额不同都不能复用提交标识。
         if (!sameTarget || !requestedAmounts(request).equals(requestedAmounts(withQuotaItems(saved)))) {
             throw submissionConflict();
         }
@@ -395,6 +398,7 @@ public class NamespaceRequestService {
 
     /** 查询我提交的命名空间申请。 */
     public List<NamespaceRequest> mine() {
+        // 同时按令牌租户和当前申请人查询，再为每条申请补齐配额明细。
         return requests.mine(auth.hatTenantId(), auth.current().getUsername()).stream().map(this::withQuotaItems).toList();
     }
 
@@ -457,6 +461,7 @@ public class NamespaceRequestService {
             // 重试沿用原审批结果。此处 approve=false 表示结束失败的 GPU 执行，不会把申请改为驳回。
             if (decision.retry()) {
                 if (!decision.approve()) {
+                    // 只有执行失败且包含 GPU 配额的申请可以在此结束，其他重试请求不改变状态。
                     if (!"EXEC_FAILED".equals(r.getStatus()) || !hasGpu(withQuotaItems(r))) {
                         return null;
                     }
@@ -496,6 +501,7 @@ public class NamespaceRequestService {
                 }
                 withQuotaItems(r);
                 if (hasGpu(r)) {
+                    // 审批 GPU 配额前锁住仍启用的集群，再读取审批时可用的 GPU 选项。
                     if (requests.lockEnabledCluster(r.getClusterId()) == null) {
                         throw new IllegalArgumentException("目标集群不可用");
                     }
@@ -538,9 +544,11 @@ public class NamespaceRequestService {
             // 新建空间的 GPU 申请先单独提交命名空间 UID，后续配额写入失败时仍可核对原空间。
             transaction.executeWithoutResult(tx -> {
                 NamespaceRequest r = requests.lock(id);
+                // 重新核对执行批次，仅为仍可执行且包含 GPU 配额的新开空间预先确认 UID。
                 if (!executable(r) || r.getExecutionAttempt() != attempt || !"OPEN".equals(r.getKind()) || !hasGpu(withQuotaItems(r)) || r.getGpuNamespaceUid() != null) {
                     return;
                 }
+                // 执行时再次锁定启用中的集群，在创建空间前复查同名分配的归属。
                 if (requests.lockEnabledCluster(r.getClusterId()) == null) {
                     throw new IllegalArgumentException("目标集群不可用");
                 }
@@ -549,6 +557,7 @@ public class NamespaceRequestService {
                 if (holders.stream().anyMatch(a -> !r.getId().equals(a.getId()) || !r.getTenantId().equals(a.getTenantId()))) {
                     throw new IllegalArgumentException("空间归属已变化");
                 }
+                // 使用申请标识和已保存的 UID 核实或创建空间，禁止重试时接管同名新空间。
                 String uid = lifecycle.ensureRequestedNamespace(r.getClusterId(),r.getNamespace(),r.getId(),r.getGpuNamespaceUid());
                 if (uid == null || uid.isBlank() || r.getGpuNamespaceUid() != null && !uid.equals(r.getGpuNamespaceUid())) {
                     throw new IllegalStateException("无法确认本次申请创建的命名空间 UID");
@@ -556,11 +565,13 @@ public class NamespaceRequestService {
                 r.setGpuNamespaceUid(uid);
                 requests.reviewed(r);
             });
+            // 另起事务重新锁定申请，过期批次不能继续套用已经批准的变更。
             transaction.executeWithoutResult(tx -> {
                 NamespaceRequest r = requests.lock(id);
                 if (!executable(r) || r.getExecutionAttempt() != attempt) {
                     return;
                 }
+                // 在当前批次内补齐配额明细并执行审批结果，成功后再标记为已批准。
                 applyApproved(withQuotaItems(r));
                 r.setStatus("APPROVED");
                 r.setExecutor(actor);
@@ -569,6 +580,7 @@ public class NamespaceRequestService {
             });
             return false;
         } catch (RuntimeException failure) {
+            // 失败后重新锁定申请并比对批次，避免旧执行覆盖新一次重试的状态。
             transaction.executeWithoutResult(tx -> {
                 NamespaceRequest r = requests.lock(id);
                 if (!executable(r) || r.getExecutionAttempt() != attempt) {
@@ -645,6 +657,7 @@ public class NamespaceRequestService {
                     || !Set.of("ACTIVE","EXPIRED","STOPPED").contains(row.getLifecycle())) {
                 throw new IllegalArgumentException("续期目标已变化或正在回收");
             }
+            // 仍有效的活动分配直接续期，已过期或停止的分配先进入恢复流程。
             allocations.renew(row.getId(), r.getExpiresAt(), "ACTIVE".equals(row.getLifecycle()) && !expired(row) ? "ACTIVE" : "RESTORING");
         } else if (!quotaItems(r).isEmpty() || hasGpu(r)) {
             if (expired(row) || !"ACTIVE".equals(Objects.requireNonNullElse(row.getLifecycle(), "ACTIVE"))) {
@@ -654,6 +667,7 @@ public class NamespaceRequestService {
                 if (!Objects.equals(row.getClusterId(),r.getClusterId()) || !Objects.equals(row.getNamespace(),r.getNamespace())) {
                     throw new IllegalArgumentException("GPU 申请的目标分配已变化");
                 }
+                // 用当前分配的空间 UID 限定 GPU 配额更新目标。
                 gpu.apply(r,row.getNamespaceUid());
             }
             if (!quotaItems(r).isEmpty()) {
@@ -804,8 +818,11 @@ public class NamespaceRequestService {
                 .anyMatch(other -> !row.getId().equals(other.getId()))) {
             throw new IllegalArgumentException("空间还有其他分配，需先核对归属");
         }
+        // 先排除不可由租户申请或回收的受保护空间。
         namespaces.assertTenantNamespaceName(row.getNamespace());
+        // 预览前还需核对目标集群、命名空间是否存在并允许修改。
         namespaces.requireEditable(row.getClusterId(), row.getNamespace());
+        // 读取集群中的影响清单，并用实时 UID 与分配记录核对空间身份。
         NamespaceRecoveryPreview preview = lifecycle.recoveryPreview(row.getClusterId(), row.getNamespace());
         if (row.getNamespaceUid() == null || row.getNamespaceUid().isBlank()) {
             throw new IllegalArgumentException("历史分配缺少空间 UID，请先核实归属并补齐 UID");
@@ -813,6 +830,7 @@ public class NamespaceRequestService {
         if (!row.getNamespaceUid().equals(preview.uid())) {
             throw new IllegalArgumentException("空间 UID 已改变");
         }
+        // 将平台侧的资源影响按类别汇总，和执行面返回的工作负载及卷清单一起展示。
         LinkedHashMap<String, List<String>> resources = allocations.impact(row).stream().collect(Collectors.groupingBy(
                 PlatformTenantNamespaceMapper.Impact::category, LinkedHashMap::new,
                 Collectors.mapping(PlatformTenantNamespaceMapper.Impact::detail, Collectors.toList())));
@@ -833,7 +851,9 @@ public class NamespaceRequestService {
                      || ("ACTIVE".equals(row.getLifecycle()) && expired(row)))) {
             throw new IllegalArgumentException("该任务已完成或状态变化，请刷新");
         }
+        // 即使重试参数与台账一致，也要排除不允许由租户使用的空间名称。
         namespaces.assertTenantNamespaceName(row.getNamespace());
+        // 按已核对的分配 ID 和当前生命周期重试，沿用原任务所处的阶段。
         lifecycle.retryRecovery(row.getId(),row.getLifecycle());
     }
 
@@ -845,6 +865,7 @@ public class NamespaceRequestService {
         if (row == null || !"STOPPED".equals(row.getLifecycle()) || expired(row)) {
             throw new IllegalArgumentException("仅可恢复仍在有效期内且已停止的空间");
         }
+        // 在持锁期间重读影响范围，核对用户预览时的 UID 以排除同名重建。
         NamespaceRecoveryPreview impact = preview(request);
         if (!impact.uid().equals(request.uid())) {
             throw new IllegalArgumentException("请重新预览空间");

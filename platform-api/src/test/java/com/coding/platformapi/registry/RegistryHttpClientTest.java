@@ -3,13 +3,18 @@ package com.coding.platformapi.registry;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.platformapi.outbound.OutboundProxy;
 import com.sun.net.httpserver.HttpServer;
-import org.junit.jupiter.api.Test;
-import org.springframework.test.web.client.MockRestServiceServer;
-import org.springframework.web.client.RestClient;
-
+import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.web.client.RestClient;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -20,6 +25,7 @@ import static org.springframework.http.MediaType.APPLICATION_JSON;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.headerDoesNotExist;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withException;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
@@ -127,5 +133,35 @@ class RegistryHttpClientTest {
         } finally {
             httpServer.stop(0);
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @ExtendWith(OutputCaptureExtension.class)
+    void requestDiagnosticsDoNotEchoRegistryLocation(boolean login, CapturedOutput output) {
+        String url = "https://private-registry.invalid/api?auth=private-query";
+        server.expect(requestTo(url)).andRespond(withException(new IOException("private-network")));
+        assertThatThrownBy(() -> {
+            if (login) {
+                client.postJson(url, "{}", "凭据错误");
+            } else {
+                client.get(CRED, url);
+            }
+        }).isInstanceOfSatisfying(CloudPlatformException.class, error -> {
+            assertThat(error.getCode()).isEqualTo(10036);
+            assertThat(error.getMsg()).doesNotContain("private-");
+        });
+        server.verify();
+        assertThat(output.getAll()).doesNotContain("private-");
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void authorizationFailuresKeepStatusButRemoveQueryParameters(CapturedOutput output) {
+        String url = "https://registry.invalid/v2/example/tags/list?token=private-query";
+        server.expect(requestTo(url)).andRespond(withStatus(UNAUTHORIZED));
+        assertThatThrownBy(() -> client.get(CRED, url))
+                .hasMessageContaining("HTTP 401").hasMessageNotContaining("private-query");
+        assertThat(output.getAll()).doesNotContain("private-query");
     }
 }

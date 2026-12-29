@@ -41,7 +41,9 @@ public final class ImageCatalog {
             }
             // 模板拼装的三种写法（改写规则同款，见 ImageRewriter）
             pairStr(map.get("registry"), map.get("image"), true, out);
+            // 按 cert-manager 的拆分配置拼出仓库前缀，命名空间可以是单段名称。
             pairStr(map.get("imageRegistry"), map.get("imageNamespace"), false, out);
+            // Strimzi 的默认仓库由注册表和默认仓库路径共同确定。
             pairStr(map.get("defaultImageRegistry"), map.get("defaultImageRepository"), false, out);
             if (map.get("image") instanceof Map<?, ?> image
                     && image.get("name") instanceof String name && name.contains("/")

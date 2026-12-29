@@ -44,21 +44,26 @@ public class CertificateUsageService {
         secretNames.forEach(CertificateRules::name);
         Scan scan = new Scan(namespace, Set.copyOf(secretNames), new LinkedHashSet<>());
         AppsAPIGroupDSL apps = client.apps();
+        // 逐类扫描控制器模板，任一类缺少列举权限时报告查询不完整，避免误判为没有引用。
         scan.templates("deployments.apps", () -> apps.deployments().inNamespace(namespace).list().getItems(),
                 d -> d.getSpec() == null ? null : d.getSpec().getTemplate());
         scan.templates("statefulsets.apps", () -> apps.statefulSets().inNamespace(namespace).list().getItems(),
                 s -> s.getSpec() == null ? null : s.getSpec().getTemplate());
         scan.templates("daemonsets.apps", () -> apps.daemonSets().inNamespace(namespace).list().getItems(),
                 d -> d.getSpec() == null ? null : d.getSpec().getTemplate());
+        // 跳过由 Deployment 管理的 ReplicaSet，独立副本集仍需检查模板。
         scan.templates("replicasets.apps", () -> apps.replicaSets().inNamespace(namespace).list().getItems(),
                 r -> r.getSpec() == null ? null : r.getSpec().getTemplate());
         V1BatchAPIGroupDSL batch = client.batch().v1();
+        // 仅在此处统计独立 Job，CronJob 生成的任务由其上层模板统一覆盖。
         scan.templates("jobs.batch", () -> batch.jobs().inNamespace(namespace).list().getItems(),
                 j -> j.getSpec() == null ? null : j.getSpec().getTemplate());
+        // 从 CronJob 的 Job 模板中继续提取 Pod 模板，尚未生成任务时也能发现引用。
         scan.templates("cronjobs.batch", () -> batch.cronjobs().inNamespace(namespace).list().getItems(), c -> {
             JobTemplateSpec job = c.getSpec() == null ? null : c.getSpec().getJobTemplate();
             return job == null || job.getSpec() == null ? null : job.getSpec().getTemplate();
         });
+        // 将独立 Pod 包装成模板参与同一检查，排除已有控制器管理的 Pod。
         scan.templates("pods", () -> client.pods().inNamespace(namespace).list().getItems(),
                 p -> new PodTemplateSpec(p.getMetadata(), p.getSpec()));
         return List.copyOf(scan.rows());

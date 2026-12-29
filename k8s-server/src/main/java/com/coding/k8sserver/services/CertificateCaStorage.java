@@ -26,9 +26,11 @@ class CertificateCaStorage {
     private final K8sClusterMapper clusters;
 
     void lockForCreation(String clusterId, String namespace) {
+        // 先锁定集群再查询 CA 存储空间的分配，后续按分配情况检查成员。
         clusters.lockLifecycle(clusterId);
         List<PlatformTenantNamespace> rows = allocations.selectByClusterAndNs(clusterId, namespace);
         if (rows.size() == 1) {
+            // 只有分配唯一时才能确定要锁定的租户，分配冲突由后续存储检查拒绝。
             members.lockTenant(rows.getFirst().getTenantId());
         }
     }

@@ -78,9 +78,13 @@ public class MiddlewareUserService {
      * @param tenantId 租户标识
      */
     public List<MiddlewareUserView> list(MiddlewareUserListRequestDTO req, String tenantId) {
+        // 先核对实例和当前命名空间分配，禁止仅凭实例 ID 查询账号。
         PlatformMiddlewareInstance instance = require(req.getInstanceId(), tenantId);
+        // 只有已接入用户管理的产品才允许列出账号。
         requireSupported(instance);
+        // Milvus 和 Nacos 还要求实例在创建时已启用鉴权。
         requireAuthIfNeeded(instance);
+        // 从核验过的实例生成查询参数，按产品编码选择执行面的账号入口。
         return client.listUsers(instance.getCode(), listDto(instance));
     }
 
@@ -90,8 +94,11 @@ public class MiddlewareUserService {
      * @param tenantId 租户标识
      */
     public List<String> roles(String instanceId, String tenantId) {
+        // 依据当前租户和分配关系确认实例可见性。
         PlatformMiddlewareInstance instance = require(instanceId, tenantId);
+        // 角色候选按产品能力判断，此处不额外检查实例鉴权开关。
         requireSupported(instance);
+        // 使用台账记录的集群、命名空间和实例名查询该产品的可用角色。
         return client.userRoles(instance.getCode(), listDto(instance));
     }
 
@@ -101,12 +108,18 @@ public class MiddlewareUserService {
      * @param tenantId 租户标识
      */
     public MiddlewareUserCredentialDTO create(MiddlewareUserCreateRequestDTO req, String tenantId) {
+        // 按租户和空间分配核实账号要创建在哪个实例上。
         PlatformMiddlewareInstance instance = require(req.getInstanceId(), tenantId);
+        // 核对产品支持新增用户，并排除只允许改密的 Redis。
         requireCreatable(instance);
+        // 先执行各产品共用的用户名格式校验。
         MiddlewareUserRules.requireUsername(req.getUsername());
+        // 再按产品保留名单排除内置账号，避免覆盖实例管理身份。
         requireNotReserved(instance.getCode(), req.getUsername());
 
+        // 未指定初始口令时由平台生成，显式填写时去掉首尾空白。
         String password = isBlank(req.getPassword()) ? randomPassword() : req.getPassword().trim();
+        // 对最终下发的口令统一执行长度检查。
         MiddlewareUserRules.requirePasswordLength(password);
 
         MiddlewareUserCreateRequestDTO dto = new MiddlewareUserCreateRequestDTO();
@@ -118,6 +131,7 @@ public class MiddlewareUserService {
         dto.setPassword(password);
         dto.setRole(req.getRole());
         dto.setTenantId(tenantId);
+        // 目标位置和产品编码取自已校验的实例，账号和角色使用本次请求值。
         return client.createUser(instance.getCode(), dto);
     }
 
@@ -127,12 +141,18 @@ public class MiddlewareUserService {
      * @param tenantId 租户标识
      */
     public MiddlewareUserCredentialDTO changePassword(MiddlewareUserPasswordRequestDTO req, String tenantId) {
+        // 修改口令前重新核对目标实例的租户与空间分配。
         PlatformMiddlewareInstance instance = require(req.getInstanceId(), tenantId);
+        // 改密仅检查用户管理能力，Redis 也可进入此流程。
         requireSupported(instance);
+        // 对需显式启用鉴权的产品，先核对实例保存的鉴权开关。
         requireAuthIfNeeded(instance);
+        // 改密检查用户名格式，创建和删除流程的内置账号限制不在此处应用。
         MiddlewareUserRules.requireUsername(req.getUsername());
 
+        // 新口令留空时生成替代值，后续校验和执行使用同一份结果。
         String password = isBlank(req.getNewPassword()) ? randomPassword() : req.getNewPassword().trim();
+        // 按实际下发值检查长度，生成的口令也走相同规则。
         MiddlewareUserRules.requirePasswordLength(password);
 
         MiddlewareUserPasswordRequestDTO dto = new MiddlewareUserPasswordRequestDTO();
@@ -143,6 +163,7 @@ public class MiddlewareUserService {
         dto.setUsername(req.getUsername());
         dto.setNewPassword(password);
         dto.setTenantId(tenantId);
+        // 用实例的产品编码和台账位置发送改密请求，返回执行面确认的结果。
         return client.changeUserPassword(instance.getCode(), dto);
     }
 
@@ -152,8 +173,11 @@ public class MiddlewareUserService {
      * @param tenantId 租户标识
      */
     public void drop(MiddlewareUserDeleteRequestDTO req, String tenantId) {
+        // 删除账号前核对目标实例仍属于调用者可访问的空间分配。
         PlatformMiddlewareInstance instance = require(req.getInstanceId(), tenantId);
+        // 先检查产品是否允许删除用户，Redis 只支持改密。
         requireDeletable(instance);
+        // 按产品保护内置账号，避免删除实例管理所需的身份。
         requireNotReserved(instance.getCode(), req.getUsername());
 
         MiddlewareUserDeleteRequestDTO dto = new MiddlewareUserDeleteRequestDTO();
@@ -163,6 +187,7 @@ public class MiddlewareUserService {
         dto.setName(instance.getName());
         dto.setUsername(req.getUsername());
         dto.setTenantId(tenantId);
+        // 仅向已核实的实例发送指定用户名的删除请求。
         client.deleteUser(instance.getCode(), dto);
     }
 
@@ -179,6 +204,7 @@ public class MiddlewareUserService {
         if (tenantId != null && !tenantId.equals(instance.getTenantId())) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "无权操作该实例");
         }
+        // 实例记录上的租户匹配后，还需排除命名空间已重新分配的情况。
         ownership.check(instance);
         return instance;
     }

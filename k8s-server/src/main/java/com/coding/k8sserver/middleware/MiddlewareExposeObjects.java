@@ -40,6 +40,7 @@ final class MiddlewareExposeObjects {
 
     /** 校验中间件入口的配置约束。 */
     static void validate(MiddlewareExposeRequestDTO r) {
+        // 关闭暴露时也要用集群、空间、实例和端点定位需要处理的入口。
         require(r.getClusterId(), "clusterId");
         require(r.getNamespace(), "namespace");
         require(r.getInstanceName(), "instanceName");
@@ -48,6 +49,7 @@ final class MiddlewareExposeObjects {
         switch (mode) {
             case "NONE" -> { }
             case "GATEWAY" -> {
+                // 网关模式需要同时定位后端 Service 和监听集合中的具体监听器。
                 require(r.getServiceName(), "serviceName");
                 require(r.getListenerSetName(), "listenerSetName");
                 require(r.getSectionName(), "sectionName");

@@ -53,6 +53,7 @@ public class BgpFilterConverter {
                 .build());
 
         Map<String, Object> spec = new LinkedHashMap<>();
+        // 按地址族和进出方向拆为四组，每组沿用表单顺序，空组不写入。
         putRules(spec, "exportV4", dto.getExportV4());
         putRules(spec, "importV4", dto.getImportV4());
         putRules(spec, "exportV6", dto.getExportV6());
@@ -99,6 +100,7 @@ public class BgpFilterConverter {
         for (BgpFilterRuleDTO r : rules) {
             Map<String, Object> m = new LinkedHashMap<>();
             putStr(m, "cidr", r.getCidr());
+            // 前缀长度的上下界可以单独填写，任一存在时才创建嵌套的范围对象。
             if (r.getPrefixLengthMin() != null || r.getPrefixLengthMax() != null) {
                 Map<String, Object> pl = new LinkedHashMap<>();
                 putInt(pl, "min", r.getPrefixLengthMin());

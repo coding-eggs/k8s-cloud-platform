@@ -31,7 +31,7 @@ public class RedisConnectionKeepalive {
             connection.ping();
         } catch (Exception e) {
             // 本轮不重试，等待下一次调度。
-            log.debug("Redis keepalive ping failed (will self-heal via auto-reconnect): {}", e.getMessage());
+            log.debug("Redis 保活失败，等待自动重连，异常类型={}", e.getClass().getSimpleName());
         }
     }
 }

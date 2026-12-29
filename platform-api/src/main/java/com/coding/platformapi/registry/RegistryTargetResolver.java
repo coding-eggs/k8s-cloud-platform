@@ -77,6 +77,7 @@ public final class RegistryTargetResolver {
      * @param candidates 已启用、且 type 属于镜像仓库的连接
      */
     public static CredentialRef match(String imagePrefix, List<CredentialRef> candidates) {
+        // 先提取镜像主机并归一化 Docker Hub 别名，再按边界匹配最长的候选地址。
         String host = canonical(hostOf(imagePrefix).toLowerCase(Locale.ROOT));
         if (host.isEmpty() || candidates == null || candidates.isEmpty()) {
             return null;
@@ -103,6 +104,7 @@ public final class RegistryTargetResolver {
 
     /** 连接的 endpoint 归一到可比较的形态。 */
     private static String canonicalEndpoint(CredentialRef c) {
+        // 先去除协议和尾部斜杠并转成小写，才能按主机名匹配别名表。
         return canonical(normalizeEndpoint(c.endpoint()));
     }
 

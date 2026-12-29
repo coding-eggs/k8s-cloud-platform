@@ -21,7 +21,7 @@ final class ClientViews {
     private ClientViews() {
     }
 
-    /** 老行可能同时挂着 basic 和 none：只要有任何需要密钥的认证方式就算机密客户端 */
+    /** 只登记 none 的客户端按公共类型展示，同时登记其他认证方式时按机密类型展示。 */
     static ClientType typeOf(RegisteredClient c) {
         boolean secretAuth = c.getClientAuthenticationMethods().stream()
                 .anyMatch(m -> !ClientAuthenticationMethod.NONE.equals(m));
@@ -35,8 +35,11 @@ final class ClientViews {
         v.setId(c.getId());
         v.setClientId(c.getClientId());
         v.setClientName(c.getClientName());
+        // 只要有一种认证方式不是 none，就按机密客户端展示。
         v.setType(typeOf(c));
+        // 内置身份仅取自客户端设置中的布尔标志，不根据名称或授权类型推断。
         v.setBuiltin(PlatformClientSettings.isBuiltin(c));
+        // 未设置启用标志时按启用展示，显式配置后仅布尔值 true 表示启用。
         v.setEnabled(PlatformClientSettings.isEnabled(c));
         v.setGrantTypes(c.getAuthorizationGrantTypes().stream().map(AuthorizationGrantType::getValue)
                 .collect(Collectors.toCollection(LinkedHashSet::new)));
@@ -57,6 +60,7 @@ final class ClientViews {
         v.setJweKeyAlg(cs.getSetting(CLIENT_SETTING_JWE_KEY_ALG_KEY));
         v.setJweEncMethod(cs.getSetting(CLIENT_SETTING_JWE_ENC_METHOD_KEY));
         v.setJweJwkUrl(cs.getJwkSetUrl());
+        // 管理视图只返回密钥是否存在以及对应的 kid。
         v.setHasClientSecret(StringUtils.hasText(c.getClientSecret()));
         v.setHasJwsSecret(StringUtils.hasText(cs.getSetting(CLIENT_SETTING_JWS_SECRET_KEY)));
         v.setHasJweSecret(StringUtils.hasText(cs.getSetting(CLIENT_SETTING_JWE_SECRET_KEY)));

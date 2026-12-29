@@ -184,6 +184,7 @@ public class StorageClassService {
 
     /** 空名称跟随集群默认类。没有默认类仍允许无存储类的静态绑定。 */
     public void requireAvailable(String clusterId, String storageClassName, String action) {
+        // 按当前集群的供应器清单校验指定存储类，未指定时检查已声明的默认类。
         requireClass(provisioners(clusterId), storageClassName, action);
     }
 

@@ -1,5 +1,7 @@
 package com.coding.k8sserver.chart;
 
+import com.coding.common.exception.FailureDiagnostics;
+import lombok.extern.slf4j.Slf4j;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.dataformat.yaml.YAMLMapper;
 
@@ -17,6 +19,7 @@ import java.util.Set;
  * <p>为什么跨命名空间对管理员也阻断：{@code helm uninstall} 会把跨 ns 的对象一起删掉，
  * 而管理员在装的时候通常没意识到自己授权了这件事。
  */
+@Slf4j
 public final class ManifestInspector {
 
     private static final YAMLMapper YAML = YAMLMapper.builder().build();
@@ -40,7 +43,8 @@ public final class ManifestInspector {
             try {
                 root = YAML.readTree(doc);
             } catch (RuntimeException e) {
-                out.add(Violation.block("INVALID_OBJECT", "?", "无法解析的 YAML 文档：" + e.getMessage()));
+                log.warn("Chart 预检无法解析 YAML 文档", FailureDiagnostics.diagnostic(e));
+                out.add(Violation.block("INVALID_OBJECT", "?", "无法解析的 YAML 文档，请检查格式"));
                 continue;
             }
             if (root == null || root.isNull() || root.isMissingNode()) {

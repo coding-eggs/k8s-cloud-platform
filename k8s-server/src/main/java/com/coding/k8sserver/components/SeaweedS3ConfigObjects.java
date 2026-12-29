@@ -68,6 +68,7 @@ public final class SeaweedS3ConfigObjects {
     /** 取某个身份的第一组凭据；不存在返回 null */
     @SuppressWarnings("unchecked")
     public static String[] findCredentials(String json, String identityName) {
+        // 从配置中查找目标身份，首组凭据缺项时返回空结果，不回退到后续凭据。
         for (Map<String, Object> id : identities(parse(json))) {
             if (!identityName.equals(id.get("name"))) {
                 continue;
@@ -93,9 +94,10 @@ public final class SeaweedS3ConfigObjects {
         return write(cfg);
     }
 
-    /** 删除一个身份；不存在时原样返回 */
+    /** 删除指定名称的全部身份，未匹配时也会重新序列化配置。 */
     public static String removeIdentity(String json, String name) {
         Map<String, Object> cfg = parse(json);
+        // 只移除同名身份，保留配置中的其他身份和顶层字段。
         identities(cfg).removeIf(id -> name.equals(id.get("name")));
         return write(cfg);
     }
@@ -151,6 +153,7 @@ public final class SeaweedS3ConfigObjects {
     /** 当前配置里匿名可读的桶（含手工加的；页面展示用不上，但测试与对账会看） */
     public static List<String> anonymousReadBuckets(String json) {
         List<String> out = new ArrayList<>();
+        // 只收集匿名身份中带 Read: 前缀的授权，其他身份的桶权限不计入公开读取范围。
         for (Map<String, Object> id : identities(parse(json))) {
             if (!ANONYMOUS_IDENTITY.equals(id.get("name"))) {
                 continue;

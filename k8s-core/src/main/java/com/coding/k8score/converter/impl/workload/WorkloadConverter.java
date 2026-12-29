@@ -44,6 +44,7 @@ public class WorkloadConverter {
             dto.setSelector(matchLabels(d.getSpec().getSelector()));
         }
         if (d.getStatus() != null) {
+            // 平台的就绪副本字段取 Deployment 的可用副本数，终止中的副本单独展示。
             dto.setReadyReplicas(d.getStatus().getAvailableReplicas());
             dto.setTerminatingReplicas(d.getStatus().getTerminatingReplicas());
             dto.setStatusReason(conditionsReason(d.getStatus().getConditions(),
@@ -66,13 +67,18 @@ public class WorkloadConverter {
             dto.setServiceName(s.getSpec().getServiceName());
             dto.setMinReadySeconds(s.getSpec().getMinReadySeconds());
             dto.setPodManagementPolicy(s.getSpec().getPodManagementPolicy());
+            // 分别保留 StatefulSet 删除和缩容两种场景的 PVC 回收策略。
             dto.setPersistentVolumeClaimRetentionPolicy(fromPvcRetentionPolicy(s.getSpec().getPersistentVolumeClaimRetentionPolicy()));
             dto.setOrdinals(fromOrdinals(s.getSpec().getOrdinals()));
+            // 还原 StatefulSet 更新类型以及滚动更新时的分区和不可用数量配置。
             dto.setStrategy(fromStatefulSetUpdateStrategy(s.getSpec().getUpdateStrategy()));
+            // 按卷申请模板读取存储需求并换算基础单位，实际 PVC 的占用量不在此处计算。
             dto.setVolumeClaimTemplates(fromPvcTemplates(s.getSpec().getVolumeClaimTemplates()));
+            // 供关联查询使用的选择器只取 matchLabels，不展开 matchExpressions。
             dto.setSelector(matchLabels(s.getSpec().getSelector()));
         }
         if (s.getStatus() != null) {
+            // 与 Deployment 一样，平台就绪副本字段展示满足可用条件的副本数。
             dto.setReadyReplicas(s.getStatus().getAvailableReplicas());
             dto.setStatusReason(conditionsReason(s.getStatus().getConditions(),
                     StatefulSetCondition::getType, StatefulSetCondition::getStatus,
@@ -94,6 +100,7 @@ public class WorkloadConverter {
             dto.setSelector(matchLabels(ds.getSpec().getSelector()));
         }
         if (ds.getStatus() != null) {
+            // DaemonSet 取可用节点数作为就绪副本数，与其他工作负载的可用性口径对应。
             dto.setReadyReplicas(ds.getStatus().getNumberAvailable());
             dto.setStatusReason(conditionsReason(ds.getStatus().getConditions(),
                     DaemonSetCondition::getType, DaemonSetCondition::getStatus,

@@ -1,5 +1,6 @@
 package com.coding.platformapi.components.install;
 
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.data.mapper.system.PlatformComponentOperationMapper;
 import com.coding.platformapi.k8s.K8sComponentClient;
 import com.coding.platformapi.models.OtelInstallRequest;
@@ -48,8 +49,8 @@ public final class InstallTelemetry {
                         clusterId);
             }
         } catch (Exception e) {
-            log.warn("组件 {} 安装成功但 ingress Telemetry 下发失败（不影响操作结果）: {}",
-                    task.id(), e.getMessage());
+            log.warn("组件 {} 安装成功但 ingress Telemetry 下发失败（不影响操作结果）",
+                    task.id(), FailureDiagnostics.diagnostic(e));
         }
     }
 }

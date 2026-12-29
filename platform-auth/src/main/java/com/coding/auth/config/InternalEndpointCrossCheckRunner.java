@@ -43,7 +43,9 @@ public class InternalEndpointCrossCheckRunner implements SmartInitializingSingle
     /** 在单例初始化后核对已注册端点与权限声明。 */
     @Override
     public void afterSingletonsInstantiated() {
+        // 从实际注册的 MVC 映射收集端点，供启动时核对内部接口。
         List<Endpoint> eps = endpoints(requestMappingHandlerMapping);
+        // 用 AUTH 已启用的 API 权限行校验内部端点，缺少覆盖时中止启动。
         verify(eps, permissionMapper.selectActiveApiByService(PlatformServices.AUTH));
         log.info("[RBAC] auth 内部端点交叉校验通过：{} 个 /internal/** 端点均有权限行",
                 eps.stream().filter(e -> e.pattern().startsWith(INTERNAL_PREFIX)).count());

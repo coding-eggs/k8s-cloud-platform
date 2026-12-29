@@ -2,6 +2,7 @@ package com.coding.platformapi.registry;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.platformapi.outbound.OutboundProxy;
 import org.springframework.beans.factory.annotation.Autowired;
 import lombok.extern.slf4j.Slf4j;
@@ -94,20 +95,17 @@ public class RegistryHttpClient {
             } else if (hasCredential(cred)) {
                 spec.header(HttpHeaders.AUTHORIZATION, basic(cred));
             }
-            return send(spec, url, "凭据不通过，或该凭据无权访问此仓库",
-                    cred == null ? null : cred.username());
+            return send(spec, url, "凭据不通过，或该凭据无权访问此仓库");
         } catch (CloudPlatformException e) {
             throw e;
         } catch (IllegalArgumentException e) {
             // URI.create 对「不是绝对地址 / 含非法字符」抛这个 —— 那是**地址格式**问题，不是网络问题。
             // S0.2 的教训：把它报成「网络不可达」会把管理员引去查平台出站策略。
-            log.warn("镜像仓库地址格式非法 url={}", url, e);
-            throw new CloudPlatformException(EnumResponseType.CREDENTIAL_INVALID,
-                    "镜像仓库地址格式不对：请检查该连接配置的 endpoint");
+            throw FailureDiagnostics.technical(EnumResponseType.CREDENTIAL_INVALID,
+                    "镜像仓库地址格式不对：请检查该连接配置的 endpoint", e);
         } catch (Exception e) {
-            log.warn("镜像仓库请求失败 url={}", url, e);
-            throw new CloudPlatformException(EnumResponseType.CREDENTIAL_INVALID,
-                    "无法连接镜像仓库：" + e.getMessage());
+            throw FailureDiagnostics.technical(EnumResponseType.CREDENTIAL_INVALID,
+                    "无法连接镜像仓库，请检查仓库地址和服务状态", e);
         }
     }
 
@@ -123,17 +121,15 @@ public class RegistryHttpClient {
         try {
             return send(restClient.post().uri(URI.create(url))
                             .contentType(MediaType.APPLICATION_JSON).body(body),
-                    url, unauthorizedMessage, null);
+                    url, unauthorizedMessage);
         } catch (CloudPlatformException e) {
             throw e;
         } catch (IllegalArgumentException e) {
-            log.warn("登录地址格式非法 url={}", url, e);
-            throw new CloudPlatformException(EnumResponseType.CREDENTIAL_INVALID,
-                    "镜像仓库地址格式不对：请检查该连接配置的 endpoint");
+            throw FailureDiagnostics.technical(EnumResponseType.CREDENTIAL_INVALID,
+                    "镜像仓库地址格式不对：请检查该连接配置的 endpoint", e);
         } catch (Exception e) {
-            log.warn("镜像仓库登录请求失败 url={}", url, e);
-            throw new CloudPlatformException(EnumResponseType.CREDENTIAL_INVALID,
-                    "无法连接镜像仓库：" + e.getMessage());
+            throw FailureDiagnostics.technical(EnumResponseType.CREDENTIAL_INVALID,
+                    "无法连接镜像仓库，请检查仓库地址和服务状态", e);
         }
     }
 
@@ -145,14 +141,12 @@ public class RegistryHttpClient {
      * 反过来的话 401 会拿到「返回 401」而不是那句二义文案，
      * 而二义文案正是本模块最要防的误判（spec §5.4）。实测确认过。
      */
-    private String send(RestClient.RequestHeadersSpec<?> spec, String url, String unauthorizedMessage,
-                        String username) {
+    private String send(RestClient.RequestHeadersSpec<?> spec, String url, String unauthorizedMessage) {
         return spec.retrieve()
                 .onStatus(status -> status.value() == 401 || status.value() == 403, (req, res) -> {
-                    // 401（凭据不对）与 403（凭据对、但没这个权限）原先在同一句话里，
-                    // 排查时只能猜；把状态码与路径带上（路径里没有凭据，可以外露）
+                    // 状态码用于区分凭据和权限问题，日志不记录用户名、连接地址和查询参数。
                     int code = res.getStatusCode().value();
-                    log.warn("镜像仓库鉴权失败 status={} url={} user={}", code, url, username);
+                    log.warn("镜像仓库鉴权失败 status={}", code);
                     throw new CloudPlatformException(EnumResponseType.CREDENTIAL_INVALID,
                             unauthorizedMessage + authHint(code, url));
                 })
@@ -165,7 +159,7 @@ public class RegistryHttpClient {
 
     /** 鉴权失败时附上状态码与请求路径：401 和 403 要查的方向完全不同 */
     private static String authHint(int status, String url) {
-        String path = url == null ? "" : url.replaceFirst("^https?://[^/]+", "");
+        String path = URI.create(url).getRawPath();
         return "（HTTP " + status + (path.isEmpty() ? "" : " · " + path) + "）";
     }
 

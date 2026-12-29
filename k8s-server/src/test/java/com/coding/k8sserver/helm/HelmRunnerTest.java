@@ -1,10 +1,5 @@
 package com.coding.k8sserver.helm;
 
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
-import org.mockito.MockedStatic;
-import org.mockito.Mockito;
-
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -14,6 +9,13 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
+import org.mockito.MockedStatic;
+import org.mockito.Mockito;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -199,6 +201,8 @@ class HelmRunnerTest {
         assertThat(checks).containsExactly("new", "restored");
         assertThat(result.ok()).isFalse();
         assertThat(result.output()).contains("node1 failed", "18", "previous ready");
+        assertThat(result.failureMessage("安装失败")).contains("已回滚", "18")
+                .doesNotContain("node1 failed", "previous ready");
         List<String> args = Files.readAllLines(tmp.resolve("argv.log"));
         assertThat(args).containsSubsequence("upgrade", "--wait=hookOnly", "get", "manifest", "--revision", "21",
                         "history", "rollback", "platform-kps", "18", "--namespace", "monitor", "--wait=hookOnly",
@@ -213,6 +217,7 @@ class HelmRunnerTest {
         HelmResult result = applyWithPlatformWait((manifest, limit) -> new HelmResult(false, 1, "not ready"));
         assertThat(result.ok()).isFalse();
         assertThat(result.output()).contains("not ready", "跳过回滚");
+        assertThat(result.failureMessage("安装失败")).contains("跳过回滚").doesNotContain("not ready");
         assertThat(Files.readAllLines(tmp.resolve("argv.log"))).containsSubsequence("upgrade", "history")
                 .doesNotContain("rollback", "uninstall");
     }
@@ -382,6 +387,7 @@ class HelmRunnerTest {
                 .manifest("kc", "operator", "system");
         assertThat(failed.ok()).isFalse();
         assertThat(failed.output()).hasSize(64 * 1024).contains("helm warning");
+        assertThat(failed.failureMessage("预检失败")).contains("预检失败").doesNotContain("helm warning");
     }
 
     @Test
@@ -432,6 +438,25 @@ class HelmRunnerTest {
         try (Stream<Path> stream = Files.list(tmp)) {
             assertThat(stream.filter(p -> p.getFileName().toString().startsWith("kubeconfig-")))
                     .as("临时 kubeconfig 必须清理").isEmpty();
+        }
+    }
+
+    /** 进程无法启动也要清理配置文件，失败结果和日志不能携带可执行文件路径及参数。 */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void processStartFailureDoesNotExposeCommandOrFilesystem(CapturedOutput output) throws IOException {
+        HelmRunner helm = new HelmRunner(tmp.resolve("private-binary").toString(), null, Map.of(), tmp,
+                Duration.ofSeconds(1));
+        HelmResult pull = helm.pull(List.of("pull", "--password", "private-password"));
+        HelmResult release = helm.uninstall("private-config", "demo", "demo");
+        for (HelmResult failed : List.of(pull, release)) {
+            assertThat(failed.ok()).isFalse();
+            assertThat(failed.exitCode()).isEqualTo(-1);
+            assertThat(failed.output()).contains("失败").doesNotContain("private-");
+        }
+        assertThat(output.getAll()).doesNotContain("private-");
+        try (Stream<Path> files = Files.list(tmp)) {
+            assertThat(files).isEmpty();
         }
     }
 }

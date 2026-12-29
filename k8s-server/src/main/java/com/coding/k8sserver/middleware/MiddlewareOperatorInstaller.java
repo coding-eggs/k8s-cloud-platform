@@ -79,6 +79,7 @@ public class MiddlewareOperatorInstaller {
     public MiddlewareOperatorStatusDTO install(String clusterId, String code,
                                                String imageRegistryHost, String imageRegistryProject) {
         installHelm(clusterId, code, imageRegistryHost, imageRegistryProject);
+        // Helm 执行成功后再核对 CRD 和工作负载，返回实际安装状态。
         return status(clusterId, code);
     }
 
@@ -89,8 +90,11 @@ public class MiddlewareOperatorInstaller {
 
     /** 组装 Operator 安装参数并调用 Helm。 */
     void installHelm(String clusterId, String code, String imageRegistryHost, String imageRegistryProject) {
+        // 从平台目录取得目标 Operator 对应的 Chart 版本和必要 CRD。
         MiddlewareOperatorCatalog.Entry entry = catalog.require(code);
+        // 在安装前检查已有 CRD 的发布归属，避免覆盖其他发布管理的定义。
         assertCrdsNotForeign(clusterId, entry);
+        // 安装包路径由产品和目录中的版本共同确定，镜像改写和 Helm 安装共用这份 Chart。
         Path chartDir = charts.chartDir("middleware", entry.code(), entry.chartVersion());
         Path values;
         try {
@@ -104,6 +108,7 @@ public class MiddlewareOperatorInstaller {
         // 安装命令结束后清理临时 values 文件，异常退出时也执行。
         try {
             String kubeconfig = clients.adminKubeconfig(clusterId);
+            // 将 Operator 安装到固定命名空间，发布名按产品生成，供后续归属检查使用。
             HelmResult r = helm.apply(kubeconfig, chartDir, values,
                     MiddlewareOperatorCatalog.releaseName(code), MiddlewareOperatorCatalog.NAMESPACE,
                     new HelmRunner.InstallOptions(false, false,
@@ -161,11 +166,13 @@ public class MiddlewareOperatorInstaller {
         MiddlewareOperatorCatalog.Entry entry = catalog.require(code);
         KubernetesClient client = clients.getAdminClient(clusterId);
 
+        // 所需 CRD 必须全部存在，已进入删除流程的定义不计为可用。
         boolean crds = entry.requiredCrds().stream().allMatch(n -> {
             CustomResourceDefinition crd = crdOrNull(client, n);
             return crd != null && (crd.getMetadata() == null || crd.getMetadata().getDeletionTimestamp() == null);
         });
 
+        // 读取平台约定的 Helm 发布清单，后续按清单识别要核对的工作负载。
         HelmResult manifest = helm.manifest(clients.adminKubeconfig(clusterId),
                 MiddlewareOperatorCatalog.releaseName(code), MiddlewareOperatorCatalog.NAMESPACE);
         boolean releaseExists = manifest.ok();
@@ -225,13 +232,11 @@ public class MiddlewareOperatorInstaller {
     }
 
     /**
-     * CRD 归属预检（spec §4.2）：已存在且不是本 release 管理的 CRD 一律拒绝。
-     *
-     * <p>为什么必须拦：helm 4 用 SSA 装 `crds/`，而 apply 带 `--force-conflicts` ——
-     * 不拦的话会把别人（手工装 / 另一个 release 名）的 CRD 所有权抢过来，
-     * 可能把 schema 降级，连带影响已经存在的实例。
+     * 预检目录中要求的 CRD。已有对象明确标注其他 Helm 发布名时拒绝接管。
+     * <p>缺少发布名时，仅对不通过 {@code crds/} 分发的定义要求 Helm 管理标签。
      */
     void assertCrdsNotForeign(String clusterId, MiddlewareOperatorCatalog.Entry entry) {
+        // 用目录生成的发布名比对现有 CRD 的 Helm 归属注解。
         String release = MiddlewareOperatorCatalog.releaseName(entry.code());
         KubernetesClient client = clients.getAdminClient(clusterId);
         for (String name : entry.requiredCrds()) {

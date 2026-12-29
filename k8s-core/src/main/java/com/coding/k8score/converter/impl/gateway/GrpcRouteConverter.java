@@ -80,6 +80,7 @@ public class GrpcRouteConverter {
                 .build());
 
         Map<String, Object> spec = new LinkedHashMap<>();
+        // 保留父引用显式指定的组，指向 Service 且未指定组时补上空字符串。
         GatewaySpecUtil.putNonEmpty(spec, "parentRefs", GatewaySpecUtil.toParentRefMaps(dto.getParentRefs()));
         GatewaySpecUtil.putNonEmpty(spec, "hostnames", dto.getHostnames());
         GatewaySpecUtil.putNonEmpty(spec, "rules", toRuleMaps(dto.getRules()));
@@ -117,6 +118,7 @@ public class GrpcRouteConverter {
             dto.setHostnames(GatewaySpecUtil.asStringList(spec.get("hostnames")));
             dto.setRules(fromRuleMaps(spec.get("rules")));
         }
+        // 父资源的接受状态来自控制器回报，不能从请求的挂载列表推断。
         dto.setParentStatuses(GatewaySpecUtil.parentStatuses(GatewaySpecUtil.statusOf(res)));
         return dto;
     }
@@ -149,6 +151,7 @@ public class GrpcRouteConverter {
 
         if (dtoSpec.containsKey("rules")) {
             List<Map<String, Object>> liveRules = GatewaySpecUtil.listOf(liveSpec == null ? null : liveSpec.get("rules"));
+            // 逐条覆盖线上相同位置的规则，保留对应规则中表单未描述的字段。
             outSpec.put("rules", mergeRules(liveRules, GatewaySpecUtil.listOf(dtoSpec.get("rules"))));
         } else {
             outSpec.remove("rules");
@@ -179,10 +182,13 @@ public class GrpcRouteConverter {
                 continue;
             }
             switch (key) {
+                // 匹配条件按位置合并，方法和请求头按表单内容更新。
                 case "matches" -> out.put("matches", mergeByIndex(
                         GatewaySpecUtil.listOf(base.get("matches")), GatewaySpecUtil.listOf(dto.get("matches")), MODELED_MATCH_KEYS));
+                // 过滤器按类型匹配，保留线上未建模类型及原有相对顺序。
                 case "filters" -> out.put("filters", mergeFilters(
                         GatewaySpecUtil.listOf(base.get("filters")), GatewaySpecUtil.listOf(dto.get("filters"))));
+                // 后端按位置合并，保留对应引用中未建模的附加字段。
                 case "backendRefs" -> out.put("backendRefs", mergeByIndex(
                         GatewaySpecUtil.listOf(base.get("backendRefs")), GatewaySpecUtil.listOf(dto.get("backendRefs")),
                         MODELED_BACKEND_REF_KEYS));
@@ -196,6 +202,7 @@ public class GrpcRouteConverter {
     private List<Map<String, Object>> mergeFilters(List<Map<String, Object>> live, List<Map<String, Object>> in) {
         Map<String, Map<String, Object>> dtoByType = new LinkedHashMap<>();
         for (Map<String, Object> f : in) {
+            // 同类型过滤器共用一个键，表单中该类型的最后一项用于后续合并。
             dtoByType.put(GatewaySpecUtil.asStr(f.get("type")), f);
         }
         List<Map<String, Object>> out = new ArrayList<>();
@@ -296,6 +303,7 @@ public class GrpcRouteConverter {
         GatewaySpecUtil.putStr(m, "type", f.getType());
         GatewaySpecUtil.putNonEmpty(m, "requestHeaderModifier", toHeaderFilterMap(f.getRequestHeaderModifier()));
         GatewaySpecUtil.putNonEmpty(m, "responseHeaderModifier", toHeaderFilterMap(f.getResponseHeaderModifier()));
+        // 镜像目标使用无权重的后端对象引用，镜像比例另由 percent 表示。
         GatewaySpecUtil.putNonEmpty(m, "requestMirror", toRequestMirrorMap(f.getRequestMirror()));
         GatewaySpecUtil.putNonEmpty(m, "extensionRef", toExtensionRefMap(f.getExtensionRef()));
         return m;

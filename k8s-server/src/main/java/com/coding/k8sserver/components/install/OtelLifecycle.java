@@ -2,6 +2,7 @@ package com.coding.k8sserver.components.install;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.k8s.dto.ComponentInstallRequestDTO;
 import com.coding.common.models.k8s.dto.OtelEsSecretRequestDTO;
 import com.coding.common.models.k8s.dto.OtelServiceMonitorRequestDTO;
@@ -117,9 +118,8 @@ public final class OtelLifecycle implements ComponentLifecycle {
                         request.getTargetNamespace(), request.getCollectorName());
             }
         } catch (Exception e) {
-            throw new CloudPlatformException(EnumResponseType.ERROR.getCode(),
-                    "ES 凭证 Secret 已更新，但滚动 collector 失败（Pod 仍在跑旧凭证，需人工处理）："
-                            + e.getMessage(), e);
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR,
+                    "ES 凭证 Secret 已更新，但滚动 collector 失败，请核对采集器是否已加载新凭证", e);
         }
     }
 

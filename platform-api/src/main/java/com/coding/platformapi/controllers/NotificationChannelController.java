@@ -65,6 +65,7 @@ public class NotificationChannelController {
     public ResponseData<List<NotificationChannelOption>> options(
             @RequestBody(required = false) TenantRefRequest request) {
         String requested = request == null ? null : request.getTenantId();
+        // 当前身份已有租户时以该租户筛选通知渠道，平台身份才使用请求范围。
         return new ResponseData<>(channelService.options(authContext.effectiveTenantId(requested)));
     }
 

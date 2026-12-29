@@ -2,7 +2,7 @@
 
 > **整改复测**　按下列规则复扫，原 2,621 处强制项中，2,518 处非表结构项已清零。剩余 103 处涉及表结构，按要求暂缓。项目建表和迁移脚本未改动，仅在 H2 测试建表语句中补齐已有字段。7 个模块执行 `mvn -o -fae test`，4,171 个测试全部通过。
 >
-> 下文和 CSV 保留整改前的统计与行号。两处异常处理已移除重复堆栈打印，普通 `BindException` 的字段提示逻辑保持原样，仍可单独复核。
+> 下文和 CSV 保留整改前的统计与行号。当时移除了两处重复堆栈打印。普通 `BindException` 的字段提示已在后续 [R14 参数绑定错误提示](backend-review-c05dd292.md#r14-参数绑定错误提示)中复核并修复。
 
 ## 整改前快照
 
@@ -35,7 +35,7 @@
 
 ## 优先复核的业务影响
 
-1. **校验错误可能缺少字段提示。** [AUTH 异常处理（原第 137 行）](../../platform-auth/src/main/java/com/coding/auth/config/GlobalExceptionHandler.java#L113) 和 [k8s-server 异常处理（原第 168 行）](../../k8s-server/src/main/java/com/coding/k8sserver/configs/GlobalExceptionHandler.java#L157) 均已调用日志框架，又在普通 BindException 分支打印堆栈，未赋值给 bindingResult。该分支跳过后续字段错误拼接。建议分别构造表单绑定错误和 JSON 参数校验错误，核对 400 响应中的字段名、错误信息及日志次数。此处与 PRINT 是相同的两个位置。
+1. **校验错误可能缺少字段提示。** [AUTH 异常处理（原第 137 行）](../../platform-auth/src/main/java/com/coding/auth/config/GlobalExceptionHandler.java#L108) 和 [k8s-server 异常处理（原第 168 行）](../../k8s-server/src/main/java/com/coding/k8sserver/configs/GlobalExceptionHandler.java#L120) 均已调用日志框架，又在普通 BindException 分支打印堆栈，未赋值给 bindingResult。该分支跳过后续字段错误拼接。建议分别构造表单绑定错误和 JSON 参数校验错误，核对 400 响应中的字段名、错误信息及日志次数。此处与 PRINT 是相同的两个位置。
 2. **联调回调会输出请求参数。** [CallbackController](../../platform-auth/src/main/java/com/coding/auth/controller/CallbackController.java#L20) 将 code 写到标准输出并拼入返回文本。按既有联调用途保留，单独列示。未证明发生真实授权码泄漏或浏览器重定向。联调只使用虚构值，生产部署需核实该入口的可达性。
 3. **查询字段随表结构变化。** [PlatformUserMapper](../../platform-data/src/main/resources/mapper/auth/PlatformUserMapper.xml#L42) 的列表查询取全部列。先核对调用方需要哪些字段，避免列表加载不必要的认证数据。不能由查询本身推定接口已返回敏感字段。NamespaceRequestMapper 和 SnapshotAutomationMapper 分别占 6 和 5 处。修改时验证结果映射、联表别名和 FOR UPDATE 的锁定行为。
 4. **固定线程池的排队策略。** [LonghornPreflight（原第 86 行）](../../k8s-server/src/main/java/com/coding/k8sserver/components/install/LonghornPreflight.java#L111) 每次预检最多 10 个工作线程，按节点提交任务，并通过 try-with-resources 关闭。需结合节点上限和并发预检数评估排队压力。测试中的 11 处同类调用单独评估，不能由使用工厂方法推断已经出现资源耗尽。

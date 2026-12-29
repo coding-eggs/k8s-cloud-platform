@@ -1,14 +1,17 @@
 package com.coding.k8sserver.middleware;
 
+import com.coding.common.exception.CloudPlatformException;
 import com.sun.net.httpserver.HttpServer;
-import org.junit.jupiter.api.Test;
-
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Milvus RESTful v2 的认证头。
@@ -69,5 +72,27 @@ class MilvusRestTest {
         });
         server.start();
         return server;
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"private-body", "{\"code\":103,\"message\":\"private-body\"}"})
+    void rejectedAndMalformedRepliesCannotExposeData(String reply) throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api", exchange -> {
+            byte[] data = reply.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, data.length);
+            exchange.getResponseBody().write(data);
+            exchange.close();
+        });
+        server.start();
+        try {
+            assertThatThrownBy(() -> MilvusRest.post(base(server), "/api", Map.of()))
+                    .isInstanceOf(CloudPlatformException.class)
+                    .hasMessageContaining("HTTP 200").hasMessageNotContaining("private-");
+        } finally {
+            server.stop(0);
+        }
+        assertThatThrownBy(() -> MilvusRest.post(base(server), "/api", Map.of()))
+                .hasMessageContaining("Milvus").hasMessageNotContaining("127.0.0.1");
     }
 }

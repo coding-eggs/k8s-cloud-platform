@@ -12,13 +12,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 画布相关的动作：**节点元数据**与**渲染**。全是纯函数（无 IO、无集群状态）。
- *
- * <p>⚠️ <b>它为什么在 k8s-server 一侧被调用</b>（2026-10-15 用户裁定，见 spec §7 的改定块）：
- * `platform-api` 明确不依赖 k8s-core/fabric8（`platform-api/pom.xml` 的注释），
- * 所以「画布 → PipelineSpec/YAML」这一步只能由 k8s-server 做，platform-api 发的是**画布 JSON**。
- * 代价是 `k8s-server 零业务逻辑` 在**渲染**这一处被打破 —— 但渲染既然是纯函数，
- * 放在哪一层都不会让 k8s-server 开始做业务决策。
+ * 提供节点元数据及画布渲染入口。API 传入画布和连接引用，由执行端生成 Tekton 规格或 YAML，渲染过程不访问集群。
  *
  * <p>⚠️ {@link #WORKSPACE} 是**隐式共享 workspace**的名字，用户不感知（spec §3.3）：
  * 平台把它注入到所有节点，节点里的工作目录都相对它。
@@ -50,18 +44,13 @@ public class PipelineCanvasOperations {
      * 于是「保存时就拒掉带环的画布」不需要在 platform-api 里再写一遍规则。
      */
     public PipelineSpec render(String canvasJson) {
+        // 不带连接时仍走同一套画布校验，依赖仓库连接的镜像节点无法在此解析推送地址。
         return renderer.render(PipelineCanvas.fromJson(canvasJson), WORKSPACE);
     }
 
     /**
-     * 渲染，并带上本次运行可用的连接（**已授权、已解密**）。
-     *
-     * <p>⚠️ <b>2026-10-15 收窄</b>：原来只有创建运行那条路带连接，预览与保存校验用不带连接的重载 ——
-     * 理由写的是「那两种路径产出的东西会给用户看，不该让凭据参与其中」。但**带镜像节点的画布
-     * 离开连接就渲染不出来**（目标镜像地址 = 连接 endpoint + 仓库路径 + tag），于是「保存一条
-     * 含构建节点的流水线」必然报「目标仓库连接不存在或未授权在流水线里使用」。
-     * 所以那条边界收窄成「**不带凭据内容**」：这两条路径也带连接，但只带 endpoint
-     * （platform-api 侧的 {@code CredentialService.endpointOnlyRef}，不解密）。
+     * 使用本次可用的连接渲染画布。预览和保存校验需要地址、项目与认证方式等信息，
+     * 以便解析镜像目标和声明凭据挂载，无需提供明文凭据。
      */
     public PipelineSpec render(String canvasJson, Map<String, PipelineConnectionRef> connections) {
         return render(canvasJson, connections, Map.of());
@@ -75,6 +64,7 @@ public class PipelineCanvasOperations {
      */
     public PipelineSpec render(String canvasJson, Map<String, PipelineConnectionRef> connections,
                                Map<String, String> pins) {
+        // 解析画布后传入按连接 ID 查找的连接信息，以及按节点 ID 指定的提交版本。
         return renderer.render(PipelineCanvas.fromJson(canvasJson), WORKSPACE,
                 connections == null ? Map.of() : connections,
                 pins == null ? Map.of() : pins);
@@ -97,6 +87,7 @@ public class PipelineCanvasOperations {
      * 「**不给凭据内容**」：连接以 endpoint 形式参与渲染（明文仍然只走运行那条路）。
      */
     public String renderYaml(String canvasJson, Map<String, PipelineConnectionRef> connections) {
+        // 预览和保存校验共用渲染结果，渲染成功后才将流水线规格转换为 YAML。
         return Serialization.asYaml(render(canvasJson, connections));
     }
 

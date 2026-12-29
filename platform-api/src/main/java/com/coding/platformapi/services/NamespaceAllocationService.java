@@ -91,8 +91,11 @@ public class NamespaceAllocationService {
             throw new CloudPlatformException(
                     EnumResponseType.NON_AUTH_ENTRY_POINT, "请切换到平台视图后再分配命名空间");
         }
+        // 先确认接管目标租户已启用，后续还要用租户信息判断能否代管系统空间。
         PlatformTenant tenant = requireEnabledTenant(req.getTenantId());
+        // 在读取现有空间和归属信息前确认目标集群已启用。
         requireEnabledCluster(req.getClusterId());
+        // 按请求中的原始空间名校验，避免名称转换后指向其他空间。
         K8sNaming.validateRawName(req.getNamespace(), "", "namespace");
         if (!allocationMapper.selectByClusterAndNs(req.getClusterId(),req.getNamespace()).isEmpty()) {
             throw new CloudPlatformException(EnumResponseType.NAMESPACE_ALREADY_ALLOCATED, "该命名空间已有分配或正在回收");
@@ -100,14 +103,17 @@ public class NamespaceAllocationService {
         PlatformTenantNamespace scope = new PlatformTenantNamespace();
         scope.setClusterId(req.getClusterId());
         scope.setNamespace(req.getNamespace());
+        // 汇总平台台账中与本次接管冲突的资源，供预览展示。
         ArrayList<String> conflicts = new ArrayList<>(allocationMapper.adoptionConflicts(scope));
         if (invalidSystemAssignment(req, tenant)) {
             conflicts.add("系统空间仅允许由平台默认租户（tn-default）长期代管");
         }
+        // 用实时 UID 判断空间是否已经存在，不存在时仅返回已识别的台账冲突。
         String uid = adminClient.namespaceUid(req.getClusterId(),req.getNamespace());
         if (uid == null) {
             return new Adoption(null,0,List.of(),List.of(),List.of(),conflicts);
         }
+        // 对已存在的空间读取资源影响清单，并比对两次读取的 UID 防止同名重建。
         NamespaceRecoveryPreview info = adminClient.recoveryPreview(req.getClusterId(),req.getNamespace());
         if (!uid.equals(info.uid())) {
             throw allocationValidation("命名空间已发生变化，请重新预览并确认分配");

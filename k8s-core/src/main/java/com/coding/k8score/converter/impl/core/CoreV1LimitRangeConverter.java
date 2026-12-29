@@ -154,6 +154,7 @@ public class CoreV1LimitRangeConverter implements CommonConverter<LimitRange, Li
     private LimitRangeItem toItem(LimitRangeItemDTO d, LimitRangeItem base) {
         LimitRangeItemBuilder b = base != null ? base.toBuilder() : new LimitRangeItemBuilder();
         b.withType(d.getType());
+        // 四组限制分别转换为 CPU 和内存的 Quantity，某组为空时清除线上对应字段。
         b.withMax(pairToMap(d.getMax()));
         b.withMin(pairToMap(d.getMin()));
         b.withDefault(pairToMap(d.getDefaultValue()));
@@ -164,6 +165,7 @@ public class CoreV1LimitRangeConverter implements CommonConverter<LimitRange, Li
     private LimitRangeItemDTO fromItem(LimitRangeItem item) {
         LimitRangeItemDTO dto = new LimitRangeItemDTO();
         dto.setType(item.getType());
+        // 客户端返回的空资源表按未配置处理，避免表单出现没有 CPU 和内存值的配置组。
         dto.setMax(pairFrom(item.getMax()));
         dto.setMin(pairFrom(item.getMin()));
         dto.setDefaultValue(pairFrom(item.getDefault()));

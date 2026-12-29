@@ -75,6 +75,7 @@ public class CertificatePolicy {
         String name = name(s);
         GenericKubernetesResource live = policy.withName(name).get();
         if (live != null) {
+            // 授权和撤销都须先确认现有策略属于当前命名空间的 UID。
             checkOwner(live, s);
         }
         if (!input.enabled()) {
@@ -89,6 +90,7 @@ public class CertificatePolicy {
         Policy grant = CertificateRules.validate(input);
         GenericKubernetesResource existing = binding.withName(name).get();
         if (existing != null) {
+            // 既有绑定要同时核对空间归属和绑定规则，不能按同名对象直接覆盖。
             checkOwner(existing, s);
             if (!bindingSpec(s).equals(existing.get("spec"))) {
                 throw invalid("准入绑定已被修改，请检查 " + name);
@@ -122,6 +124,7 @@ public class CertificatePolicy {
         if (live == null) {
             return null;
         }
+        // 先核对策略所属的命名空间 UID，再以分配 ID 排除旧租户留下的授权。
         checkOwner(live, s);
         Map<String, String> annotations = live.getMetadata().getAnnotations();
         if (!s.allocation().equals(annotations.get(ALLOCATION)) || !annotations.containsKey(GRANT)) {
@@ -135,6 +138,7 @@ public class CertificatePolicy {
         if (binding == null) {
             return null;
         }
+        // 绑定也须属于当前空间，策略和绑定的实际规则都匹配时才能采用授权。
         checkOwner(binding, s);
         if (!spec(s).equals(live.get("spec")) || !bindingSpec(s).equals(binding.get("spec"))) {
             throw invalid("集群准入保护与签发策略不一致，请管理员核对 " + name(s));
@@ -144,6 +148,7 @@ public class CertificatePolicy {
 
     /** 检查证书操作是否符合当前策略。 */
     public void authorize(Scope s, Issue request) {
+        // 读取并核对现行策略及其绑定，再检查申请的签发者、有效期和名称范围。
         CertificateRules.authorize(read(s), request);
         // 使用不会落库的专用名称确认准入绑定已生效。RBAC 拒绝或其他规则的拒绝都不能代替该结果。
         GenericKubernetesResource probe = CertificateManagement.certificate(s, request);

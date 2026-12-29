@@ -2,6 +2,7 @@ package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.data.mapper.system.PlatformCredentialMapper;
 import com.coding.data.mapper.system.PlatformRegistryProjectMapper;
 import com.coding.data.models.system.PlatformCredential;
@@ -13,6 +14,7 @@ import com.coding.platformapi.models.RegistryBrowseRequest;
 import com.coding.platformapi.models.RegistryConnectionView;
 import com.coding.platformapi.models.RegistrySuggestResponse;
 import com.coding.platformapi.models.RegistryWarehouseView;
+import com.coding.platformapi.outbound.BoundedQueryExecutor.Deadline;
 import com.coding.platformapi.registry.BrowseResult;
 import com.coding.platformapi.registry.BuiltinRegistry;
 import com.coding.platformapi.registry.CredentialRef;
@@ -34,9 +36,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.concurrent.Callable;
-import java.util.stream.Collectors;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 
 /**
  * 镜像仓库的三个只读入口。设计见 docs/development/image-registry.md §9.2。
@@ -71,7 +74,7 @@ public class RegistryService {
 
     private final RedisJsonCache cache;
 
-    /** 补全的并发出口 —— 无 host 时一次输入要让 N 个来源各查一遍。 */
+    /** 镜像补全和应用版本提示共享并发名额，手动浏览仍按指定连接调用。 */
     private final RegistrySuggestExecutor suggestExecutor;
 
     /**
@@ -207,7 +210,12 @@ public class RegistryService {
             return new RegistrySuggestResponse(List.of());
         }
         String prefix = imagePrefix.trim();
-        List<Source> sources = allSources(hatTenantId);
+        // 加载可见来源、受管仓库预检和候选查询共用截止时间。超时不记为没有配置仓库。
+        Deadline deadline = suggestExecutor.deadline();
+        List<Source> sources = suggestExecutor.prepare(deadline, () -> allSources(hatTenantId), null);
+        if (sources == null) {
+            return new RegistrySuggestResponse(List.of());
+        }
         if (sources.isEmpty()) {
             // ⚠️ 这条以前是**静默**的：「一个来源都没有」与「有来源但对端没回应」在日志里
             // 长得一模一样（后者至少还有 WARN），排查时只能去查库 —— 2026-10-14 真发生过。
@@ -222,32 +230,35 @@ public class RegistryService {
         if (targets.isEmpty()) {
             return new RegistrySuggestResponse(List.of());
         }
-        // 排序在**发请求之前**做好 —— 结果按同一顺序拼回来，不需要二次匹配
-        // 同一平台仓库可能有很多项目 robot，只需检查一次提供服务的集群。
-        Map<String, Boolean> readiness = new LinkedHashMap<>();
-        List<Source> ordered = targets.stream()
-                .filter(s -> !s.managed() || readiness.computeIfAbsent(s.endpoint(),
-                        endpoint -> harborInstalls.endpointIssue(endpoint, true) == null))
-                .sorted(Comparator.comparing(Source::name,
-                        Comparator.nullsLast(Comparator.naturalOrder())))
-                .toList();
-
-        if (ordered.isEmpty()) {
-            return new RegistrySuggestResponse(List.of());
+        // 保持按连接名合并的顺序。每条候选通过查询键找到来源，超时不会导致来源错位。
+        List<Source> ordered = targets.stream().sorted(Comparator.comparing(Source::name,
+                Comparator.nullsLast(Comparator.naturalOrder()))).toList();
+        Map<String, FutureTask<Boolean>> readiness = new LinkedHashMap<>();
+        Map<String, Callable<List<String>>> tasks = new LinkedHashMap<>();
+        Map<String, Callable<List<String>>> sameEndpoint = new LinkedHashMap<>();
+        for (Source source : ordered) {
+            // 先给不同端点各一次机会，避免同一慢 Harbor 的多个项目等待预检，占满所有名额。
+            boolean shared = source.managed() && readiness.containsKey(source.endpoint());
+            FutureTask<Boolean> check = source.managed() ? readiness.computeIfAbsent(source.endpoint(),
+                    endpoint -> new FutureTask<>(() -> harborInstalls.endpointIssue(endpoint, true) == null)) : null;
+            String key = suggestionKey(source, prefix);
+            Map<String, Callable<List<String>>> group = shared ? sameEndpoint : tasks;
+            group.put(key, () -> cachedSuggest(source, prefix, key, check, deadline));
         }
-        List<Callable<List<String>>> tasks = ordered.stream()
-                .map(s -> (Callable<List<String>>) () -> cachedSuggest(s, prefix))
-                .toList();
-        List<List<String>> results = suggestExecutor.allOf(tasks);
-
+        tasks.putAll(sameEndpoint);
+        // 只等待剩余预算，保留其他来源已完成的结果。
+        Map<String, List<String>> results = suggestExecutor.query(hatTenantId, tasks, deadline);
         List<RegistrySuggestResponse.Item> items = new ArrayList<>();
-        for (int i = 0; i < ordered.size(); i++) {
-            String name = ordered.get(i).name();
-            for (String value : results.get(i)) {
-                items.add(RegistrySuggestResponse.Item.fromReference(value, name));
+        for (Source source : ordered) {
+            for (String value : results.getOrDefault(suggestionKey(source, prefix), List.of())) {
+                items.add(RegistrySuggestResponse.Item.fromReference(value, source.name()));
             }
         }
         return new RegistrySuggestResponse(items);
+    }
+
+    private static String suggestionKey(Source source, String prefix) {
+        return "registry:suggest:v2:" + source.id() + ":" + prefix;
     }
 
     /**
@@ -280,12 +291,29 @@ public class RegistryService {
      * <p>⚠️ key 传的是**逻辑键**：{@code RedisJsonCache} 自己会加 {@code platform:cache:} 前缀，
      * 这里再带一次就会变成双前缀 —— 缓存永不命中，而且没人看得出来。
      */
-    private List<String> cachedSuggest(Source source, String prefix) {
+    private List<String> cachedSuggest(Source source, String prefix, String key,
+                                       FutureTask<Boolean> readiness, Deadline deadline)
+            throws InterruptedException, ExecutionException {
+        deadline.check();
+        if (readiness != null) {
+            // 只有第一个使用该端点的任务执行预检，后续任务读取同一次结果。
+            readiness.run();
+            if (!readiness.get()) {
+                return List.of();
+            }
+        }
+        deadline.check();
+        // 通过期限检查后才解析本次请求需要的连接凭据。
         CredentialRef cred = toRef(source);
-        return cache.get("registry:suggest:v2:" + cred.id() + ":" + prefix,
-                Duration.ofMinutes(2),
-                new TypeReference<>() { },
-                () -> dialects.of(cred.type()).suggest(cred, prefix));
+        return cache.get(key, Duration.ofMinutes(2), new TypeReference<>() { }, () -> {
+            // 查缓存和访问仓库都可能耗尽预算。迟到的空结果不能写入共享缓存。
+            deadline.check();
+            // 未命中时按仓库类型选择候选查询方式，使用当前连接和输入前缀。
+            List<String> values = dialects.of(cred.type()).suggest(cred, prefix);
+            // 写回前再次检查期限，避免过期请求产生的结果进入共享缓存。
+            deadline.check();
+            return values;
+        });
     }
 
     /** 新版本提示最多换几条连接重试（同 host 的连接通常只有租户自己的 robot + 手工连接，很少超过 2 条） */
@@ -303,6 +331,13 @@ public class RegistryService {
      * @return 新 tag；没有更新、无法比较或不适用时为 null
      */
     public String newerTag(String imageRepo, String liveTag, String hatTenantId) {
+        // 为本轮新版本查询创建统一截止时间，切换连接时不重新计时。
+        return newerTag(imageRepo, liveTag, hatTenantId, suggestExecutor.deadline());
+    }
+
+    /** 同一批新版本提示沿用调用方的截止时间，不能每换一条连接就重新计时。 */
+    String newerTag(String imageRepo, String liveTag, String hatTenantId, Deadline deadline) {
+        deadline.check();
         if (!StringUtils.hasText(imageRepo) || !StringUtils.hasText(liveTag)
                 || RegistryTargetResolver.hostOf(imageRepo).isEmpty()) {
             return null;
@@ -322,20 +357,31 @@ public class RegistryService {
                 .toList();
         RuntimeException last = null;
         for (Source s : candidates) {
+            // 取消后停止切换凭据，普通仓库错误仍按原顺序尝试其余可见连接。
+            deadline.check();
             try {
-                if (s.managed()) {
-                    harborInstalls.requireEndpoint(s.endpoint());
-                }
-                // 查询成功但没有更新时直接返回 null，只有抛出异常才尝试下一条连接。
-                return dialects.of(s.type()).newerTag(toRef(s), repository, liveTag).orElse(null);
-            } catch (RuntimeException e) {
-                last = e;
+                // 查询成功但没有更新时直接返回 null，只有普通连接错误才改用下一条凭据。
+                return queryNewerTag(s, repository, liveTag, deadline);
+            } catch (CancellationException cancelled) {
+                throw cancelled;
+            } catch (RuntimeException failure) {
+                deadline.check();
+                last = failure;
             }
         }
         if (last != null) {
             throw last;
         }
         return null;
+    }
+
+    /** 托管仓库的就绪检查可能耗尽剩余时间，检查返回后要再次确认能否访问镜像仓库。 */
+    private String queryNewerTag(Source source, String repository, String liveTag, Deadline deadline) {
+        if (source.managed()) {
+            harborInstalls.requireEndpoint(source.endpoint());
+        }
+        deadline.check();
+        return dialects.of(source.type()).newerTag(toRef(source), repository, liveTag).orElse(null);
     }
 
     /** 浏览。**不吞错** —— 用户在页面上主动点了一层，失败要说。 */
@@ -357,11 +403,13 @@ public class RegistryService {
             harborInstalls.requireEndpoint(source.endpoint());
         }
         List<String> path = req.getPath() == null ? List.of() : req.getPath();
+        // 按来源类型选择浏览实现，仅为已选来源还原连接凭据。
         BrowseResult result = dialects.of(source.type()).browse(toRef(source), path);
         // Harbor 的**根层**要补两类项目，否则看不见也点不进去：
         //   1. 平台公共项目（platform + 各上游）—— 项目级 robot 的 /projects 只回它自己那一个；
         //   2. **各租户自己的项目** —— 同理，平台 robot 没有别家项目的权限。
         if (path.isEmpty() && "HARBOR".equalsIgnoreCase(source.type())) {
+            // 先补充公共项目，再合并当前身份可见的租户项目，避免项目级账号漏列根目录。
             result = withTenantProjects(withPublicProjects(result), sources);
         }
         return result;
@@ -484,7 +532,7 @@ public class RegistryService {
             }
             return out;
         } catch (Exception e) {
-            log.warn("读取镜像项目台账失败（浏览将退回列全部 project）: {}", e.getMessage());
+            log.warn("读取镜像项目台账失败，仓库浏览改用客户端可见的项目列表", FailureDiagnostics.diagnostic(e));
             return Map.of();
         }
     }
@@ -501,6 +549,7 @@ public class RegistryService {
             return new CredentialRef(source.id(), source.name(), source.type(), source.endpoint(),
                     null, null, source.project());
         }
+        // 仅在使用带密文的来源时解密，再从保存的结构中取出账号和凭据。
         CredentialSecret s = fromJson(cipher.decrypt(source.ciphertext()));
         return new CredentialRef(source.id(), source.name(), source.type(), source.endpoint(),
                 s.getUsername(), s.getSecret(), source.project());

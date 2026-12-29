@@ -3,6 +3,7 @@ package com.coding.k8score.factory;
 import com.coding.common.audit.AuditTrail;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.constants.SystemConstant;
 import com.coding.common.utils.AESUtils;
 import com.coding.common.utils.K8sNaming;
@@ -98,7 +99,7 @@ public class KubernetesClientFactory {
         try {
             clusters = k8sClusterMapper.listAll();
         } catch (Exception e) {
-            log.warn("集群探活：取集群清单失败，跳过这一轮：{}", e.getMessage());
+            log.warn("集群探活：取集群清单失败，跳过这一轮，异常类型={}", e.getClass().getSimpleName());
             return;
         }
         // 即使该副本只剩长连接、没有新请求，也在下一轮探活淘汰旧凭据。
@@ -148,7 +149,7 @@ public class KubernetesClientFactory {
             updateStatus(cluster.getClusterId(), K8sCluster.ClusterStatus.CONNECTED);
             return true;
         } catch (Exception e) {
-            log.warn("集群 {} 探活失败，标记 DISCONNECTED：{}", cluster.getClusterId(), e.getMessage());
+            log.warn("集群 {} 探活失败，标记 DISCONNECTED，异常类型={}", cluster.getClusterId(), e.getClass().getSimpleName());
             updateStatus(cluster.getClusterId(), K8sCluster.ClusterStatus.DISCONNECTED);
             return false;
         }
@@ -162,7 +163,7 @@ public class KubernetesClientFactory {
             upd.setStatus(status);
             k8sClusterMapper.updateByPrimaryKeySelective(upd);
         } catch (Exception e) {
-            log.warn("回写集群 {} 状态为 {} 失败：{}", clusterId, status, e.getMessage());
+            log.warn("回写集群 {} 状态为 {} 失败，异常类型={}", clusterId, status, e.getClass().getSimpleName());
         }
     }
 
@@ -179,8 +180,10 @@ public class KubernetesClientFactory {
 
     /** 核对集群当前连接版本并取得对应客户端集合。 */
     private ClusterClients currentClients(String clusterId) {
+        // 复用客户端之前先查启用状态和连接版本，版本相同才直接命中缓存。
         K8sCluster state = k8sClusterMapper.selectConnectionState(clusterId);
         if (state == null || !Integer.valueOf(1).equals(state.getEnabled())) {
+            // 使本次观察到的旧连接失效，已更新到更高版本的客户端仍可保留。
             retireAtMost(clusterId, state == null ? Long.MAX_VALUE : state.getConnectionRevision());
             requireEnabled(state);
         }
@@ -188,6 +191,7 @@ public class KubernetesClientFactory {
         if (cached != null && cached.revision == state.getConnectionRevision()) {
             return cached;
         }
+        // 以集群为单位串行更新缓存，进入更新逻辑后重新读库确认当前版本。
         return clientsByCluster.compute(clusterId, (id, existing) -> {
             K8sCluster cluster = k8sClusterMapper.selectByPrimaryKey(id);
             requireEnabled(cluster);
@@ -200,6 +204,7 @@ public class KubernetesClientFactory {
                     throw new CloudPlatformException(EnumResponseType.ERROR, "集群连接配置已变更，请重新发起操作");
                 }
             }
+            // 先建立新管理端连接，再让旧版本的客户端集合退出使用。
             KubernetesClient client = createAdminClient(cluster);
             if (existing != null) {
                 existing.retire();
@@ -213,8 +218,11 @@ public class KubernetesClientFactory {
      * <p>⚠️ 调用方必须立即使用并丢弃，不得写日志、不得落盘到临时目录之外。
      */
     public String adminKubeconfig(String clusterId) {
+        // Helm 直接使用配置内容，因此每次都从集群记录取当前 kubeconfig。
         K8sCluster k8sCluster = k8sClusterMapper.selectByPrimaryKey(clusterId);
+        // 集群不存在或已停用时立即拒绝，不能继续解密连接凭据。
         requireEnabled(k8sCluster);
+        // 从最新集群记录解密 kubeconfig，供 Helm 直接读取配置文本。
         return AESUtils.decrypt(k8sCluster.getKubeconfig(), AES_KEY);
     }
 
@@ -225,7 +233,9 @@ public class KubernetesClientFactory {
      * @return client
      */
     public KubernetesClient getTenantClient(String clusterId, String tenantId) {
+        // 管理端连接和租户连接共用集群版本，配置轮换后不能复用旧版本的租户客户端。
         ClusterClients clients = currentClients(clusterId);
+        // 即使客户端缓存命中，也要重新确认租户可用且已分配服务账号。
         PlatformTenant tenant = tenantMapper.selectByPrimaryKey(tenantId);
         if (tenant == null || tenant.getStatus() == null || tenant.getStatus() != 1 || !StringUtils.hasText(tenant.getServiceAccount())) {
             throw new CloudPlatformException(EnumResponseType.NAMESPACE_NOT_ACCESSIBLE);
@@ -237,14 +247,17 @@ public class KubernetesClientFactory {
             KubernetesClient cached = clients.tenants.get(tenantId);
             // 只复用有效期还剩 30 秒以上的租户连接，临近过期的令牌走后续刷新流程。
             if (cached != null && Instant.now().plusSeconds(30).isBefore(clients.tokenExpiry.getOrDefault(tenantId, Instant.MIN))) {
+                // 命中缓存时也要为本次请求记录租户服务账号身份。
                 AuditTrail.identity("SA:" + K8sNaming.tenantServiceAccount(tenant.getServiceAccount()));
                 return cached;
             }
+            // 使用当前管理端连接申请新令牌，客户端创建成功后才替换原缓存。
             KubernetesClient fresh = createTenantClient(clients.admin, clusterId, tenant, clients.tokenExpiry);
             clients.tenants.put(tenantId, fresh);
             if (cached != null) {
                 closeClient(cached);
             }
+            // 刷新期间使用过管理端凭据，返回前将本次审计身份设为租户服务账号。
             AuditTrail.identity("SA:" + K8sNaming.tenantServiceAccount(tenant.getServiceAccount()));
             return fresh;
         }
@@ -254,7 +267,7 @@ public class KubernetesClientFactory {
     KubernetesClient createTenantClient(KubernetesClient adminClient, String clusterId, PlatformTenant tenant,
                                                  Map<String, Instant> expirations) {
         String tenantId = tenant.getId();
-        //如果这个租户的sa不存在系统命名空间则创建一个，保证租户必有sa对应在各个集群
+        // 通过管理端检查系统命名空间中的租户服务账号，未就绪时尝试创建。
         if(!adminClient.serviceAccounts()
                 .inNamespace(SystemConstant.SYSTEM_NAMESPACE)
                 .withName(K8sNaming.tenantServiceAccount(tenant.getServiceAccount()))
@@ -268,10 +281,10 @@ public class KubernetesClientFactory {
                     .create();
         }
 
-        //补全rolebinding，分配命名空间其实就是创建对应权限模板的rolebingding
+        // 逐个检查当前集群的命名空间分配，仅为仍有效的分配补建缺失的绑定。
         ensureRoleBindings(adminClient, clusterId, tenant);
 
-        //通过token request 创建 client
+        // 向租户服务账号申请短期令牌，返回的过期时间用于判断下次能否复用连接。
         TokenRequest tokenRequest = adminClient.serviceAccounts()
                 .inNamespace(SystemConstant.SYSTEM_NAMESPACE)
                 .withName(K8sNaming.tenantServiceAccount(tenant.getServiceAccount()))
@@ -282,13 +295,14 @@ public class KubernetesClientFactory {
         }
         String token = tokenRequest.getStatus().getToken();
         Instant expiry = Instant.parse(tokenRequest.getStatus().getExpirationTimestamp());
+        // 从管理端配置提取连接参数，新客户端只使用本次申请的租户令牌认证。
         Config config = tenantConfig(adminClient.getConfiguration(), token);
         KubernetesClient client = new KubernetesClientBuilder().withConfig(config).build();
         expirations.put(tenantId, expiry);
         return client;
     }
 
-    // Whitelist transport settings. An admin kubeconfig may contain both a token and a client key pair.
+    // 只复制集群地址、信任设置和传输参数，避免把管理端令牌或客户端私钥带入租户连接。
     static Config tenantConfig(Config source, String token) {
         Config config = Config.empty();
         config.setMasterUrl(source.getMasterUrl());
@@ -327,18 +341,19 @@ public class KubernetesClientFactory {
      * @param clusterId 目标集群标识
      */
     void ensureRoleBindings(KubernetesClient adminClient, String clusterId, PlatformTenant tenant) {
-        //获取这个租户的命名空间列表
+        // 先按租户列出分配，再限定到本次创建客户端的集群。
         List<PlatformTenantNamespace> allocations = tenantNamespaceMapper.listByTenant(tenant.getId()).stream()
                 .filter(a -> clusterId.equals(a.getClusterId()))
                 .toList();
         if (allocations.isEmpty()) {
             return;
         }
-        //sa name 和 rolebinding同名
+        // 各目标空间的 RoleBinding 与系统命名空间中的租户服务账号同名。
         String rbName = K8sNaming.tenantServiceAccount(tenant.getServiceAccount());
         for (PlatformTenantNamespace allocation : allocations) {
             String namespace = allocation.getNamespace();
             try {
+                // 初始列表只提供候选空间，按租户、集群和空间重新确认分配状态及身份。
                 PlatformTenantNamespace active =
                         tenantNamespaceMapper.selectByTenantClusterNs(tenant.getId(), clusterId, namespace);
                 if (!sameActiveAllocation(allocation, active, allocation.getNamespaceUid())) {
@@ -352,6 +367,7 @@ public class KubernetesClientFactory {
                     log.warn("空间已变更，跳过授权补建 cluster={} namespace={}", clusterId, namespace);
                     continue;
                 }
+                // 使用当前分配指定的角色模板确定预期的 ClusterRole，模板不可用时跳过。
                 PlatformRbacTemplate template = templateMapper.selectByPrimaryKey(active.getRoleTemplateId());
                 if (template == null || !StringUtils.hasText(template.getName())) {
                     log.warn("角色模板不可用，跳过授权补建 cluster={} namespace={}", clusterId, namespace);
@@ -359,11 +375,13 @@ public class KubernetesClientFactory {
                 }
                 RoleBinding existing = adminClient.rbac().roleBindings().inNamespace(namespace).withName(rbName).get();
                 if (existing != null) {
+                    // 核对同名绑定的角色及唯一主体，发现不匹配时仅告警，保留现有绑定。
                     if (!matchesBinding(existing, rbName, K8sNaming.templateClusterRole(template.getName()))) {
                         log.warn("同名 RoleBinding 主体或角色不符，保留原绑定 cluster={} namespace={}", clusterId, namespace);
                     }
                     continue;
                 }
+                // 创建前再次查询分配，核对分配 ID、角色模板及先前读到的空间 UID，任一变化都跳过。
                 if (!sameActiveAllocation(allocation, tenantNamespaceMapper.selectByTenantClusterNs(
                         tenant.getId(), clusterId, namespace), ns.getMetadata().getUid())) {
                     continue;
@@ -385,18 +403,23 @@ public class KubernetesClientFactory {
                             .withNamespace(SystemConstant.SYSTEM_NAMESPACE)
                         .endSubject()
                         .build();
+                // 只尝试新建缺失的绑定，失败时记录当前空间并继续检查其余分配。
                 adminClient.rbac().roleBindings().resource(roleBinding).create();
                 log.info("集群 {} 命名空间 {} 补建租户 RoleBinding {}", clusterId, namespace, rbName);
             } catch (Exception e) {
-                log.warn("集群 {} 命名空间 {} 补建租户 RoleBinding {} 失败：{}", clusterId, namespace, rbName, e.getMessage());
+                log.warn("集群 {} 命名空间 {} 补建租户 RoleBinding {} 失败",
+                        clusterId, namespace, rbName, FailureDiagnostics.diagnostic(e));
             }
         }
     }
 
 
     /**
-     * 创建管理员client
-     * @return
+     * 从启用集群的连接配置构建管理端客户端，交由调用方管理缓存与关闭。
+     *
+     * @param k8sCluster 当前集群记录
+     * @return 使用该记录中的 kubeconfig 创建的客户端
+     * @throws CloudPlatformException 集群不存在、未启用或缺少 kubeconfig
      */
     KubernetesClient createAdminClient(K8sCluster k8sCluster) {
         requireEnabled(k8sCluster);
@@ -461,7 +484,7 @@ public class KubernetesClientFactory {
         try {
             client.close();
         } catch (RuntimeException e) {
-            log.warn("关闭 Kubernetes 连接失败", e);
+            log.warn("关闭 Kubernetes 连接失败", FailureDiagnostics.diagnostic(e));
         }
     }
 

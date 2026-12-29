@@ -3,6 +3,7 @@ package com.coding.k8sserver.components.install;
 import com.coding.common.components.jwt.ComponentAuthorization;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.k8s.dto.ComponentInstallRequestDTO;
 import com.coding.common.models.k8s.dto.ComponentInstallResultDTO;
 import com.coding.common.models.k8s.dto.ComponentInstallResultDTO.ReleaseStatusDTO;
@@ -129,9 +130,10 @@ public final class ComponentReleaseInstaller {
                 // 先判断是否需要首次引导，再按组件配置和镜像来源准备 Chart 参数。
                 prepared = prepareRelease(request, spec, kubeconfig, lifecycle);
             } catch (Exception failure) {
-                // 引导历史查询、存储预检和参数写入失败都只记录当前项。
-                statuses.add(status(spec, FAILED, failure.getMessage()));
-                return result(false, failure.getMessage(), statuses);
+                // 批次和明细共用同一个提示，准备失败后不再下发后续发布。
+                String message = failureMessage(failure, "组件安装准备失败，请核对发布历史及配置");
+                statuses.add(status(spec, FAILED, message));
+                return result(false, message, statuses);
             }
             if (prepared.isEmpty()) {
                 // 已成功安装的 OTel 和 Tekton 省略首次引导，不增加 SKIPPED 明细。
@@ -146,7 +148,8 @@ public final class ComponentReleaseInstaller {
                         ? applyServerSide(request.getClusterId(), kubeconfig, release)
                         : applyHelm(request, kubeconfig, release, readinessNotes);
             } catch (Exception failure) {
-                current = status(spec, FAILED, failure.getMessage());
+                // 将当前发布的异常转换为可写入历史的失败提示，后续按普通失败结束批次。
+                current = status(spec, FAILED, failureMessage(failure, "组件安装失败，请核对发布状态"));
             } finally {
                 // 单条发布结束立即清理临时参数，清理结果不覆盖安装状态。
                 HelmValuesFile.delete(release.valuesFile());
@@ -170,7 +173,7 @@ public final class ComponentReleaseInstaller {
         if (failure instanceof ComponentAuthorization.Denied denied) {
             reason = denied.getMessage();
         } else {
-            log.warn("组件操作权限复核失败 release={}", first, failure);
+            log.warn("组件操作权限复核失败 release={}", first, FailureDiagnostics.diagnostic(failure));
             reason = "暂时无法核实组件管理权限";
         }
         for (ReleaseInstallSpecDTO spec : pending) {
@@ -190,13 +193,22 @@ public final class ComponentReleaseInstaller {
             // 批次身份校验已将卸载限制为单条固定发布，存储检查通过后才调用 Helm。
             HelmResult removed = managed.uninstall(
                     () -> helm.uninstall(kubeconfig, LonghornPlan.RELEASE, LonghornPlan.NS));
-            // 成功输出仅保留在发布明细，失败原因同时写入批次消息。
-            statuses.add(status(spec, removed.ok() ? SUCCESS : FAILED, removed.output()));
-            return result(removed.ok(), removed.ok() ? null : removed.output(), statuses);
+            // 失败时批次和明细使用同一安全提示，保留原有的成功明细。
+            String message = removed.ok() ? removed.output() : removed.failureMessage("组件卸载失败");
+            statuses.add(status(spec, removed.ok() ? SUCCESS : FAILED, message));
+            return result(removed.ok(), removed.ok() ? null : message, statuses);
         } catch (Exception failure) {
-            statuses.add(status(spec, FAILED, failure.getMessage()));
-            return result(false, failure.getMessage(), statuses);
+            // 卸载被业务检查拒绝时保留原因，其他异常只在明细和批次中显示通用提示。
+            String message = failureMessage(failure, "组件卸载失败，请核对发布状态");
+            statuses.add(status(spec, FAILED, message));
+            return result(false, message, statuses);
         }
+    }
+
+    /** 业务拒绝保留可操作的原因。其他故障仅记录定位信息，不把原异常写进发布历史。 */
+    private static String failureMessage(Exception failure, String fallback) {
+        log.warn("组件发布失败", FailureDiagnostics.diagnostic(failure));
+        return FailureDiagnostics.businessMessage(failure, fallback);
     }
 
     /** 已有成功版本时仅跳过首条引导，避免重放时删除已有采集器或 TektonConfig。 */
@@ -232,19 +244,19 @@ public final class ComponentReleaseInstaller {
         HelmResult rendered = helm.renderFull(kubeconfig, release.chartDir(), release.valuesFile(), spec.getNamespace(),
                 kubeVersion(client), admissionPolicyApiVersions(client));
         if (!rendered.ok()) {
-            return status(spec, FAILED, "预检失败：" + rendered.output());
+            return status(spec, FAILED, rendered.failureMessage("预检失败"));
         }
         // 清单未显式指定命名空间的对象落入当前 release 的命名空间。
         HelmResult applied = manifests.applyServerSide(kubeconfig, rendered.output(), spec.getNamespace());
         if (!applied.ok()) {
-            return status(spec, FAILED, applied.output());
+            return status(spec, FAILED, "组件清单写入失败，请核对集群资源状态");
         }
         // 对已写入的 CRD 去重并等待 Established，普通对象无需这一步。
         List<String> crds = crdNames(rendered.output());
         // 没有自定义资源定义时跳过等待，否则必须确认全部可用才能继续。
         HelmResult waited = crds.isEmpty() ? null : manifests.waitCrdsEstablished(kubeconfig, crds);
         if (waited != null && !waited.ok()) {
-            return status(spec, FAILED, "CRD 已写入，但未在超时内 Established：" + waited.output());
+            return status(spec, FAILED, "CRD 已写入，但未确认 Established，请核对 CRD 状态");
         }
         return status(spec, SUCCESS, "已用 server-side apply 落盘（不建 Helm release）");
     }
@@ -262,7 +274,7 @@ public final class ComponentReleaseInstaller {
         boolean upgrade = "UPGRADE".equals(request.getAction()) || "EDIT".equals(request.getAction());
         HelmResult rendered = helm.renderComponent(kubeconfig, chartDir, valuesFile, name, namespace, upgrade);
         if (!rendered.ok()) {
-            return status(spec, FAILED, "预检失败：" + rendered.output());
+            return status(spec, FAILED, rendered.failureMessage("预检失败"));
         }
         // CRD 场景可能产生误报，普通服务端预检失败只记警告。Longhorn 必须通过才能安装。
         HelmResult dry = helm.dryRunServer(kubeconfig, chartDir, valuesFile, name, namespace);
@@ -270,7 +282,7 @@ public final class ComponentReleaseInstaller {
             // 受管的 Longhorn 发布不允许带着服务端预检错误继续写入。
             release.managed().checkDryRun(dry);
         }
-        String message = dry.ok() ? null : "服务端预检警告（不阻断）：" + dry.output();
+        String message = dry.ok() ? null : dry.failureMessage("服务端预检警告（不阻断）");
         // Calico 只在安装前核对版本与归属，将实际写入延迟到 Helm 成功之后。
         Runnable onSuccess = release.lifecycle().beforeInstall(request, spec, chartDir);
         // 仅为有离线节点的 DaemonSet 准备定制等待策略。Longhorn 使用自身的严格验收。
@@ -284,7 +296,7 @@ public final class ComponentReleaseInstaller {
         // Longhorn 在 Helm 调用前后执行节点标记维护、失败补偿和存储验收。
         HelmResult applied = release.managed() == null ? install.get() : release.managed().install(install);
         if (!applied.ok()) {
-            return status(spec, FAILED, applied.output());
+            return status(spec, FAILED, applied.failureMessage("组件安装失败"));
         }
         if (wait != null && !isBlank(applied.output())) {
             // 批次只汇总就绪提示，单项明细还要保留服务端预检警告。

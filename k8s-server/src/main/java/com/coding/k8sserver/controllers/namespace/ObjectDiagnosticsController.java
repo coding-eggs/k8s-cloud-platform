@@ -37,8 +37,10 @@ public class ObjectDiagnosticsController implements AccessBoundaryAware {
         if (query.namespace() == null || query.namespace().isBlank()) {
             throw new IllegalArgumentException("请选择命名空间");
         }
+        // 先核对命名空间归属，后续诊断读取沿用这一访问范围。
         ResourceAccessResolver.AccessContext ctx =
                 access.resolveNamespacedAccess(query.tenantId(),query.clusterId(),query.namespace());
+        // 平台与租户按已解析的模式选择客户端，租户身份取自校验结果。
         KubernetesClient client =
                 ctx.adminMode() ? clients.getAdminClient(query.clusterId()) : clients.getTenantClient(query.clusterId(),ctx.tenantId());
         return new ResponseData<>(diagnostics.read(client,query));

@@ -91,6 +91,7 @@ public class UdpRouteConverter {
             dto.setParentRefs(GatewaySpecUtil.parentRefs(spec));
             dto.setRules(GatewaySpecUtil.l4Rules(spec));
         }
+        // 从每条父资源状态中读取对应控制器和条件，未回报时保留空值。
         dto.setParentStatuses(GatewaySpecUtil.parentStatuses(GatewaySpecUtil.statusOf(res)));
         return dto;
     }
@@ -107,6 +108,7 @@ public class UdpRouteConverter {
         if (liveSpec != null) {
             outSpec.putAll(liveSpec);
         }
+        // 更新只覆盖或清除父引用和规则，其他顶层配置沿用线上值。
         for (String key : MODELED_SPEC_KEYS) {
             if (dtoSpec.containsKey(key)) {
                 outSpec.put(key, dtoSpec.get(key));

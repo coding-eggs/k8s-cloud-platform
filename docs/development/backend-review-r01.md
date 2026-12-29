@@ -26,9 +26,9 @@
 
 ### R01-01 组件安装的参数准备与任务提交
 
-[ComponentInstallService.apply](../../platform-api/src/main/java/com/coding/platformapi/services/ComponentInstallService.java#L118) · platform-api · 基线 265 行，当前 43 行 · [新增回归用例](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L3553)
+[ComponentInstallService.apply](../../platform-api/src/main/java/com/coding/platformapi/services/ComponentInstallService.java#L137) · platform-api · 基线 265 行，R01 整改时 43 行 · [新增回归用例](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L3726)
 
-**已整改**　入口按组件编码选择处理器。按顺序完成表单解析、配置合并、存储检查、模板渲染、镜像来源选择、版本校验和任务提交。GPU 复用仍直接返回。成功记录和重试基线分别使用，保留用于回填的快照和实际下发参数之间的差异。
+**已整改**　入口按组件编码选择处理器。按顺序完成表单解析、配置合并、存储检查、版本校验、模板渲染、镜像来源选择和任务提交。[R15](backend-review-c05dd292.md#r15-虚拟线程并发限制) 在版本校验通过后、准备 Tempo 存储前取得安装名额。GPU 复用仍直接返回。成功记录和重试基线分别使用，保留用于回填的快照和实际下发参数之间的差异。
 
 先校验新卷再准备 Tempo 存储，先插入 `PENDING` 再携带身份投递任务。保留原事务边界，平台存储凭据延后到工作线程首次复核权限通过后发放。任务投递失败的处理见 [R01-F06](#r01-f06-组件任务启动失败后可能持续占锁)，发证和补偿规则见 [R01-F02](#r01-f02-安装参数被拒绝后可能遗留存储凭据)。[ReleaseSpec.withContractValues](../../platform-api/src/main/java/com/coding/platformapi/components/ReleaseSpec.java#L57) 只更新 Chart 参数，保留主发布、应用版本、占位符策略和清单执行方式。
 
@@ -36,7 +36,7 @@
 
 ### R01-02 组件安装的异步执行与终态
 
-[ComponentInstallService.run](../../platform-api/src/main/java/com/coding/platformapi/services/ComponentInstallService.java#L537) · platform-api · 基线 199 行，当前 30 行 · [原有撤权测试](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L1083) · [新增回归用例](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L3682)
+[ComponentInstallService.run](../../platform-api/src/main/java/com/coding/platformapi/services/ComponentInstallService.java#L625) · platform-api · 基线 199 行，R01 整改时 30 行 · [原有撤权测试](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L1090) · [新增回归用例](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L3855)
 
 **已整改**　主方法直接列出两次权限复核、凭据准备、整批下发、成功后联动、终态写入和刷新步骤。[InstallTask](../../platform-api/src/main/java/com/coding/platformapi/components/install/InstallTask.java) 保存操作标识、集群、组件、动作和发布列表。发起人令牌单独传递，队列中只保存 Tempo 桶的绑定与 Secret 引用，任务摘要只显示操作 ID。
 
@@ -240,7 +240,7 @@ Prometheus 试点完成后，其余 11 个组件均已接入。Spring 在两个�
 
 [ExternalClientAssembler.assemble](../../platform-auth/src/main/java/com/coding/auth/service/ExternalClientAssembler.java#L102) · platform-auth · 基线 91 行，当前 45 行 · [外部客户端的回归验证](#外部客户端的回归验证)
 
-**组装顺序**　入口直接处理授权方式、认证方式、范围与回调、令牌时长、客户端配置、签名、加密和客户端密钥。签名与加密各自决定密钥能否复用。复杂调用前说明所用的历史配置和变更条件。[管理服务](../../platform-auth/src/main/java/com/coding/auth/service/ClientAdminService.java#L81)仍负责加载和保存记录。内置客户端仍只允许更新登录回调、登出回调和访问令牌时长。
+**组装顺序**　入口直接处理授权方式、认证方式、范围与回调、令牌时长、客户端配置、签名、加密和客户端密钥。签名与加密各自决定密钥能否复用。复杂调用前说明所用的历史配置和变更条件。[管理服务](../../platform-auth/src/main/java/com/coding/auth/service/ClientAdminService.java#L88)仍负责加载和保存记录。内置客户端仍只允许更新登录回调、登出回调和访问令牌时长。
 
 **六项风险已修复**
 
@@ -380,7 +380,7 @@ R01-03 收尾时，将就绪等待与运行期诊断共用的代码移入 `compo
 
 ### R01-29 安装快照中的平台参数
 
-[ComponentInstallService.snapshotWithPlatformInputs](../../platform-api/src/main/java/com/coding/platformapi/services/ComponentInstallService.java#L422) · platform-api · 基线 86 行，当前 11 行 · [测试参考](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L3498)
+[ComponentInstallService.snapshotWithPlatformInputs](../../platform-api/src/main/java/com/coding/platformapi/services/ComponentInstallService.java#L488) · platform-api · 基线 86 行，R01 整改时 11 行 · [测试参考](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L3551)
 
 **已处理**　保留 R01-03 的组件处理器和 [writeSnapshot](../../platform-api/src/main/java/com/coding/platformapi/components/install/ComponentInstallHandler.java#L106)。直接修复以下配置问题。
 
@@ -1006,8 +1006,8 @@ mvn -o -fae -pl k8s-server,platform-api -am "-Dtest=$tests" "-Dsurefire.failIfNo
 
 | 公共入口 | 组件或发布入口 | 直接步骤与失败边界 |
 |---|---|---|
-| [R01-01 参数准备](../../platform-api/src/main/java/com/coding/platformapi/services/ComponentInstallService.java#L118) | [OTel 存储准备](../../platform-api/src/main/java/com/coding/platformapi/components/install/OtelInstallHandler.java#L80) | 公共流程先校验新卷。R01-28 后先核对采集目标、资源量、存储和 ES 设置，再按原租户匹配规则复用或新建桶。发证时机另见 R01-F02。 |
-| [R01-02 异步执行](../../platform-api/src/main/java/com/coding/platformapi/services/ComponentInstallService.java#L537) | [Harbor 安装后联动](../../platform-api/src/main/java/com/coding/platformapi/components/install/HarborInstallHandler.java#L172) | 配置网关，迁移暂停时提前返回。正常路径依次设置公开读、同步租户、刷新垃圾回收计划。联动失败保留安装成功状态，原地址查询见 R01-F03。 |
+| [R01-01 参数准备](../../platform-api/src/main/java/com/coding/platformapi/services/ComponentInstallService.java#L137) | [OTel 存储准备](../../platform-api/src/main/java/com/coding/platformapi/components/install/OtelInstallHandler.java#L82) | 公共流程先校验新卷。R01-28 后先核对采集目标、资源量、存储和 ES 设置，再按原租户匹配规则复用或新建桶。发证时机另见 R01-F02。 |
+| [R01-02 异步执行](../../platform-api/src/main/java/com/coding/platformapi/services/ComponentInstallService.java#L625) | [Harbor 安装后联动](../../platform-api/src/main/java/com/coding/platformapi/components/install/HarborInstallHandler.java#L172) | 配置网关，迁移暂停时提前返回。正常路径依次设置公开读、同步租户、刷新垃圾回收计划。联动失败保留安装成功状态，原地址查询见 R01-F03。 |
 | R01-02 异步执行 | [Istio 安装后联动](../../platform-api/src/main/java/com/coding/platformapi/components/install/IstioInstallHandler.java#L98) | 按需处理证书、下发网关、同步发生变化的监听器、应用追踪规则。HTTPS 网关写入失败阻断后续步骤。 |
 | [R01-03 逐条执行](../../k8s-server/src/main/java/com/coding/k8sserver/components/install/ComponentReleaseInstaller.java#L88) | [Longhorn 安装](../../k8s-server/src/main/java/com/coding/k8sserver/components/install/LonghornManagedRelease.java#L194)和[卸载](../../k8s-server/src/main/java/com/coding/k8sserver/components/install/LonghornManagedRelease.java#L360) | 公共层负责逐条授权、渲染和 Helm 预检。安装对象在同一个补偿范围内完成归属复核、标记节点、执行 Helm 和磁盘验收。卸载保留占用检查、删除确认和失败恢复。 |
 | R01-03 单次预检 | [节点检查](../../k8s-server/src/main/java/com/coding/k8sserver/components/install/LonghornPreflight.java#L132) | 批次按计划顺序汇总并发结果。单个节点检查负责准入、创建探测 Pod、等待本次 Pod 并在退出时清理。单个节点报错不丢弃其他节点的结果。 |

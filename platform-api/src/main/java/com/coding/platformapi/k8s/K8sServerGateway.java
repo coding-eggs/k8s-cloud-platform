@@ -4,7 +4,10 @@ import com.coding.common.audit.AuditHeaders;
 import com.coding.common.audit.AuditTrail;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.system.ResponseData;
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.InputStreamResource;
@@ -20,13 +23,12 @@ import org.springframework.web.context.request.RequestAttributes;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.util.UriComponentsBuilder;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JavaType;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.type.TypeFactory;
 
-import java.io.ByteArrayOutputStream;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -58,6 +60,16 @@ public class K8sServerGateway {
      */
     private final JsonMapper jsonMapper;
 
+    /**
+     * 只对执行面响应使用三参数构造。无参构造会补上成功码，导致缺少 code 的代理响应被当成成功。
+     */
+    private abstract static class ResponseDataMixin {
+        @JsonCreator
+        ResponseDataMixin(@JsonProperty("code") Integer code, @JsonProperty("msg") String msg,
+                          @JsonProperty("data") Object data) {
+        }
+    }
+
     /** 初始化执行面请求使用的客户端和响应解析配置。 */
     public K8sServerGateway(@Value("${k8s.server.url:http://127.0.0.1:8080}") String baseUrl) {
         SimpleClientHttpRequestFactory factory =
@@ -88,6 +100,7 @@ public class K8sServerGateway {
         //（对象→{}、数组→[]、字符串/数字→""、布尔→false），避免 k8s-server 的空对象字段被读成"非空的空对象"。
         //保留 ACCEPT_EMPTY_STRING_AS_NULL_OBJECT：k8s-server 把 null 数字序列化成 ""，需容忍并还原为 null。
         this.jsonMapper = JsonMapper.builder()
+                .addMixIn(ResponseData.class, ResponseDataMixin.class)
                 .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
                 .configure(DeserializationFeature.ACCEPT_EMPTY_STRING_AS_NULL_OBJECT, true)
                 .build();
@@ -119,7 +132,7 @@ public class K8sServerGateway {
      *
      * <p><b>流式（2026-10-10 方案 A）</b>：响应体从 {@code InputStream} 直接反序列化，<b>不再</b>先读成 String
      * —— 旧实现的峰值是「byte[] + String(≈2×) + 对象图」，大响应（跨命名空间列举）上就是几百 MB。
-     * 报错上下文由 {@link ResponsePreviewStream} 限在前 8KB，避免"解析失败时把整包 body 写进日志"。
+     * 读取时只累计字节数，用于区分空响应和解析失败。响应正文可能含凭据。
      */
     public <T> T exchange(HttpMethod method, String path, Map<String, String> params, Object body, JavaType respType) {
         return exchangeWith(restClient, method, path, params, body, respType);
@@ -169,11 +182,11 @@ public class K8sServerGateway {
             }
             if (middlewareWrite(path)) {
                 // 传输中断可能发生在集群写入后，不能把它当成业务拒绝，也不打印请求内容。
-                log.error("中间件执行面未返回回执，路径 {}，异常类型 {}", path, e.getClass().getSimpleName());
+                log.error("中间件执行面未返回回执，异常类型 {}", e.getClass().getSimpleName());
                 throw new MiddlewareResultUnknownException();
             }
-            log.error("调用 k8s-server {} {} 失败", method, path, e);
-            throw new CloudPlatformException(EnumResponseType.ERROR, "调用 k8s-server 失败: " + e.getMessage());
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR,
+                    "调用 k8s-server 失败，请检查执行面服务状态", e);
         }
     }
 
@@ -196,8 +209,8 @@ public class K8sServerGateway {
         } catch (CloudPlatformException e) {
             throw e;
         } catch (Exception e) {
-            log.error("调用 k8s-server 上传接口 {} 失败", path, e);
-            throw new CloudPlatformException(EnumResponseType.ERROR, "调用 k8s-server 失败: " + e.getMessage());
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR,
+                    "调用 k8s-server 失败，请核对文件上传结果", e);
         }
     }
 
@@ -212,7 +225,7 @@ public class K8sServerGateway {
                                JavaType respType) throws IOException {
         captureExecution(response.getHeaders());
         int status = response.getStatusCode().value();
-        ResponsePreviewStream in = new ResponsePreviewStream(response.getBody());
+        CountingResponseStream in = new CountingResponseStream(response.getBody());
         ResponseData<T> resp;
         try {
             resp = jsonMapper.readValue(in, respType);
@@ -222,11 +235,11 @@ public class K8sServerGateway {
                         "k8s-server 拒绝了凭据 (HTTP 401)");
             }
             if (middlewareWrite(path)) {
-                log.error("中间件操作响应无法解析，路径 {}，HTTP {}，异常类型 {}", path, status, e.getClass().getSimpleName());
+                log.error("中间件操作响应无法解析，HTTP {}，异常类型 {}", status, e.getClass().getSimpleName());
                 throw new MiddlewareResultUnknownException();
             }
             if (in.totalBytes() == 0) {
-                log.error("k8s-server {} 返回空响应，HTTP {}", path, status);
+                log.error("k8s-server 返回空响应，HTTP {}", status);
                 throw new CloudPlatformException(EnumResponseType.ERROR,
                         "k8s-server 返回空响应 (HTTP " + status + ")");
             }
@@ -236,18 +249,25 @@ public class K8sServerGateway {
             if (K8sComponentClient.ISTIO_HTTPS_PATH.equals(path)) {
                 throw new CloudPlatformException(EnumResponseType.ERROR, "Istio HTTPS 证书接口响应解析失败");
             }
-            log.error("解析 k8s-server {} 响应失败（HTTP {}，共 {} 字节，前 8KB：{}）",
-                    path, status, in.totalBytes(), in.previewText(), e);
+            log.error("解析 k8s-server 响应失败，HTTP {}，已读取 {} 字节",
+                    status, in.totalBytes(), FailureDiagnostics.diagnostic(e));
             throw new CloudPlatformException(EnumResponseType.ERROR, "k8s-server 响应解析失败");
         }
         // 代理错误或无业务码的响应不能证明集群未执行写入。
-        if (middlewareWrite(path) && status != 401 && (status >= 500 || resp == null || resp.getCode() == null)) {
+        Integer code = resp == null ? null : resp.getCode();
+        if (middlewareWrite(path) && status != 401 && (status >= 500 || code == null)) {
             throw new MiddlewareResultUnknownException();
         }
-        if (resp == null || resp.getCode() == null || !resp.getCode().equals(EnumResponseType.SUCCESS.getCode())) {
-            Integer code = resp != null && resp.getCode() != null ? resp.getCode() : EnumResponseType.ERROR.getCode();
-            String msg = K8sComponentClient.ISTIO_HTTPS_PATH.equals(path) ? "Istio HTTPS 证书检查或导入失败"
-                    : resp != null && resp.getMsg() != null ? resp.getMsg() : "k8s-server 调用失败";
+        if (!EnumResponseType.SUCCESS.getCode().equals(code)) {
+            String msg = "k8s-server 调用失败（HTTP " + status + "）";
+            if (K8sComponentClient.ISTIO_HTTPS_PATH.equals(path)) {
+                msg = "Istio HTTPS 证书检查或导入失败";
+            } else if (code != null && resp.getMsg() != null) {
+                msg = resp.getMsg();
+            }
+            if (code == null) {
+                code = EnumResponseType.ERROR.getCode();
+            }
             if (status == 401) {
                 throw new K8sServerUnauthorizedException(code, msg);
             }
@@ -300,8 +320,8 @@ public class K8sServerGateway {
         } catch (CloudPlatformException e) {
             throw e;
         } catch (Exception e) {
-            log.error("调用 k8s-server 流式接口 {} 失败", path, e);
-            throw new CloudPlatformException(EnumResponseType.ERROR, "调用 k8s-server 失败: " + e.getMessage());
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR,
+                    "调用 k8s-server 失败，流式传输未完成", e);
         }
     }
 
@@ -313,21 +333,23 @@ public class K8sServerGateway {
         return builder.build().toUriString();
     }
 
-    /**解析 k8s-server 错误响应（ResponseData JSON），失败则退化为带状态码的通用错误 */
+    /** 流式请求也按执行面响应格式解析错误，只有业务码和提示完整时才转发文案。 */
     private ErrorInfo parseError(String body, int status) {
-        if (body != null && !body.isBlank()) {
-            try {
-                JsonNode node = jsonMapper.readTree(body);
-                int code = node.path("code").asInt(EnumResponseType.ERROR.getCode());
-                String msg = node.path("msg").asString("");
-                if (!msg.isBlank()) {
-                    return new ErrorInfo(code, msg);
-                }
-            } catch (Exception ignored) {
-                //非 JSON 错误体，走兜底
-            }
+        ErrorInfo fallback = new ErrorInfo(EnumResponseType.ERROR.getCode(), "k8s-server 流式接口返回 HTTP " + status);
+        if (body == null || body.isBlank()) {
+            return fallback;
         }
-        return new ErrorInfo(EnumResponseType.ERROR.getCode(), "k8s-server 流式接口返回 HTTP " + status);
+        try {
+            // 只读取业务码和提示，忽略代理返回的其他内容。
+            ResponseData<Void> error = jsonMapper.readValue(body, responseType(Void.class));
+            if (error == null || error.getCode() == null || error.getMsg() == null || error.getMsg().isBlank()) {
+                return fallback;
+            }
+            return new ErrorInfo(error.getCode(), error.getMsg());
+        } catch (JacksonException invalid) {
+            // 非 JSON 或类型错误时保留 HTTP 状态，解析异常可能包含原始响应。
+            return fallback;
+        }
     }
 
     /**
@@ -403,75 +425,35 @@ public class K8sServerGateway {
     private record ErrorInfo(int code, String msg) {
     }
 
-    /**
-     * 记录「前 {@value #PREVIEW_BYTES} 字节 + 累计字节数」的包装流。
-     * <p>存在的唯一理由：流式解析后 body 已被消费、拿不回来，而报错时**需要**一点上下文 ——
-     * 旧实现是 "整包读成 String"，于是解析失败时能把整个 body 写进日志（大响应 = 日志盘 + 堆双爆）。
-     * 这里把上下文限制在前 8KB，既够定位（k8s-server 的错误信封很短），又不会把大 body 拖进日志。
-     * <p>本仓没引 commons-io，故手写（等价于 TeeInputStream + CountingInputStream 的组合）。
-     */
-    private static final class ResponsePreviewStream extends FilterInputStream {
+    /** 保留流式读取及空响应判断，不缓存上游正文。 */
+    private static final class CountingResponseStream extends FilterInputStream {
 
-        private static final int PREVIEW_BYTES = 8 * 1024;
-
-        private final ByteArrayOutputStream preview = new ByteArrayOutputStream();
         private long total;
 
-        private ResponsePreviewStream(InputStream in) {
+        private CountingResponseStream(InputStream in) {
             super(in);
         }
 
-        /**
-         * 从原始响应流读取数据，同时记录成功读出的预览字节。
-         *
-         * @throws IOException 读写过程中发生 I/O 错误
-         */
         @Override
         public int read() throws IOException {
-            int b = super.read();
-            if (b >= 0) {
-                recordByte(b);
+            int value = super.read();
+            if (value >= 0) {
+                total++;
             }
-            return b;
+            return value;
         }
 
-        /**
-         * 从原始响应流读取数据，同时记录成功读出的预览字节。
-         *
-         * @throws IOException 读写过程中发生 I/O 错误
-         */
         @Override
-        public int read(byte[] buf, int off, int len) throws IOException {
-            int n = super.read(buf, off, len);
-            if (n > 0) {
-                recordBytes(buf, off, n);
+        public int read(byte[] buffer, int offset, int length) throws IOException {
+            int count = super.read(buffer, offset, length);
+            if (count > 0) {
+                total += count;
             }
-            return n;
+            return count;
         }
 
-        private void recordByte(int b) {
-            total++;
-            if (preview.size() < PREVIEW_BYTES) {
-                preview.write(b);
-            }
-        }
-
-        private void recordBytes(byte[] buf, int off, int len) {
-            total += len;
-            int room = PREVIEW_BYTES - preview.size();
-            if (room > 0) {
-                preview.write(buf, off, Math.min(room, len));
-            }
-        }
-
-        /** 已读总字节数（== 0 即"空响应"）。 */
         private long totalBytes() {
             return total;
-        }
-
-        /** 前 8KB 的文本（仅用于日志，可能截断在字符中间 —— 无所谓，它是给人看的）。 */
-        private String previewText() {
-            return preview.toString(StandardCharsets.UTF_8);
         }
     }
 }

@@ -930,6 +930,8 @@ export interface K8sWorkloadPort {
 
 /** 工作负载（kind = deployment/statefulset/daemonset，一个 DTO 三种 kind） */
 export interface K8sWorkload {
+  /** 列表中该实例的 Kubernetes UID，历史和回滚操作必须携带。 */
+  uid?: string
   terminatingReplicas?: number | null
   kind: string
   name: string

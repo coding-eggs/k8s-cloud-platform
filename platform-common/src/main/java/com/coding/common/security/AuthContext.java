@@ -56,7 +56,7 @@ public class AuthContext {
             info.setPermissions(null);
             return info;
         } catch (Exception e) {
-            log.debug("token 无有效 data claim：{}", e.getMessage());
+            log.debug("token 无有效 data claim，异常类型={}", e.getClass().getSimpleName());
             return null;
         }
     }

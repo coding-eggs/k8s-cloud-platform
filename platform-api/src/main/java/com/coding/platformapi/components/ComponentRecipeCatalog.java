@@ -609,6 +609,7 @@ public class ComponentRecipeCatalog {
         out.put("filer.resources", seaweedResources("50m", "128Mi", "500m", "1Gi"));
         // volume：11 天的 chunk 常驻 ~900Mi
         out.put("volume.resources", seaweedResources("100m", "256Mi", "1", "2Gi"));
+        // master 的请求量和上限单独配置，不沿用数据卷进程的资源额度。
         out.put("master.resources", seaweedResources("50m", "128Mi", "500m", "512Mi"));
         return out;
     }
@@ -661,10 +662,13 @@ public class ComponentRecipeCatalog {
         contract.put("existingSecretAdminPassword", "platform-harbor-secrets");
         contract.put("existingSecretSecretKey", "platform-harbor-secrets");
         contract.put("persistence", Map.of("enabled", true, "resourcePolicy", "keep"));
+        // Harbor 内置数据库的资源配置位于 internal 下，和外部数据库参数分开。
         contract.put("database", Map.of("type", "internal",
                 "internal", Map.of("resources", harborResources("100m", "256Mi", "1", "1Gi"))));
+        // Redis 同样选择内置实例，按其独立的资源请求量和上限配置。
         contract.put("redis", Map.of("type", "internal",
                 "internal", Map.of("resources", harborResources("50m", "128Mi", "500m", "256Mi"))));
+        // 其余子组件的资源直接写入各自的 resources，参数依次为 CPU、内存的请求量和上限。
         contract.put("core", Map.of("resources", harborResources("100m", "256Mi", "1", "1Gi")));
         contract.put("portal", Map.of("resources", harborResources("50m", "128Mi", "500m", "256Mi")));
         contract.put("registry", Map.of("resources", harborResources("100m", "256Mi", "1", "1Gi")));

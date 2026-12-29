@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.k8s.dto.ComponentHealth;
 import com.coding.common.models.k8s.dto.GpuOperatorPolicy;
 import static com.coding.common.models.k8s.ReplicaAvailability.partialWarning;
@@ -83,6 +84,7 @@ public class ClusterComponentService {
     public static final String UNHEALTHY = "INSTALLED_UNHEALTHY";
     public static final String NOT_INSTALLED = "NOT_INSTALLED";
     public static final String UNKNOWN = "UNKNOWN";
+    private static final String INCOMPLETE_PROBE = "探测结果不完整（适配器少回了一条）";
 
     // v5 将连接版本和采样顺序纳入校验，不读取旧实例写入的无版本列表。
     private static final String KEY_PREFIX = "cluster:components:v5:";
@@ -117,6 +119,7 @@ public class ClusterComponentService {
             BeanUtils.copyProperties(cached, row);
             rows.add(row);
             if ("calico".equals(row.getCode()) && (HEALTHY.equals(row.getState()) || UNHEALTHY.equals(row.getState()))) {
+                // 只为已探测到 Calico 的管理视图补充主机端点状态。
                 row.setCalicoHostEndpoint(readCalicoHostEndpoint(clusterId));
                 continue;
             }
@@ -124,12 +127,14 @@ public class ClusterComponentService {
                 continue;
             }
             try {
+                // 将实时 GPU 预检结果投影到管理视图副本，避免修改共享组件状态。
                 GpuComponent.project(row, client.gpuPreflight(clusterId));
                 if (canServe(row)) {
                     row.setFeatureWarning(partialWarning("GPU Operator 控制器", row.getReady(), row.getDesired(), false));
                 }
             } catch (RuntimeException unavailable) {
-                log.warn("GPU 预检不可用，集群 {}: {}", clusterId, unavailable.getMessage());
+                log.warn("GPU 预检不可用，集群 {}，异常类型={}", clusterId, unavailable.getClass().getSimpleName());
+                // 预检失败时按缺少预检结果处理，仍保留其他组件的状态。
                 GpuComponent.project(row, null);
             }
         }
@@ -148,7 +153,7 @@ public class ClusterComponentService {
         try {
             results = client.diagnoseComponents(clusterId, probes.stream().map(ComponentWorkloads.Probe::target).toList());
         } catch (RuntimeException unavailable) {
-            log.warn("集群 {} 的组件副本诊断暂不可用，保留原探测结果", clusterId, unavailable);
+            log.warn("集群 {} 的组件副本诊断暂不可用，保留原探测结果，异常类型={}", clusterId, unavailable.getClass().getSimpleName());
             results = List.of();
         }
         Map<String, List<ComponentHealth.Workload>> byCode = new LinkedHashMap<>();
@@ -191,7 +196,7 @@ public class ClusterComponentService {
                 return live;
             }
         } catch (RuntimeException unavailable) {
-            log.warn("无法读取 Calico HostEndpoint，集群 {}: {}", clusterId, unavailable.getMessage());
+            log.warn("无法读取 Calico HostEndpoint，集群 {}，异常类型={}", clusterId, unavailable.getClass().getSimpleName());
         }
         return new CalicoHostEndpointStatusDTO(null, false, "无法读取 HostEndpoint 当前配置，请重新探测后再修改", null);
     }
@@ -205,7 +210,7 @@ public class ClusterComponentService {
         try {
             all = status(clusterId);
         } catch (RuntimeException e) {
-            log.warn("无法读取集群 {} 组件状态，依赖组件的功能按未知处理", clusterId, e);
+            log.warn("无法读取集群 {} 组件状态，依赖组件的功能按未知处理，异常类型={}", clusterId, e.getClass().getSimpleName());
             all = List.of();
         }
         Map<String, ComponentFlagDTO> out = new LinkedHashMap<>();
@@ -230,6 +235,7 @@ public class ClusterComponentService {
 
     /** 受管地址必须检查实际部署地。此处不再解析镜像来源，避免反复回退。 */
     public ComponentFlagDTO localRegistryFlag(String clusterId) {
+        // 只看该集群自身的镜像仓库能力，避免再次解析跨集群镜像来源。
         return localFlag(status(clusterId), ComponentFeatureGuard.REGISTRY);
     }
 
@@ -281,7 +287,7 @@ public class ClusterComponentService {
         try {
             last = operationMapper.selectLatestSuccess(clusterId, "otel-operator");
         } catch (RuntimeException e) {
-            log.warn("无法读取集群 {} 的 OTel 日志设置", clusterId, e);
+            log.warn("无法读取集群 {} 的 OTel 日志设置，异常类型={}", clusterId, e.getClass().getSimpleName());
             return new ComponentFlagDTO(false, "暂时无法获取 OTel 日志设置，请重新探测", List.of());
         }
         boolean logs = last != null && Boolean.TRUE.equals(logsEnabledOf(last.getValuesSnapshot()));
@@ -535,9 +541,8 @@ public class ClusterComponentService {
             // 401 只反映本次请求的身份，不能把 UNKNOWN 写进全体租户共用的组件缓存。
             throw denied;
         } catch (Exception e) {
-            String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-            log.warn("集群 {} 工作负载探测失败（工作负载判据按 UNKNOWN 处理）: {}", clusterId, msg);
-            return targets.stream().map(target -> errorResult(target, msg)).toList();
+            log.warn("集群 {} 工作负载探测失败，工作负载判据按 UNKNOWN 处理，异常类型={}", clusterId, e.getClass().getSimpleName());
+            return targets.stream().map(target -> errorResult(target, WorkloadProbeResultDTO.READ_FAILED)).toList();
         }
     }
 
@@ -651,7 +656,7 @@ public class ClusterComponentService {
                             o -> o, (a, b) -> a));
         } catch (Exception e) {
             // 读操作记录失败不影响状态探测本身；地址按未知处理（编辑表单退回平台默认值）
-            log.warn("读取集群 {} 的组件操作快照失败: {}", clusterId, e.getMessage());
+            log.warn("读取集群 {} 的组件操作快照失败", clusterId, FailureDiagnostics.diagnostic(e));
             return;
         }
         for (ComponentStatusDTO s : statuses) {
@@ -664,21 +669,25 @@ public class ClusterComponentService {
                 // 否则装失败后表单全变默认值，用户得凭记忆重填一遍（2026-10-27 用户撞到）。
                 PlatformComponentOperation attempt = attempts.get(s.getCode());
                 if (attempt != null && !"UNINSTALL".equals(attempt.getAction())) {
+                    // 尝试记录只用于恢复表单，不能据此把版本或 Istio 证书标为已生效。
                     prefillFrom(s, parseSnapshot(attempt.getValuesSnapshot()), profile, false);
                 }
                 continue;
             }
             // 「版本 → chart」显示已装版本（这条记录的 toVersion），不是 recipe 的当前版本
             s.setInstalledChartVersion(installedChartVersionOf(recipes.recipeOf(s.getCode(), profile), op));
+            // 成功快照同时用于恢复普通表单和仅在安装成功后生效的设置。
             prefillFrom(s, parseSnapshot(op.getValuesSnapshot()), profile, true);
         }
     }
 
     /** 把一份 values 快照里的平台输入 / 可编辑当前值填回状态（成功与失败记录共用） */
     private void prefillFrom(ComponentStatusDTO s, Map<String, Object> snapshot, String profile, boolean successful) {
+        // 分离快照中的平台表单字段，发布级可编辑项仍从各自的 values 读取。
         Map<String, Object> platform = platformOf(snapshot);
         if ("longhorn".equals(s.getCode()) && snapshot.get(LonghornPlan.RELEASE) instanceof Map<?, ?> values
                 && values.get("platformLonghorn") != null) {
+            // Longhorn 的磁盘计划保存在主发布下，需要单独恢复。
             s.setLonghorn(JSON.convertValue(values.get("platformLonghorn"), LonghornPlan.class));
         }
         // 普通组件优先沿用显式选择；GPU 和已有 Longhorn 计划保留未记载来源时的官方镜像语义。
@@ -694,6 +703,7 @@ public class ClusterComponentService {
             s.setThanosReceiveUrl(url);
         }
         if (s.isThanosInstall()) {
+            // 恢复本地安装 Thanos 所需的桶、端点和凭据引用，与远程写入地址分开。
             s.setThanosInstallCurrent(thanosInstallOf(platform));
         }
         if (s.isTektonProfile() && platform.get("tektonProfile") instanceof String p) {
@@ -703,9 +713,11 @@ public class ClusterComponentService {
             s.setTempoEndpoint(asString(((Map<?, ?>) otelMap).get("tempoEndpoint")));
         }
         if (s.isOtelInstrumentation()) {
+            // 仅在配方管理观测接入时恢复采集网关、Tempo 和日志存储配置。
             s.setOtelInstallCurrent(otelInstallOf(platform));
         }
         if (s.isSeaweedStorage()) {
+            // 还原对象存储的卷容量、副本和入口，实际可用性仍由探测结果判定。
             s.setSeaweedCurrent(seaweedOf(platform));
         }
         if (successful && "istio".equals(s.getCode())) {
@@ -713,8 +725,10 @@ public class ClusterComponentService {
             s.setIstioHttpsCurrent(IstioInstallHandler.istioHttpsOf(platform));
         }
         if (s.isHarborRegistry()) {
+            // 恢复 Harbor 安装时选择的暴露方式、后端连接和代理参数。
             s.setHarborCurrent(harborOf(platform));
         }
+        // 按当前配方声明的可编辑项回填各发布的快照值。
         applyCurrentEditableValues(s, snapshot, profile);
     }
 
@@ -823,6 +837,7 @@ public class ClusterComponentService {
             return null;
         }
         ThanosInstallRequest cur = new ThanosInstallRequest();
+        // 凭据只回填 Secret 所在命名空间和名称，存储端点与桶名另取快照值。
         cur.setNamespace(asString(m.get("namespace")));
         cur.setSecretName(asString(m.get("secretName")));
         cur.setEndpoint(asString(m.get("endpoint")));
@@ -842,6 +857,7 @@ public class ClusterComponentService {
      * @param clusterId 目标集群标识
      */
     public String seaweedUnavailableReason(String clusterId) {
+        // 从对象存储能力标记提取不可用原因，沿用组件门禁的判断口径。
         return ComponentFeatureGuard.unavailableReason(flags(clusterId).get(ComponentFeatureGuard.OBJECT_STORAGE));
     }
 
@@ -869,6 +885,7 @@ public class ClusterComponentService {
             return null;
         }
         HarborInstallRequest cur = new HarborInstallRequest();
+        // 同时恢复暴露方式和各类入口端口，供编辑表单切换配置时使用。
         cur.setExposeMode(asString(m.get("exposeMode")));
         cur.setHost(asString(m.get("host")));
         cur.setNodePort(asInt(m.get("nodePort")));
@@ -883,7 +900,7 @@ public class ClusterComponentService {
         cur.setRedisAddr(asString(m.get("redisAddr")));
         cur.setRedisUsername(asString(m.get("redisUsername")));
         cur.setMigrationPaused(Boolean.TRUE.equals(m.get("migrationPaused")));
-        // 这几个漏过：表单回显时会「填了又变回去」，重放还可能把 https/代理丢掉
+        // HTTPS 及两套代理配置分别恢复，重试时保留上一次提交的选择。
         cur.setHttps(Boolean.TRUE.equals(m.get("https")));
         cur.setHttpsPort(asInt(m.get("httpsPort")));
         cur.setHttpsNodePort(asInt(m.get("httpsNodePort")));
@@ -909,7 +926,9 @@ public class ClusterComponentService {
         cur.setGatewayMemoryRequest(asString(m.get("gatewayMemoryRequest")));
         cur.setGatewayCpuLimit(asString(m.get("gatewayCpuLimit")));
         cur.setGatewayMemoryLimit(asString(m.get("gatewayMemoryLimit")));
+        // Tempo 存储独立解析桶和凭据引用，缺少该配置块时保持为空。
         cur.setTempoStorage(tempoStorageOf(m.get("tempoStorage")));
+        // 日志存储单独读取 ES 连接和证书校验选项，保留旧快照的缺省语义。
         cur.setEs(esOf(m.get("es")));
         return cur;
     }
@@ -924,6 +943,7 @@ public class ClusterComponentService {
         out.setTenantId(asString(m.get("tenantId")));
         out.setBucketName(asString(m.get("bucketName")));
         out.setEndpoint(asString(m.get("endpoint")));
+        // 将凭据配置还原为 Secret 的命名空间和名称，表单不接收凭据内容。
         out.setCredentialSecret(secretRefOf(m.get("credentialSecret")));
         out.setInsecureSkipVerify(Boolean.TRUE.equals(m.get("insecureSkipVerify")));
         out.setPlaintext(m.get("plaintext") instanceof Boolean b ? b : null);
@@ -936,6 +956,7 @@ public class ClusterComponentService {
         }
         EsConfig out = new EsConfig();
         out.setEndpoint(asString(m.get("endpoint")));
+        // 从日志存储自己的配置读取凭据引用，与 Tempo 所用的 Secret 分开。
         out.setCredentialSecret(secretRefOf(m.get("credentialSecret")));
         // 只有未记录开关的旧快照沿用跳过校验的历史行为，显式 false 必须保留。
         out.setInsecureSkipVerify(!m.containsKey("insecureSkipVerify")
@@ -973,7 +994,7 @@ public class ClusterComponentService {
         try {
             return clusterService.requireProfile(clusterId);
         } catch (Exception e) {
-            log.warn("读取集群 {} 画像失败，可安装版本按空处理: {}", clusterId, e.getMessage());
+            log.warn("读取集群 {} 画像失败，可安装版本按空处理，异常类型={}", clusterId, e.getClass().getSimpleName());
             return null; // recipeOf(code, null) 返回 null → 版本列表为空
         }
     }
@@ -1034,8 +1055,10 @@ public class ClusterComponentService {
         f.setKey(key);
         f.setLabel(ComponentRecipeCatalog.labelOf(key));
         f.setGroup(ComponentRecipeCatalog.groupOf(key));
+        // 先按字段用途识别存储类、容量和资源配置等专用控件，再按默认值选择普通控件。
         f.setType(typeOf(key, defaultValue));
         f.setDefaultValue(defaultValue);
+        // 仅为配方目录声明了固定选项的字段附带候选值。
         List<String> options = ComponentRecipeCatalog.optionsOf(key);
         if (!options.isEmpty()) {
             f.setOptions(options);
@@ -1115,12 +1138,17 @@ public class ClusterComponentService {
         s.setName(def.name());
         s.setExtensionGroups(def.extensionGroups());
         s.setFeatures(def.features());
+        // 按组件编码与集群画像选择配方，后续版本、发布清单和表单均以此为准。
         ComponentRecipe recipe = recipes.recipeOf(def.code(), profile);
+        // 组件版本只取主发布的 Chart 版本，避免把随附组件纳入升级比较。
         s.setAvailableVersions(availableVersions(recipe));
+        // 按安装顺序列出各发布的版本，同名发布多次执行时只展示一次。
         s.setReleases(releases(recipe));
+        // 合并各发布声明的可编辑字段，按配置键去重生成表单。
         s.setEditableFields(editableFields(recipe));
         s.setPlatformAlerting(recipe != null && recipe.platformAlerting());
         if (s.isPlatformAlerting()) {
+            // 从告警网关配置解析候选地址，只有唯一候选时才自动选为默认地址。
             List<String> endpoints = AlertGateway.endpoints(alertGatewayUrls);
             s.setAlertGatewayUrls(endpoints);
             if (endpoints.size() == 1) {
@@ -1162,7 +1190,13 @@ public class ClusterComponentService {
 
         if (w != null && w.getError() != null) {
             s.setState(UNKNOWN);
-            s.setDetail("探测失败：" + w.getError());
+            // 旧执行面可能在单项错误里返回集群原文。只有约定的提示可以进入共享状态缓存。
+            String reason = switch (w.getError()) {
+                case INCOMPLETE_PROBE -> INCOMPLETE_PROBE;
+                case WorkloadProbeResultDTO.CONNECTION_REFUSED -> WorkloadProbeResultDTO.CONNECTION_REFUSED;
+                default -> WorkloadProbeResultDTO.READ_FAILED;
+            };
+            s.setDetail("探测失败：" + reason);
             return s;
         }
         // ⭐ 有活判据（工作负载 / CRD 探测）时它是**唯一权威**。API group 来自 DB 快照，
@@ -1215,7 +1249,7 @@ public class ClusterComponentService {
     }
 
     private static WorkloadProbeResultDTO incompleteResult(WorkloadProbeTargetDTO t) {
-        return errorResult(t, "探测结果不完整（适配器少回了一条）");
+        return errorResult(t, INCOMPLETE_PROBE);
     }
 
     private static WorkloadProbeResultDTO errorResult(WorkloadProbeTargetDTO t, String error) {

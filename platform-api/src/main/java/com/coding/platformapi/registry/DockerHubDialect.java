@@ -2,6 +2,7 @@ package com.coding.platformapi.registry;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.platformapi.registry.BrowseFormat.TagInfo;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
@@ -219,7 +220,7 @@ public class DockerHubDialect implements RegistryDialect {
             Root root = JSON.readValue(json, Root.class);
             return root.results == null ? List.of() : root.results;
         } catch (Exception e) {
-            log.warn("解析 Docker Hub 响应失败，按空处理", e);
+            log.warn("解析 Docker Hub 响应失败，按空处理，异常类型={}", e.getClass().getSimpleName());
             return List.of();
         }
     }
@@ -286,6 +287,7 @@ public class DockerHubDialect implements RegistryDialect {
                 if (authed && !cred.username().equalsIgnoreCase(ns)) {
                     return List.of();
                 }
+                // 从镜像路径拆出命名空间和仓库，再用用户输入的标签前缀筛选结果。
                 List<TagInfo> tags = parseTags(fetch(cred, tagsUrl(ns, repoOf(repoPart))));
                 String lower = tagPrefix.toLowerCase(Locale.ROOT);
                 return tags.stream()
@@ -300,6 +302,7 @@ public class DockerHubDialect implements RegistryDialect {
                 return List.of();
             }
             if (!authed) {
+                // 匿名来源走公开搜索，按输入保留主机前缀并合并等价的官方镜像名称。
                 return parseSearchHits(fetch(cred, searchUrl(rest))).stream()
                         .map(n -> hostPrefix + stripLibrary(n, hostPrefix))
                         .distinct()
@@ -311,13 +314,14 @@ public class DockerHubDialect implements RegistryDialect {
                 return List.of();
             }
             String repoPrefix = repoOf(rest).toLowerCase(Locale.ROOT);
+            // 已登录来源只列当前账号名下的仓库，按仓库名前缀筛选以包含私有仓库。
             return parseRepositoryNames(fetch(cred, repositoriesUrl(cred.username()))).stream()
                     .filter(n -> n.toLowerCase(Locale.ROOT).startsWith(repoPrefix))
                     .map(n -> hostPrefix + cred.username() + "/" + n)
                     .distinct()
                     .toList();
         } catch (Exception e) {
-            log.warn("Docker Hub 候选查询失败（静默降级为空）prefix={}", imagePrefix, e);
+            log.warn("Docker Hub 候选查询失败，按空结果处理，异常类型={}", e.getClass().getSimpleName());
             return List.of();
         }
     }
@@ -339,6 +343,7 @@ public class DockerHubDialect implements RegistryDialect {
         }
         if (path.size() == 1) {
             String ns = path.get(0);
+            // 第一层路径是账号或组织，取其仓库名作为下一层可展开节点。
             List<String> repos = parseRepositoryNames(fetch(cred, repositoriesUrl(ns)));
             return new BrowseResult(
                     List.of(new BrowseResult.Crumb(ns, List.of(ns))),
@@ -347,6 +352,7 @@ public class DockerHubDialect implements RegistryDialect {
         if (path.size() == 2) {
             String ns = path.get(0);
             String repo = path.get(1);
+            // 进入具体仓库后解析标签，生成可复制的镜像引用。
             List<TagInfo> tags = parseTags(fetch(cred, tagsUrl(ns, repo)));
             // 叶子的 copyText 与补全同一条规则：library 下剥前缀
             String copyName = (LIBRARY.equals(ns) ? "" : ns + "/") + repo;
@@ -401,9 +407,10 @@ public class DockerHubDialect implements RegistryDialect {
         }
         String user = cred.username();
         try {
+            // 有凭据的请求先复用或换取令牌，再以 Bearer 身份读取仓库数据。
             return http.getWithBearer(url, token(cred));
         } catch (CloudPlatformException e) {
-            // 401 也可能是缓存里的 token 过期了 —— 丢掉它，下一次重新换
+            // 请求抛出平台异常时清除此用户的缓存令牌，下次请求重新登录。
             tokens.remove(user);
             throw e;
         }
@@ -422,6 +429,7 @@ public class DockerHubDialect implements RegistryDialect {
             if (cached != null && cached.expiresAt().isAfter(Instant.now())) {
                 return cached.value();
             }
+            // 锁内仍没有有效令牌时才登录，响应中必须包含令牌才能写入缓存。
             String json = http.postJson(loginUrl(),
                     Map.of("username", user, "password", cred.secret() == null ? "" : cred.secret()),
                     "Docker Hub 用户名或访问令牌（PAT）不对");
@@ -440,7 +448,7 @@ public class DockerHubDialect implements RegistryDialect {
         try {
             return JSON.readValue(json, LoginRoot.class).token;
         } catch (Exception e) {
-            log.warn("解析 Docker Hub 登录响应失败", e);
+            log.warn("解析 Docker Hub 登录响应失败", FailureDiagnostics.diagnostic(e));
             return null;
         }
     }

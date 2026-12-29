@@ -81,7 +81,7 @@ public class ChartBundle {
         Path dir = root.resolve(area).resolve(code).resolve(version).resolve("chart");
         if (!Files.isDirectory(dir) || !Files.isRegularFile(dir.resolve("Chart.yaml"))) {
             throw new CloudPlatformException(EnumResponseType.ERROR,
-                    "内置 chart 不存在或缺少 Chart.yaml: " + area + "/" + code + " @" + version + "（" + dir + "）");
+                    "内置 chart 不存在或缺少 Chart.yaml：" + area + "/" + code + " @" + version);
         }
         return dir;
     }

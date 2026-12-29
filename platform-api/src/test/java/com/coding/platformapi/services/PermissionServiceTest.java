@@ -4,6 +4,8 @@ import com.coding.common.exception.CloudPlatformException;
 import com.coding.data.mapper.auth.PlatformPermissionMapper;
 import com.coding.data.models.auth.PlatformPermission;
 import com.coding.platformapi.models.PermissionPointRequest;
+import com.coding.platformapi.security.PermissionRuleNotifications;
+import com.coding.platformapi.security.PermissionRuleReloader;
 import com.coding.common.components.permission.PermissionRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -74,7 +76,9 @@ class PermissionServiceTest {
         db.add(row("p1", "API", "/tenant/create", "POST", "platform:tenant:provision"));
         db.add(row("p2", "API", "/role/list", "POST", "platform:role:read"));
         registry = new PermissionRegistry(rulesOf(db)); // 模拟启动加载的表
-        svc = new PermissionService(mapper, new PermissionRowWriter(mapper, Mockito.mock(AuthorizationInvalidation.class)), registry, handlerMapping);
+        PermissionRowWriter writer = new PermissionRowWriter(mapper, Mockito.mock(AuthorizationInvalidation.class));
+        PermissionRuleReloader reloader = new PermissionRuleReloader(mapper, registry, handlerMapping);
+        svc = new PermissionService(mapper, writer, registry, reloader, mock(PermissionRuleNotifications.class));
     }
 
     // ---------- 字段校验（先于任何写入） ----------
@@ -160,7 +164,7 @@ class PermissionServiceTest {
 
     @Test
     void create_persists_and_hot_swaps_rules() {
-        PlatformPermission created = svc.create(req("API", "/role/list", "POST", "platform:role:read"));
+        PlatformPermission created = svc.create(req("API", "/role/list", "POST", "platform:role:read")).permission();
         assertThat(created.getId()).isNotBlank();
         assertThat(created.getCreatedAt()).isNotNull();
         verify(mapper).insert(created);
@@ -182,7 +186,7 @@ class PermissionServiceTest {
     @Test
     void create_page_domain_accepts_view_action_and_stays_out_of_runtime_rules() {
         PlatformPermission created = svc.create(
-                req("Page", "/resources/workloads", "VIEW", "tenant:page:workload.list"));
+                req("Page", "/resources/workloads", "VIEW", "tenant:page:workload.list")).permission();
         verify(mapper).insert(created);
         assertThat(created.getAction()).isEqualTo("VIEW"); // toRow 统一大写
         // 关键：Page 的 resource 是前端路由 path，绝不能变成 URL 授权规则

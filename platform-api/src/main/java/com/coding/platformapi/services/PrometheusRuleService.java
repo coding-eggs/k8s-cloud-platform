@@ -75,8 +75,11 @@ public class PrometheusRuleService {
     public PrometheusRuleDTO get(String name, String tenantId, String clusterId, String namespace) {
         PrometheusRuleDTO out = k8s.get(dto(name, tenantId, clusterId, namespace));
         if (out != null) {
+            // 从规则标签和注解还原严重度、摘要、详情和处置链接。
             fillPlatformFields(out);         // labels.severity / annotations.summary → 平台侧字段
+            // 按规则的绑定记录补齐通知渠道与收件人，这些信息不能只靠集群清单还原。
             notifyBinder.fill(out);          // 平台侧字段不在 CR 里，得从绑定表补回来
+            // 再按这份规则自己的创建时间和匹配结果补充 Prometheus 运行状态。
             enrich(List.of(out), clusterId);
         }
         return out;
@@ -96,16 +99,22 @@ public class PrometheusRuleService {
 
     /** 创建 PrometheusRule。 */
     public PrometheusRuleDTO create(PrometheusRuleDTO body) {
+        // 新增规则前确认集群具备监控能力。
         featureGuard.require(body.getClusterId(), ComponentFeatureGuard.SERVICE_MONITOR, "创建告警规则");
+        // 校验规则内容，将命名空间、告警级别和通知标识写入对应的标签或注解。
         stampNamespace(body);
         // ⚠️ 先校验、再剥离、再写集群、**最后**写绑定：
         //   - 参数不对要在什么都没改的前提下被拒（不是写完 K8s 对象才报错）；
         //   - 集群写失败时不该留下绑定（否则一条不存在的规则也能挂收件人）。
         String channel = body.getNotifyChannel();
         List<String> userIds = body.getNotifyUserIds();
+        // 写入集群前先核对当前租户可使用的通知渠道和接收人。
         notifyBinder.validate(body.getTenantId(), channel, userIds);
+        // 清除只供平台表单使用的字段，保留已写入规则的标签和注解。
         stripPlatformFields(body);
+        // 创建集群资源，失败时不会继续写通知绑定。
         PrometheusRuleDTO out = k8s.create(body);
+        // 使用剥离前保留的渠道和用户列表，按集群、空间和规则名保存绑定。
         notifyBinder.bind(body.getClusterId(), body.getTenantId(), body.getNamespace(),
                 body.getName(), channel, userIds);
         return out;
@@ -113,12 +122,17 @@ public class PrometheusRuleService {
 
     /** 更新 PrometheusRule。 */
     public PrometheusRuleDTO update(PrometheusRuleDTO body) {
+        // 更新时重新校验表达式和时长，并按当前表单重建规则的保留字段。
         stampNamespace(body);
         String channel = body.getNotifyChannel();
         List<String> userIds = body.getNotifyUserIds();
+        // 先校验修改后的渠道和收件人，避免集群规则已更新才发现绑定无效。
         notifyBinder.validate(body.getTenantId(), channel, userIds);
+        // 移除平台专用字段，通知绑定另用上面保存的原始值。
         stripPlatformFields(body);
+        // 提交规则变更，执行面失败时保留原通知绑定。
         PrometheusRuleDTO out = k8s.update(body);
+        // 集群更新成功后再按同一规则标识同步通知绑定。
         notifyBinder.bind(body.getClusterId(), body.getTenantId(), body.getNamespace(),
                 body.getName(), channel, userIds);
         return out;
@@ -133,7 +147,9 @@ public class PrometheusRuleService {
      * @param namespace 资源所属的命名空间
      */
     public void delete(String name, String tenantId, String clusterId, String namespace) {
+        // 先删除指定集群和命名空间中的规则，失败时不移除平台绑定。
         k8s.delete(dto(name, tenantId, clusterId, namespace));
+        // 按同一集群、命名空间和规则名清除收件人关联。
         notifyBinder.unbind(clusterId, namespace, name);
     }
 
@@ -168,7 +184,7 @@ public class PrometheusRuleService {
                         : RuleRuntimeMatcher.match(groups, List.of(r), LOAD_GRACE));
             }
         } catch (Exception e) {
-            log.warn("拉取 Prometheus 规则状态失败（cluster={}）: {}", clusterId, e.getMessage());
+            log.warn("拉取 Prometheus 规则状态失败（cluster={}），异常类型={}", clusterId, e.getClass().getSimpleName());
         }
     }
 
@@ -241,7 +257,9 @@ public class PrometheusRuleService {
                     }
                     // 摘要 / 详情 / 排障链接同理：编辑页的专用输入框是平台侧字段。
                     applyReserved(ann, "summary", r.getSummary(), ruleLabel);
+                    // 详情由专用字段维护，清空时同时移除旧的 description 注解。
                     applyReserved(ann, "description", r.getDescription(), ruleLabel);
+                    // 处置链接单独写入 runbook_url，未填写时清除同名保留键。
                     applyReserved(ann, "runbook_url", r.getRunbookUrl(), ruleLabel);
                     r.setAnnotations(ann);
                 }
@@ -250,9 +268,8 @@ public class PrometheusRuleService {
     }
 
     /**
-     * 平台侧字段**不下发**：它们是平台自己的簿记（绑定已在 {@code RuleNotifyBinder} 落表），
-     * K8s 那边只该看到 {@code labels.platform_notify} 这一份冗余展示。
-     * {@code severity} 同理 —— 它已经拼进 {@code labels.severity} 了。
+     * 下发前移除通知渠道、收件人与告警规则的表单字段。
+     * 规则展示信息已写入标签和注解，通知绑定在执行面写入成功后单独保存。
      */
     private void stripPlatformFields(PrometheusRuleDTO body) {
         body.setNotifyChannel(null);

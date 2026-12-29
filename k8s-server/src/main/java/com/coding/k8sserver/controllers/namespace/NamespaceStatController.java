@@ -54,7 +54,9 @@ public class NamespaceStatController implements AccessBoundaryAware {
     public ResponseData<NamespaceSnapshotDTO> stat(@PathVariable String namespace,
                                                   @RequestParam(required = false) String tenantId,
                                                   @RequestParam String clusterId) {
+        // 根据调用身份和目标空间确定实际租户与访问模式，后续查询使用校验结果。
         AccessContext ctx = accessResolver.resolveNamespacedAccess(tenantId, clusterId, namespace);
+        // 按已确认的访问模式选择集群客户端，快照只读取请求指定的命名空间。
         return new ResponseData<>(operationsFactory
                 .getNamespaceStatOperation(clusterId, ctx.tenantId(), ctx.adminMode())
                 .row(namespace));

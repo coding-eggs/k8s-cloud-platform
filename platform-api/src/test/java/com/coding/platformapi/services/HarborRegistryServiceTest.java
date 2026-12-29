@@ -16,13 +16,15 @@ import com.coding.platformapi.models.RegistryProjectView;
 import com.coding.platformapi.registry.HarborAdminClient;
 import com.coding.platformapi.registry.HarborInstallLocator;
 import com.coding.platformapi.registry.HarborProjectLock;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
-import org.mockito.Mockito;
-
 import java.util.List;
 import java.util.function.Supplier;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -436,5 +438,25 @@ class HarborRegistryServiceTest {
         // 端点必须与 HarborRegistryService 现在写的一致（带 scheme），否则会被当成旧数据重做
         c.setEndpoint("http://harbor.example.com");
         return c;
+    }
+
+    /** 单个项目同步失败时保留失败状态，响应、台账和日志不保存底层异常内容。 */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void syncFailureNeverStoresTransportDetails(CapturedOutput output) {
+        when(tenants.listAll()).thenReturn(List.of(tenant("tenant-1", "acme")));
+        when(harbor.ensureProject(anyString(), anyString(), anyString(), eq("t-acme")))
+                .thenThrow(new IllegalStateException("private-robot-response"));
+
+        HarborRegistryService.SyncResult result = svc.ensureAll("c1");
+
+        assertThat(result.failed()).isOne();
+        HarborRegistryService.SyncItem failed = result.items().getLast();
+        assertThat(failed.status()).isEqualTo("ERROR");
+        assertThat(failed.message()).contains("失败").doesNotContain("private-");
+        ArgumentCaptor<PlatformRegistryProject> saved = ArgumentCaptor.forClass(PlatformRegistryProject.class);
+        verify(projects).insert(saved.capture());
+        assertThat(saved.getValue().getMessage()).isEqualTo(failed.message());
+        assertThat(output.getAll()).doesNotContain("private-");
     }
 }

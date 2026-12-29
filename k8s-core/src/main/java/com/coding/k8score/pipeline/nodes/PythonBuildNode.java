@@ -76,6 +76,7 @@ public class PythonBuildNode implements PipelineNode {
     @Override
     public RenderedStep render(NodeContext ctx) {
         String indexUrl = ctx.value("indexUrl");
+        // 仅在指定包索引时注入 PIP_INDEX_URL，留空时沿用构建环境自身的配置。
         return BuildStep.render(ctx, DEFAULT_IMAGE, DEFAULT_COMMAND,
                 indexUrl.isEmpty() ? List.of() : List.of(BuildStep.env("PIP_INDEX_URL", indexUrl)));
     }

@@ -64,6 +64,7 @@ public final class ServicePortPolicy {
             if (!lb && !nodePort) {
                 throw invalid("只有 NodePort 或 LoadBalancer 服务可以设置 nodePort");
             }
+            // 仅当线上同一服务端口、同一协议的 NodePort 未变时，才按沿用旧端口校验。
             BusinessResourcePolicy.checkNodePort(n, n.equals(previous(live, p)));
             if (!keys.add(protocol(p) + "/" + n)) {
                 throw invalid("同一协议的 NodePort 重复：" + n);
@@ -75,6 +76,7 @@ public final class ServicePortPolicy {
             if (!needsHealthPort(s)) {
                 throw invalid("只有 Local 模式的 LoadBalancer 可以配置健康检查端口");
             }
+            // 健康检查端口单独与线上值比较，不能沿用业务端口的匹配结果。
             BusinessResourcePolicy.checkNodePort(health, live != null && health.equals(live.getHealthCheckNodePort()));
             if (!reserved.add(health)) {
                 throw invalid("健康检查端口与业务端口重复：" + health);

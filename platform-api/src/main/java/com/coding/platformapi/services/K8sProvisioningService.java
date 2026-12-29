@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.constants.SystemConstant;
 import com.coding.common.models.k8s.dto.ClusterRoleDTO;
 import com.coding.common.models.k8s.dto.PolicyRuleDTO;
@@ -98,7 +99,7 @@ public class K8sProvisioningService {
             } catch (Exception e) {
                 failed.add(cluster.getClusterName() == null || cluster.getClusterName().isBlank()
                         ? cluster.getClusterId() : cluster.getClusterName());
-                log.warn("同步模板 {} 到集群 {} 失败：{}", crName, cluster.getClusterId(), e.getMessage());
+                log.warn("同步模板 {} 到集群 {} 失败", crName, cluster.getClusterId(), FailureDiagnostics.diagnostic(e));
             }
         }
         return failed;
@@ -131,7 +132,7 @@ public class K8sProvisioningService {
                 dto.setName(crName);
                 resourceClient.delete(dto);
             } catch (Exception e) {
-                log.warn("删除集群 {} 的模板 ClusterRole 失败：{}", cluster.getClusterId(), e.getMessage());
+                log.warn("删除集群 {} 的模板 ClusterRole 失败", cluster.getClusterId(), FailureDiagnostics.diagnostic(e));
             }
         }
     }

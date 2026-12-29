@@ -2,6 +2,7 @@ package com.coding.k8sserver.components.install;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.k8s.dto.ComponentInstallRequestDTO;
 import com.coding.common.models.k8s.dto.ExternalGatewayRequestDTO;
 import com.coding.common.models.k8s.dto.IstioHttpsRequestDTO;
@@ -34,7 +35,9 @@ public final class IstioLifecycle implements ComponentLifecycle {
             // 从网关侧发起时要求网关已就绪，监控联动异常仍由当前发布回报。
             return IstioMonitors.reconcile(clientFactory.getAdminClient(clusterId), true);
         } catch (RuntimeException e) {
-            throw new IllegalStateException("Helm 已安装，但 Istio 监控规则配置失败：" + e.getMessage(), e);
+            // Helm 已完成。只追加监控规则自身的业务校验原因，不暴露集群异常原文。
+            String reason = FailureDiagnostics.businessMessage(e, "请核对监控 CRD 和集群连接");
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR, "Helm 已安装，但 Istio 监控规则配置失败：" + reason, e);
         }
     }
 

@@ -72,7 +72,8 @@ class ChartBundleTest {
 
         assertThatThrownBy(() -> new ChartBundle(root.toString()).chartDir("metrics-server", "1.0.0"))
                 .isInstanceOf(CloudPlatformException.class)
-                .hasMessageContaining("Chart.yaml");
+                .hasMessageContaining("Chart.yaml").hasMessageContaining("metrics-server")
+                .hasMessageNotContaining(root.toString());
     }
 
     @Test

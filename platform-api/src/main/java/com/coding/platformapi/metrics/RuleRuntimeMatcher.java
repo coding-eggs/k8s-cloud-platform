@@ -107,6 +107,7 @@ public final class RuleRuntimeMatcher {
         // 一份都没认领上：要么刚建还没 reload（宽限期内），要么真的没被拾取。
         // 两种情况下逐条运行状态都无从谈起，故 rules 一律为空 —— 不臆造 unknown。
         if (owner.isEmpty()) {
+            // 宽限期内暂按已加载展示，超出宽限期才判缺失，两种情况都没有可展示的单条状态。
             return runtime(isWithinGrace(rules, grace) ? "loaded" : "missing", List.of());
         }
 

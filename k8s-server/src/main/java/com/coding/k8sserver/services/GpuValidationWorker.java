@@ -54,7 +54,9 @@ public class GpuValidationWorker {
         Thread.startVirtualThread(() -> {
             // 无论本轮验收扫描是否成功，都允许后续调度再次进入。
             try { tick(); }
-            catch (RuntimeException e) { log.warn("GPU 验收盘点暂不可用，下一轮重试",e); }
+            catch (RuntimeException e) {
+                log.warn("GPU 验收盘点暂不可用，下一轮重试，异常类型={}", e.getClass().getSimpleName());
+            }
             finally { scanning.set(false); }
         });
     }
@@ -62,12 +64,13 @@ public class GpuValidationWorker {
     void tick() {
         for (String cluster : records.enabledClusters()) {
             try {
+                // 每个集群独立盘点和推进验收，单个集群失败不阻止后续集群。
                 reconcile(cluster);
             } catch (KubernetesClientException unavailable) {
                 // 盘点异常可能携带集群返回的原文，只输出定位所需的集群标识和状态码。
                 log.warn("GPU 验收盘点待重试，集群={}，HTTP={}", cluster, unavailable.getCode());
             } catch (RuntimeException e) {
-                log.warn("GPU 验收暂时无法同步集群 {}，下一轮重试", cluster, e);
+                log.warn("GPU 验收暂时无法同步集群 {}，下一轮重试，异常类型={}", cluster, e.getClass().getSimpleName());
             }
         }
     }
@@ -82,11 +85,13 @@ public class GpuValidationWorker {
             return records.history(cluster,key).stream()
                     .map(r -> view(JSON.readValue(r.getGroupJson(), Group.class), r)).toList();
         }
+        // 未指定分组时重新盘点当前配置，按分组标识关联各组最近一次验收记录。
         return latestViews(cluster, inventory.current(cluster, clients.getAdminClient(cluster)));
     }
 
     /** 未生成或已失效的快照只表示验收状态未知，租户查询不能触发集群盘点。 */
     List<GpuValidationView> recent(String cluster) {
+        // 只取当前集群和客户端对应的近期分组快照，快照失效时不会在此发起盘点。
         return latestViews(cluster, inventory.recent(cluster, clients.getAdminClient(cluster)));
     }
 
@@ -107,11 +112,13 @@ public class GpuValidationWorker {
 
     /** 为指定设备组重新发起验收。 */
     public GpuValidationView retest(String cluster, String key) {
+        // 手动复测先以当前盘点重新定位分组，配置已变化时拒绝沿用旧标识。
         Map<String, Group> groups = indexed(inventory.current(cluster, clients.getAdminClient(cluster)));
         Group group = groups.get(key);
         if (group == null) {
             throw invalid("GPU 配置已变化，请刷新验收列表");
         }
+        // 分组确认后在事务中复查集群并准备复测记录，盘点不占用这段事务。
         GpuValidationRun row = tx.execute(ignored -> {
             requireCluster(cluster);
             return prepare(cluster, group, true);
@@ -360,6 +367,7 @@ public class GpuValidationWorker {
             if (Set.of(400, 401, 403, 422).contains(denied.getCode())
                     && "ABSENT".equals(jobs.observe(client, req).getStatus())) {
                 log.warn("GPU 验收创建被拒绝，尝试={}，HTTP={}", row.getId(), denied.getCode());
+                // 将已确认未创建 Job 的拒绝转成阻断原因，避免把原始集群响应写入记录。
                 finish(row, null, "BLOCKED", GpuValidationMessages.denied(denied.getCode()));
                 return null;
             }
@@ -382,6 +390,7 @@ public class GpuValidationWorker {
             case "FAILED", "BLOCKED" -> finish(row, result, result.getStatus(), result.getReason());
             case "WAITING_GPU" -> finish(row, result, "WAITING", result.getReason());
             case "PENDING", "RUNNING" -> {
+                // 尚未结束的尝试只更新限长提示和观测证据，后续轮询仍跟踪同一任务。
                 row.setMessage(limit(result.getReason(), 1000));
                 row.setEvidenceJson(evidence(result));
                 records.save(row);

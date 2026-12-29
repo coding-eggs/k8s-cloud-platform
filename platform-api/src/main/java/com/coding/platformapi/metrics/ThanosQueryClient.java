@@ -2,10 +2,10 @@ package com.coding.platformapi.metrics;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.platformapi.metrics.model.PromApiResponse;
 import com.coding.platformapi.metrics.model.PromQueryData;
 import com.coding.platformapi.metrics.model.PromResult;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
@@ -29,7 +29,6 @@ import java.util.Map;
  * <p>全局单端点、无鉴权；两个方法都自动带 {@code dedup=true&partial_response=true}。
  * 不感知枚举、不感知业务——具体拼哪条查询由调用方（MetricsService）决定。
  */
-@Slf4j
 @Component
 public class ThanosQueryClient {
 
@@ -73,6 +72,7 @@ public class ThanosQueryClient {
     public <T> List<PromResult<T>> topology(String sql, Class<T> labels) {
         Map<String, String> params = common();
         params.put("timeout", "6s");
+        // 拓扑使用短超时客户端发起即时查询，允许返回部分数据，缺少结果集时返回空列表。
         return unwrap(post(monitorClient, "/api/v1/query", params, sql, labels));
     }
 
@@ -82,6 +82,7 @@ public class ThanosQueryClient {
         if (time != null && !time.isBlank()) {
             p.put("time", time);
         }
+        // 常规即时查询允许省略时间，未指定时由查询端确定取样时刻。
         return unwrap(post(restClient, "/api/v1/query", p, sql, labels));
     }
 
@@ -90,7 +91,7 @@ public class ThanosQueryClient {
         return range(sql, start, end, step, labels, true);
     }
 
-    /** Historical comparisons need a full store response, and can use the longer range-query read timeout. */
+    /** 历史对比要求所有数据源完整响应，使用常规区间查询的读取超时。 */
     public <T> List<PromResult<T>> queryCompleteRange(String sql, long start, long end, int step, Class<T> labels) {
         return range(sql, start, end, step, labels, false);
     }
@@ -101,6 +102,7 @@ public class ThanosQueryClient {
         p.put("start", String.valueOf(start));
         p.put("end", String.valueOf(end));
         p.put("step", String.valueOf(step));
+        // 区间查询共享同一路径，是否接受部分响应由调用场景传入。
         return unwrap(post(restClient, "/api/v1/query_range", p, sql, labels));
     }
 
@@ -117,6 +119,7 @@ public class ThanosQueryClient {
             p.put("end", String.valueOf(end));
             p.put("step", String.valueOf(step));
         }
+        // 监控查询要求完整响应，按即时或区间模式选择与上方时间参数对应的接口。
         return unwrap(post(monitorClient, instant ? "/api/v1/query" : "/api/v1/query_range", p, sql, labels));
     }
 
@@ -141,9 +144,11 @@ public class ThanosQueryClient {
         // POST：参数走 form body（application/x-www-form-urlencoded），不再拼进 URL query string
         MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
         params.forEach(form::add);
+        // 在发送前将租户可访问的分配范围写入查询表达式，限制所有共用该入口的指标请求。
         form.add("query", scope.restrict(sql));
 
         TypeFactory tf = jsonMapper.getTypeFactory();
+        // 以调用方指定的标签类型构造嵌套响应类型，保留每条结果所需的维度。
         JavaType type = tf.constructParametricType(PromApiResponse.class,
                 tf.constructParametricType(PromQueryData.class,
                         tf.constructParametricType(PromResult.class, labels)));
@@ -156,8 +161,8 @@ public class ThanosQueryClient {
                     .body(form)
                     .exchange((req, res) -> new StatusBody(res.getStatusCode().value(), res.bodyTo(String.class)));
         } catch (Exception e) {
-            log.error("Thanos Query {} 请求失败", path, e);
-            throw new CloudPlatformException(EnumResponseType.ERROR, "查询 Thanos 失败: " + e.getMessage());
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR,
+                    "查询 Thanos 失败，请检查监控服务状态", e);
         }
         if (sb.body() == null || sb.body().isBlank()) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "Thanos 返回空响应 (HTTP " + sb.status() + ")");
@@ -167,13 +172,12 @@ public class ThanosQueryClient {
         try {
             resp = jsonMapper.readValue(sb.body(), type);
         } catch (Exception e) {
-            log.error("解析 Thanos 响应失败：{}", sb.body(), e);
-            throw new CloudPlatformException(EnumResponseType.ERROR, "Thanos 响应解析失败");
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR,
+                    "Thanos 响应解析失败（HTTP " + sb.status() + "）", e);
         }
         if (resp == null || !"success".equals(resp.getStatus()) || resp.getData() == null) {
-            String err = resp != null && resp.getError() != null ? resp.getError()
-                    : (resp != null ? resp.getErrorType() : "HTTP " + sb.status());
-            throw new CloudPlatformException(EnumResponseType.ERROR, "Thanos 查询失败: " + err);
+            // error 和 errorType 均来自上游，可能带出查询表达式和租户条件。
+            throw new CloudPlatformException(EnumResponseType.ERROR, "Thanos 查询失败（HTTP " + sb.status() + "）");
         }
         return resp.getData();
     }

@@ -50,8 +50,10 @@ public class PipelineRunTicker {
     /** 可单测的入口。 */
     void tick(Instant now) {
         for (PipelineRunWatchManager.ActiveRun run : watch.overdue(now, timeout)) {
+            // 将超时标志传给终结流程，归档失败时保留该标志供重试。
             terminateAsTimeout(run);
         }
+        // 即使本轮没有新超时的运行，也要重试尚未完成的终结任务。
         retryPending();
     }
 

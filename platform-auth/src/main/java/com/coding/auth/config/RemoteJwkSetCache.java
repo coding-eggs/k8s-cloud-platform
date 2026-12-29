@@ -1,5 +1,6 @@
 package com.coding.auth.config;
 
+import com.coding.common.exception.FailureDiagnostics;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.nimbusds.jose.jwk.JWKMatcher;
@@ -15,7 +16,6 @@ import org.springframework.util.StringUtils;
 
 import java.net.MalformedURLException;
 import java.net.URI;
-import java.net.URL;
 import java.time.Duration;
 
 /**
@@ -70,20 +70,20 @@ public class RemoteJwkSetCache {
      */
     private JWKSet loadJwkSetFromRemote(String jwkSetUrl) {
         try {
-            URL url = URI.create(jwkSetUrl).toURL();
-
-            log.info("从远程加载 JWK Set: {}", jwkSetUrl);
+            log.info("从远程加载 JWK Set");
 
             // 使用 JWKSourceBuilder 创建带缓存和刷新机制的 JWKSource
             JWKSet jwkSet = new JWKSet(createRemoteJWKSet(jwkSetUrl)
                     .get(new JWKSelector(new JWKMatcher.Builder().build()), null)) ;
 
-            log.debug("成功加载并缓存 JWK Set: {}, keys count: {}", jwkSetUrl, jwkSet.getKeys().size());
+            log.debug("成功加载并缓存 JWK Set，密钥数量={}", jwkSet.getKeys().size());
             return jwkSet;
 
         } catch (Exception e) {
-            log.error("加载远程 JWK Set 失败: {}", jwkSetUrl, e);
-            throw new RuntimeException("无法从 " + jwkSetUrl + " 获取 JWK Set", e);
+            // 缓存加载异常还会沿调用链传播，日志和抛出的异常共用不含远程地址的诊断信息。
+            RuntimeException diagnostic = FailureDiagnostics.diagnostic(e);
+            log.error("加载远程 JWK Set 失败", diagnostic);
+            throw new RuntimeException("获取远程 JWK Set 失败，请检查地址和服务状态", diagnostic);
         }
     }
 
@@ -105,7 +105,7 @@ public class RemoteJwkSetCache {
     public void evictCache(String jwkSetUrl) {
         if (StringUtils.hasText(jwkSetUrl)) {
             jwkSetCache.invalidate(jwkSetUrl);
-            log.info("已清除 JWK Set 缓存: {}", jwkSetUrl);
+            log.info("已清除指定的 JWK Set 缓存");
         }
     }
 

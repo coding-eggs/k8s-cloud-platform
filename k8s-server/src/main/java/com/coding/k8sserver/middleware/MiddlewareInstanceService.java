@@ -201,7 +201,7 @@ public class MiddlewareInstanceService {
             }
         } catch (RuntimeException e) {
             if (!(e instanceof KubernetesClientException kce && kce.getCode() == 404)) {
-                log.warn("无法查询 ServiceMonitor API。{}", e.getMessage());
+                log.warn("无法查询 ServiceMonitor API，异常类型={}", e.getClass().getSimpleName());
                 throw new CloudPlatformException(EnumResponseType.OPERATION_NOT_SUPPORTED,
                         "无法探测 ServiceMonitor API，请检查集群连接和访问权限后重试");
             }

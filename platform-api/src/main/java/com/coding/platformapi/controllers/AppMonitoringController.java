@@ -45,6 +45,7 @@ public class AppMonitoringController {
         if (auth.hatTenantId() == null && !auth.isPlatformSide()) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "缺少可用的租户或平台身份");
         }
+        // 先按生效租户限定应用，再按请求的小时数查询监控数据。
         return new ResponseData<>(service.monitor(request.appId(), auth.effectiveTenantId(request.tenantId()), request.hours()));
     }
 }

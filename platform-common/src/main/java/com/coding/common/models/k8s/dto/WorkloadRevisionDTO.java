@@ -14,7 +14,7 @@ import java.util.List;
  *       {@code deployment.kubernetes.io/revision} 注解上（{@code kubectl rollout history} 读的也是它）</li>
  *   <li>StatefulSet / DaemonSet —— 版本存在 ControllerRevision 上（{@code .revision} 字段 + {@code .data} 里的完整对象）</li>
  * </ul>
- * 两条路最终都归一到本 DTO，前端只按 {@code revision} 选。
+ * 查询和回滚都要指定工作负载类型和 UID，版本号只在选定实例内有效。
  *
  * <p>非 {@code BaseResources} 子类：不是六端点资源 CRUD 的载体。
  */

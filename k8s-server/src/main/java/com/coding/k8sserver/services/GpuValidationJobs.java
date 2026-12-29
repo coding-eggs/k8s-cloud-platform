@@ -133,6 +133,7 @@ public class GpuValidationJobs {
                 throw e;
             }
             log.warn("GPU 验收资源创建受阻，尝试={}，HTTP={}", req.getAttemptKey(), e.getCode());
+            // 将可识别的资源创建拒绝转换成阻断原因，其他集群异常留给上层处理。
             return status(existing, "BLOCKED", GpuValidationMessages.denied(e.getCode()));
         }
         // 以实际创建的对象为准，记录 Job UID 以便后续恢复和清理。
@@ -571,6 +572,7 @@ public class GpuValidationJobs {
                 && state.container().getState().getRunning() != null) {
             return status(result, "RUNNING", null);
         }
+        // 已分配节点的任务等待容器启动，未分配节点的任务继续等待调度。
         return status(result, "PENDING", present(result.getNodeName())
                 ? GpuValidationMessages.AWAITING_CONTAINER : GpuValidationMessages.AWAITING_SCHEDULING);
     }

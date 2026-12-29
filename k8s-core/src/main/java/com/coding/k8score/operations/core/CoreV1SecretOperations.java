@@ -93,6 +93,7 @@ public class CoreV1SecretOperations implements NamespacedOperations<SecretDTO> {
             options.setFieldSelector(fieldSelector);
         }
         List<Secret> items = client.secrets().inNamespace(ns).list(options).getItems();
+        // 列表只返回用途等摘要信息，凭据键列表也从响应中移除。
         return items.stream().map(this::summary).toList();
     }
 
@@ -169,10 +170,14 @@ public class CoreV1SecretOperations implements NamespacedOperations<SecretDTO> {
      */
     @Override
     public SecretDTO create(SecretDTO secret) {
+        // 在转换前拒绝平台托管标签和掩码占位符，防止它们作为实际内容写入。
         checkInput(secret);
+        // 将请求中的明文键值写入 stringData，交给集群编码，避免重复转换。
         Secret in = converter.convert(secret);
+        // 按转换后的对象判定用途，受保护的凭据不能从通用创建入口写入。
         checkMutable(in);
         try {
+            // 返回集群创建结果的摘要，避免将提交的凭据值回显给调用方。
             return summary(client.secrets().inNamespace(secret.getNamespace()).resource(in).create());
         } catch (KubernetesClientException e) {
             if (e.getCode() == 409) {
@@ -216,11 +221,16 @@ public class CoreV1SecretOperations implements NamespacedOperations<SecretDTO> {
      */
     @Override
     public SecretDTO update(SecretDTO secret) {
+        // 必须读取线上 Secret，后续按它的实际用途和当前版本检查更新。
         Secret live = required(secret.getNamespace(), secret.getName());
+        // 先检查旧对象，避免通过更换标签绕过原有保护。
         checkMutable(live);
+        // 核对版本和类型后应用删除与替换项，未修改的键沿用线上编码。
         Secret next = merge(live, secret);
+        // 合并后再次检查用途，避免普通对象被改成通用入口禁止维护的凭据。
         checkMutable(next);
         try {
+            // 带原版本提交更新，集群确认后只返回摘要。
             return summary(client.secrets().inNamespace(secret.getNamespace()).resource(next)
                     .lockResourceVersion(secret.getResourceVersion()).update());
         } catch (KubernetesClientException e) {
@@ -239,6 +249,7 @@ public class CoreV1SecretOperations implements NamespacedOperations<SecretDTO> {
     public void delete(String namespace, String name) {
         Secret live = required(namespace, name);
         checkMutable(live);
+        // 按通过用途校验的对象版本删除，避免删除检查后已被修改的 Secret。
         client.secrets().inNamespace(namespace).resource(live)
                 .lockResourceVersion(live.getMetadata().getResourceVersion()).delete();
     }

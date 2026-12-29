@@ -2,6 +2,7 @@ package com.coding.k8sserver.chart;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.k8sserver.helm.HelmResult;
 import com.coding.k8sserver.helm.HelmRunner;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -57,7 +58,8 @@ public class ChartFetcher {
         try {
             dir = Files.createTempDirectory(workDir, "chart-");
         } catch (IOException e) {
-            throw new CloudPlatformException(EnumResponseType.ERROR, "无法创建 chart 临时目录：" + e.getMessage());
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR,
+                    "无法创建 chart 临时目录，请检查服务端存储空间及写入权限", e);
         }
         List<String> args = new ArrayList<>();
         args.add("pull");
@@ -80,8 +82,8 @@ public class ChartFetcher {
         }
         HelmResult result = helm.pull(args);
         if (!result.ok()) {
-            throw new CloudPlatformException(EnumResponseType.ERROR,
-                    "拉取 chart 失败（" + ref.chartName() + " " + ref.version() + "）：" + result.output());
+            // Helm 输出可能含带凭据的仓库地址，只提示失败步骤。
+            throw new CloudPlatformException(EnumResponseType.ERROR, "拉取 chart 失败，请检查仓库、版本和访问凭据");
         }
         Path tgz;
         try (Stream<Path> files = Files.list(dir)) {
@@ -94,8 +96,10 @@ public class ChartFetcher {
                         "chart 体积 " + size + " 字节超过上限 " + maxBytes + " 字节");
             }
         } catch (IOException e) {
-            throw new CloudPlatformException(EnumResponseType.ERROR, "读取 chart 包失败：" + e.getMessage());
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR,
+                    "读取 chart 包失败，请检查文件状态", e);
         }
+        // 以实际下载的压缩包计算摘要，目录指定了摘要时必须一致才能交给 Helm。
         String digest = "sha256:" + hex(sha256(tgz));
         if (ref.digest() != null && !ref.digest().isBlank() && !ref.digest().equals(digest)) {
             throw new CloudPlatformException(EnumResponseType.ERROR,
@@ -108,7 +112,8 @@ public class ChartFetcher {
         try {
             return MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file));
         } catch (Exception e) {
-            throw new CloudPlatformException(EnumResponseType.ERROR, "计算 digest 失败：" + e.getMessage());
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR,
+                    "计算 chart 包 digest 失败", e);
         }
     }
 

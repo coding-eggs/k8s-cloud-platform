@@ -56,8 +56,10 @@ public final class HboneWindows {
      */
     public static String violation(String releaseName, Map<String, Object> values) {
         if ("istiod".equals(releaseName)) {
+            // 从 istiod 配置读取 Envoy 的单请求窗口，供后续比较连接缓冲上限。
             Long stream = number(values, ISTIOD_STREAM_KEY);
             Long connection = number(values, ISTIOD_CONNECTION_KEY);
+            // 先校验窗口各自的取值范围，再检查连接窗口和单请求窗口的最小倍数。
             String problem = windowRange(ENVOY_GROUP, stream, connection);
             if (problem != null) {
                 return problem;
@@ -70,12 +72,14 @@ public final class HboneWindows {
             return null;
         }
         if ("ztunnel".equals(releaseName)) {
+            // ztunnel 还需读取每连接的并发流数，后续按全部流占满窗口的情况校验。
             Long streams = number(values, ZTUNNEL_STREAMS_KEY);
             Long stream = number(values, ZTUNNEL_STREAM_KEY);
             Long connection = number(values, ZTUNNEL_CONNECTION_KEY);
             if (streams == INVALID || (streams != null && (streams < 1 || streams > MAX_STREAMS))) {
                 return ZTUNNEL_GROUP + "：每条连接最多同时承载的请求数要在 1 到 " + MAX_STREAMS + " 之间";
             }
+            // 先排除不合法的窗口值，再比较并发流总占用与连接上限。
             String problem = windowRange(ZTUNNEL_GROUP, stream, connection);
             if (problem != null) {
                 return problem;

@@ -89,7 +89,7 @@ final class AppPodDiagnosis {
                     });
             return out;
         } catch (RuntimeException e) {
-            log.debug("Pod 诊断失败 {}：{}", namespace, e.getMessage());
+            log.debug("Pod 诊断失败 {}，异常类型={}", namespace, e.getClass().getSimpleName());
             return List.of();
         }
     }
@@ -188,7 +188,9 @@ final class AppPodDiagnosis {
             if (c.getState() != null && c.getState().getWaiting() != null) {
                 String reason = nz(c.getState().getWaiting().getReason());
                 String msg = nz(c.getState().getWaiting().getMessage());
+                // 容器当前处于等待状态时，上次退出码和重启次数可以补充本次等待原因。
                 String last = lastTermination(c);
+                // 用等待原因码生成说明，有原始消息时再附到说明后。
                 return kind + c.getName() + " " + waitingText(reason) + (msg.isEmpty() ? "" : "：" + msg) + last;
             }
             if (c.getState() != null && c.getState().getTerminated() != null) {

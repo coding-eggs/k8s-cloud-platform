@@ -85,6 +85,7 @@ public class AuditTargetResolver {
      */
     public String resolveTarget(ProceedingJoinPoint pjp, String spel) {
         if (StringUtils.hasText(spel)) {
+            // 显式配置了表达式时直接使用求值结果，即使为空也不再按参数名探测。
             return asString(evaluate(pjp, spel));
         }
         return probe(pjp, FIELD_NAME);
@@ -97,6 +98,7 @@ public class AuditTargetResolver {
     public Scope resolveScope(ProceedingJoinPoint pjp, String spel) {
         if (StringUtils.hasText(spel)) {
             String[] parts = spel.split(",");
+            // 表达式按租户、集群、命名空间依次求值，未提供的位置留空。
             return new Scope(
                     parts.length > 0 ? asString(evaluate(pjp, parts[0].trim())) : null,
                     parts.length > 1 ? asString(evaluate(pjp, parts[1].trim())) : null,

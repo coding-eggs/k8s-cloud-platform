@@ -29,6 +29,7 @@ public class CalicoPolicyController implements AccessBoundaryAware {
 
     private CalicoPolicyOperations ops(String clusterId, String resource) {
         accessResolver.assertClusterAccess(clusterId);
+        // 先将路径段解析为支持的策略类型，再选择对应的集群资源操作。
         return operationsFactory.getCalicoPolicyOperation(clusterId, CalicoPolicyKind.fromSegment(resource));
     }
 

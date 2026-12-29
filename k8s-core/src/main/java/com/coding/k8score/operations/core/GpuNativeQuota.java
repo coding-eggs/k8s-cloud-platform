@@ -70,6 +70,7 @@ public final class GpuNativeQuota {
      */
     public static ResourceQuota apply(KubernetesClient client, String ns, String uid, Map<String,Long> hard) {
         checkNamespace(client,ns,uid);
+        // 先读已有配额，写入流程会再次核对命名空间身份并使用这份对象的版本。
         return apply(client,ns,uid,hard,read(client,ns));
     }
 
@@ -82,6 +83,7 @@ public final class GpuNativeQuota {
         checkNamespace(client,ns,uid);
         ResourceQuota next = desired(live,ns,uid,hard);
         if (!next.equals(live)) {
+            // 只有目标内容发生变化时才递增平台配额版本，相同内容重放沿用原版本。
             long before = live == null ? 0L : Long.parseLong(live.getMetadata().getAnnotations().getOrDefault(REVISION,"0"));
             next.getMetadata().getAnnotations().put(REVISION,Long.toString(Math.incrementExact(before)));
         }
@@ -93,6 +95,7 @@ public final class GpuNativeQuota {
         if (next.equals(live)) {
             return live;
         }
+        // 提交时锁定读取到的 Kubernetes 资源版本，防止覆盖并发写入。
         return api.resource(next).lockResourceVersion(live.getMetadata().getResourceVersion()).update();
     }
 
@@ -104,6 +107,7 @@ public final class GpuNativeQuota {
                     .addToOwnerReferences(owner(ns,uid)).addToAnnotations(OWNER,uid).endMetadata().withNewSpec().endSpec().build();
         }
         else {
+            // 修改现有配额前核对命名空间 UID 的归属注解和所有者引用，拒绝接管同名配额。
             checkOwner(live,ns,uid);
             if (live.getSpec() == null || !live.getSpec().getScopes().isEmpty() || live.getSpec().getScopeSelector() != null) {
                 throw new IllegalStateException("GPU 配额不可使用选择性 scope");
@@ -136,6 +140,7 @@ public final class GpuNativeQuota {
      */
     public static boolean effective(KubernetesClient client,String ns,String uid,Map<String,Long> hard) {
         checkNamespace(client,ns,uid);
+        // 回读目标配额，对照期望限制及控制器状态检查实际生效情况。
         return effective(read(client,ns),ns,uid,hard);
     }
 
@@ -146,6 +151,7 @@ public final class GpuNativeQuota {
         }
         ResourceQuota expected = desired(live,ns,uid,hard);
         String keys = expected.getMetadata().getAnnotations().get(MANAGED_KEYS);
+        // 每个受管键都要在期望值与状态上限中一致，控制器还必须已经返回用量。
         for (String key : keys.split(",")) {
             Quantity value = expected.getSpec().getHard().get(key);
             if (!same(value,live.getSpec().getHard().get(key)) || !same(value,live.getStatus().getHard().get(key))

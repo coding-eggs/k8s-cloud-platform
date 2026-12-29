@@ -53,36 +53,42 @@ public class K8sClient {
 
     /**查询单个：GET {apiPath}/{name}?clusterId[&namespace][&tenantId]；不存在返回 null */
     public <T extends BaseResources> T get(T dto) {
+        // 读取单个资源时将名称放入路径，命名空间和租户随查询参数传递。
         return gateway.exchange(HttpMethod.GET, namedPath(dto), queryOf(dto, true), null,
                 gateway.responseType(dto.getClass()));
     }
 
     /**查询 YAML（只读展示）：GET {apiPath}/{name}/yaml?... */
     public <T extends BaseResources> String yaml(T dto) {
+        // YAML 查询沿用详情的资源范围和名称路径，返回原始清单文本。
         return gateway.exchange(HttpMethod.GET, namedPath(dto) + "/yaml", queryOf(dto, true), null,
                 gateway.responseType(String.class));
     }
 
     /**创建：POST {apiPath}?clusterId[&tenantId]（namespace 在 body） */
     public <T extends BaseResources> T create(T dto) {
+        // 创建时由请求体提供命名空间，查询参数只传集群和可选租户。
         return gateway.exchange(HttpMethod.POST, dto.getApiPath(), queryOf(dto, false), dto,
                 gateway.responseType(dto.getClass()));
     }
 
     /**更新：PUT {apiPath}/{name}?clusterId[&tenantId]（namespace 在 body） */
     public <T extends BaseResources> T update(T dto) {
+        // 更新用名称定位资源，命名空间随请求体传递，避免在查询串重复指定。
         return gateway.exchange(HttpMethod.PUT, namedPath(dto), queryOf(dto, false), dto,
                 gateway.responseType(dto.getClass()));
     }
 
     /**删除：DELETE {apiPath}/{name}?clusterId[&namespace][&tenantId] */
     public <T extends BaseResources> void delete(T dto) {
+        // 删除没有资源请求体，需将命名空间连同集群、租户传入查询参数。
         gateway.exchange(HttpMethod.DELETE, namedPath(dto), queryOf(dto, true), null,
                 gateway.responseType(Void.class));
     }
 
     /** 通过执行面显式读取指定 Secret 的内容。 */
     public SecretDTO revealSecret(SecretDTO dto) {
+        // 读取 Secret 明文走独立的 reveal 路径，查询范围与普通详情一致。
         return gateway.exchange(HttpMethod.POST, namedPath(dto) + "/reveal", queryOf(dto, true), null,
                 gateway.responseType(SecretDTO.class));
     }

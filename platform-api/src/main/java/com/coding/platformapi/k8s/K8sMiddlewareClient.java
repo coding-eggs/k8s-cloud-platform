@@ -124,6 +124,7 @@ public class K8sMiddlewareClient {
 
     /** 通过执行面查询实例监控信息。 */
     public MiddlewareInstanceLiveDTO monitorDetail(String code, MiddlewareDetailRequestDTO body) {
+        // 监控轮询与普通详情共用资源路径，实际请求走专用监控客户端。
         return gateway.monitor("/middleware/" + code + "/detail", body, gateway.responseType(MiddlewareInstanceLiveDTO.class));
     }
 

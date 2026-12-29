@@ -222,7 +222,7 @@ final class GatewaySpecUtil {
 
     /** overlay 用：命名空间内已有的 parentRef 元素 → 是否为"同一目标"（group/kind/namespace/name 四元组）。
      *  <p>group 按 {@link #parentGroup} 归一后比较 —— 否则「线上 group="" + 表单 group=null」会被判成不同目标。
-     *  <p>当前零调用方（2026-10-14 核实）；留着是为了将来有人用它时它是对的。**不要**改回裸值比较。 */
+     * <p>这里只比较目标身份，不涉及父资源下的具体监听器。 */
     static boolean sameParent(Map<String, Object> live, ParentRefDTO dto) {
         return eq(asStr(live.get("name")), dto.getName())
                 && eq(asStr(live.get("namespace")), dto.getNamespace())
@@ -329,6 +329,7 @@ final class GatewaySpecUtil {
         List<RouteParentStatusDTO> out = new ArrayList<>();
         for (Map<String, Object> m : listOf(status.get("parents"))) {
             RouteParentStatusDTO ps = new RouteParentStatusDTO();
+            // 状态按控制器返回的父引用归组，不能依据 spec.parentRefs 的位置关联。
             ps.setParentRef(parentRef(mapOf(m.get("parentRef"))));
             ps.setControllerName(asStr(m.get("controllerName")));
             ps.setConditions(conditionsFromList(m.get("conditions")));
@@ -382,6 +383,7 @@ final class GatewaySpecUtil {
         for (L4RouteRuleDTO r : rules) {
             Map<String, Object> m = new LinkedHashMap<>();
             putStr(m, "name", r.getName());
+            // 四层转发规则使用带权重的后端引用，未配置后端时不写入空列表。
             putNonEmpty(m, "backendRefs", toBackendRefMaps(r.getBackendRefs()));
             out.add(m);
         }

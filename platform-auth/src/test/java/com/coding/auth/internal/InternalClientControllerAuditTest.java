@@ -139,4 +139,18 @@ class InternalClientControllerAuditTest {
 
         Mockito.verifyNoInteractions(auditMapper);
     }
+
+    /** 同一错误参数未经认证先被拒绝，认证通过后才返回参数提示，均不创建密钥或写业务审计。 */
+    @Test
+    void malformedPriorityIsRejectedBeforeJwkGeneration() throws Exception {
+        mvc.perform(post("/internal/jwk/generate").param("优先级", "r14-private-priority"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post("/internal/jwk/generate").header("Authorization", "Bearer " + InternalSliceConfig.token())
+                        .param("优先级", "r14-private-priority"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value(1005))
+                .andExpect(jsonPath("$.msg").value("参数格式不正确【优先级】"))
+                .andExpect(jsonPath("$.data").value(nullValue()));
+
+        Mockito.verifyNoInteractions(jwkMapper, auditMapper);
+    }
 }

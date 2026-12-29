@@ -184,9 +184,7 @@ public class PrometheusRuleConverter {
      * update 专用：{@code spec.groups} 与 {@code group.rules} 都是 atomic list，
      * SSA 重声明会丢弃未建模子字段。故以线上对象为底，**按组名 / 规则名对齐**后逐项覆盖建模字段。
      *
-     * <p><b>为什么按名而不是按 index</b>（ServiceMonitor 用的是 index）：组名与规则名在 CRD 里
-     * 本来就是唯一键，用户重排、插入、删除都不会错位 —— 而 index 对齐在"中间插一条"时会
-     * 把后面所有元素的未建模字段串到错误的对象上。
+     * <p>按组名和带类型前缀的规则名查找线上对象，避免调整顺序时串用其他对象的字段。遇到重复键时采用最后一项。
      *
      * <p>对齐不上的（用户新加的）→ 全新构建；线上有而本次没带的（用户删掉的）→ 丢弃。
      */
@@ -195,12 +193,14 @@ public class PrometheusRuleConverter {
         GenericKubernetesResource res = convert(dto);
         Map<String, Object> liveSpec = live != null && live.getAdditionalProperties() != null
                 ? (Map<String, Object>) live.getAdditionalProperties().get("spec") : null;
+        // 用组名定位线上配置，使表单调整组顺序时仍可保留各组未建模的字段。
         Map<String, Map<String, Object>> liveGroups =
                 indexByName(readList(liveSpec, "groups"), m -> asStr(m.get("name")));
 
         List<Map<String, Object>> merged = new ArrayList<>();
         for (PrometheusRuleDTO.Group g : (dto.getGroups() != null ? dto.getGroups() : List.<PrometheusRuleDTO.Group>of())) {
             Map<String, Object> base = liveGroups.get(g.getName());
+            // 以表单中的组为准，未匹配到同名组时按新增处理。
             merged.add(overlayGroup(base, g));
         }
         Map<String, Object> spec = (Map<String, Object>) res.getAdditionalProperties().get("spec");
@@ -224,10 +224,12 @@ public class PrometheusRuleConverter {
                 out.remove(key);                // 用户清空该字段 → 从对象移除
             }
         }
+        // 在当前组内为规则名加上类型前缀，区分同名的告警规则和记录规则。
         Map<String, Map<String, Object>> liveRules =
                 indexByName(readList(base, "rules"), PrometheusRuleConverter::ruleKeyOf);
         List<Map<String, Object>> mergedRules = new ArrayList<>();
         for (PrometheusRuleDTO.Rule r : (g.getRules() != null ? g.getRules() : List.<PrometheusRuleDTO.Rule>of())) {
+            // 只从匹配到的线上规则继承未建模字段，输出顺序由表单决定。
             mergedRules.add(overlayRule(liveRules.get(ruleKey(r)), r));
         }
         out.put("rules", mergedRules);
@@ -269,7 +271,7 @@ public class PrometheusRuleConverter {
         for (Map<String, Object> m : items) {
             String k = keyFn.apply(m);
             if (k != null && !k.isBlank()) {
-                out.put(k, m);                  // 同名只留最后一个 —— CRD 本就要求唯一，这里只是不炸
+                out.put(k, m);                  // 相同键再次出现时，以后读到的配置为准。
             }
         }
         return out;
@@ -327,8 +329,7 @@ public class PrometheusRuleConverter {
     }
 
     /**
-     * 规则的**对齐键**：alert 名或 record 名（CRD 要求同一组内唯一）。
-     * <p>Task 3 的 overlay 与 Task 11 的运行状态匹配都用它 —— 两处必须是同一个定义，故是 public static。
+     * 按类型和名称生成规则键。优先采用非空的告警名，其次采用记录名，均未填写时返回空串。
      */
     public static String ruleKey(PrometheusRuleDTO.Rule r) {
         if (r == null) {

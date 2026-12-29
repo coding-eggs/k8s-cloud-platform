@@ -75,26 +75,37 @@ public class ServiceService {
 
     /** 创建 Service。 */
     public ServiceDTO create(ServiceDTO body) {
+        // 先核验服务类型和外部 IP 是否符合当前身份的暴露限制。
         BusinessResourcePolicy.checkExposure(body.getType(), body.getExternalIps());
+        // 新建按没有旧 waypoint 处理，显式指定时检查网格能力。
         requireMeshFor(body, null);
+        // 按服务类型补齐或校验 NodePort，创建时没有可沿用的线上端口。
         nodePorts.assignService(body, null);
+        // 从指定的 Pod 标签或工作负载选择器生成 Service 的匹配条件。
         resolveSelector(body);
+        // 将已补齐的端口和解析后的选择器作为最终创建配置下发。
         return k8s.create(body);
     }
 
     /** 更新 Service。 */
     public ServiceDTO update(ServiceDTO body) {
-        // 只有新值是「具体 waypoint 名」时才读线上现值比对：原值不变 = 不是开启，放行
+        // 先校验本次提交的暴露方式，后续端口与网格检查都需要读取线上配置。
         BusinessResourcePolicy.checkExposure(body.getType(), body.getExternalIps());
+        // 读取同一租户和空间内的线上 Service，网格和端口校验共用原配置。
         ServiceDTO live = get(body.getName(), body.getTenantId(), body.getClusterId(), body.getNamespace());
+        // 对比前后 waypoint 选择，只检查本次新增或更换的绑定。
         requireMeshFor(body, live);
+        // 对照线上端口分配检查沿用条件，避免更新时给未变更的端口重新分配。
         nodePorts.assignService(body, live);
+        // 重新选择目标时解析引用并替换选择器，未选择时保留提交的匹配条件。
         resolveSelector(body);
+        // 端口和选择器均处理完成后，再向执行面提交修改。
         return k8s.update(body);
     }
 
     /** 新值相对线上现值是在给 Service 挂 waypoint → 要求 ambient 网格可用（移除 / none / 原值不变都放行） */
     private void requireMeshFor(ServiceDTO body, ServiceDTO existing) {
+        // 仅指定新的具体 waypoint 时要求网格可用，移除和沿用原值都不触发检查。
         if (ComponentFeatureGuard.opensAmbient(null, null, waypointOf(body), existing == null ? null : waypointOf(existing))) {
             featureGuard.require(body.getClusterId(), ComponentFeatureGuard.AMBIENT_MESH, "为 Service 指定 waypoint");
         }

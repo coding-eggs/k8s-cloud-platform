@@ -79,19 +79,27 @@ public class HpaService {
 
     /** 创建 HPA。 */
     public HpaDTO create(HpaDTO body) {
+        // 新建时不排除任何已有 HPA，同一命名空间内同类同名目标只能绑定一次。
         validateSingleBinding(body, null);
+        // 检查伸缩目标是否由平台托管，防止借 HPA 修改受管工作负载的副本数。
         assertTargetNotManaged(body);
+        // 新建没有已用来源，按全部指标类型检查对应的资源或适配器能力。
         requireMetricsSources(body, Set.of());
+        // 重复绑定、目标归属和指标来源检查通过后才提交创建。
         return k8s.create(body);
     }
 
     /** 更新 HPA。 */
     public HpaDTO update(HpaDTO body) {
+        // 更新时排除当前 HPA 自身，仍需检查其他 HPA 是否已绑定目标。
         validateSingleBinding(body, body.getName());
+        // 更新可能更换伸缩目标，按本次请求重新检查受管状态。
         assertTargetNotManaged(body);
         // 已在用的指标来源不追溯：只拦这次**新加**的来源（组件卸了也得能改 min/max 或删掉指标）
         HpaDTO existing = k8s.get(dto(body.getName(), body.getTenantId(), body.getClusterId(), body.getNamespace()));
+        // 由已有 HPA 提取旧指标来源，只检查本次新增来源，查无对象时按全部新增处理。
         requireMetricsSources(body, existing == null ? Set.of() : metricsSourcesOf(existing));
+        // 将已通过目标和新增指标检查的完整配置提交给执行面。
         return k8s.update(body);
     }
 
@@ -105,7 +113,9 @@ public class HpaService {
         if (added.contains(METRICS_RESOURCE)) {
             featureGuard.require(body.getClusterId(), ComponentFeatureGuard.HPA_RESOURCE_METRICS, "按 CPU/内存指标伸缩");
         }
+        // 新增 Pods 或 Object 指标时要求集群已提供自定义指标 API。
         requireGroup(body.getClusterId(), added, METRICS_CUSTOM, "custom.metrics.k8s.io", "Pods/Object 自定义指标");
+        // External 指标由独立的 API 组提供，需要另行校验。
         requireGroup(body.getClusterId(), added, METRICS_EXTERNAL, "external.metrics.k8s.io", "External 外部指标");
     }
 

@@ -47,8 +47,10 @@ public class RabbitmqMiddlewareAdapter implements MiddlewareAdapter {
     @Override
     public List<CrSpec> buildCreate(MiddlewareCreateRequestDTO req) {
         Map<String, Object> spec = new LinkedHashMap<>();
+        // 集群模式按请求规模至少部署三个副本，单实例模式固定为一个。
         spec.put("replicas", replicasOf(req));
         spec.put("resources", resourcesOf(req));
+        // 只在显式配置时写入存储类，未指定持久化容量时采用 10Gi。
         spec.put("persistence", persistenceOf(req));
         return List.of(new CrSpec(CRD, resource(req, "RabbitmqCluster", spec)));
     }

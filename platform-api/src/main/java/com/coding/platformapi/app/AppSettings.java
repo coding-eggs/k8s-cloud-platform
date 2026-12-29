@@ -184,8 +184,11 @@ public final class AppSettings {
 
     /** 相对 before 新开启的旗标；waypoint 换成另一个具体名字也算开启 */
     public static Set<String> newlyEnabled(Map<String, Object> before, Map<String, Object> after) {
+        // 先收集修改后应用设置所需的全部组件。
         Set<String> out = required(after);
+        // 去掉原设置已依赖的组件，保留本次新启用的能力。
         out.removeAll(required(before));
+        // 额外检查指定的 waypoint，单看组件集合无法识别目标切换。
         String wp = waypoint(after);
         String old = waypoint(before);
         if (wp != null && !wp.equals(old)) {

@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.exception.FailureDiagnostics;
 import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
@@ -161,13 +162,20 @@ public class HarborRegistryService {
         }
         // 首次安装尚无成功记录，升级前的域名或协议也可能已经失效。
         HarborInstallLocator.Access access = new HarborInstallLocator.Access(host, https);
+        // 从目标集群的组件 Secret 读取管理员凭据，供本批公共项目操作使用。
         Basic auth = adminOf(clusterId);
+        // 用本次安装传入的地址和协议构造访问入口，首次安装无需已有成功记录。
         String baseUrl = access.baseUrl();
+        // 取得需开放匿名拉取的项目清单，每个项目独立加锁。
         List<String> projectNames = publicProjectNames();
         for (String project : projectNames) {
+            // 只串行化同一集群内同名项目的创建和可见性修改。
             projectLock.withLock(clusterId, project, () -> {
+                // 查找或创建目标项目，使用 Harbor 返回的实际项目 ID 设置可见性。
                 long projectId = harbor.ensureProject(baseUrl, auth.user(), auth.pass(), project);
+                // 远程调用可能跨越锁的有效期，修改可见性前重新核对归属。
                 projectLock.requireOwnership(clusterId, project);
+                // 在锁仍有效时将该项目设为公开读，供节点匿名拉取镜像。
                 harbor.ensurePublicProject(baseUrl, auth.user(), auth.pass(), projectId, project);
                 return null;
             });
@@ -178,6 +186,7 @@ public class HarborRegistryService {
     /** 使用本次升级的地址，成功快照此时仍指向旧的入口。 */
     public boolean refreshGcSchedule(String clusterId, String host, boolean https) {
         Basic auth = adminOf(clusterId);
+        // 使用本次升级的协议和地址刷新垃圾回收计划，旧入口可能已不可用。
         return harbor.refreshGcSchedule(new HarborInstallLocator.Access(host, https).baseUrl(),
                 auth.user(), auth.pass());
     }
@@ -193,6 +202,7 @@ public class HarborRegistryService {
      * @param clusterId 目标集群标识
      */
     public SyncResult ensureAll(String clusterId, boolean force) {
+        // 非安装流程从已登记的入口取得访问参数，再按需强制重建机器人账号。
         return ensureAll(clusterId, requireAccess(clusterId), force);
     }
 
@@ -232,9 +242,11 @@ public class HarborRegistryService {
                     throw e;
                 }
                 // 单项获取锁超时或 Redis 不可用时不能无锁写 ERROR 台账。
+                log.warn("Harbor 项目同步未完成，集群 {}", clusterId, FailureDiagnostics.diagnostic(e));
                 items.add(new SyncItem(tenant == null ? null : tenant.getId(),
                         tenant == null ? "platform" : tenant.getName(),
-                        tenant == null ? PLATFORM_PROJECT : projectOf(tenant), "ERROR", e.getMessage()));
+                        tenant == null ? PLATFORM_PROJECT : projectOf(tenant), "ERROR",
+                        FailureDiagnostics.businessMessage(e, "Harbor 项目同步失败，请核对项目状态")));
             }
         }
         int failed = (int) items.stream().filter(i -> "ERROR".equals(i.status())).count();
@@ -248,6 +260,7 @@ public class HarborRegistryService {
         if (tenantId != null && tenant == null) {
             throw new CloudPlatformException(EnumResponseType.TENANT_NOT_EXIST);
         }
+        // 按目标集群取得管理员凭据，租户为空时同步平台共享项目。
         return ensureProject(clusterId, tenant, access, adminOf(clusterId), force);
     }
 
@@ -274,8 +287,8 @@ public class HarborRegistryService {
             try {
                 ensureTenant(c.getClusterId(), tenantId, false);
             } catch (Exception e) {
-                log.warn("租户 {} 在集群 {} 的 Harbor 项目同步失败（不阻塞建租户）：{}",
-                        tenantId, c.getClusterId(), e.getMessage());
+                log.warn("租户 {} 在集群 {} 的 Harbor 项目同步失败（不阻塞建租户）",
+                        tenantId, c.getClusterId(), FailureDiagnostics.diagnostic(e));
             }
         }
     }
@@ -298,18 +311,24 @@ public class HarborRegistryService {
             HarborInstallLocator.Access access = harborAccess(cluster);
             if (access != null) {
                 Basic auth = adminOf(cluster);
+                // 先按远端项目名确认当前项目 ID，项目已不存在时跳过机器人删除。
                 Long projectId = harbor.findProjectId(access.baseUrl(), auth.user(), auth.pass(), project);
                 if (projectId != null) {
+                    // 删除远端账号前复核该集群、项目的锁仍由当前操作持有。
                     projectLock.requireOwnership(cluster, project);
+                    // 只删除该项目按平台命名规则生成的机器人，避免按旧 ID 误删其他账号。
                     harbor.deleteRobotByName(access.baseUrl(), auth.user(), auth.pass(), projectId,
                             HarborNaming.robotNameInHarbor(project));
                 }
             }
         } catch (Exception e) {
-            log.warn("删除租户 {} 的 Harbor 机器人失败：{}", row.getTenantId(), e.getMessage());
+            log.warn("删除租户 {} 的 Harbor 机器人失败", row.getTenantId(), FailureDiagnostics.diagnostic(e));
         }
+        // 远端清理失败也会继续清理本地记录，执行前仍须确认项目锁。
         projectLock.requireOwnership(cluster, project);
+        // 按租户和集群项目对应的凭据名删除托管连接。
         credentials.deleteManagedProjectCredential(row.getTenantId(), HarborNaming.credentialName(project, cluster));
+        // 托管凭据处理完成后，才删除当前项目的关联记录。
         projects.deleteById(row.getId());
     }
 
@@ -333,8 +352,8 @@ public class HarborRegistryService {
                 if (Thread.currentThread().isInterrupted()) {
                     throw e;
                 }
-                log.warn("租户 {} 的 Harbor 项目 {}/{} 状态同步失败：{}", tenantId,
-                        row.getClusterId(), row.getProjectName(), e.getMessage());
+                log.warn("租户 {} 的 Harbor 项目状态同步失败，集群 {}", tenantId,
+                        row.getClusterId(), FailureDiagnostics.diagnostic(e));
             }
         }
     }
@@ -420,6 +439,7 @@ public class HarborRegistryService {
         String host = access.host();
         String baseUrl = access.baseUrl();
         try {
+            // 创建或查找远端项目前先确认仍持有该集群下的项目锁。
             projectLock.requireOwnership(clusterId, project);
             long projectId = harbor.ensureProject(baseUrl, auth.user(), auth.pass(), project);
             // host 变过（Harbor 重装成新地址）也按 force 处理：旧 robot 在新实例里不存在
@@ -431,6 +451,7 @@ public class HarborRegistryService {
                     // 凭据行看着正常也可能**权限不够**（robot 的权限建的时候定死）：
                     // 用 robot 自己的凭据真列一次仓库，失败就当"需要重建"
                     && robotUsable(baseUrl, project, row.getCredentialId())) {
+                // 远端验证结束后再次确认锁归属，防止失锁的任务更新同步时间。
                 projectLock.requireOwnership(clusterId, project);
                 touch(row);
                 return new SyncItem(tenantId, tenantName, project, "READY", "已是最新");
@@ -439,16 +460,17 @@ public class HarborRegistryService {
             // ⚠️ 一律按 project + 名字删，**不用台账里的 robot_id** —— Harbor 重装后 id 会复用，
             // 陈旧 id 可能正好是刚建好的平台/别的租户账号（评审 C/I1）。
             projectLock.requireOwnership(clusterId, project);
+            // 使用远端当前项目 ID 和约定的机器人名称定位旧账号。
             harbor.deleteRobotByName(baseUrl, auth.user(), auth.pass(), projectId,
                     HarborNaming.robotNameInHarbor(project));
+            // 删除完成后再次检查项目锁，避免失锁时与其他同步任务重复创建账号。
             projectLock.requireOwnership(clusterId, project);
+            // 重建项目机器人，使用这次返回的新口令探测仓库权限。
             HarborAdminClient.HarborRobot robot =
                     harbor.createRobot(baseUrl, auth.user(), auth.pass(), project);
-            // 端点带 scheme：平台装的 Harbor 只有 HTTP（chart 的 tls.enabled=false），
-            // 而 HarborDialect 对无 scheme 的端点默认补 https → 浏览镜像仓库时报
-            // "Unrecognized SSL message, plaintext connection"（2026-10-27 用户撞到）
-            // 建完就用它自己的凭据验一次：权限不够的话问题在这里就暴露，而不是等用户去点
+            // 用当前入口和新机器人的凭据验证仓库访问权限，探测结果决定同步状态。
             String probeError = harbor.probeRobot(baseUrl, project, robot.name(), robot.secret());
+            // 探测结束后确认仍持有项目锁，再保存新凭据。
             projectLock.requireOwnership(clusterId, project);
             // 即使新机器人账号的仓库探测返回错误，也会保存新凭据，并将项目同步状态标记为 ERROR。
             String credentialId = credentialService.upsertManagedRegistry(
@@ -460,19 +482,25 @@ public class HarborRegistryService {
                     : "robot 已创建，但列不出该 project 的仓库：" + probeError;
             row.setCredentialId(credentialId);
             row.setRobotId(robot.id());
+            // 将机器人和凭据的最新关联与探测结果一并写回项目记录。
             updateResult(row, host, status, message);
             // robot 重建 ⇒ 口令变了：各命名空间的 platform-registry-pull 必须跟着换。
             // 不换的后果是拉取 401，而现象和"没配凭据"一模一样 —— 极难查（spec §6.6）。
             if (tenantId != null) {
+                // 将新口令下发至租户空间前再次检查项目锁。
                 projectLock.requireOwnership(clusterId, project);
+                // 同步租户命名空间的镜像拉取凭据，避免继续使用已失效的机器人口令。
                 pullSecrets.resyncTenant(clusterId, tenantId);
             }
             return new SyncItem(tenantId, tenantName, project, status,
                     probeError == null ? "已创建" : message);
         } catch (Exception e) {
-            String message = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            // 镜像项目记录和同步响应共用业务提示，机器人凭据及原始响应不能进入台账。
+            String message = FailureDiagnostics.businessMessage(e, "Harbor 项目同步失败，请核对项目状态");
+            // 项目记录只保留截断后的业务提示，并将本次同步标记为失败。
             updateResult(row, host, "ERROR", truncate(message, 1000));
-            log.warn("集群 {} / 租户 {} 的 Harbor 项目同步失败：{}", clusterId, tenantId, message);
+            // 服务日志单独记录脱敏诊断，不把远端响应附在用户提示中。
+            log.warn("集群 {} / 租户 {} 的 Harbor 项目同步失败", clusterId, tenantId, FailureDiagnostics.diagnostic(e));
             return new SyncItem(tenantId, tenantName, project, "ERROR", message);
         }
     }
@@ -501,7 +529,7 @@ public class HarborRegistryService {
             }
             return harbor.probeRobot(baseUrl, project, s.getUsername(), s.getSecret()) == null;
         } catch (Exception e) {
-            log.warn("校验 Harbor robot 能否列仓库时出错，按需要重建处理：{}", e.getMessage());
+            log.warn("校验 Harbor robot 能否列仓库时出错，按需要重建处理", FailureDiagnostics.diagnostic(e));
             return false;
         }
     }
@@ -529,6 +557,7 @@ public class HarborRegistryService {
     }
 
     private void updateResult(PlatformRegistryProject row, String host, String status, String message) {
+        // 成功和失败都经过此处，失去项目锁的任务不能覆盖项目同步结果。
         projectLock.requireOwnership(row.getClusterId(), row.getProjectName());
         Date now = new Date();
         row.setHost(host);

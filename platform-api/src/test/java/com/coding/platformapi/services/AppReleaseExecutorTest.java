@@ -23,27 +23,29 @@ import com.coding.data.models.system.PlatformApplicationResource;
 import com.coding.platformapi.k8s.K8sAppClient;
 import com.coding.platformapi.k8s.K8sServerGateway;
 import com.coding.platformapi.k8s.K8sServerUnauthorizedException;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
-import org.mockito.ArgumentCaptor;
-import org.mockito.InOrder;
-import org.mockito.Mockito;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.dao.DuplicateKeyException;
-import org.springframework.mock.web.MockHttpServletRequest;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.web.context.request.RequestContextHolder;
-import org.springframework.web.context.request.ServletRequestAttributes;
-
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
+import org.mockito.Mockito;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -986,5 +988,23 @@ class AppReleaseExecutorTest {
         assertThat(first.getStage()).isEqualTo("PRUNE");
         assertThat(again.getStage()).isEqualTo("PRUNE");
         assertThat(again.getStatus()).isEqualTo("RUNNING");
+    }
+
+    /** 预检异常仍走失败记账。原始诊断不能写入执行摘要、发布日志或服务日志。 */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void precheckFailureKeepsStageAndOmitsOriginalDetails(CapturedOutput output) {
+        PlatformAppExecution execution = at("PRECHECK");
+        doThrow(new IllegalStateException("private-precheck", new RuntimeException("private-nested")))
+                .when(precheck).check(execution);
+        executor.advance(execution);
+        assertThat(lastSaved().getStatus()).isEqualTo("FAILED");
+        assertThat(lastSaved().getStage()).isEqualTo("PRECHECK");
+        assertThat(lastSaved().getMessage()).contains("失败").doesNotContain("private-");
+        ArgumentCaptor<PlatformAppExecutionLog> logs = ArgumentCaptor.forClass(PlatformAppExecutionLog.class);
+        verify(logMapper, atLeastOnce()).insert(logs.capture());
+        assertThat(logs.getAllValues()).allSatisfy(row -> assertThat(row.getMessage()).doesNotContain("private-"));
+        assertThat(output.getAll()).doesNotContain("private-");
+        verify(client, never()).apply(any());
     }
 }

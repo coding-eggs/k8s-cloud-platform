@@ -2,6 +2,7 @@ package com.coding.k8sserver.components.install;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.k8sserver.components.SecretConsumers;
 import com.coding.k8sserver.components.ThanosObjstoreObjects;
 import io.fabric8.kubernetes.api.model.Secret;
@@ -44,8 +45,8 @@ final class InstallSecrets {
             // 只滚动引用该 Secret 且模板摘要与本次内容不一致的工作负载。
             rolled = SecretConsumers.alignConsumers(client, namespace, secretName, contentHash);
         } catch (Exception e) {
-            throw new CloudPlatformException(EnumResponseType.ERROR.getCode(),
-                    "配置 Secret 已更新，但滚动消费方失败（Pod 仍在跑旧配置，需人工处理）：" + e.getMessage(), e);
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR,
+                    "配置 Secret 已更新，但滚动消费方失败，请核对相关 Pod 是否已加载新配置", e);
         }
         if (!rolled.isEmpty()) {
             log.info("配置 Secret 变更，已滚动重启消费方（{}/{}）：{}", namespace, secretName, rolled);

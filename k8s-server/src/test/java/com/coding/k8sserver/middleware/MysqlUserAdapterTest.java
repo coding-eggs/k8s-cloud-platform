@@ -1,17 +1,25 @@
 package com.coding.k8sserver.middleware;
 
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.k8sserver.KubernetesApiFixture;
+import io.fabric8.kubernetes.api.model.SecretBuilder;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.MockedStatic;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mockStatic;
 
-/**
- * MySQL 用户管理的纯函数部分：SQL 拼装 + 内置/系统账号白名单。
- *
- * <p>SQL 字符串会被送进 `sh -c 'mysql -e "$1"'`，所以用户名与口令**必须**在同一层
- * 完成转义 —— 这里逐条钉住，避免适配器里再拼一次。
- */
+/** 验证 MySQL 用户管理的 SQL 转义、账号保护以及标准输入中的敏感内容不会被错误消息回显。 */
 class MysqlUserAdapterTest {
 
     @Test
@@ -58,10 +66,21 @@ class MysqlUserAdapterTest {
     }
 
     @Test
-    void redactRemovesThePasswordFromAnErrorMessage() {
-        // mysql 的报错可能回显语句片段；这条消息会被审计 errorMsg 收走
-        assertThat(MysqlUserAdapter.redact("Error at 'IDENTIFIED BY 'pw-SECRET-1''", "pw-SECRET-1"))
-                .doesNotContain("pw-SECRET-1")
-                .contains("***");
+    @ExtendWith(OutputCaptureExtension.class)
+    void mysqlFailureDoesNotEchoEitherPasswordOrSql(CapturedOutput output) throws IOException {
+        MiddlewareUserRef ref = new MiddlewareUserRef("orders", "demo", "id");
+        try (KubernetesApiFixture api = new KubernetesApiFixture();
+             MockedStatic<PodExec> exec = mockStatic(PodExec.class)) {
+            String root = Base64.getEncoder().encodeToString("private-root".getBytes(StandardCharsets.UTF_8));
+            api.get("/api/v1/namespaces/demo/secrets/orders-secrets",
+                    new SecretBuilder().addToData("root", root).build());
+            exec.when(() -> PodExec.run(eq(api.client), eq("demo"), eq("orders-mysql-0"), eq("mysql"),
+                    anyString(), any(String[].class))).thenThrow(new CloudPlatformException(5000,
+                    "private-root CREATE USER 'alice' IDENTIFIED BY 'private-login'"));
+            assertThatThrownBy(() -> new MysqlUserAdapter().create(api.client, ref, "alice", "private-login", "只读"))
+                    .isInstanceOf(CloudPlatformException.class).hasMessageContaining("MySQL")
+                    .hasMessageNotContaining("private-").hasMessageNotContaining("CREATE USER");
+        }
+        assertThat(output.getAll()).doesNotContain("private-root", "private-login", "CREATE USER");
     }
 }

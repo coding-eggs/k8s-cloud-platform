@@ -1,5 +1,6 @@
 package com.coding.k8sserver.services;
 
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.constants.SystemConstant;
 import com.coding.common.security.NamespaceOwnership;
 import com.coding.common.security.NamespaceProtection;
@@ -42,6 +43,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.io.Serial;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -72,7 +74,7 @@ public class NamespaceRecoveryWorker {
             try {
                 process(id, null);
             } catch (RuntimeException e) {
-                log.warn("处理回收记录失败 allocation={}", id, e);
+                log.warn("处理回收记录失败 allocation={}", id, FailureDiagnostics.diagnostic(e));
             }
         }
     }
@@ -106,17 +108,33 @@ public class NamespaceRecoveryWorker {
                 }
             });
         } catch (ReconcileFailure failure) {
-            String reason = Objects.toString(failure.getCause().getMessage(), "集群操作失败");
+            // 回滚后仅持久化本地回收保护提示，集群和数据库异常可能带有请求正文。
+            String reason = failure.getCause() instanceof RecoveryBlockedException blocked
+                    ? blocked.getMessage() : "集群操作失败，请核对集群连接和访问权限";
             tx.executeWithoutResult(ignored -> {
                 PlatformTenantNamespace row = allocations.lock(id);
                 if (row != null && failure.state.equals(row.getLifecycle()) && Objects.equals(failure.expiresAt, row.getExpiresAt())) {
                     allocations.transition(id, row.getLifecycle(), reason.substring(0, Math.min(990, reason.length())));
                 }
             });
-            log.warn("空间生命周期操作待重试 allocation={}", id, failure.getCause());
+            log.warn("空间生命周期操作待重试，allocation={}", id, FailureDiagnostics.diagnostic(failure.getCause()));
             if (expectedState != null) {
                 throw new IllegalStateException("重试未完成，请查看待回收空间中的失败原因");
             }
+        }
+    }
+
+    /** 只允许回收流程自身生成的阻断原因写入分配记录，外部异常不属于这一类。 */
+    private static final class RecoveryBlockedException extends IllegalStateException {
+        @Serial
+        private static final long serialVersionUID = 1L;
+
+        private RecoveryBlockedException(String message) {
+            super(message);
+        }
+
+        private RecoveryBlockedException(String message, Throwable cause) {
+            super(message, cause);
         }
     }
 
@@ -142,11 +160,11 @@ public class NamespaceRecoveryWorker {
         }
         String ns = row.getNamespace();
         if (NamespaceProtection.protectedSpace(ns, protectedNamespaces)) {
-            throw new IllegalStateException("受保护空间，已停止回收操作");
+            throw new RecoveryBlockedException("受保护空间，已停止回收操作");
         }
         String uid = row.getNamespaceUid();
         if (uid == null || uid.isBlank()) {
-            throw new IllegalStateException("缺少原空间 UID");
+            throw new RecoveryBlockedException("缺少原空间 UID");
         }
 
         KubernetesClient client = clients.getAdminClient(row.getClusterId());
@@ -158,19 +176,19 @@ public class NamespaceRecoveryWorker {
             return;
         }
         if (live == null || !uid.equals(live.getMetadata().getUid())) {
-            throw new IllegalStateException("原空间不存在或 UID 已改变，请核对");
+            throw new RecoveryBlockedException("原空间不存在或 UID 已改变，请核对");
         }
         // 同一集群中的这个空间必须唯一对应当前分配和租户。
         checkExclusive(row);
         String label = live.getMetadata().getLabels().get(NamespaceOwnership.LABEL);
         String request = live.getMetadata().getAnnotations().get("platform.coding/namespace-request");
         if ((label != null && !row.getId().equals(label)) || (request != null && !row.getId().equals(request))) {
-            throw new IllegalStateException("空间上的分配 ID 或原申请标识不符");
+            throw new RecoveryBlockedException("空间上的分配 ID 或原申请标识不符");
         }
 
         boolean terminating = live.getMetadata().getDeletionTimestamp() != null;
         if (terminating && !deletionRequested) {
-            throw new IllegalStateException("命名空间正在删除");
+            throw new RecoveryBlockedException("命名空间正在删除");
         }
         if (terminating) {
             allocations.transition(row.getId(), state, "等待集群完成删除，请检查剩余资源和 finalizer");
@@ -237,7 +255,7 @@ public class NamespaceRecoveryWorker {
         // 中间件按租户、集群、空间和分配记录软删除。
         allocations.retireMiddleware(row);
         if (allocations.deleteByPrimaryKey(row.getId()) != 1) {
-            throw new IllegalStateException("分配记录发生变化");
+            throw new RecoveryBlockedException("分配记录发生变化");
         }
     }
 
@@ -263,7 +281,7 @@ public class NamespaceRecoveryWorker {
         ResourceQuota quota = client.resourceQuotas().inNamespace(ns).withName(QUOTA).get();
         if (quota != null) {
             if (!row.getId().equals(quota.getMetadata().getLabels().get(MARKER))) {
-                throw new IllegalStateException("回收配额归属不符");
+                throw new RecoveryBlockedException("回收配额归属不符");
             }
             // 只删除已核对过的配额版本，下一轮再确认它已消失。
             client.resource(quota).lockResourceVersion(quota.getMetadata().getResourceVersion()).delete();
@@ -345,7 +363,7 @@ public class NamespaceRecoveryWorker {
     private String expectedRole(PlatformTenantNamespace row) {
         PlatformRbacTemplate template = templates.selectByPrimaryKey(row.getRoleTemplateId());
         if (template == null) {
-            throw new IllegalStateException("原角色模板不存在，请核对分配");
+            throw new RecoveryBlockedException("原角色模板不存在，请核对分配");
         }
         return K8sNaming.templateClusterRole(template.getName());
     }
@@ -357,13 +375,13 @@ public class NamespaceRecoveryWorker {
                 || !role.equals(ref.getName()) || subjects == null || subjects.size() != 1
                 || binding.getMetadata() == null || !sa.equals(binding.getMetadata().getName())
                 || binding.getMetadata().getDeletionTimestamp() != null) {
-            throw new IllegalStateException("同名 RoleBinding 的角色、主体数量或状态与分配不符");
+            throw new RecoveryBlockedException("同名 RoleBinding 的角色、主体数量或状态与分配不符");
         }
         Subject subject = subjects.getFirst();
         if (!"ServiceAccount".equals(subject.getKind()) || !sa.equals(subject.getName())
                 || !SystemConstant.SYSTEM_NAMESPACE.equals(subject.getNamespace())
                 || (subject.getApiGroup() != null && !subject.getApiGroup().isEmpty())) {
-            throw new IllegalStateException("RoleBinding 绑定的服务账号与分配不符");
+            throw new RecoveryBlockedException("RoleBinding 绑定的服务账号与分配不符");
         }
     }
 
@@ -381,7 +399,7 @@ public class NamespaceRecoveryWorker {
             return;
         }
         if (!row.getId().equals(quota.getMetadata().getLabels().get(MARKER))) {
-            throw new IllegalStateException("存在同名回收配额，归属不符");
+            throw new RecoveryBlockedException("存在同名回收配额，归属不符");
         }
         // 核实配额确实把 Pod 数量限制为零，并检查作用范围，不能只确认配额对象存在。
         if (quota.getSpec() == null || quota.getSpec().getHard() == null
@@ -389,22 +407,22 @@ public class NamespaceRecoveryWorker {
                 || (quota.getSpec().getScopes() != null && !quota.getSpec().getScopes().isEmpty())
                 || quota.getSpec().getScopeSelector() != null || quota.getStatus() == null || quota.getStatus().getHard() == null
                 || !new Quantity("0").equals(quota.getStatus().getHard().get("count/pods"))) {
-            throw new IllegalStateException("正在等待 Pod 数量配额生效");
+            throw new RecoveryBlockedException("正在等待 Pod 数量配额生效");
         }
         verifyPodAdmission(client, ns);
         List<Pod> pods = client.pods().inNamespace(ns).list().getItems();
         List<CronJob> jobs = client.batch().v1().cronjobs().inNamespace(ns).list().getItems();
         if (!row.getNamespaceUid().equals(client.namespaces().withName(ns).require().getMetadata().getUid())) {
-            throw new IllegalStateException("空间 UID 已改变");
+            throw new RecoveryBlockedException("空间 UID 已改变");
         }
         if (pods.stream().anyMatch(p -> p.getSpec().getVolumes() != null && p.getSpec().getVolumes().stream().anyMatch(v -> v.getEphemeral() != null))) {
-            throw new IllegalStateException("有 Pod 使用临时 PVC，需先迁移数据");
+            throw new RecoveryBlockedException("有 Pod 使用临时 PVC，需先迁移数据");
         }
         Set<String> podUids = pods.stream().map(p -> p.getMetadata().getUid()).collect(Collectors.toSet());
         // 删除 Pod 前检查由其持有的 PVC，避免连带回收卷声明。
         if (client.persistentVolumeClaims().inNamespace(ns).list().getItems().stream().anyMatch(pvc -> pvc.getMetadata()
                 .getOwnerReferences().stream().anyMatch(owner -> "Pod".equals(owner.getKind()) && podUids.contains(owner.getUid())))) {
-            throw new IllegalStateException("存在由 Pod 持有的 PVC，需先迁移数据");
+            throw new RecoveryBlockedException("存在由 Pod 持有的 PVC，需先迁移数据");
         }
         for (CronJob cron : jobs) {
             if (!Boolean.TRUE.equals(cron.getSpec().getSuspend())) {
@@ -429,7 +447,7 @@ public class NamespaceRecoveryWorker {
         if (owners.size() != 1 || !row.getId().equals(owners.getFirst().getId())
                 || !row.getTenantId().equals(owners.getFirst().getTenantId())
                 || !row.getNamespaceUid().equals(owners.getFirst().getNamespaceUid())) {
-            throw new IllegalStateException("无法确认空间的唯一分配，请核实归属");
+            throw new RecoveryBlockedException("无法确认空间的唯一分配，请核实归属");
         }
     }
 
@@ -441,14 +459,16 @@ public class NamespaceRecoveryWorker {
                 .addToRequests("memory", new Quantity("1Mi")).addToLimits("memory", new Quantity("1Mi"))
                 .endResources().endContainer().endSpec().build();
         try {
+            // 通过试创建验证准入拦截，不在待回收的空间中实际创建 Pod。
             client.resource(probe).dryRun().create();
         } catch (KubernetesClientException e) {
             String reason = Objects.toString(e.getMessage(), "");
+            // 仅认可指定回收配额对 Pod 数量的拒绝，其他 403 不能证明回收保护已生效。
             if (e.getCode() == 403 && recoveryQuotaMessage(reason)) {
                 return;
             }
-            throw new IllegalStateException("无法验证回收配额的准入结果：" + reason, e);
+            throw new RecoveryBlockedException("无法验证回收配额的准入结果，请核对集群权限和准入策略", e);
         }
-        throw new IllegalStateException("集群仍允许创建 Pod，等待回收配额生效");
+        throw new RecoveryBlockedException("集群仍允许创建 Pod，等待回收配额生效");
     }
 }

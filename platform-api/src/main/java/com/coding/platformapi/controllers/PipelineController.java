@@ -144,6 +144,7 @@ public class PipelineController {
                     + "带了命名空间时顺带回构建缓存的状态 —— 它是命名空间级的资源状态，"
                     + "边界由 k8s-server 的分配表校验兜住；问不了就不回那一段")
     public ResponseData<PipelineCapabilityService.Capability> capability(@RequestBody PipelineDTO request) {
+        // 以令牌租户优先确定查询范围，再检查指定集群和命名空间的流水线能力。
         return new ResponseData<>(pipelineService.capability(request.getClusterId(),
                 auth.effectiveTenantId(request.getTenantId()), request.getNamespace()));
     }
@@ -159,6 +160,7 @@ public class PipelineController {
             description = "删的是那块卷而不是里面的文件；有运行正在用它时删不掉（会让它抛错，不是假装成功）")
     @Auditable(action = AuditAction.PIPELINE_CACHE_CLEAR, target = "#request.namespace")
     public ResponseData<Void> clearCache(@RequestBody PipelineDTO request) {
+        // 清理缓存时使用生效租户限定目标命名空间，不能只按集群执行。
         pipelineService.clearCache(request.getClusterId(),
                 auth.effectiveTenantId(request.getTenantId()), request.getNamespace());
         return new ResponseData<>();
@@ -177,6 +179,7 @@ public class PipelineController {
     @Operation(summary = "可在流水线里使用的 git 连接（窄投影：只回 id/name/endpoint）",
             description = "只含被管理员勾了「允许在流水线里使用」且已启用的连接")
     public ResponseData<List<CredentialService.ConnectionView>> gitConnections() {
+        // 仅查询登录身份可供流水线使用的 Git 连接，排除未授权给流水线的凭据。
         return new ResponseData<>(credentialService.pipelineUsableConnections("GIT", auth.hatTenantId()));
     }
 
@@ -231,6 +234,7 @@ public class PipelineController {
     @PostMapping("/registry-connections")
     @Operation(summary = "可在流水线里使用的镜像仓库连接（含项目名及受管仓库的不可用原因）")
     public ResponseData<List<CredentialService.ConnectionView>> registryConnections() {
+        // 以调用者的租户身份筛选可用于流水线的镜像仓库连接。
         return new ResponseData<>(credentialService.pipelineUsableRegistryConnections(auth.hatTenantId()));
     }
 
@@ -275,6 +279,7 @@ public class PipelineController {
     @Auditable(action = AuditAction.PIPELINE_RUN, target = "#request.id")
     public ResponseData<String> run(@RequestBody RunRequest request) {
         PipelineDTO pipeline = pipelineService.get(request.id());   // 顺带校验归属
+        // 集群和命名空间来自已校验的流水线，租户按当前身份确定，未选择屏蔽节点时传空列表。
         return new ResponseData<>(runService.run(pipeline, currentUser(),
                 new PipelineRunContext(pipeline.getClusterId(), pipeline.getNamespace(),
                         auth.effectiveTenantId(request.tenantId())),
@@ -471,6 +476,7 @@ public class PipelineController {
     @Auditable(action = AuditAction.PIPELINE_RUN, target = "#request.runName")
     public ResponseData<String> retryRun(@RequestBody RetryRequest request) {
         PlatformPipelineRun run = runService.get(request.runName());
+        // 从父运行恢复集群和命名空间，结合当前身份确定重试范围和操作人。
         return new ResponseData<>(runService.retry(request.runName(), request.nodeId(), currentUser(),
                 contextOf(run, request.tenantId())));
     }
@@ -485,6 +491,7 @@ public class PipelineController {
     @Operation(summary = "一次运行的重试计划",
             description = "哪些节点能点、点了会跑哪些、每个不可点节点的原因。前端据此决定按钮与确认框")
     public ResponseData<PipelineRetryPlanDTO> retryPlan(@RequestBody RetryPlanRequest request) {
+        // 按生效租户校验父运行归属，再计算可供选择的重试断点。
         return new ResponseData<>(runService.retryPlan(request.runName(), auth.effectiveTenantId(request.tenantId())));
     }
 
@@ -513,6 +520,7 @@ public class PipelineController {
             description = "本命名空间里保留中的平台工作区 PVC（失败运行留下来的）；给列表页显示数量与占用")
     public ResponseData<PipelineRetryWorkspacesDTO> retryWorkspaces(
             @RequestBody RetryWorkspacesRequest request) {
+        // 查询重试工作区时用生效租户限定集群和命名空间的访问范围。
         return new ResponseData<>(runService.retryWorkspaces(request.clusterId(), request.namespace(),
                 auth.effectiveTenantId(request.tenantId())));
     }
@@ -528,6 +536,7 @@ public class PipelineController {
             description = "**不可恢复地**删掉这些卷：之后对应运行不能再从断点继续，只能整条重跑")
     @Auditable(action = AuditAction.PIPELINE_RETRY_WORKSPACE_CLEAR, target = "#request.namespace")
     public ResponseData<Void> clearRetryWorkspaces(@RequestBody RetryWorkspacesRequest request) {
+        // 清理与查询使用同一租户范围，清理目标仍限于指定命名空间。
         runService.clearRetryWorkspaces(request.clusterId(), request.namespace(),
                 auth.effectiveTenantId(request.tenantId()));
         return new ResponseData<>();
@@ -545,6 +554,7 @@ public class PipelineController {
     @Auditable(action = AuditAction.PIPELINE_CANCEL, target = "#request.name")
     public ResponseData<Void> cancelRun(@RequestBody PipelineRunDTO request) {
         PlatformPipelineRun run = runService.get(request.getName());
+        // 用原运行记录中的集群和命名空间构造取消上下文，租户由本次身份确定。
         runService.cancel(request.getName(), contextOf(run, request.getTenantId()));
         return new ResponseData<>();
     }
@@ -572,6 +582,7 @@ public class PipelineController {
             + "带 page/size 走 PageHelper 分页，都不给 = 返回全量（详情页按 id 找 parent 名靠它）")
     public ResponseData<PageResult<PlatformPipelineRun>> runList(@RequestBody PipelineRunListRequest request) {
         PipelineDTO pipeline = pipelineService.get(request.getId());
+        // 从已查询的流水线取集群与命名空间，列表上下文只传登录身份自带的租户。
         return new ResponseData<>(runService.list(pipeline.getId(),
                 new PipelineRunContext(pipeline.getClusterId(), pipeline.getNamespace(), auth.hatTenantId()),
                 request.getPage(), request.getSize()));
@@ -600,6 +611,7 @@ public class PipelineController {
             description = "还在跑时现抓 k8s-server；已归档返回空 —— 状态看 run/get 的 stepsJson")
     public ResponseData<List<PipelineStepRefDTO>> runSteps(@RequestBody PipelineRunDTO request) {
         PlatformPipelineRun run = runService.get(request.getName());
+        // 步骤查询沿用运行记录的集群和命名空间，另按本次身份解析租户。
         return new ResponseData<>(runService.steps(request.getName(), contextOf(run, request.getTenantId())));
     }
 
@@ -613,6 +625,7 @@ public class PipelineController {
             description = "还在跑抓集群对象；归档后读归档时抓下来的那一份。老运行没留下则回空")
     public ResponseData<String> runYaml(@RequestBody PipelineRunDTO request) {
         PlatformPipelineRun run = runService.get(request.getName());
+        // 使用运行记录中的位置读取清单，不能由请求另行指定集群或命名空间。
         return new ResponseData<>(runService.runYaml(request.getName(), contextOf(run, request.getTenantId())));
     }
 
@@ -631,6 +644,7 @@ public class PipelineController {
                     + "游标与 k8s 时间戳前缀都在服务端处理，调用方只管把 text 接上去")
     public ResponseData<PipelineRunLogDTO> runLogs(@RequestBody RunLogsRequest request) {
         PlatformPipelineRun run = runService.get(request.runName());
+        // 从运行记录恢复查询范围，服务端限制日志字节数，增量起点使用请求游标。
         return new ResponseData<>(runService.logs(request.runName(), request.nodeName(),
                 contextOf(run, request.tenantId()), maxLogBytes, request.sinceTime()));
     }

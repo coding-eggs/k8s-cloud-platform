@@ -1,5 +1,6 @@
 package com.coding.k8sserver.app;
 
+import com.coding.common.exception.BusinessValidationException;
 import com.coding.common.models.k8s.dto.GpuNamespaceQuota;
 import com.coding.common.models.k8s.dto.GpuNamespaceQuota.*;
 import com.coding.k8score.operations.core.GpuQuotaRules;
@@ -30,11 +31,11 @@ public class AppGpuRelease {
 
     static Row approved(View view, String specId) {
         if (view == null || !"EFFECTIVE".equals(view.state())) {
-            throw new IllegalArgumentException("目标命名空间 GPU 额度尚未生效：" + specId);
+            throw new BusinessValidationException("目标命名空间 GPU 额度尚未生效：" + specId);
         }
         return view.rows().stream().filter(r -> specId.equals(r.specId()) && r.hard() != null && r.hard() > 0
                 && r.remaining() != null && "DRA".equals(r.mode()) && (GpuNamespaceQuota.RESOURCE_PREFIX + specId).equals(r.resourceKey())).findFirst()
-                .orElseThrow(() -> new IllegalArgumentException("GPU 规格未获批或DRA 设备不可用：" + specId));
+                .orElseThrow(() -> new BusinessValidationException("GPU 规格未获批或DRA 设备不可用：" + specId));
     }
 
     /**
@@ -90,7 +91,7 @@ public class AppGpuRelease {
             }
             long sum = needs.merge(new Scope(ns, specId), (long) cards * replicas, Math::addExact);
             if (sum > row.hard()) {
-                throw new IllegalArgumentException(name + " 的 GPU 规格 " + specId + " 获批上限为 "
+                throw new BusinessValidationException(name + " 的 GPU 规格 " + specId + " 获批上限为 "
                         + row.hard() + " 张，本次发布声明 " + sum + " 张");
             }
         }
@@ -109,6 +110,7 @@ public class AppGpuRelease {
         if (!quotaShort && !supplyShort) {
             return;
         }
+        // 额外副本可能超出余量时才以租户身份读取现有部署，区分模板替换与新建或扩缩容。
         Deployment live =
                 clients.getTenantClient(cluster, tenant).apps().deployments().inNamespace(ns).withName(name).get();
         // 仅在已有副本数和可用副本数都与目标一致时继续执行后续检查。
@@ -160,7 +162,7 @@ public class AppGpuRelease {
                 return count;
             }
         }
-        throw new IllegalArgumentException("主容器 GPU 请求与当前规格资源键不符：" + key);
+        throw new BusinessValidationException("主容器 GPU 请求与当前规格资源键不符：" + key);
     }
 
 }

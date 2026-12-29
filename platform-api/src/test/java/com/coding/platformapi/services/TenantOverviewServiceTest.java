@@ -10,10 +10,13 @@ import com.coding.common.models.k8s.dto.NamespaceStatDTO;
 import com.coding.common.models.k8s.dto.TenantClusterSummaryDTO;
 import com.coding.common.models.k8s.dto.TenantOverviewDTO;
 import com.coding.common.security.AuthContext;
+import com.coding.data.mapper.auth.PlatformPermissionMapper;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
+import com.coding.data.models.auth.PlatformPermission;
 import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.platformapi.configs.NamespaceProtectionProperties;
 import com.coding.platformapi.k8s.K8sNamespaceStatClient;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -46,7 +49,23 @@ class TenantOverviewServiceTest {
             new PermissionRegistry.Rule(PlatformServices.API, "POST", "/tenant/overview", "tenant:overview:view"),
             new PermissionRegistry.Rule(PlatformServices.API, "POST", "/tenant/overview/breakdown", "tenant:overview:view")));
     private final NamespaceProtectionProperties protection = new NamespaceProtectionProperties();
-    private final TenantOverviewService svc = new TenantOverviewService(allocationMapper, permissions, statService, protection);
+    private final PlatformPermissionMapper permissionMapper = mock();
+    private final TenantOverviewService svc = new TenantOverviewService(
+            allocationMapper, permissions, statService, protection, permissionMapper);
+
+    @BeforeEach
+    void matchingOverviewPermissions() {
+        List<PlatformPermission> rows = permissions.rules().stream().map(rule -> {
+            PlatformPermission row = new PlatformPermission();
+            row.setDomain("API");
+            row.setService(rule.service());
+            row.setAction(rule.method());
+            row.setResource(rule.pattern());
+            row.setCode(rule.code());
+            return row;
+        }).toList();
+        when(permissionMapper.selectAllActive()).thenReturn(rows);
+    }
 
     @Test
     void only_the_tenants_namespaces_are_counted() {

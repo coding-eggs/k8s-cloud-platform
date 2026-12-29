@@ -10,16 +10,18 @@ import com.coding.common.models.k8s.dto.ChartRefDTO;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8sserver.helm.HelmResult;
 import com.coding.k8sserver.helm.HelmRunner;
+import com.coding.k8sserver.helm.HelmValuesFile;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentMatchers;
+import org.mockito.MockedStatic;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
-
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -27,6 +29,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
 /** 验证安装预览中阻断项的返回。 */
@@ -161,5 +164,41 @@ class ChartInstallServiceTest {
 
         assertThat(result.isSuccess()).isTrue();
         assertThat(result.getViolations()).isEmpty();   // 复核结果来自 helm get manifest，不是预渲染
+    }
+
+    @Test
+    void valuesFailureKeepsArchiveCleanupAndHidesThePath() throws Exception {
+        chartRenders("");
+        ChartPreviewRequestDTO request = new ChartPreviewRequestDTO();
+        request.setChart(chart());
+        request.setValues("private-values");
+        try (MockedStatic<HelmValuesFile> values = mockStatic(HelmValuesFile.class)) {
+            values.when(() -> HelmValuesFile.write("values-", "private-values"))
+                    .thenThrow(new IOException("private-values-path"));
+            assertThatThrownBy(() -> service.preview(request)).isInstanceOf(CloudPlatformException.class)
+                    .hasMessageContaining("values").hasMessageNotContaining("private-");
+        }
+        assertThat(tmp.resolve("web-1.0.0.tgz")).doesNotExist();
+    }
+
+    /** Chart 执行失败后，状态与明细不能把可能含凭据的 Helm 输出返回给用户。 */
+    @Test
+    void chartFailureKeepsStatusAndOmitsProcessOutput() throws Exception {
+        chartRenders("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: app");
+        when(clients.adminKubeconfig("c1")).thenReturn("kc");
+        when(helm.apply(anyString(), any(), any(), eq("app-1"), eq("demo"), any(HelmRunner.InstallOptions.class)))
+                .thenReturn(new HelmResult(false, 1, "private-helm-output"));
+        ChartApplyRequestDTO req = new ChartApplyRequestDTO();
+        req.setClusterId("c1");
+        req.setNamespace("demo");
+        req.setReleaseName("app-1");
+        req.setChart(chart());
+        req.setValues("a: 1");
+        req.setLabels(Map.of());
+
+        ChartApplyResultDTO result = service.apply(req);
+        assertThat(result.isSuccess()).isFalse();
+        assertThat(result.getMessage()).contains("失败").doesNotContain("private-");
+        assertThat(result.getLogTail()).isEqualTo(result.getMessage());
     }
 }

@@ -63,6 +63,7 @@ public class AppStatusService {
     /** 现读这些对象的就绪状态。 */
     public AppStatusResultDTO status(AppStatusRequestDTO req) {
         List<AppObjectStatusDTO> out = new ArrayList<>();
+        // 以应用执行上下文中的租户身份读取所有引用对象，同一批查询共用一个客户端。
         KubernetesClient client = clients.getTenantClient(req.getClusterId(), req.getContext().tenantId());
         for (AppObjectRefDTO ref : req.getObjects()) {
             out.add(stateOf(client, ref));
