@@ -13,10 +13,15 @@ import io.fabric8.kubernetes.api.model.apps.DeploymentBuilder;
 import io.fabric8.kubernetes.api.model.apps.StatefulSetBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.mockito.Answers;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.dataformat.yaml.YAMLMapper;
 
@@ -125,6 +130,57 @@ class MiddlewareOperatorInstallerTest {
         assertThat(resources.releaseNamespace()).isEqualTo(MiddlewareOperatorCatalog.NAMESPACE);
         assertThat(resources.requiredCrds()).contains("kafkas.kafka.strimzi.io");
         assertThat(resources.releaseState().name()).isEqualTo("PRESENT");
+    }
+
+    /** 前一个工作负载已就绪，后一个文档损坏时不能用残缺清单验收或开通实例。 */
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "kind: StatefulSet\nmetadata: {name: helper}\nspec: [private-payload",
+            "kind: Deployment\nmetadata: {}",
+            "kind: StatefulSet\nmetadata: {name: '   '}",
+            "kind: Deployment\nmetadata: {name: [private-payload]}",
+            "metadata: {name: private-payload}",
+            "kind: Deployment\nmetadata: {name: helper}\n--- # third\nkind: Deployment\nspec: [private-payload"
+    })
+    @ExtendWith(OutputCaptureExtension.class)
+    void brokenDocumentsBlockReadinessAndCreation(String broken, CapturedOutput output) {
+        MiddlewareOperatorStatusDTO status = statusWithReadyController("---\n" + broken);
+
+        assertThat(status.isInstalled()).isTrue();
+        assertThat(status.getOperatorResources().releaseState().name()).isEqualTo("PRESENT");
+        assertThat(status.isAvailable()).isFalse();
+        assertThat(status.isReady()).isFalse();
+        assertThat(status.getMessage()).contains("清单").doesNotContain("private-payload");
+        assertThat(output.getAll()).contains("清单").doesNotContain("private-payload");
+    }
+
+    /** Helm 分隔符、空段、注释和非工作负载不应阻塞正常验收。 */
+    @Test
+    void emptyAndCommentDocumentsDoNotBlockAReadyController() {
+        MiddlewareOperatorStatusDTO status = statusWithReadyController(
+                "--- # notes\r\n# empty\r\n---\r\n---\r\nkind: Service\r\nmetadata: {name: metrics}\r\n");
+        assertThat(status.isReady()).isTrue();
+        assertThat(status.isAvailable()).isTrue();
+    }
+
+    private MiddlewareOperatorStatusDTO statusWithReadyController(String suffix) {
+        MiddlewareOperatorInstaller ready = new MiddlewareOperatorInstaller(helm, charts, clients,
+                new MiddlewareOperatorCatalog()) {
+            @Override
+            CustomResourceDefinition crdOrNull(KubernetesClient client, String name) {
+                return mock(CustomResourceDefinition.class);
+            }
+
+            @Override
+            WorkloadStatus workloadStatus(KubernetesClient client, String kind, String name) {
+                return new WorkloadStatus(1, 1, "StatefulSet".equals(kind));
+            }
+        };
+        String manifest = "kind: Deployment\nmetadata: {name: controller}\n" + suffix;
+        when(clients.adminKubeconfig("c1")).thenReturn("kc");
+        when(helm.manifest("kc", "platform-middleware-redis", "platform-middleware-system"))
+                .thenReturn(new HelmResult(true, 0, manifest));
+        return ready.status("c1", "redis");
     }
 
     @Test
@@ -395,7 +451,9 @@ class MiddlewareOperatorInstallerTest {
                 kind: StatefulSet
                 metadata: { name: two }
                 """;
-        assertThat(installer.workloadsOf(manifest)).extracting(MiddlewareOperatorInstaller.Workload::name)
+        MiddlewareOperatorInstaller.WorkloadManifest parsed = installer.workloadsOf(manifest);
+        assertThat(parsed.complete()).isFalse();
+        assertThat(parsed.workloads()).extracting(MiddlewareOperatorInstaller.Workload::name)
                 .containsExactly("one", "two");
     }
 

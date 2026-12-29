@@ -79,6 +79,17 @@ public class SecurityConfig {
 
 
     // @formatter:off
+    /**
+     * 配置授权服务器专用端点之外的表单登录、会话和登出处理。
+     * 未登录或会话失效时，JSON 请求返回对应的业务码，其他请求跳转到登录页。
+     *
+     * @param http 用于构建默认安全过滤器链的配置对象
+     * @param properties 提供可匿名访问的路径
+     * @param sessionRegistry 并发会话管理使用的登记表，当前不限制会话数量
+     * @param formLoginProvider 校验表单提交的用户名和密码的认证提供方
+     * @return 处理默认登录和会话请求的安全过滤器链
+     * @throws Exception 配置或构建安全过滤器链失败
+     */
     @Bean
     public SecurityFilterChain defaultSecurityFilterChain(HttpSecurity http, Properties properties,
             SessionRegistry sessionRegistry, DaoAuthenticationProvider formLoginProvider) throws Exception {

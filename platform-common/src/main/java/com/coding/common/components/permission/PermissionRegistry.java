@@ -40,6 +40,11 @@ public final class PermissionRegistry {
     private volatile List<Rule> rules;
     private final AntPathMatcher matcher = new AntPathMatcher();
 
+    /**
+     * 复制初始规则得到不可变快照。后续变更通过 {@link #replaceRules} 整体替换。
+     *
+     * @param rules 按目标服务、请求方法和路径匹配权限码的规则集合
+     */
     public PermissionRegistry(Collection<Rule> rules) {
         this.rules = List.copyOf(rules);
     }

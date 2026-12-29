@@ -3,6 +3,9 @@ package com.coding.common.audit;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.reflect.MethodSignature;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 import java.lang.reflect.Method;
 
@@ -112,6 +115,20 @@ class AuditTargetResolverTest {
 
         // 引用了不存在的变量 —— 必须降级为 null，不能让业务方法因此挂掉（fail-open 同样适用于 SpEL）
         assertThat(resolver.resolveTarget(pjp, "#nope.deeper")).isNull();
+    }
+
+    /** 表达式和参数探测降级时不记录表达式、参数或异常原文。 */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void failedResolutionHidesExpressionsAndExceptionMessages(CapturedOutput output) throws Exception {
+        ProceedingJoinPoint call = pjp("withDto", new Class<?>[]{ScopeDto.class}, new Object[]{new ScopeDto()});
+        when(call.getArgs()).thenThrow(new IllegalStateException("private-arguments"));
+        try (AuditTrail ignored = AuditTrail.open(null, null)) {
+            assertThat(resolver.resolveTarget(call, "#privateExpression.name")).isNull();
+            assertThat(resolver.resolveTarget(call, "")).isNull();
+            assertThat(output.getAll()).contains("SpEL", "探测", "IllegalStateException", AuditTrail.requestId())
+                    .doesNotContain("privateExpression", "private-arguments");
+        }
     }
 
     @Test

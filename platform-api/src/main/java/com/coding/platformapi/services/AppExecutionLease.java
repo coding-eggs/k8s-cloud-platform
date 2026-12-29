@@ -33,6 +33,11 @@ public class AppExecutionLease {
 
     private final String instanceId;
 
+    /**
+     * 确定参与租约竞争的实例标识。未显式配置时依次取 {@code HOSTNAME}、{@code POD_NAME}，均为空时生成随机标识。
+     *
+     * @param configured 显式指定的实例标识，去除首尾空白后使用
+     */
     public AppExecutionLease(@Value("${platform.application.instance-id:}") String configured) {
         this.instanceId = configured == null || configured.isBlank() ? defaultInstanceId() : configured.trim();
     }

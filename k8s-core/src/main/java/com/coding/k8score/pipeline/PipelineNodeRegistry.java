@@ -17,6 +17,12 @@ public class PipelineNodeRegistry {
 
     private final Map<String, PipelineNode> byType = new HashMap<>();
 
+    /**
+     * 按节点类型注册画布节点。同一类型只能对应一个实现，发现重复时终止注册。
+     *
+     * @param nodes 可供画布渲染使用的节点实现
+     * @throws IllegalStateException 存在重复的节点类型
+     */
     public PipelineNodeRegistry(List<PipelineNode> nodes) {
         for (PipelineNode n : nodes) {
             // ⚠️ 重复 type 是**编程错误**，不能"后者覆盖" —— 那会让一个节点在画布上可用、

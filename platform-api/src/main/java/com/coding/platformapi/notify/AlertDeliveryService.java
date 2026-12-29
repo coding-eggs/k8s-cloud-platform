@@ -35,6 +35,14 @@ public class AlertDeliveryService {
     private final NotificationChannelService channels;
     private final Map<String, NotificationSender> senders;
 
+    /**
+     * 按通知渠道类型建立发送器索引。同一类型注册多次时使用列表中最后一个实现，投递时再核对渠道是否启用。
+     *
+     * @param deliveries 记录投递尝试并复核事件是否仍可发送
+     * @param locks 按告警事件串行化投递并校验锁的归属
+     * @param channels 读取当前启用的通知渠道配置
+     * @param senders 按渠道类型选择的发送实现
+     */
     public AlertDeliveryService(AlertDeliveryMapper deliveries, DistributedLockExecutor locks,
                                 NotificationChannelService channels, List<NotificationSender> senders) {
         this.deliveries = deliveries;

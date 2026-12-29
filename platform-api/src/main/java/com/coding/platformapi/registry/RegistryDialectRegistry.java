@@ -19,6 +19,11 @@ public class RegistryDialectRegistry {
 
     private final Map<String, RegistryDialect> byType = new HashMap<>();
 
+    /**
+     * 按凭据类型建立镜像仓库方言索引。多个方言声明同一类型时，后注册的实现覆盖先注册的实现。
+     *
+     * @param dialects 按注入顺序注册的镜像仓库方言
+     */
     public RegistryDialectRegistry(List<RegistryDialect> dialects) {
         for (RegistryDialect d : dialects) {
             byType.put(d.type(), d);

@@ -26,6 +26,12 @@ public final class ExecutionIdentity {
     private final String dataKey;
     private final PlatformJwtAuthenticationConverter currentAccess;
 
+    /**
+     * 执行身份转换和敏感操作复核从同一个 JWT 字段读取用户信息。复核时通过权限服务重新解析当前权限。
+     *
+     * @param dataKey JWT 中存放用户及租户信息的声明名
+     * @param permissions 敏感操作复核时使用的权限解析服务
+     */
     public ExecutionIdentity(@Value("${jwt.data-key:data}") String dataKey, PermissionClosureService permissions) {
         this.dataKey = dataKey;
         this.currentAccess = new PlatformJwtAuthenticationConverter(dataKey, permissions);

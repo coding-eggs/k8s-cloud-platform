@@ -153,7 +153,11 @@ public class SecretController {
     }
 
 
-    // JSON 解析异常可能携带原始凭据，禁止打印请求片段或返回异常值。
+    /**
+     * 处理无法解析的 Secret 请求。解析异常可能包含凭据，禁止记录请求片段或将异常原文返回给调用方。
+     *
+     * @return 只含格式错误码和固定提示的响应
+     */
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseData<Void> invalidSecret() {
         return new ResponseData<>(EnumResponseType.INVALID_FORMAT_FAIL.getCode(), "Secret 请求格式不正确", null);

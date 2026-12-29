@@ -2,6 +2,7 @@ package com.coding.platformapi.services;
 
 import com.coding.common.components.cache.RedisJsonCache;
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.middleware.MiddlewareConnectionDTO;
 import com.coding.common.models.middleware.MiddlewareCreateRequestDTO;
 import com.coding.common.models.middleware.MiddlewareIndexRequestDTO;
@@ -26,6 +27,7 @@ import com.coding.platformapi.models.MiddlewareScaleRequest;
 import com.coding.platformapi.models.ObjectStorageBucketView;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -33,6 +35,8 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.InOrder;
 import org.mockito.Mockito;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.ArrayList;
@@ -85,6 +89,7 @@ class MiddlewareProductContractTest {
     @BeforeEach
     void prepareTenant() {
         when(instances.insert(any())).thenReturn(1);
+        when(instances.updateById(any())).thenReturn(1);
         when(operations.updateById(any())).thenReturn(1);
         when(allocations.selectByTenantClusterNs("t1", "c1", "demo")).thenReturn(new PlatformTenantNamespace());
         when(imageRegistry.resolve("c1")).thenReturn(ImageRegistry.OFFICIAL);
@@ -365,9 +370,131 @@ class MiddlewareProductContractTest {
         service.scale(req, "alice", "t1");
         InOrder order = inOrder(client, instances, operations);
         order.verify(client).scale(eq("elasticsearch"), ArgumentMatchers.argThat(dto -> dto.getIk()));
-        order.verify(instances).updateById(row);
+        ArgumentCaptor<PlatformMiddlewareInstance> saved = ArgumentCaptor.forClass(PlatformMiddlewareInstance.class);
+        order.verify(instances).updateById(saved.capture());
         order.verify(operations).updateById(any());
-        assertThat(JsonMapper.builder().build().readTree(row.getSpecJson()).get("ik").asBoolean()).isTrue();
+        assertThat(saved.getValue().getId()).isEqualTo(row.getId());
+        assertThat(JsonMapper.builder().build().readTree(saved.getValue().getSpecJson()).get("ik").asBoolean()).isTrue();
+    }
+
+    /** 回写失败仅重试台账。重读时保留新出现的其他配置，不能回写旧状态。 */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void retriesOnlyTheLedgerAfterScale(boolean exception) {
+        PlatformMiddlewareInstance original = existing("elasticsearch", "CLUSTER");
+        original.setStatus("READY");
+        original.setDisplayName("old name");
+        original.setSpecJson("{\"ik\":false}");
+        PlatformMiddlewareInstance current = existing("elasticsearch", "CLUSTER");
+        current.setSpecJson("{\"ik\":false,\"retained\":123}");
+        when(instances.selectAccessibleById("id", "t1")).thenReturn(original, current);
+        when(client.scale(eq("elasticsearch"), any())).thenReturn(true);
+        if (exception) {
+            when(instances.updateById(any())).thenThrow(new IllegalStateException("write lost")).thenReturn(1);
+        } else {
+            when(instances.updateById(any())).thenReturn(0, 1);
+        }
+        MiddlewareScaleRequest request = new MiddlewareScaleRequest();
+        request.setInstanceId("id");
+        request.setIk(true);
+
+        assertThat(service.scale(request, "alice", "t1")).isEqualTo(7L);
+
+        ArgumentCaptor<PlatformMiddlewareInstance> writes = ArgumentCaptor.forClass(PlatformMiddlewareInstance.class);
+        verify(instances, Mockito.times(2)).updateById(writes.capture());
+        assertThat(writes.getValue().getSpecJson()).contains("\"ik\":true", "\"retained\":123");
+        assertThat(writes.getAllValues()).allSatisfy(update -> {
+            assertThat(update.getStatus()).isNull();
+            assertThat(update.getDisplayName()).isNull();
+            assertThat(update.getId()).isEqualTo("id");
+        });
+        verify(instances, never()).selectByPrimaryKey(any());
+        verify(client).scale(eq("elasticsearch"), any());
+        verify(operations).updateById(ArgumentMatchers.argThat(op -> "SUCCESS".equals(op.getStatus())
+                && op.getMessage() == null));
+    }
+
+    /** 集群已确认执行，不能把台账的错误伪装成集群调用失败，也不能让用户以为全部已同步。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"exception", "zero", "malformed", "lost-access"})
+    @ExtendWith(OutputCaptureExtension.class)
+    void unconfirmedFlagsReportSanitizedWarningWithoutRedispatch(String failure, CapturedOutput output) {
+        PlatformMiddlewareInstance row = existing("elasticsearch", "CLUSTER");
+        row.setSpecJson("malformed".equals(failure) ? "{private-spec" : "{\"ik\":false}");
+        if ("lost-access".equals(failure)) {
+            when(instances.selectAccessibleById("id", "t1")).thenReturn(row, null);
+        }
+        if ("exception".equals(failure)) {
+            when(instances.updateById(any())).thenThrow(new IllegalStateException("private-sql"));
+        } else {
+            when(instances.updateById(any())).thenReturn(0);
+        }
+        when(client.scale(eq("elasticsearch"), any())).thenReturn(true);
+        MiddlewareScaleRequest request = new MiddlewareScaleRequest();
+        request.setInstanceId(row.getId());
+        request.setIk(true);
+
+        assertThatThrownBy(() -> service.scale(request, "alice", "t1"))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("台账")
+                .hasMessageContaining("勿重复").hasMessageNotContaining("private-");
+        verify(client).scale(eq("elasticsearch"), any());
+        verify(instances, never()).selectByPrimaryKey(any());
+        int expectedWrites = switch (failure) {
+            case "malformed" -> 0;
+            case "lost-access" -> 1;
+            default -> 2;
+        };
+        verify(instances, Mockito.times(expectedWrites)).updateById(any());
+        verify(operations).updateById(ArgumentMatchers.argThat(op -> "SUCCESS".equals(op.getStatus())
+                && op.getMessage().contains("台账") && !op.getMessage().contains("private-")));
+        assertThat(output.getAll()).contains("台账").doesNotContain("private-sql", "private-spec");
+    }
+
+    /** 台账与操作记录都不可写时，提示必须指出集群操作已确认，不能回显 SQL 或诱导重试。 */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @ExtendWith(OutputCaptureExtension.class)
+    void simultaneousLedgerAndOperationOutageStillReportsConfirmedScale(boolean exception, CapturedOutput output) {
+        existing("elasticsearch", "CLUSTER");
+        when(client.scale(eq("elasticsearch"), any())).thenReturn(true);
+        when(instances.updateById(any())).thenThrow(new IllegalStateException("private-spec"));
+        if (exception) {
+            when(operations.updateById(any())).thenThrow(new IllegalStateException("private-operation"));
+        } else {
+            when(operations.updateById(any())).thenReturn(0);
+        }
+        MiddlewareScaleRequest req = new MiddlewareScaleRequest();
+        req.setInstanceId("id");
+        req.setIk(true);
+
+        assertThatThrownBy(() -> service.scale(req, "alice", "t1"))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("台账")
+                .hasMessageContaining("勿重复").hasMessageNotContaining("private-");
+        verify(client).scale(eq("elasticsearch"), any());
+        verify(operations).updateById(any());
+        assertThat(output.getAll()).contains("台账", "操作记录").doesNotContain("private-spec", "private-operation");
+    }
+
+    /** 成功写入后响应丢失，已落库的关闭值 false 也能确认，不再重放。 */
+    @Test
+    void lostFlagReceiptIsConfirmedFromVisibleRow() {
+        PlatformMiddlewareInstance original = existing("elasticsearch", "CLUSTER");
+        original.setSpecJson("{\"kibana\":true}");
+        PlatformMiddlewareInstance committed = existing("elasticsearch", "CLUSTER");
+        committed.setSpecJson("{\"kibana\":false}");
+        when(instances.selectAccessibleById("id", "t1")).thenReturn(original, committed);
+        when(instances.updateById(any())).thenThrow(new IllegalStateException("commit receipt lost"));
+        when(client.scale(eq("elasticsearch"), any())).thenReturn(true);
+        MiddlewareScaleRequest req = new MiddlewareScaleRequest();
+        req.setInstanceId("id");
+        req.setKibana(false);
+
+        assertThat(service.scale(req, "alice", "t1")).isEqualTo(7L);
+        verify(instances, Mockito.times(2)).selectAccessibleById("id", "t1");
+        verify(instances).updateById(any());
+        verify(client).scale(eq("elasticsearch"), any());
+        verify(operations).updateById(ArgumentMatchers.argThat(op -> "SUCCESS".equals(op.getStatus())
+                && op.getMessage() == null));
     }
 
     /** 只有明确收到执行面的成功回执才显示 IK 已安装。 */
@@ -395,6 +522,25 @@ class MiddlewareProductContractTest {
         verify(operations).updateById(ArgumentMatchers.argThat(op -> "UNKNOWN".equals(op.getStatus())));
         verifyNoInteractions(expose, objectStorage);
         verify(instances, never()).updateById(any());
+        assertThat(row.getDeletedAt()).isNull();
+    }
+
+    /** 附属清理未完成时，保留路由、桶和平台实例供核对及重试。 */
+    @Test
+    void incompleteCleanupIsVisibleAndKeepsStorage() {
+        PlatformMiddlewareInstance row = existing("milvus", "CLUSTER");
+        row.setSpecJson("{\"objectStorageBucketId\":\"bucket-id\"}");
+        MiddlewareDeleteRequest req = new MiddlewareDeleteRequest();
+        req.setInstanceId(row.getId());
+        req.setKeepPvc(false);
+        when(client.delete(eq("milvus"), any())).thenThrow(
+                new CloudPlatformException(EnumResponseType.ERROR, "附属资源清理未完成"));
+
+        assertThatThrownBy(() -> service.delete(req, "alice", "t1")).hasMessageContaining("清理未完成");
+        verifyNoInteractions(expose, objectStorage);
+        verify(instances, never()).updateById(any());
+        verify(operations).updateById(ArgumentMatchers.argThat(op -> "FAILED".equals(op.getStatus())
+                && op.getMessage().contains("清理未完成")));
         assertThat(row.getDeletedAt()).isNull();
     }
 
@@ -469,12 +615,14 @@ class MiddlewareProductContractTest {
         when(client.scale(eq("elasticsearch"), any())).thenReturn(true);
         List<String> attempts = new ArrayList<>();
         doAnswer(invocation -> {
-            attempts.add(row.getSpecJson());
+            PlatformMiddlewareInstance patch = invocation.getArgument(0);
+            assertThat(patch.getId()).isEqualTo(row.getId());
+            attempts.add(patch.getSpecJson());
             if (attempts.size() == 2) {
                 throw new IllegalStateException("write failed");
             }
             return 1;
-        }).when(instances).updateById(row);
+        }).when(instances).updateById(any());
 
         assertThat(service.scale(req, "alice", "t1")).isEqualTo(7L);
         assertThat(attempts).containsExactly(

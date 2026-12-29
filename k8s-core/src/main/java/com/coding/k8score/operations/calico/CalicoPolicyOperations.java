@@ -36,6 +36,13 @@ public final class CalicoPolicyOperations {
     private final CustomResourceDefinitionContext context;
     private final boolean policy;
 
+    /**
+     * 按目标集群支持的 Calico API 版本选择资源入口。全局网络策略与主机端点使用不同的资源定义。
+     *
+     * @param client 目标集群客户端
+     * @param clusterId 回填到查询结果的集群标识
+     * @param type 要操作的 Calico 资源类型
+     */
     public CalicoPolicyOperations(KubernetesClient client, String clusterId, CalicoPolicyKind type) {
         this.client = client;
         this.clusterId = clusterId;

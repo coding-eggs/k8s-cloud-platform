@@ -54,6 +54,12 @@ public class AlertIngestService {
     public static final class IngestFailure extends RuntimeException {
         private final List<PlatformAlertEvent> stored;
 
+        /**
+         * 记录批量接收告警时已处理的事件，保留失败原因。复制事件列表，后续增删不会改变本次失败记录。
+         *
+         * @param stored 失败前已完成处理并收集的告警事件
+         * @param cause 写入或回查告警时的原始异常
+         */
         public IngestFailure(List<PlatformAlertEvent> stored, Throwable cause) {
             super("告警落库或回查失败", cause);
             this.stored = List.copyOf(stored);

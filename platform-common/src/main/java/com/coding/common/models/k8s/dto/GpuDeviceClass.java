@@ -30,6 +30,12 @@ public final class GpuDeviceClass {
             @Schema(description = "节点清单") List<NodeDTO> nodes,
             @Schema(description = "设备类清单") Map<String, Summary> classes,
             @Schema(description = "是否已获取设备类信息") boolean classesKnown) {
+        /**
+         * 将设备类信息标记为已获取，即使清单为空也按已知结果处理。
+         *
+         * @param nodes 本次盘点的节点
+         * @param classes 按 GPU 规格标识索引的设备类摘要
+         */
         public Inventory(List<NodeDTO> nodes, Map<String, Summary> classes) { this(nodes, classes, true); }
     }
     /**
@@ -48,6 +54,13 @@ public final class GpuDeviceClass {
             @Schema(description = "关联配额") List<Quota> quotas,
             @Schema(description = "GPU 型号") String product,
             @Schema(description = "标称显存容量（GB）") Long nominalGb) {
+        /**
+         * 仅记录设备类状态和配额引用，将 GPU 型号和标称显存留空。
+         *
+         * @param state 当前规格的设备类状态
+         * @param quotasKnown 是否已获取配额信息，用于区分查询结果未知和没有引用
+         * @param quotas 引用该设备类的配额
+         */
         public Summary(String state, boolean quotasKnown, List<Quota> quotas) { this(state, quotasKnown, quotas, null, null); }
     }
     /**
@@ -80,6 +93,11 @@ public final class GpuDeviceClass {
             @Schema(description = "资源版本号") String resourceVersion,
             @Schema(description = "依赖检查结果") List<Dependency> dependencies,
             @Schema(description = "检查错误列表") List<String> errors) {
+        /**
+         * 判断设备类是否通过删除前的依赖检查。
+         *
+         * @return 仅当检查无错误且没有依赖资源时返回 {@code true}
+         */
         public boolean allowed() { return errors.isEmpty() && dependencies.isEmpty(); }
     }
     /**

@@ -37,6 +37,13 @@ public class CoreV1SecretOperations implements NamespacedOperations<SecretDTO> {
     private final CommonConverter<Secret, SecretDTO> converter;
     private final Function<Secret, String> classify;
 
+    /**
+     * 未提供用途策略时，所有 Secret 均按 {@code BLOCKED} 处理，禁止查看原值、创建、更新和删除。
+     * 需要按用途区分权限时，使用 {@code withPolicy} 返回的实例。
+     *
+     * @param client 目标集群客户端
+     * @param converter 用于常规读写的 Secret 转换器
+     */
     public CoreV1SecretOperations(KubernetesClient client, CommonConverter<Secret, SecretDTO> converter) {
         this(client, converter, secret -> "BLOCKED");
     }

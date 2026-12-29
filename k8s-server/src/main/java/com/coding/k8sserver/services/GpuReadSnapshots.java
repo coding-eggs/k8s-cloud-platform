@@ -11,6 +11,7 @@ import io.fabric8.kubernetes.api.model.NodeList;
 import io.fabric8.kubernetes.api.model.PodList;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
+import lombok.extern.slf4j.Slf4j;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -18,6 +19,7 @@ import java.util.Map;
 import org.springframework.stereotype.Component;
 
 /** Bounded, per-client observations for read-only projections. No quota, Pod objects or secrets cached. */
+@Slf4j
 @Component
 public class GpuReadSnapshots {
     /**
@@ -50,7 +52,8 @@ public class GpuReadSnapshots {
                 used = GpuScheduling.allocated(all.getItems());
             }
         } catch (KubernetesClientException | ArithmeticException unavailable) {
-            // Unknown usage is explicitly excluded, never interpreted as zero allocated cards.
+            // 占用量保持未知，不将其解释为零。记录失败类别，避免记录 Pod 清单和原始响应。
+            log.warn("读取 GPU 已分配量失败，异常类型 {}", unavailable.getClass().getSimpleName());
         }
         return used;
     }

@@ -13,6 +13,9 @@ import io.fabric8.kubernetes.client.KubernetesClientException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 import java.io.IOException;
 import java.util.List;
@@ -105,6 +108,21 @@ class ElasticsearchInstanceServiceTest {
         assertThat(live.getWarnings()).anySatisfy(w -> assertThat(w).contains("kibana.k8s.elastic.co/kibanas", "get"));
     }
 
+    /** 附属资源返回了无法解析的内容，保留主实例并隐藏原始响应及实例名。 */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void invalidKibanaResponseIsReportedWithoutRawPayload(CapturedOutput output) {
+        api.get(KIBANA, "private-kibana-response");
+
+        MiddlewareInstanceLiveDTO live = service.detail(detailRequest());
+
+        assertThat(live.getKind()).isEqualTo("Elasticsearch");
+        assertThat(live.getUnreadableRelatedKinds()).containsExactly("Kibana");
+        assertThat(live.getWarnings()).anyMatch(warning -> warning.contains("Kibana"));
+        assertThat(output.getAll()).contains("读取附属资源", "Kibana")
+                .doesNotContain("private-kibana-response", NAME);
+    }
+
     @Test
     void missingKibanaIsDifferentFromUnreadableKibana() {
         MiddlewareInstanceLiveDTO live = service.detail(detailRequest());
@@ -183,9 +201,37 @@ class ElasticsearchInstanceServiceTest {
         req.setKeepPvc(true);
         api.write("DELETE", ES, 200, ES_CR);
         api.write("DELETE", KIBANA, 200, KIBANA_CR);
+        // 无采集资源时，ServiceMonitor 和 Service 的 404 均视为已清理。
+        String metrics = NAME + "-platform-metrics";
+        api.write("DELETE", MONITORING + "/namespaces/demo/servicemonitors/" + metrics,
+                404, Map.of("kind", "Status", "code", 404));
+        api.write("DELETE", CORE + "services/" + metrics, 404, Map.of("kind", "Status", "code", 404));
         service.delete(req);
         assertThat(api.written("DELETE", ES)).isNotNull();
         assertThat(api.written("DELETE", KIBANA)).isNotNull();
+    }
+
+    /** Kibana 是附属 CR，清理被拒需要反馈，后续两项指标资源仍需尝试清理。 */
+    @Test
+    void deletingKibanaFailureDoesNotSkipMetricsCleanup() {
+        MiddlewareDeleteRequestDTO req = new MiddlewareDeleteRequestDTO();
+        req.setTenantId("tenant");
+        req.setClusterId("c");
+        req.setNamespace("demo");
+        req.setCode("elasticsearch");
+        req.setName(NAME);
+        req.setKeepPvc(true);
+        api.write("DELETE", ES, 200, ES_CR);
+        api.write("DELETE", KIBANA, 403, Map.of("kind", "Status", "code", 403));
+        String metrics = NAME + "-platform-metrics";
+        String monitor = MONITORING + "/namespaces/demo/servicemonitors/" + metrics;
+        api.write("DELETE", monitor, 404, Map.of("kind", "Status", "code", 404));
+        api.write("DELETE", CORE + "services/" + metrics, 404, Map.of("kind", "Status", "code", 404));
+
+        assertThatThrownBy(() -> service.delete(req)).hasMessageContaining("清理未完成");
+        assertThat(api.written("DELETE", KIBANA)).isNotNull();
+        assertThat(api.written("DELETE", monitor)).isNotNull();
+        assertThat(api.written("DELETE", CORE + "services/" + metrics)).isNotNull();
     }
 
     @Test

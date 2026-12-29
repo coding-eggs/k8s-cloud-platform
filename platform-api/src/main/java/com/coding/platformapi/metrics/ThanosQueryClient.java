@@ -39,6 +39,13 @@ public class ThanosQueryClient {
     private final RestClient monitorClient;
     private final JsonMapper jsonMapper;
 
+    /**
+     * 常规查询和监控查询都按当前租户范围约束 PromQL。常规查询的连接和读取超时分别为 10 秒、60 秒，
+     * 监控查询分别为 2 秒、7 秒。
+     *
+     * @param baseUrl Thanos 查询服务的基础地址
+     * @param scope 按当前身份限制查询范围的规则
+     */
     public ThanosQueryClient(@Value("${thanos.query.url}") String baseUrl, TenantMetricScope scope) {
         this.scope = scope;
         this.baseUrl = baseUrl;

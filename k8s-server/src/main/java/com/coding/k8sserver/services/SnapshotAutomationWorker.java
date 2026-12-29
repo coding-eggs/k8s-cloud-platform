@@ -37,6 +37,20 @@ public class SnapshotAutomationWorker {
     private final TransactionTemplate tx;
     private final String readerImage;
 
+    /**
+     * 配置快照计划的入队和执行。每个步骤通过事务模板独立处理，验证任务还会按发起时的身份复核权限。
+     *
+     * @param records 读取到期计划并保存任务进度
+     * @param allocations 核对目标命名空间的分配状态和有效期
+     * @param tenants 核对租户是否启用
+     * @param clients 访问执行快照操作的集群
+     * @param tx 包裹单次入队或推进操作的事务模板
+     * @param users 查询验证任务的发起人
+     * @param platformRoles 查询发起人的平台角色
+     * @param tenantRoles 查询发起人的租户角色
+     * @param permissions 解析角色对应的权限
+     * @param image 快照验证时读取恢复数据的容器镜像
+     */
     public SnapshotAutomationWorker(SnapshotAutomationMapper records, PlatformTenantNamespaceMapper allocations,
              PlatformTenantMapper tenants, KubernetesClientFactory clients, TransactionTemplate tx,
              PlatformUserMapper users, PlatformUserRoleMapper platformRoles, PlatformUserTenantRoleMapper tenantRoles,

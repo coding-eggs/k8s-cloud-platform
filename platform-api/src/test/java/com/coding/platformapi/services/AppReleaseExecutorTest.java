@@ -26,6 +26,8 @@ import com.coding.platformapi.k8s.K8sServerUnauthorizedException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mockito;
@@ -681,10 +683,11 @@ class AppReleaseExecutorTest {
         assertThat(lastSaved().getStatus()).isEqualTo("INTERRUPTED");
     }
 
-    /** 4004 同时是「session 过期」和「kube config 不存在」，业务码不能当 401 判据。 */
-    @Test
-    void businessCodeThatLooksLikeAuthStillFails() {
-        doThrow(new CloudPlatformException(EnumResponseType.NON_KUBE_CONFIG)).when(client).apply(any());
+    /** 缺少集群配置和单独的会话业务码都不能代替执行面 HTTP 401 触发发布中断。 */
+    @ParameterizedTest
+    @EnumSource(value = EnumResponseType.class, names = {"NON_KUBE_CONFIG", "USER_SESSION_EXPIRED"})
+    void businessErrorsWithoutHttp401StillFail(EnumResponseType type) {
+        doThrow(new CloudPlatformException(type)).when(client).apply(any());
 
         executor.advance(at("APPLY"));
 

@@ -38,6 +38,14 @@ public class IngressListenerSync {
     private final IngressNamespaceLock lock;
     private final TransactionTemplate tx;
 
+    /**
+     * 按集群和命名空间串行同步监听器。发布预检先在锁内独立预留端口，再通过事务模板更新分配记录并下发监听配置。
+     *
+     * @param ports 读取命名空间内有效的端口记录
+     * @param client 下发网关监听器集合
+     * @param lock 串行化同一集群、同一命名空间的监听器变更
+     * @param transactionManager 管理分配记录更新和监听配置下发期间的数据库事务
+     */
     public IngressListenerSync(IngressPortService ports, K8sAppClient client, IngressNamespaceLock lock,
                                PlatformTransactionManager transactionManager) {
         this.ports = ports;

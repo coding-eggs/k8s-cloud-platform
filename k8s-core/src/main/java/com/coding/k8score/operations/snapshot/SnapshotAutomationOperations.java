@@ -52,8 +52,15 @@ public class SnapshotAutomationOperations {
                 .withKind(kind).withPlural(plural).withScope(scope).build();
     }
 
-    /** 区分快照已就绪、仍需等待和跳过三种结果。 */
-    public enum SnapshotProgress { READY, WAITING, SKIPPED }
+    /** 快照调度器依据本轮结果决定结束任务、继续等待或跳过。 */
+    public enum SnapshotProgress {
+        /** 创建任务已确认快照可用，或验证任务已完成恢复检查。 */
+        READY,
+        /** 创建或验证尚未完成，由调度器结合等待时限决定是否继续。 */
+        WAITING,
+        /** 快照尚未创建且没有已记录的 UID，计划已暂停或本次触发早于计划的跳过截止时间。 */
+        SKIPPED
+    }
 
     /** 推进快照创建并返回当前进度。 */
     public SnapshotProgress snapshot(SnapshotRun run, SnapshotPlan plan) {

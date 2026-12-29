@@ -3,7 +3,14 @@ package com.coding.k8sserver.components;
 import com.coding.common.models.k8s.dto.ImageListItemDTO;
 import com.coding.k8sserver.helm.ChartBundle;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -17,6 +24,24 @@ class ChartImageCatalogServiceTest {
 
     private final ChartImageCatalogService service =
             new ChartImageCatalogService(new ChartBundle("src/main/resources/charts"));
+
+    /** 损坏的 values 只影响一个 Chart，诊断不输出配置、绝对目录或镜像凭据。 */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void invalidValuesKeepOtherImagesAndLogOnlyTheChart(@TempDir Path dir, CapturedOutput output)
+            throws IOException {
+        Path root = Files.createDirectory(dir.resolve("private-location"));
+        Path bad = Files.createDirectories(root.resolve("components/bad/chart"));
+        Path good = Files.createDirectories(root.resolve("components/good/chart"));
+        Files.writeString(bad.resolve("values.yaml"), "credentials: [private-value\n");
+        Files.writeString(good.resolve("values.yaml"), "image: demo.example/app/api:v1\n");
+        ChartImageCatalogService isolated = new ChartImageCatalogService(new ChartBundle(root.toString()));
+
+        assertThat(isolated.list(null, null)).extracting(ImageListItemDTO::getUpstream)
+                .containsExactly("demo.example/app/api:v1");
+        assertThat(output.getAll()).contains("components/bad/chart/values.yaml")
+                .doesNotContain("private-value", "private-location");
+    }
 
     @Test
     void listsImagesWithTheirMirroredAddress() {

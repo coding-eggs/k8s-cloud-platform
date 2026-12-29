@@ -26,6 +26,11 @@ public class ULIDGenerator {
     }
 
 
+    /**
+     * 在标准输出中打印一个由 {@link #generateULID()} 生成的十六进制标识。
+     *
+     * @param args 命令行参数，当前不读取
+     */
     public static void main(String[] args) {
         System.out.println(generateULID());
     }

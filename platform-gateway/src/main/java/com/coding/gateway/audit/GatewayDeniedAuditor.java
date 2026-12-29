@@ -20,7 +20,7 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * 被拒（403）审计（spec §5）：只有网关知道请求被拒了，故 DENIED 由网关写；SUCCESS/FAILED 仍由业务服务写。
+ * 记录网关拒绝的请求（HTTP 403）。请求到达业务服务后产生的拒绝事件由相应处理器记录。
  *
  * <p>字段与 api 原先的 {@code AuditService.recordDenied} 对齐。target 不取（取它就得解析业务请求体）；
  * 路径不含 query（WS 的 access_token 在 query 里，绝不能进审计表）。

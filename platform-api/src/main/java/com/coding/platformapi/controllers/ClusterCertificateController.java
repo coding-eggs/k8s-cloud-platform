@@ -14,6 +14,11 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/cluster/certificates")
 public class ClusterCertificateController extends AbstractCertificateController {
+    /**
+     * 将共享证书接口绑定到平台侧，由服务按集群管理入口处理请求。
+     *
+     * @param service 处理平台侧证书查询、签发和维护的服务
+     */
     public ClusterCertificateController(CertificateService service) {
         super(service, true);
     }

@@ -7,6 +7,7 @@ import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8sserver.helm.HelmResult;
 import com.coding.k8sserver.helm.HelmRunner;
 import com.coding.k8sserver.helm.HelmValuesFile;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -20,6 +21,7 @@ import java.util.List;
  * 拉取 → 渲染 → 静态检查 → 执行 → 用 helm get manifest 复核实际落盘内容。
  * 目录、权限、租户归属判定都在 platform-api。
  */
+@Slf4j
 @Service
 public class ChartInstallService {
 
@@ -150,8 +152,9 @@ public class ChartInstallService {
         }
         try {
             Files.deleteIfExists(path);
-        } catch (IOException ignored) {
-            // 清理失败不改变结果（与 kubeconfig 同一原则）
+        } catch (IOException | SecurityException failure) {
+            // 清理失败不能覆盖检查或安装结果，异常正文可能包含本地临时路径。
+            log.warn("清理临时 Chart 包失败，异常类型 {}", failure.getClass().getSimpleName());
         }
     }
 

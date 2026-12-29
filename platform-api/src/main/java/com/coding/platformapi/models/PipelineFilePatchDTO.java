@@ -22,6 +22,13 @@ public record PipelineFilePatchDTO(
         @Schema(description = "二进制文件：没有可读的补丁") boolean binary,
         @Schema(description = "取不到补丁的原因（仓库不可达 / 连接不可用 / 自建源不许按 sha 取）") String error) {
 
+    /**
+     * 构建单个文件的补丁读取失败结果。正文为空时用错误字段区分读取失败与二进制文件。
+     *
+     * @param path 请求补丁的文件路径
+     * @param error 未能取得补丁的原因
+     * @return 保留文件路径和失败原因、未标记截断或二进制的结果
+     */
     public static PipelineFilePatchDTO failed(String path, String error) {
         return new PipelineFilePatchDTO(path, null, false, false, error);
     }

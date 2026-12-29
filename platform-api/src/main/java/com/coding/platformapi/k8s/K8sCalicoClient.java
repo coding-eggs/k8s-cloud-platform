@@ -290,7 +290,13 @@ public class K8sCalicoClient {
         return params;
     }
 
-    // 主机端点与全局网络策略。直接读取实时配置，避免用旧版本覆盖管理员刚提交的变更。
+    /**
+     * 按资源类型直接查询主机端点或全局网络策略的最新配置，避免后续编辑沿用过期版本。
+     *
+     * @param type 决定查询路径的 Calico 资源类型
+     * @param query 包含目标集群的查询条件
+     * @return 执行面返回的指定类型的资源列表
+     */
     public List<CalicoPolicyResourceDTO> listPolicies(CalicoPolicyKind type, CalicoPolicyResourceDTO query) {
         return gateway.exchange(HttpMethod.POST, type.path() + "/list", null, query,
                 gateway.listResponseType(CalicoPolicyResourceDTO.class));

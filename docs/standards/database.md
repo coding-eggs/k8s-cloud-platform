@@ -19,7 +19,7 @@
 
 ## JDBC 适用范围
 
-- Spring Security、Spring Authorization Server 等框架提供 JDBC 持久化实现时，优先复用框架仓库及对象映射。直接补充框架缺少的操作时可沿用 `JdbcTemplate`，将扩展 SQL 封装在独立 Repository，并说明框架缺少的能力。Service 负责业务校验和编排。例如 [ClientAdminJdbcRepository](../../platform-auth/src/main/java/com/coding/auth/repository/ClientAdminJdbcRepository.java) 只补充注册主键列表和删除操作，客户端读写仍使用框架仓库。
+- Spring Security、Spring Authorization Server 等框架提供 JDBC 持久化实现时，优先复用框架仓库及对象映射。直接补充框架缺少的操作时可沿用 `JdbcTemplate`，将扩展 SQL 封装在独立 Repository，并说明框架缺少的能力。Service 负责业务校验和编排。例如 [ClientAdminJdbcRepository](../../platform-auth/src/main/java/com/coding/auth/repository/ClientAdminJdbcRepository.java) 补充客户端列表和删除操作，列表通过一次查询获取完整注册信息，复用框架的行映射器。单条查询和保存仍使用框架仓库。
 - 启动初始化和数据库连接级锁可在专用组件内使用 JDBC，注明初始化时机、并发幂等条件或同一连接的使用要求。例如 [JwkBootstrap](../../platform-auth/src/main/java/com/coding/auth/bootstrap/JwkBootstrap.java) 只在空表时初始化，单条语句写入一对密钥，主键冲突时保留已写入的密钥。
 - 上述例外按具体用途判断，不扩大到同模块的其他业务查询。JDBC 同样要求显式列出查询字段、绑定参数、保留租户及权限条件。重构时核对数据源、操作顺序、异常传播和事务边界，测试覆盖实际 SQL 和失败路径。
 

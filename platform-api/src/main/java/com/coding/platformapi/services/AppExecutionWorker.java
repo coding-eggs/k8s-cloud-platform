@@ -55,6 +55,15 @@ public class AppExecutionWorker {
     /** 停机时等手上步骤跑完的上限（测试里调小） */
     long shutdownWaitMillis = 10_000;
 
+    /**
+     * 创建推进发布步骤的固定大小线程池。队列满时撤销该执行的在途标记，留待后续调度重新提交。
+     *
+     * @param executor 推进已取得执行权的发布任务
+     * @param executions 读取活动任务、认领租约并复查任务状态
+     * @param leases 提供当前实例标识和续租截止时间
+     * @param threads 同时推进发布步骤的线程数，须为正数
+     * @throws IllegalArgumentException 线程数小于或等于零
+     */
     public AppExecutionWorker(AppReleaseExecutor executor,
                               PlatformAppExecutionMapper executions,
                               AppExecutionLease leases,

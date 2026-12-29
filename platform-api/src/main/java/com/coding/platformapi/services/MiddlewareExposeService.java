@@ -53,6 +53,20 @@ public class MiddlewareExposeService {
     private final K8sAppClient appClient;
     private final ComponentFeatureGuard guard;
 
+    /**
+     * 按实例产品编码查找可暴露端点。列表查询和变更校验共用处理器映射的只读副本，变更前仍须检查实例归属。
+     *
+     * @param instances 读取目标实例及其已保存的规格
+     * @param rows 维护各端点的暴露配置
+     * @param ports 分配和释放网关入口端口
+     * @param listeners 同步命名空间内的网关监听器
+     * @param nodePorts 选择集群内可用的 NodePort
+     * @param client 下发或撤销实例的暴露配置
+     * @param appClient 查询网关监听器状态
+     * @param guard 检查网关暴露功能是否可用
+     * @param ownership 复核实例归属
+     * @param productHandlers 以产品编码为键的端点规则和鉴权提示处理器
+     */
     public MiddlewareExposeService(PlatformMiddlewareInstanceMapper instances, PlatformMiddlewareExposeMapper rows,
                                    IngressPortService ports, IngressListenerSync listeners,
                                    NodePortAllocator nodePorts, K8sMiddlewareClient client,

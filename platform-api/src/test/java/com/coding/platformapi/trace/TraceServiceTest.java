@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
+import org.springframework.dao.DataAccessResourceFailureException;
 
 import java.util.List;
 
@@ -181,7 +182,7 @@ class TraceServiceTest {
     void allocationRowsOfDeletedClustersAreSkipped() {
         when(allocations.listActiveByTenant("t1")).thenReturn(List.of(
                 alloc("t1", "gone", "dead-ns"), alloc("t1", "c1", "movie-ns")));
-        when(clusters.requireName("gone")).thenThrow(new RuntimeException("cluster deleted"));
+        when(clusters.requireName("gone")).thenThrow(new CloudPlatformException(EnumResponseType.CLUSTER_NOT_EXIST));
         when(clusters.requireName("c1")).thenReturn("coding-cluster");
         when(tempo.search(any(), anyList())).thenReturn(List.of());
 
@@ -191,6 +192,44 @@ class TraceServiceTest {
         ArgumentCaptor<List<TraceScope>> scopes = ArgumentCaptor.forClass(List.class);
         verify(tempo).search(any(), scopes.capture());
         assertThat(scopes.getValue()).containsExactly(new TraceScope("coding-cluster", "movie-ns", "alloc-movie-ns"));
+    }
+
+    /** 仅跳过明确不存在的集群。全部分配失效时不能用空范围查询平台数据。 */
+    @Test
+    void deletedClusterAloneDoesNotGivePlatformVisibility() {
+        allocation("t1", "gone", "dead-ns");
+        when(clusters.requireName("gone")).thenThrow(new CloudPlatformException(EnumResponseType.CLUSTER_NOT_EXIST));
+
+        assertThatThrownBy(() -> svc.search(new TraceSearchRequest(), "t1"))
+                .isInstanceOfSatisfying(CloudPlatformException.class, error ->
+                        assertThat(error.getCode()).isEqualTo(EnumResponseType.NAMESPACE_NOT_ACCESSIBLE.getCode()));
+        verifyNoInteractions(tempo);
+    }
+
+    /** 先取到部分分配后数据库失败，也必须在访问 Tempo 前终止，不能返回缺少集群的结果。 */
+    @Test
+    void databaseOutageDoesNotSilentlyNarrowTraceScope() {
+        when(allocations.listActiveByTenant("t1")).thenReturn(List.of(
+                alloc("t1", "c1", "movie-ns"), alloc("t1", "c2", "order-ns")));
+        when(clusters.requireName("c1")).thenReturn("coding-cluster");
+        DataAccessResourceFailureException failure = new DataAccessResourceFailureException("cluster read failed");
+        when(clusters.requireName("c2")).thenThrow(failure);
+
+        assertThatThrownBy(() -> svc.search(new TraceSearchRequest(), "t1")).isSameAs(failure);
+        assertThatThrownBy(() -> svc.get("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "t1")).isSameAs(failure);
+        assertThatThrownBy(() -> svc.serviceNames(null, null, 1L, 2L, null, "t1")).isSameAs(failure);
+        verifyNoInteractions(tempo);
+    }
+
+    /** 其他平台异常即使提示文本相同，也应保留原错误码。 */
+    @Test
+    void onlyClusterNotExistIsSkippable() {
+        allocation("t1", "c1", "movie-ns");
+        CloudPlatformException failure = new CloudPlatformException(EnumResponseType.ERROR, "集群不存在");
+        when(clusters.requireName("c1")).thenThrow(failure);
+
+        assertThatThrownBy(() -> svc.search(new TraceSearchRequest(), "t1")).isSameAs(failure);
+        verifyNoInteractions(tempo);
     }
 
     @Test

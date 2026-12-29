@@ -36,7 +36,12 @@ public class PlatformAuthApplication {
     }
 
 
-    // 每次选择密钥时通过 JwkService 从数据库加载密钥列表，再按调用方提供的选择器筛选。
+    /**
+     * 每次选择密钥时重新从数据库加载能够解析的 JWK，再由调用方的选择器筛选。
+     *
+     * @param jwkService 读取并解析服务端密钥记录的服务
+     * @return 按本次查询条件返回匹配密钥的 JWK 数据源
+     */
     @Bean
     public JWKSource<SecurityContext> jwkSource(JwkService jwkService) {
         return (jwkSelector, securityContext) -> {

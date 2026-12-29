@@ -49,6 +49,13 @@ public class StorageClassService {
      * @param warning 存储类检查警告
      */
     public record Option(String name, boolean isDefault, String unavailableReason, String warning) {
+        /**
+         * 构建不带降级提醒的存储类选项。默认标记与不可用原因分别保留。
+         *
+         * @param name 存储类名称
+         * @param isDefault 是否为默认存储类
+         * @param unavailableReason 阻止选择该存储类的原因，无阻断项时为空
+         */
         public Option(String name, boolean isDefault, String unavailableReason) {
             this(name, isDefault, unavailableReason, null);
         }

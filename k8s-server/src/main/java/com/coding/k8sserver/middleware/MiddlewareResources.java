@@ -9,12 +9,15 @@ import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.api.model.SecretBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
+import lombok.extern.slf4j.Slf4j;
 
 import java.util.Map;
 import java.util.Objects;
 
 /** 实例资源写入、删除与就绪判断，所有操作使用调用方已选定的集群客户端。 */
+@Slf4j
 final class MiddlewareResources {
     private MiddlewareResources() {
     }
@@ -60,32 +63,49 @@ final class MiddlewareResources {
         client.secrets().inNamespace(namespace).resource(builder.build()).createOrReplace();
     }
 
-    static void deleteSecretQuietly(KubernetesClient client, String namespace, String name) {
-        try {
-            client.secrets().inNamespace(namespace).withName(name).delete();
-        } catch (RuntimeException ignored) {
-            // 清理是尽力而为：Secret 不存在或已删都不影响主流程
-        }
+    /** 回滚时保留原异常，主动删除时由调用方汇总凭据的清理结果。 */
+    static boolean deleteSecretQuietly(KubernetesClient client, String namespace, String name) {
+        return tryDelete("Secret", () -> client.secrets().inNamespace(namespace).withName(name).delete());
     }
 
-    /** 仅用于创建补偿和附属资源清理。删除实例的主资源时必须向调用方报告失败。 */
-    static void deleteQuietly(KubernetesClient client, CustomResourceDefinitionContext crd,
-                                      String namespace, String name) {
-        try {
-            client.genericKubernetesResources(crd).inNamespace(namespace).withName(name).delete();
-        } catch (RuntimeException ignored) {
-            // 保留既有的尽力清理策略，调用方不据此判断资源是否已经删除。
-        }
+    /** 仅用于创建补偿和附属资源清理。主资源仍按原规则遇到失败就停止。 */
+    static boolean deleteQuietly(KubernetesClient client, CustomResourceDefinitionContext crd,
+                                 String namespace, String name) {
+        return tryDelete(crd.getKind(), () -> client.genericKubernetesResources(crd)
+                .inNamespace(namespace).withName(name).delete());
     }
 
-    static void deleteMetricsResourcesQuietly(KubernetesClient client, String namespace, String name) {
-        // 先撤销采集配置再清除指标 Service，名称与创建阶段一致。
+    /** 先撤销采集配置，再清理 Service。前者失败时仍继续第二步。 */
+    static boolean deleteMetricsResources(KubernetesClient client, String namespace, String name) {
         String resourceName = MetricsResources.resourceName(name);
-        deleteQuietly(client, MetricsResources.SERVICE_MONITOR, namespace, resourceName);
+        boolean monitor = deleteQuietly(client, MetricsResources.SERVICE_MONITOR, namespace, resourceName);
+        boolean service = tryDelete("Service",
+                () -> client.services().inNamespace(namespace).withName(resourceName).delete());
+        return monitor && service;
+    }
+
+    /** 不存在的资源允许重复清理。集群错误可能包含请求、凭据或地址，只记录类型与状态码。 */
+    private static boolean tryDelete(String kind, Runnable deletion) {
         try {
-            client.services().inNamespace(namespace).withName(resourceName).delete();
-        } catch (RuntimeException ignored) {
-            // 采集资源是附属物：删不到（或集群没有该 CRD）都不影响实例删除
+            deletion.run();
+            return true;
+        } catch (KubernetesClientException failure) {
+            if (failure.getCode() == 404) {
+                return true;
+            }
+            log.warn("中间件 {} 清理失败，状态码 {}，异常类型 {}", kind, failure.getCode(),
+                    failure.getClass().getSimpleName());
+        } catch (RuntimeException failure) {
+            log.warn("中间件 {} 清理失败，异常类型 {}", kind, failure.getClass().getSimpleName());
+        }
+        return false;
+    }
+
+    /** 主资源已处理，附属资源仍有未确认项时通知平台保留实例台账供重试。 */
+    static void requireCleanupComplete(boolean complete) {
+        if (!complete) {
+            throw new CloudPlatformException(EnumResponseType.ERROR,
+                    "实例主资源已处理，附属资源清理未完成，请检查集群权限和连接后重试删除");
         }
     }
 

@@ -57,15 +57,15 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
- * 指标业务层：每个方法对应一个接口，**各自拼自己的 sql**（占位符数量/顺序由该条查询自定）、
- * 各自调 {@code client.queryRange}、各自组响应。不抽统一的"拼 SQL + 填参"层——不同查询占位符不同，统一抽象反而写不动。
- * <p>仅保留纯机械转换：{@link #clusterName}（clusterId→名）、{@link #toSeries}（Thanos 行→点序列）。
+ * 按资源范围解析查询条件，调用 Thanos 并将结果转换为指标曲线或即时值。
+ * Pod 和工作负载查询使用集群名与命名空间，节点查询使用采集目标的实例地址。
+ * 网格拓扑和灰度对比还需要按查询返回的标签区分各个工作负载。
  */
 @Slf4j
 @Service
 public class MetricsService implements AutoCloseable {
 
-    /** step（秒）：当前默认 30s；要更大时间宽度时调这里 + 前端预设即可，接口不改。 */
+    /** 区间查询的采样步长，单位为秒。各指标的速率计算窗口由 PromQL 模板单独指定。 */
     private static final int STEP = 15;
 
     private final K8sClusterMapper clusterMapper;
@@ -75,6 +75,13 @@ public class MetricsService implements AutoCloseable {
     private final ThreadPoolExecutor topologyPool;
     private final Duration topologyTimeout;
 
+    /**
+     * 为网格拓扑查询配置 24 个工作线程和 24 个排队位置。每批查询共享 8 秒时限，排队时间计入其中。
+     *
+     * @param clusterMapper 将集群标识解析为指标中的集群名称
+     * @param client 执行 Thanos 指标查询
+     * @param resourceClient 查询工作负载及其关联资源
+     */
     @Autowired
     public MetricsService(K8sClusterMapper clusterMapper, ThanosQueryClient client, K8sClient resourceClient) {
         // 每次六路并发，最多同时执行四组，另容纳四组排队。队列等待计入请求时限。
@@ -99,7 +106,7 @@ public class MetricsService implements AutoCloseable {
         topologyPool.shutdownNow();
     }
 
-    // ===== Pod 维度（占位符：cluster, ns, pod[, 方向]）=====
+    // Pod 指标按集群名、命名空间和 Pod 名选择采样序列。
 
     /** 查询 Pod 的 CPU 指标。 */
     public MetricSeriesResponse podCpu(WorkloadMetricsRequest req) {
@@ -117,7 +124,7 @@ public class MetricsService implements AutoCloseable {
     /** 查询 Pod 网络指标序列。 */
     public MetricSeriesResponse podNetwork(WorkloadMetricsRequest req) {
         String c = clusterName(req.getClusterId());
-        // 本条占位符顺序：direction, cluster, ns, pod；方向 %s = receive|transmit → RX / TX（netns 在 pod 级，container="POD"）
+        // 收发方向由两个指标名区分。两条查询使用相同的 Pod 范围，汇总所有网卡。
         return new MetricSeriesResponse("字节/秒", List.of(
                 toSeries("RX", query(String.format(MetricQuery.POD_NETWORK_RECEIVE.sql(), c, AppMonitorQueries.literal(req.getNamespace()), AppMonitorQueries.literal(req.getName())), req)),
                 toSeries("TX", query(String.format(MetricQuery.POD_NETWORK_TRANSMIT.sql(), c, AppMonitorQueries.literal(req.getNamespace()), AppMonitorQueries.literal(req.getName())), req))));
@@ -126,16 +133,22 @@ public class MetricsService implements AutoCloseable {
     /** 查询 Pod 磁盘指标序列。 */
     public MetricSeriesResponse podDisk(WorkloadMetricsRequest req) {
         String c = clusterName(req.getClusterId());
-        // 本条占位符顺序：direction, cluster, ns, pod；方向 %s = reads|writes → 读 / 写
+        // 读写查询分别使用对应的文件系统计数器，保留设备过滤条件。
         return new MetricSeriesResponse("字节/秒", List.of(
                 toSeries("读", query(String.format(MetricQuery.POD_DISK_READ.sql(),  c, AppMonitorQueries.literal(req.getNamespace()), AppMonitorQueries.literal(req.getName())), req)),
                 toSeries("写", query(String.format(MetricQuery.POD_DISK_WRITE.sql(),  c, AppMonitorQueries.literal(req.getNamespace()), AppMonitorQueries.literal(req.getName())), req))));
     }
 
-    // ===== 工作负载维度（占位符 = owner_kind, owner_name[正则]；网络/磁盘再前置一个方向）=====
-    // pod 归并到工作负载靠 kube_pod_owner。Deployment 的 pod 实际归 ReplicaSet 管，不能直接按
-    // owner_kind=Deployment 查——resolveOwner 先列出其名下 RS，把 RS 名拼成 owner_name 正则。
+    // 工作负载的 CPU、内存、网络和磁盘查询共用 Pod 属主条件。
+    // Deployment 通过 ReplicaSet 管理 Pod，查询前先按选择器找出对应的 ReplicaSet 名称。
 
+    /**
+     * 按 Pod 的直接属主聚合工作负载的 CPU 用量。Deployment 先按标签选择器查找 ReplicaSet，再按其名称匹配。
+     *
+     * @param req 目标集群、命名空间、工作负载和查询时段
+     * @return 以核为单位的 CPU 用量时间序列
+     * @throws CloudPlatformException 目标集群不存在或已删除
+     */
     public MetricSeriesResponse workloadCpu(WorkloadMetricsRequest req) {
         Owner o = resolveOwner(req);
         String sql = workloadSql(MetricQuery.WORKLOAD_CPU_USED, req, o);
@@ -152,7 +165,7 @@ public class MetricsService implements AutoCloseable {
     /** 查询工作负载网络指标序列。 */
     public MetricSeriesResponse workloadNetwork(WorkloadMetricsRequest req) {
         Owner o = resolveOwner(req);
-        // 方向 %s = receive|transmit（netns 在 pod 级，container="POD"），后两位 owner_kind/owner_name
+        // 接收与发送查询复用同一组直接属主，避免对同一个 Deployment 重复查询 ReplicaSet。
         String rx = workloadSql(MetricQuery.WORKLOAD_NETWORK_RECEIVE, req, o);
         String tx = workloadSql(MetricQuery.WORKLOAD_NETWORK_TRANSMIT, req, o);
         return new MetricSeriesResponse("字节/秒", List.of(
@@ -171,8 +184,19 @@ public class MetricsService implements AutoCloseable {
     }
 
     // ===== 中间件实例维度（%s = clusterName, namespace, pod 名正则）=====
-    // 一个实例可能由多个工作负载组成（ES+Kibana、Redis 哨兵两个 CR、Kafka 的 StrimziPodSet），
-    // 按 owner 归并覆盖不全，改由调用方给「该实例全部 Pod 名」拼成的正则。
+    /**
+     * 同一实例可能包含多个工作负载，例如 Elasticsearch 和 Kibana。按单一属主聚合会漏掉部分 Pod，
+     * 因此使用调用方提供的 Pod 名称正则汇总整个实例的资源用量。
+     * 业务指标由调用方按产品定义另行查询。
+     *
+     * @param clusterId 实例所在集群的标识
+     * @param namespace 实例所在的命名空间
+     * @param podRegex 匹配该实例全部目标 Pod 的名称正则表达式
+     * @param start 查询起点，Unix 时间戳，单位为秒
+     * @param end 查询终点，Unix 时间戳，单位为秒
+     * @return CPU、内存、网络和磁盘指标，业务指标列表为空
+     * @throws CloudPlatformException 目标集群不存在或已删除
+     */
     public MiddlewareMetricsResponse middlewareInstance(
             String clusterId, String namespace, String podRegex, long start, long end) {
         String c = clusterName(clusterId);
@@ -335,6 +359,13 @@ public class MetricsService implements AutoCloseable {
     // 集群概览的「实时 used」口径。used 不碰 K8s 列表 —— 集群概览的 allocatable/allocated 来自
     // k8s-core 聚合快照，used 来自 Thanos，两个平面在展示层拼成三口径（spec §5.4）。
 
+    /**
+     * 按集群汇总 Thanos 中的 CPU 实际用量。可分配量和已分配量由集群概览另行获取。
+     *
+     * @param req 目标集群和查询时段
+     * @return 以核为单位的 CPU 实际用量时间序列
+     * @throws CloudPlatformException 目标集群不存在或已删除
+     */
     public MetricSeriesResponse clusterCpu(ClusterMetricsRequest req) {
         String sql = String.format(MetricQuery.CLUSTER_CPU_USED.sql(), clusterName(req.getClusterId()));
         return new MetricSeriesResponse("核", List.of(toSeries("用量", queryCluster(sql, req))));
@@ -548,7 +579,7 @@ public class MetricsService implements AutoCloseable {
             // 5xx 查询失败不能按零错误率处理。
             CompletableFuture<List<PromResult<MeshErrorLabels>>> errors = batch.required(() -> client.topology(
                     MetricQuery.MESH_TOPOLOGY_ERRORS.sql().formatted(cluster, filters, span), MeshErrorLabels.class));
-            // 采集状态按集群查询，租户范围由客户端在发送前补充。
+            // 平台查集群的 istio_build，租户请求由客户端改查两端均属于该租户的流量序列。
             CompletableFuture<List<PromResult<MetricLabels>>> sentinel = batch.required(() -> client.topology(
                     MetricQuery.MESH_TOPOLOGY_SCRAPED.sql().formatted(cluster), MetricLabels.class));
             // 延迟、L4 与 waypoint 缺失时仍保留可用的调用关系，缺少 P95 时不填零。
@@ -656,7 +687,7 @@ public class MetricsService implements AutoCloseable {
         }
     }
 
-    /** Deployment 管的 Pod 名 = {@code <工作负载>-<pod-template-hash>-<5 位随机>}；waypoint 都是 Deployment。 */
+    /** 仅识别符合 Deployment Pod 命名格式的后缀，用于从 waypoint Pod 名提取工作负载名。 */
     private static final Pattern DEPLOYMENT_POD_SUFFIX =
             Pattern.compile("-[a-z0-9]{1,10}-[a-z0-9]{5}$");
 
@@ -806,7 +837,7 @@ public class MetricsService implements AutoCloseable {
         return (Double.isNaN(v) || Double.isInfinite(v)) ? null : v;
     }
 
-    // ===== 工作负载 pod-owner 解析（CPU/MEMORY/NETWORK 共用：Deployment→ReplicaSet 归并）=====
+    // CPU、内存、网络和磁盘查询均按 Pod 的直接属主聚合。
 
     /** kube_pod_owner 查询参数：owner_kind + owner_name 正则。 */
     private String workloadSql(MetricQuery query, WorkloadMetricsRequest req, Owner owner) {
@@ -824,12 +855,8 @@ public class MetricsService implements AutoCloseable {
     private record Owner(String kind, String nameRegex) { }
 
     /**
-     * 解析工作负载的 pod-owner：
-     * <ul>
-     *   <li>Deployment：pod 实际归其 ReplicaSet 管（owner_kind=ReplicaSet），先列出该 Deployment
-     *       名下所有 RS，把 RS 名用 '|' 拼成 owner_name 正则；</li>
-     *   <li>StatefulSet / DaemonSet：pod 直接归其所有，owner_kind=PascalCase(kind)、owner_name=工作负载名。</li>
-     * </ul>
+     * 根据工作负载类型确定 {@code kube_pod_owner} 的匹配条件。
+     * Deployment 按其 ReplicaSet 名称匹配，StatefulSet 和 DaemonSet 直接使用自身名称。
      */
     private Owner resolveOwner(WorkloadMetricsRequest req) {
         String kind = pascalKind(req.getKind());
@@ -853,8 +880,8 @@ public class MetricsService implements AutoCloseable {
     }
 
     /**
-     * 列出该 Deployment 名下所有 ReplicaSet，名字用 '|' 拼成 owner_name 正则。
-     * 查不到时退回 deploy 名（正则仍合法，查询返回空序列而非报错）。
+     * 用 Deployment 的标签选择器查询 ReplicaSet，将非空名称拼成属主名称正则。
+     * 未取得有效名称时，沿用 Deployment 名称作为 ReplicaSet 的匹配条件。
      */
     private String listReplicaSetNames(WorkloadMetricsRequest req) {
         WorkloadDTO d = new WorkloadDTO();
@@ -882,30 +909,30 @@ public class MetricsService implements AutoCloseable {
         return StringUtils.hasText(regex) ? regex : req.getName();
     }
 
-    // ===== 底层机械调用 / 转换（不含"拼哪条 SQL、怎么填参"的业务逻辑）=====
-
-    /** 执行一条已拼好的 sql（固定 step + 空标签类型）。 */
+    /** 使用请求的时间范围和固定采样步长查询 Pod 或工作负载的汇总序列。 */
     private List<PromResult<MetricLabels>> query(String sql, WorkloadMetricsRequest req) {
         return client.queryRange(sql, req.getStart(), req.getEnd(), STEP, MetricLabels.class);
     }
 
-    /** clusterId → 人类可读集群名（= cluster_name 标签值）。 */
-    // ===== 入口灰度对比（即时查询，按 destination_service_name 拆两列）=====
-
-    /**
-     * stable / canary 两个 Service 的网关侧指标即时值。外层 key {@code stable} / {@code canary}；
-     * 内层 HTTP 为 rps / errorRate / p50 / p99，TCP 为 cps / bytes；查不到（含 NaN、总量为 0 的错误率）为 null。
-     */
-    /** 灰度指标来源：经 waypoint 的集群内调用 */
+    /** 灰度对比中经 waypoint 转发的集群内请求所用的 reporter。 */
     public static final String REPORTER_WAYPOINT = "waypoint";
-    /** 灰度指标来源：网关进来的（本集群 ambient 下只有网关以 source 身份上报） */
+    /** 灰度对比中网关流量使用的 reporter。 */
     public static final String REPORTER_GATEWAY = "source";
 
     /**
-     * 对比灰度发布的指标数据。
+     * 按目标工作负载对比稳定版与灰度版的即时指标。同一 Service 转发到两个版本时仍能分别统计。
+     * HTTP 返回请求速率、错误率和 P50、P99 延迟，TCP 返回新建连接速率和收发字节速率。
+     * 请求速率缺失或为零时错误率为空，有请求但没有 5xx 序列时错误率为零。
      *
      * @param clusterId 目标集群标识
-     * @param namespace 资源所属的命名空间
+     * @param namespace 两个版本所在的命名空间
+     * @param stableSvc 稳定版目标工作负载名称
+     * @param canarySvc 灰度版目标工作负载名称
+     * @param window 计算指标速率的时间窗口
+     * @param tcp 是否查询 TCP 指标
+     * @param reporter 区分集群内与网关流量的上报来源
+     * @return 以 {@code stable} 和 {@code canary} 为键的两组指标
+     * @throws CloudPlatformException 目标集群不存在或已删除
      */
     public Map<String, Map<String, Double>> canaryCompare(String clusterId, String namespace, String stableSvc,
                                                           String canarySvc, String window, boolean tcp,
@@ -945,6 +972,7 @@ public class MetricsService implements AutoCloseable {
         return out;
     }
 
+    /** 将同一目标工作负载的有效样本相加，忽略缺少工作负载标签的序列。 */
     private Map<String, Double> byService(List<PromResult<DestinationWorkloadLabels>> rows) {
         Map<String, Double> out = new HashMap<>();
         for (PromResult<DestinationWorkloadLabels> r
@@ -957,6 +985,7 @@ public class MetricsService implements AutoCloseable {
         return out;
     }
 
+    /** 将集群标识转换为指标中的 {@code cluster_name} 标签值。 */
     private String clusterName(String clusterId) {
         K8sCluster c = clusterMapper.selectByPrimaryKey(clusterId);
         if (c == null || c.getDeletedAt() != null) {

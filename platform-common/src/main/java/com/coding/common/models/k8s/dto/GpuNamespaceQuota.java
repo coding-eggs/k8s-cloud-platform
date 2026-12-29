@@ -61,9 +61,30 @@ public final class GpuNamespaceQuota {
             @Schema(description = "可分配量") Long allocatable,
             @Schema(description = "GPU 型号") String product,
             @Schema(description = "标称显存容量（GB）") Long nominalGb) {
+        /**
+         * 分别保留命名空间配额余量和集群可分配量，省略 GPU 型号和标称显存。
+         *
+         * @param specId GPU 规格标识
+         * @param resourceKey 该规格对应的配额资源键
+         * @param mode 该规格的配额模式或状态
+         * @param hard 命名空间配额上限
+         * @param used 命名空间已用配额
+         * @param remaining 命名空间剩余配额
+         * @param allocatable 集群内该规格的可分配量
+         */
         public Row(String specId, String resourceKey, String mode, Long hard, Long used, Long remaining, Long allocatable) {
             this(specId, resourceKey, mode, hard, used, remaining, allocatable, null, null);
         }
+        /**
+         * 仅记录命名空间配额，集群可分配量、GPU 型号和标称显存均留空。
+         *
+         * @param specId GPU 规格标识
+         * @param resourceKey 该规格对应的配额资源键
+         * @param mode 该规格的配额模式或状态
+         * @param hard 命名空间配额上限
+         * @param used 命名空间已用配额
+         * @param remaining 命名空间剩余配额
+         */
         public Row(String specId, String resourceKey, String mode, Long hard, Long used, Long remaining) {
             this(specId, resourceKey, mode, hard, used, remaining, null);
         }

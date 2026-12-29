@@ -6,21 +6,20 @@ import org.springframework.security.oauth2.server.authorization.client.Registere
 import org.springframework.util.StringUtils;
 
 /**
- * token 里写哪些自定义 claim，按客户端类别分三种（spec §4.3）。
- *
- * <ul>
- *   <li>{@link Kind#PLATFORM_USER} —— 内置客户端 + 用户：照旧写 {@code data}（平台角色、租户上下文…），
- *       资源服务靠它鉴权。</li>
- *   <li>{@link Kind#EXTERNAL_USER} —— 外部客户端 + 用户：只给 {@code sub} + {@code name}（显示名）。
- *       平台内部信息不外泄；没有 {@code data} 的 token 在平台资源服务也过不了 aud。</li>
- *   <li>{@link Kind#NO_USER} —— client_credentials：principal 是客户端本身，不查用户、不写任何自定义 claim。
- *       旧实现在这里无条件强转 {@code User}，会直接 500。</li>
- * </ul>
+ * 令牌签发时，先按认证主体类型判断是否有登录用户，再按客户端是否内置选择用户声明。
+ * 客户端的签名和加密设置独立于用户分类，由编码器处理。
  */
 public final class TokenClaimsPolicy {
 
-    /** 区分签发令牌时所用的身份类别。 */
-    public enum Kind { PLATFORM_USER, EXTERNAL_USER, NO_USER }
+    /** 根据客户端和认证主体选择用户声明的写入范围。 */
+    public enum Kind {
+        /** 内置客户端的登录用户，签发时写入平台用户信息和适用的租户上下文。 */
+        PLATFORM_USER,
+        /** 外部客户端的登录用户，额外提供显示名，不写入平台角色、租户和权限信息。 */
+        EXTERNAL_USER,
+        /** 认证主体未使用 Spring Security 的 {@code User} 类型，跳过用户查询和用户声明填充。 */
+        NO_USER
+    }
 
     private TokenClaimsPolicy() {
     }

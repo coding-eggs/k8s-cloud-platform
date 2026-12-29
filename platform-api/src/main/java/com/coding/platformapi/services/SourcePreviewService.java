@@ -46,6 +46,7 @@ import tools.jackson.databind.json.JsonMapper;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.net.Proxy;
 import java.net.ProxySelector;
 import java.net.URL;
@@ -55,6 +56,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
@@ -117,6 +119,16 @@ public class SourcePreviewService {
     /** 一次最多回多少条文件变更（多的只算总数，界面标「另有 N 个未显示」）。 */
     private final int maxFiles;
 
+    /**
+     * 配置源码预览的 Git 访问限制，同时设置 JGit 进程内共享的 HTTP 连接工厂。
+     * 连接工厂按平台出站策略为每个目标选择代理。
+     *
+     * @param credentials 按流水线连接和租户身份解析 Git 凭据
+     * @param runMapper 查找最近成功的运行作为差异比较基线
+     * @param proxy 为 Git HTTP 请求选择代理或直连
+     * @param timeoutMs Git 访问超时，输入毫秒，转换为整秒后至少为 5 秒
+     * @param maxFiles 差异清单最多展示的文件数，最小为 1
+     */
     public SourcePreviewService(CredentialService credentials,
                                 PlatformPipelineRunMapper runMapper,
                                 OutboundProxy proxy,
@@ -241,9 +253,8 @@ public class SourcePreviewService {
                             "解析出错：" + messageOf(e.getCause() == null ? e : e.getCause()));
                 }
                 if (dto.error() != null) {
-                    // 这一条**必须打**：失败只回给前端的话，运维在日志里看不到任何痕迹
-                    log.warn("解析 git 节点源码失败：pipeline={} node={} repo={} err={}",
-                            pipelineId, dto.nodeId(), dto.repo(), dto.error());
+                    // 返回给调用方的错误可能带有远端地址和连接信息，日志只标识本次解析中的节点顺序。
+                    log.warn("解析 git 节点源码失败，当前为第 {} 个 Git 节点", i + 1);
                 }
                 out.add(dto);
             }
@@ -259,7 +270,7 @@ public class SourcePreviewService {
                     pins, false);
             return sources.isEmpty() ? null : JSON.writeValueAsString(sources);
         } catch (RuntimeException e) {
-            log.warn("解析流水线源码信息失败（本次运行不记录 commit）：{}", e.toString());
+            log.warn("解析流水线源码信息失败，本次运行不记录提交，异常类型 {}", e.getClass().getSimpleName());
             return null;
         }
     }
@@ -537,7 +548,7 @@ public class SourcePreviewService {
             try {
                 recent = runMapper.listRecentSucceeded(pipelineId, RECENT_RUNS);
             } catch (RuntimeException e) {
-                log.warn("取最近成功运行失败（基线留空）：{}", e.toString());
+                log.warn("取最近成功运行失败，跳过历史基线，异常类型 {}", e.getClass().getSimpleName());
                 recent = List.of();
             }
             for (PlatformPipelineRun run : recent) {
@@ -643,7 +654,7 @@ public class SourcePreviewService {
                             firstParentOf(git.getRepository(), commit));
                 }
             } catch (Exception e) {
-                log.info("浅取提交信息失败（不影响运行）：{} {}", sha, e.toString());
+                log.info("浅取提交信息失败（不影响运行），异常类型 {}", e.getClass().getSimpleName());
                 return null;
             }
         }
@@ -732,7 +743,7 @@ public class SourcePreviewService {
                         .map(line -> line.substring("parent ".length()).trim())
                         .orElse(null);
             } catch (Exception e) {
-                log.info("读父提交失败（基线退回上次成功运行）：{}", e.toString());
+                log.info("读父提交失败，基线退回上次成功运行，异常类型 {}", e.getClass().getSimpleName());
                 return null;
             }
         }
@@ -803,8 +814,9 @@ public class SourcePreviewService {
         public void close() {
             try {
                 git.close();
-            } catch (RuntimeException ignore) {
-                // 关不掉也照删目录
+            } catch (RuntimeException failure) {
+                // JGit 异常可能带远端地址。关闭失败仍需尝试清理本次临时仓库。
+                log.warn("关闭源码预览仓库失败，异常类型 {}", failure.getClass().getSimpleName());
             }
             deleteQuietly(dir);
         }
@@ -873,16 +885,22 @@ public class SourcePreviewService {
         if (dir == null) {
             return;
         }
+        Map<String, Integer> failures = new LinkedHashMap<>();
         try (Stream<Path> walk = Files.walk(dir)) {
             walk.sorted(Comparator.reverseOrder()).forEach(p -> {
                 try {
                     Files.deleteIfExists(p);
-                } catch (IOException ignore) {
-                    // 临时目录残留不影响正确性；下次系统清理会带走
+                } catch (IOException | SecurityException failure) {
+                    // 继续清理其余文件，同一仓库按类型汇总，避免逐文件打印路径或大量重复日志。
+                    failures.merge(failure.getClass().getSimpleName(), 1, Integer::sum);
                 }
             });
-        } catch (IOException ignore) {
-            // 同上
+        } catch (IOException | UncheckedIOException | SecurityException failure) {
+            // 目录遍历会延迟读取文件，失败时保留原预览结果，不输出工作目录。
+            log.warn("遍历源码预览临时目录失败，异常类型 {}", failure.getClass().getSimpleName());
+        }
+        if (!failures.isEmpty()) {
+            log.warn("清理源码预览临时文件失败，各异常类型计数 {}", failures);
         }
     }
 

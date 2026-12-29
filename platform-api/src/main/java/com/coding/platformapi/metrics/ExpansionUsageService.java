@@ -34,8 +34,14 @@ public class ExpansionUsageService {
     private final NamespaceStatService stats;
     private final ThanosQueryClient thanos;
 
-    /** 区分当前用量和历史用量。 */
-    public enum Part { CURRENT, HISTORY }
+    /** 扩容申请中用于对比实际资源用量的数据来源。 */
+    public enum Part {
+        /** 按当前分配记录读取命名空间的用量快照和采样时间。 */
+        CURRENT,
+        /** 从 Thanos 汇总近七天的用量，仅采用采样窗口落在本次分配期间的数据。 */
+        HISTORY
+    }
+
     /**
      * 申请内容与实际资源用量的对照。
      *

@@ -24,11 +24,28 @@ public record VolumeSnapshotCapability(
         @Schema(description = "卷快照能力检查警告") String warning,
         @Schema(description = "即使不能新建快照，也可能仍可查看和清理已有快照") boolean snapshotApiAvailable) {
 
+    /**
+     * 仅在原因为 {@code NO_CRD} 时将快照 API 标为不可用。缺少匹配的驱动组合只影响新建快照的能力判定。
+     *
+     * @param available 是否有可用于创建快照的驱动组合
+     * @param reason 不可用原因，可为 {@code null}
+     * @param classes 卷快照类候选
+     * @param storageClasses 存储类及其匹配的快照类
+     * @param warning 快照能力检查中的提示信息
+     */
     public VolumeSnapshotCapability(boolean available, String reason, List<VolumeSnapshotClassOptionDTO> classes,
                                     List<StorageClassEntry> storageClasses, String warning) {
         this(available, reason, classes, storageClasses, warning, !NO_CRD.equals(reason));
     }
 
+    /**
+     * 构建不带警告的快照能力结果，仍根据 {@code NO_CRD} 单独判断快照 API 的可用性。
+     *
+     * @param available 是否有可用于创建快照的驱动组合
+     * @param reason 不可用原因，可为 {@code null}
+     * @param classes 卷快照类候选
+     * @param storageClasses 存储类及其匹配的快照类
+     */
     public VolumeSnapshotCapability(boolean available, String reason, List<VolumeSnapshotClassOptionDTO> classes,
                                     List<StorageClassEntry> storageClasses) {
         this(available, reason, classes, storageClasses, null);

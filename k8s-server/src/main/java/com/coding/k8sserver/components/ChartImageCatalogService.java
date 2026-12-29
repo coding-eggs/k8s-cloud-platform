@@ -7,6 +7,7 @@ import com.coding.common.models.image.ImageReference;
 import com.coding.common.models.k8s.dto.ImageListItemDTO;
 import com.coding.common.models.k8s.dto.LonghornPlan;
 import com.coding.k8sserver.helm.ChartBundle;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.dataformat.yaml.YAMLMapper;
@@ -28,6 +29,7 @@ import java.util.stream.Stream;
  * <p>普通组件与 {@link ChartImageOverlay} 共用 {@link ImageCatalog}。GPU Operator 使用与同步脚本
  * 共用的精确镜像清单，包含按节点操作系统选择的驱动标签。Harbor 组件自身排除。
  */
+@Slf4j
 @Component
 public class ChartImageCatalogService {
 
@@ -99,8 +101,10 @@ public class ChartImageCatalogService {
                                         : ImageReference.parse(image).mirror(host, project);
                                 out.add(new ImageListItemDTO(chart, image, mirrored));
                             }
-                        } catch (Exception ignored) {
-                            // 单个 values.yaml 解析失败不影响整份清单
+                        } catch (Exception failure) {
+                            // 只记录内置清单相对位置。配置、镜像地址及解析器原始错误均可能含凭据。
+                            log.warn("读取 Chart 镜像清单失败，已跳过 {}，异常类型 {}",
+                                    chart, failure.getClass().getSimpleName());
                         }
                     });
         } catch (IOException e) {

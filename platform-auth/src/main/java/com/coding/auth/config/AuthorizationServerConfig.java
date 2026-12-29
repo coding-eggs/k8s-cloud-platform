@@ -224,6 +224,12 @@ public class AuthorizationServerConfig {
     }
 
 
+    /**
+     * 为授权服务器的注册客户端、授权记录和授权同意记录提供共用的 JDBC 访问模板。
+     *
+     * @param dataSource 授权服务器使用的数据源
+     * @return 供授权服务器各 JDBC 存储组件使用的模板
+     */
     @Bean
     public JdbcTemplate jdbcTemplate(DataSource dataSource) {
         return new JdbcTemplate(dataSource);
@@ -339,7 +345,13 @@ public class AuthorizationServerConfig {
                 .build());
     }
 
-    //不自定义 jwe 不需要自定义JwtEncoder
+    /**
+     * 按客户端配置签名，签名载荷中排除内部客户端设置。令牌类型为 {@code JWE} 时再加密签名结果。
+     *
+     * @param jwkSource 未使用客户端 HMAC 密钥时，按签名算法和用途选择服务端密钥
+     * @param jweEncoder 按客户端设置加密已签名令牌的编码器
+     * @return 生成签名令牌或加密令牌的 JWT 编码器
+     */
     @Bean
     public JwtEncoder jwtEncoder(JWKSource<SecurityContext> jwkSource, CustomJweEncoder jweEncoder) {
         return parameters -> {

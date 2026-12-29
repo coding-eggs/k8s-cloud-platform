@@ -24,6 +24,14 @@ public record NamespaceRecoveryPreview(
         @Schema(description = "端点信息") List<String> endpoints,
         @Schema(description = "资源归属警告") List<String> ownershipWarnings,
         @Schema(description = "回收涉及的资源") Map<String,List<String>> resources) {
+    /**
+     * 仅用命名空间和负载信息生成回收预览，端点、归属警告和分类资源清单均为空集合。
+     *
+     * @param uid 待回收命名空间的 UID
+     * @param pods 当前 Pod 数量
+     * @param volumes 预览中的存储卷信息
+     * @param workloads 预览中的工作负载信息
+     */
     public NamespaceRecoveryPreview(String uid, int pods, List<String> volumes, List<String> workloads) {
         this(uid, pods, volumes, workloads, List.of(), List.of(), Map.of());
     }

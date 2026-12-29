@@ -10,6 +10,7 @@ import io.fabric8.kubernetes.api.model.Quantity;
 import io.fabric8.kubernetes.api.model.apps.DaemonSet;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
+import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -20,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 
 /** 从 Pod 的资源请求和绑定信息汇总 GPU 使用情况。 */
+@Slf4j
 final class GpuPodInventory {
     private GpuPodInventory() {}
 
@@ -101,8 +103,11 @@ final class GpuPodInventory {
         }
         try {
             observeOperands(candidates, client.apps().daemonSets().inAnyNamespace().list().getItems(), stats);
-        } catch (KubernetesClientException ignored) {
-            // Operand evidence is optional for the inventory endpoint.
+        } catch (KubernetesClientException failure) {
+            // 缺少可选权限或对象时仍返回已有盘点结果，其他故障只记录状态码。
+            if (failure.getCode() != 403 && failure.getCode() != 404) {
+                log.warn("读取 GPU 驱动 DaemonSet 失败，状态码 {}", failure.getCode());
+            }
         }
     }
 

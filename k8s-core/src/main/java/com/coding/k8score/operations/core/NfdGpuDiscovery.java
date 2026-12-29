@@ -8,6 +8,7 @@ import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
+import lombok.extern.slf4j.Slf4j;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -15,6 +16,7 @@ import java.util.Objects;
 import java.util.Set;
 
 /** Confirm hardware from the NFD worker's PCI inventory when the node labels alone are inconclusive. */
+@Slf4j
 final class NfdGpuDiscovery {
     private static final CustomResourceDefinitionContext FEATURES = new CustomResourceDefinitionContext.Builder()
             .withGroup("nfd.k8s-sigs.io").withVersion("v1alpha1").withKind("NodeFeature")
@@ -80,8 +82,11 @@ final class NfdGpuDiscovery {
                     node.setGpu(null);
                 }
             });
-        } catch (KubernetesClientException ignored) {
-            // Discovery RBAC and CRD are optional; absence of the report is not a negative result.
+        } catch (KubernetesClientException failure) {
+            // NFD 权限和 CRD 均可选。其他读取故障保留诊断，缺少报告不能推断节点没有 GPU。
+            if (failure.getCode() != 403 && failure.getCode() != 404) {
+                log.warn("读取 GPU NodeFeature 报告失败，状态码 {}", failure.getCode());
+            }
         }
     }
 

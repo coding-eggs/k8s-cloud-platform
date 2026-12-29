@@ -39,9 +39,8 @@ import java.util.Date;
  * （若将来有人给 controller 加 {@code @Transactional}，这里就要重新考虑顺序。）
  *
  * <h3>结果语义</h3>
- * 方法正常返回 = {@code SUCCESS}；抛异常 = {@code FAILED}（典型是 {@link CloudPlatformException}，
- * 带上它的业务码与 msg）。异常**原样抛回**，切面不改业务语义。
- * Controller 不吞异常（本仓一个 {@code try} 都没有），所以业务失败在这里看得到。
+ * 方法正常返回记 {@code SUCCESS}，抛异常记 {@code FAILED} 并原样抛回。
+ * 普通审计异常只记脱敏日志。审计 Error 在业务正常返回时继续传播，双重失败时保留原业务异常。
  *
  * <p><b>已知限制</b>：审计记的是「这次请求的成败」，**不等于内部所有改动都回滚了** ——
  * 复合操作里各 Service 方法有各自独立的事务，第 2 个失败时第 1 个可能已提交。
@@ -61,7 +60,14 @@ public class AuditAspect {
 
     private final AuditTargetResolver targetResolver;
 
-    /** 围绕被审计调用采集执行结果与异常信息。 */
+    /**
+     * 在请求的审计上下文内执行一次业务调用并记录结果。
+     *
+     * @param pjp 被审计的 Controller 调用
+     * @param auditable 方法上声明的审计动作和目标
+     * @return 业务方法的原始返回值
+     * @throws Throwable 业务方法的原始异常，或业务正常返回后审计阶段的 Error
+     */
     @Around("@annotation(auditable)")
     public Object around(ProceedingJoinPoint pjp, Auditable auditable) throws Throwable {
         long start = System.currentTimeMillis();
@@ -72,31 +78,47 @@ public class AuditAspect {
             Object result;
             try {
                 result = pjp.proceed();
-            } catch (Throwable t) {
-                recordQuietly(pjp, auditable, AuditResult.FAILED, t, start);
-                throw t;
+            } catch (Throwable businessFailure) {
+                // proceed 允许抛出任意 Throwable。记录失败后原样抛回，保留业务异常的类型和实例。
+                recordOutcome(pjp, auditable, businessFailure, start);
+                throw businessFailure;
             }
-            recordQuietly(pjp, auditable, AuditResult.SUCCESS, null, start);
+            // 成功审计放在业务捕获范围外，审计自己的 Error 不应触发第二次失败审计。
+            recordOutcome(pjp, auditable, null, start);
             return result;
         }
     }
 
-    private void recordQuietly(ProceedingJoinPoint pjp, Auditable auditable,
-                               AuditResult result, Throwable error, long start) {
+    /** 普通审计故障不改变业务结果。仅在业务已经失败时阻止审计 Error 覆盖原异常。 */
+    private void recordOutcome(ProceedingJoinPoint pjp, Auditable auditable, Throwable businessFailure, long start) {
+        AuditResult result = businessFailure == null ? AuditResult.SUCCESS : AuditResult.FAILED;
+        String action = null;
         try {
-            auditRecorder.record(build(pjp, auditable, result, error, start));
-        } catch (Throwable t) {
-            log.error("审计记录失败（已忽略，不影响业务）action={} result={}",
-                    auditable.action(), result, t);
+            // 动作只读取一次，注解解析失败时日志不能再次触发同一异常。
+            action = auditable.action();
+            auditRecorder.record(build(pjp, auditable, action, result, businessFailure, start));
+        } catch (Exception auditFailure) {
+            logFailure(action, result, auditFailure);
+        } catch (Error auditError) {
+            if (businessFailure == null) {
+                throw auditError;
+            }
+            // 不把原始审计错误附加到业务异常，避免上层打印异常链时带出 SQL 或请求内容。
+            logFailure(action, result, auditError);
         }
     }
 
+    private static void logFailure(String action, AuditResult result, Throwable failure) {
+        log.error("审计记录失败 action={} result={} requestId={} type={}",
+                AuditRecorder.actionForLog(action), result, AuditTrail.requestId(), failure.getClass().getName());
+    }
+
     /** 汇总请求、身份、操作目标及执行结果，构建审计记录。 */
-    private PlatformAuditLog build(ProceedingJoinPoint pjp, Auditable auditable,
+    private PlatformAuditLog build(ProceedingJoinPoint pjp, Auditable auditable, String action,
                                    AuditResult result, Throwable error, long start) {
         PlatformAuditLog r = new PlatformAuditLog();
         r.setOccurredAt(new Date());
-        r.setAction(auditable.action());
+        r.setAction(action);
         r.setResult(result.name());
         r.setDurationMs((int) (System.currentTimeMillis() - start));
 
@@ -121,7 +143,7 @@ public class AuditAspect {
         AuditTrail.mode(r, SecurityContextHolder.getContext().getAuthentication(), hat);
         if (error instanceof CloudPlatformException cpe) {
             r.setErrorCode(String.valueOf(cpe.getCode()));
-            r.setErrorMsg(auditable.action().matches("(?i).*(secret|credential|token|password|exec|cert).*")
+            r.setErrorMsg(action.matches("(?i).*(secret|credential|token|password|exec|cert).*")
                     ? "敏感操作失败" : truncate(cpe.getMsg(),512));
         } else if (error != null) {
             r.setErrorMsg(error.getClass().getSimpleName());

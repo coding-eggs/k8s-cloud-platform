@@ -108,6 +108,26 @@ public class AppReleaseExecutor {
 
     private final AppExecutionAuthorization authorization;
 
+    /**
+     * 配置分阶段推进的发布执行器。收尾时通过同一事务更新执行记录、线上版本号和发布状态，
+     * 若执行已取消或被取代，则不切换线上版本。
+     *
+     * @param authorization 复核发布权限并建立执行身份上下文
+     * @param apps 读取应用并更新线上版本及状态
+     * @param releases 读取发布快照并保存渲染结果和发布状态
+     * @param executions 按执行状态和租约条件更新进度
+     * @param resources 记录各发布版本的资源清单和集群对象标识
+     * @param client 向执行面请求渲染、下发、清理和状态查询
+     * @param dependencies 准备跨命名空间的依赖凭据副本
+     * @param credentials 按执行标识读取和清理发布凭据
+     * @param leases 提供执行归属和续租时间
+     * @param precheck 按需获取发布前检查和收尾处理逻辑
+     * @param renderer 按需获取发布渲染器
+     * @param journal 记录各阶段进度和异常
+     * @param transactionManager 管理发布收尾阶段的数据库事务
+     * @param timeoutMinutes 健康检查等待资源就绪的时限，单位为分钟，从执行开始计时
+     * @param audit 记录应用执行审计
+     */
     public AppReleaseExecutor(AppExecutionAuthorization authorization, PlatformApplicationMapper apps,
                               PlatformAppReleaseMapper releases,
                               PlatformAppExecutionMapper executions,

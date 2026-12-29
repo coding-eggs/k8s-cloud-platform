@@ -274,6 +274,14 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
      */
     private final Duration workspaceRetention;
 
+    /**
+     * 配置流水线运行及其工作区。创建或续用工作区 PVC 时，按保留时长计算新的保留截止时间。
+     *
+     * @param client 运行流水线的集群客户端
+     * @param converter 将集群中的运行记录转换为平台视图
+     * @param canvasOps 将运行所用画布渲染为流水线定义
+     * @param workspaceRetention 工作区保留时长，传入 {@code null} 时使用 24 小时
+     */
     public PipelineRunOperations(KubernetesClient client, PipelineRunConverter converter,
                                  PipelineCanvasOperations canvasOps, Duration workspaceRetention) {
         this.client = client;

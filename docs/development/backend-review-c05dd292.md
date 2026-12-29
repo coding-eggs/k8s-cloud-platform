@@ -2,7 +2,7 @@
 
 基线为 `c05dd292`，沿用[首次审查](backend-review.md)的检查口径，并按[项目规范](../../AGENTS.md)和[审查清单](../standards/review.md)补查分层、异常、契约标签及接口文档。首次报告和 CSV 保留原始数据。
 
-**当前进度**　01–06、08–10 已整改，07 按启动初始化例外保留，11–14 继续暂缓表结构调整。[R01 专项清单](backend-review-r01.md)已处理 R01-01 至 R01-29，其中 [R01-05 与 R01-27 合并为中间件重构专项](backend-review-middleware.md)。[两项 GPU 场景测试](backend-review-r01.md#测试场景)保留原结构，[27 项独立风险](backend-review-r01.md#独立风险)已修复。R02–R10 待复核。编号固定，结论和复测结果记入对应讨论清单。优先级表示建议讨论顺序，与手册条款等级分开。不同项可能命中同一位置，不汇总为违规总数。
+**当前进度**　01–06、08–10 已整改，07 按启动初始化例外保留，11–14 继续暂缓表结构调整。[R01 专项清单](backend-review-r01.md)已处理 R01-01 至 R01-29，其中 [R01-05 与 R01-27 合并为中间件重构专项](backend-review-middleware.md)。[两项 GPU 场景测试](backend-review-r01.md#测试场景)保留原结构，[27 项独立风险](backend-review-r01.md#独立风险)已修复。R02、R03 保留现状，[R04 空 catch](#r04-空-catch-复核)、[R05 审计异常](#r05-审计异常)和 [R06 流水线清理事务](#r06-流水线清理事务)已复核并整改，R07–R09 保留基线统计，[R10 客户端列表查询](#r10-客户端列表查询)已整改。编号固定，结论和复测结果记入对应讨论清单。优先级表示建议讨论顺序，与手册条款等级分开。不同项可能命中同一位置，不汇总为违规总数。
 
 ## 01–02 请求异常与响应安全
 
@@ -36,7 +36,7 @@
 
 | 编号 | 基线情况 | 处理决定 |
 |---|---|---|
-| 06 · P2 | ClientAdminService 原有 1 条客户端 ID 查询和 2 条删除语句 | [ClientAdminJdbcRepository](../../platform-auth/src/main/java/com/coding/auth/repository/ClientAdminJdbcRepository.java) 补充框架缺少的列表及删除操作。[ClientAdminService](../../platform-auth/src/main/java/com/coding/auth/service/ClientAdminService.java#L63) 继续用原始框架仓库加载含停用客户端的列表，并在删除前校验内置客户端保护规则 |
+| 06 · P2 | ClientAdminService 原有 1 条客户端 ID 查询和 2 条删除语句 | [ClientAdminJdbcRepository](../../platform-auth/src/main/java/com/coding/auth/repository/ClientAdminJdbcRepository.java) 补充框架缺少的列表及删除操作。[ClientAdminService.delete](../../platform-auth/src/main/java/com/coding/auth/service/ClientAdminService.java#L126) 在删除前校验内置客户端保护规则，列表的后续优化见 [R10](#r10-客户端列表查询) |
 | 07 · P2 | [JwkBootstrap 第 30、41 行](../../platform-auth/src/main/java/com/coding/auth/bootstrap/JwkBootstrap.java#L30)有 2 条启动初始化 SQL | 只对空表初始化，用单条语句写入一对密钥，主键冲突时保留已有记录。启动代码和 SQL 均不变 |
 
 连接级锁 `MysqlIngressNamespaceLock` 依赖同一连接，`MysqlUserAdapter` 管理目标数据库用户。两者单独评估，未计入上述业务和初始化 SQL。
@@ -86,17 +86,70 @@
 | R01 | [方法超过 80 行](backend-review-r01.md) | 29 | 2 | 生产涉及 25 个文件。含声明与注解，排除纯注释行。在 `840a2e61` 复扫数量一致。29 个生产方法已处理，2 个测试方法保留原结构。27 项独立风险已修复，见[独立风险复测](backend-review-r01.md#独立风险复测) |
 | R02 | 超过 120 字符的物理行 | 969 | 756 | 包含文本块与注释，换行前核对字符串内容 |
 | R03 | 通配符导入 | 141 | 188 | 检查静态导入与同名冲突 |
-| R04 | 空 catch | 48 | 4 | 生产 43 处有块内注释。其余见下文，核对是否允许忽略异常 |
-| R05 | 捕获 Throwable | 2 | 0 | [AuditAspect 第 75、88 行](../../platform-common/src/main/java/com/coding/common/audit/AuditAspect.java#L75)，核对审计失败与原业务异常传播 |
-| R06 | 方法级事务未显式指定 rollbackFor | 39 | — | 涉及 20 个文件，按异常类型验证实际回滚行为，避免批量改变事务语义 |
+| R04 | [空 catch](#r04-空-catch-复核) | 48 | 4 | 本轮整改前生产 37 处，处理 15 处，保留生产 22 处和测试 4 处 |
+| R05 | [捕获 Throwable](#r05-审计异常) | 2 | 0 | 业务调用保留 1 处，记录失败后原样抛回。审计阶段仅对普通异常降级，双重失败保留业务异常 |
+| R06 | [方法级事务未显式指定 rollbackFor](#r06-流水线清理事务) | 39 | — | 保留 20 个文件的 39 处事务声明。修复流水线定时清理绕过事务代理的问题，失败日志脱敏 |
 | R07 | 显式 Thread.sleep | — | 8 | 核对是否依赖时序，验证慢环境稳定性 |
 | R08 | 公开方法或构造器无独立 Javadoc | 298 | 37 | 分别含 230、3 个构造器，排除继承契约和简单访问器后复核 |
 | R09 | 枚举成员无独立 Javadoc | 239 | — | 涉及 26 个文件，先检查中文消息、构造参数和行内说明 |
-| R10 | 循环查询风险 | 1 | — | [ClientAdminService 第 64 行](../../platform-auth/src/main/java/com/coding/auth/service/ClientAdminService.java#L64)逐个调用 findById，需用多条数据统计实际查询次数 |
-
-R04 未写块内说明的 5 处见 [PodExecWebSocketHandler 第 433、454 行](../../k8s-server/src/main/java/com/coding/k8sserver/components/PodExecWebSocketHandler.java#L433)、[PodExecRelayHandler 第 284 行](../../platform-api/src/main/java/com/coding/platformapi/components/PodExecRelayHandler.java#L284)、[NamespaceGpuRequests 第 58 行](../../platform-api/src/main/java/com/coding/platformapi/services/NamespaceGpuRequests.java#L58)、[AuditTrail 第 34 行](../../platform-common/src/main/java/com/coding/common/audit/AuditTrail.java#L34)。
+| R10 | [客户端列表查询](#r10-客户端列表查询) | 1 | — | 原实现先查主键，再逐个调用 `findById`。现由管理仓库一次读取全部注册客户端 |
 
 另有 100 处 WARN、3 处 ERROR 日志命中 `getMessage()` 使用模式，与 10 可能重叠。需排除预期降级和已有上层日志。AUTH 测试回调按此前决定保留。同名类型使用全限定名的情况按项目例外处理。
+
+### R04 空 catch 复核
+
+原始基线 `c05dd292` 中，生产代码有 48 处空 `catch`，其中 43 处带块内说明。未写块内说明的 5 处当时分布在 PodExecWebSocketHandler、PodExecRelayHandler、NamespaceGpuRequests 和 AuditTrail。后续复查按当前调用链判断，不根据注释数量认定问题。
+
+在 `7f45e566` 上用 JDK 21 解析七个后端模块的 Java 语法树，按捕获块没有可执行语句统计，生产 37 处、测试 4 处。此次先加测试复现，再处理 15 处。整改后复扫 2,002 个 Java 文件，生产保留 22 处、测试保留原 4 处。
+
+| 场景 | 修复前可复现的行为 | 处理与回归证据 |
+|---|---|---|
+| 租户链路查询 | 集群查询故障被当成集群已删除，可能只查到部分范围 | [TraceService](../../platform-api/src/main/java/com/coding/platformapi/trace/TraceService.java) 只跳过 `CLUSTER_NOT_EXIST`。其他错误在访问 Tempo 前上抛。无有效分配仍拒绝访问。[验证列表、详情和服务名查询](../../platform-api/src/test/java/com/coding/platformapi/trace/TraceServiceTest.java) |
+| 中间件规格回写 | 集群确认后，实例台账写入异常或更新零行仍返回正常成功 | [MiddlewareService](../../platform-api/src/main/java/com/coding/platformapi/services/MiddlewareService.java) 保留 IK、指标和 Kibana 的写入顺序。未确认时按原租户范围回读，只补写一次，仍无法确认则提示核对配置、勿重复提交。操作记录保留集群成功事实和同步提示。[验证丢失回执、权限变化及持续写入失败](../../platform-api/src/test/java/com/coding/platformapi/services/MiddlewareProductContractTest.java) |
+| 中间件附属资源清理 | 删除附属 CR、采集资源或凭据被拒时，实例仍可能被标为已删除 | [清理逻辑](../../k8s-server/src/main/java/com/coding/k8sserver/middleware/MiddlewareResources.java) 接受 404，其他失败汇总后报告。平台保留实例、路由和桶供重试，卷和凭据仍遵循 `keepPvc`。创建失败补偿保留原异常。[Operator 回归](../../k8s-server/src/test/java/com/coding/k8sserver/middleware/OperatorLifecycleTest.java)和 [Nacos 回归](../../k8s-server/src/test/java/com/coding/k8sserver/middleware/NacosInstanceReadTest.java) |
+| Operator 状态判定 | 一个工作负载就绪、另一个文档损坏时可以误报可用。大清单前部的资源还可能被截断 | [HelmRunner](../../k8s-server/src/main/java/com/coding/k8sserver/helm/HelmRunner.java) 保留成功清单全文并分离标准错误。[状态判定](../../k8s-server/src/main/java/com/coding/k8sserver/middleware/MiddlewareOperatorInstaller.java) 忽略空段和纯注释，损坏时保留发布存在的事实，禁止判为可用、就绪或推断升级。[大清单回归](../../k8s-server/src/test/java/com/coding/k8sserver/helm/HelmRunnerTest.java)和[损坏清单回归](../../k8s-server/src/test/java/com/coding/k8sserver/middleware/MiddlewareOperatorInstallerTest.java) |
+
+**脱敏日志**　GPU 观测、告警自检、Chart 镜像清单、安装包与源码预览临时资源清理仍按原规则降级。只记录必要的异常类型、状态码、内置 Chart 相对位置或计数，避免输出凭据、仓库地址、文件路径、SQL 和资源原文。可选 GPU 数据源缺少权限或资源时维持原处理。
+
+**保留项**　保留输入解析与错误转换、重复授权幂等、可选数据和旧归档兼容等已有处理。流水线卷的到期时间无法确认时仍不删除。证书筛选、凭据解密、执行器停机和源码预览清理的 4 处测试捕获块及所在文件均未修改。
+
+**清单验证**　使用 Helm 4.2.0 和空 kubeconfig，离线渲染目录中 7 个 Operator 的内置 Chart。3 份清单超过原有的 65,536 字符上限，默认排列下新旧逻辑均识别出各自的工作负载。用工作负载位于大段配置前的 70,153 字符清单复现了旧逻辑丢失头部的问题，修复后全文一致。
+
+**回归结果**　先用旧实现复现异常，再运行定向测试及全量回归。新增 25 个测试方法，含参数化组合共 41 例。根目录 `mvn -o -fae test` 的 7 个模块共 5,308 例通过，失败、错误、跳过均为 0。前端用 `node --experimental-strip-types --test` 运行 64 个测试文件，379 例全部通过。集群错误、数据库故障和写入回执丢失使用本地服务或模拟对象验证，未连接真实 Kubernetes 集群和业务数据库。
+
+### R05 审计异常
+
+API 与 AUTH 共用 [AuditAspect](../../platform-common/src/main/java/com/coding/common/audit/AuditAspect.java#L72)。原实现会吞掉审计构建和写入阶段的 `Error`。回归测试还复现了读取动作码失败时，日志再次读取该属性导致原业务异常被覆盖。
+
+| 业务调用 | 审计阶段 | 调用方收到的结果 |
+|---|---|---|
+| 正常返回 | 普通异常 | 保留原返回值，记录脱敏诊断 |
+| 正常返回 | `Error` | 原样传播审计错误，不再记一次失败审计。业务变更可能已提交 |
+| 抛出异常或错误 | 正常或失败 | 尝试一次失败审计，原样抛回业务异常。审计失败单独记录，不向原异常附加包含敏感信息的异常链 |
+
+[写入失败日志](../../platform-common/src/main/java/com/coding/common/audit/AuditRecorder.java)仅保留格式和长度有效的动作码、已知结果、有效请求标识和异常类型。[目标解析](../../platform-common/src/main/java/com/coding/common/audit/AuditTargetResolver.java)继续按原规则降级，日志省略表达式和异常正文。原有审计入库字段不变。
+
+[切面回归](../../platform-common/src/test/java/com/coding/common/audit/AuditAspectTest.java)覆盖异常对象、审计次数、敏感操作和上下文恢复。[事务回归](../../platform-api/src/test/java/com/coding/platformapi/services/AuditTransactionIntegrationTest.java)使用 H2、实际 Mapper XML 和 Spring 事务代理验证 [AuditWriter](../../platform-common/src/main/java/com/coding/common/audit/AuditWriter.java#L27) 的 `REQUIRES_NEW`。业务回滚后失败审计仍保留，审计写入被拒时外层业务仍能提交。
+
+**复测结果**　原实现上先复现严重错误被忽略、日志泄露和双重异常覆盖。新增 13 个测试方法，含参数化组合共 19 例。根目录运行 `mvn -o -fae test`，7 个模块共 5,327 例通过，失败、错误、跳过均为 0。另核对 API 和 AUTH 的 230 处 `@Auditable`，现有动作码均能保留。用 `LinkageError` 模拟严重错误，未连接真实业务数据库。
+
+### R06 流水线清理事务
+
+39 个方法中，33 个使用 `REQUIRED`，1 个使用 `REQUIRES_NEW`，5 个使用 `NOT_SUPPORTED`。复核未发现需要为受检异常扩展回滚规则的入口，所有事务声明保持原样。
+
+原定时任务在同一类中直接调用 `purge()`，绕过了 Spring 事务代理。删除运行记录失败时，先前删除的日志无法回滚。现由 [PipelineRetentionScheduler](../../platform-api/src/main/java/com/coding/platformapi/services/PipelineRetentionScheduler.java) 调用 [PipelineRetentionService.purge](../../platform-api/src/main/java/com/coding/platformapi/services/PipelineRetentionService.java)，在同一事务中先删日志、再删运行记录。调度入口在事务外捕获异常，仅记录任务、重试安排和异常类型，等待下次调度重试。
+
+[事务回归](../../platform-api/src/test/java/com/coding/platformapi/services/PipelineRetentionTransactionTest.java)用 H2 和实际 Mapper XML 执行 Spring 注册的定时任务。旧实现复现两条日志丢失及异常日志泄露 SQL、运行标识和堆栈。修复后，第二步失败时整批数据保留，解除故障后下一次调度清理成功。另核对默认与自定义调度、保留天数、空批次和部署状态过滤。
+
+**复测结果**　新增 4 例，定向测试共 21 例通过。根目录执行 `mvn -o -fae test`，7 个模块共 5,331 例通过，失败、错误、跳过均为 0。测试手动触发已注册的任务，未连接真实 MySQL 或等待线上调度。
+
+### R10 客户端列表查询
+
+[ClientAdminJdbcRepository.listAll](../../platform-auth/src/main/java/com/coding/auth/repository/ClientAdminJdbcRepository.java#L28) 显式查询注册表的 13 个字段，沿用 `client_id_issued_at` 升序，由 Spring 的 `JsonMapperRegisteredClientRowMapper` 还原注册对象。[ClientAdminService.list](../../platform-auth/src/main/java/com/coding/auth/service/ClientAdminService.java#L69) 与单条详情共用视图转换，仍展示停用的客户端。密钥相关信息只返回存在标志和版本标识。认证端的停用过滤、单条查询、保存和删除逻辑均保持原样。
+
+[查询回归](../../platform-auth/src/test/java/com/coding/auth/repository/ClientAdminJdbcRepositoryTest.java)使用 Spring 注册表结构和独立 H2 内存库，数据写入后再统计列表调用的 SQL 次数。0、1、10、100 条记录在整改前分别执行 1、2、11、101 次查询，整改后均为 1 次。另核对签发顺序、停用及内置标记、密钥脱敏、损坏配置的异常传播和删除结果。
+
+**复测结果**　新增 6 例，客户端专项 47 例通过。在根目录执行 `mvn -o -fae test`，7 个后端模块共 5,346 例通过，其中 AUTH 101 例，失败、错误、跳过均为 0。查询次数在 H2 内存库验证，未测量真实 MySQL 延迟。
 
 ## 复审后待办
 
@@ -148,7 +201,7 @@ R04 未写块内说明的 5 处见 [PodExecWebSocketHandler 第 433、454 行](.
 | 03 | 已移除 5 个 Controller 的 Client 或网关依赖 | [GPU 与节点扩容](../../platform-api/src/test/java/com/coding/platformapi/controllers/GpuAndWorkerEndpointsTest.java)核对调用路径、请求参数，[配额测试](../../platform-api/src/test/java/com/coding/platformapi/controllers/GpuQuotaControllerTest.java)覆盖受保护命名空间 | 使用模拟网关或 Client，未连接实际集群 |
 | 04 | 已移除 2 个 Controller 的 3 个 Mapper 依赖 | [检索测试](../../platform-api/src/test/java/com/coding/platformapi/controllers/ResourceLookupControllerTest.java)覆盖有效租户、空结果、排序、截断和部分失败，[网格测试](../../platform-api/src/test/java/com/coding/platformapi/controllers/MeshGatewayClassRefsTest.java)覆盖拒绝及授权路径 | 3 秒预算按代码复核，未模拟真实慢查询 |
 | 05 | 告警及集群业务编排已下沉 | [告警测试](../../platform-api/src/test/java/com/coding/platformapi/controllers/AlertWebhookControllerTest.java)覆盖部分落库、分发失败和重试，[组件端点](../../platform-api/src/test/java/com/coding/platformapi/controllers/ComponentLifecycleEndpointsTest.java)与[准入测试](../../platform-api/src/test/java/com/coding/platformapi/services/ClusterOperationServiceTest.java)覆盖角色、操作人、查询优先级及审计目标 | 未联调实际 Alertmanager、Helm 或集群准入策略 |
-| 06 | 原 SQL、绑定参数、删除顺序和事务边界不变 | [Repository 测试](../../platform-auth/src/test/java/com/coding/auth/repository/ClientAdminJdbcRepositoryTest.java)验证排序、删除范围及第一步失败时不删除注册记录。[Service 测试](../../platform-auth/src/test/java/com/coding/auth/service/ClientAdminServiceTest.java)覆盖停用、缺失及内置客户端 | 使用 H2，未在 MySQL 验证。逐条加载和删除原子性留待单独评估 |
+| 06 | 原 SQL、绑定参数、删除顺序和事务边界不变 | [Repository 测试](../../platform-auth/src/test/java/com/coding/auth/repository/ClientAdminJdbcRepositoryTest.java)验证排序、删除范围及第一步失败时不删除注册记录。[Service 测试](../../platform-auth/src/test/java/com/coding/auth/service/ClientAdminServiceTest.java)覆盖停用、缺失及内置客户端 | 使用 H2，未在 MySQL 验证。逐条加载已由 [R10](#r10-客户端列表查询) 处理，删除原子性留待单独评估 |
 | 07 | 启动初始化例外，保留现状 | [JwkBootstrapTest](../../platform-auth/src/test/java/com/coding/auth/bootstrap/JwkBootstrapTest.java) 的 2 个用例通过 | 未在多副本部署环境联调 |
 | 08 | 生产 4 处、测试 3 处补齐 `@Override` | 编译器复扫未发现缺失，源码对比仅新增注解和空行 | 不统计编译器或 Lombok 自动生成的方法 |
 | 09 | 补齐 256 条 `@param`、164 条 `@return` 和 4 条 `@throws` | 167 个方法复扫通过，`git diff --check` 通过 | 统计不含注解类型的成员、接口默认方法或其他有方法体的实现 |

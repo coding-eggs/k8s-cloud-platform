@@ -126,6 +126,11 @@ public class GpuOperatorPreflightDTO {
         @Schema(description = "节点可用性，与 GPU 发现状态分开判断")
         private String availability;
 
+        /**
+         * 根据节点上报的容器运行时版本推断 CDI 支持情况，此只读字段不接受请求中的赋值。
+         *
+         * @return 版本对应的 CDI 支持状态，无法判定时返回 {@code UNKNOWN}
+         */
         @JsonProperty(access = JsonProperty.Access.READ_ONLY)
         @Schema(description = "根据容器运行时判断的 CDI 支持情况")
         public GpuOperatorPolicy.CdiSupport getCdiSupport() {

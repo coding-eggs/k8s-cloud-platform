@@ -59,6 +59,11 @@ public class ManagedResourceGuard {
 
     private final Set<String> platformNamespaces;
 
+    /**
+     * 解析用于识别平台组件的 Helm 发布命名空间。发布名无法按前缀归类时，再核对发布所属的命名空间。
+     *
+     * @param namespaces 逗号分隔的命名空间列表，各项去除首尾空白后忽略空项并去重
+     */
     public ManagedResourceGuard(
             @Value("${platform.managed-namespaces:platform-system,platform-middleware-system,monitor,"
                     + "istio-system,tekton-pipelines,cert-manager}") String namespaces) {

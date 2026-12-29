@@ -101,6 +101,12 @@ public record LonghornPlan(
         }
     }
 
+    /**
+     * 以平台通用错误码终止 Longhorn 方案校验。
+     *
+     * @param reason 返回给调用方的校验失败原因
+     * @throws CloudPlatformException 每次调用均抛出，异常消息为指定的失败原因
+     */
     public static void reject(String reason) {
         throw new CloudPlatformException(EnumResponseType.ERROR, reason);
     }

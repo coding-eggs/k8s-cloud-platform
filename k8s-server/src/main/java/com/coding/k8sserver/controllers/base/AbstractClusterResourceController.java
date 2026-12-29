@@ -20,27 +20,12 @@ import org.springframework.web.bind.annotation.RequestParam;
 import java.util.List;
 
 /**
- * 集群域资源 controller 统一基类：6 个标准端点 + 集群边界（平台已注册该集群）校验。
- * <p>
- * 不透传租户上下文，一律 admin client —— <b>本基类没有租户维度</b>，返回的是该集群的全量对象。
+ * 集群级资源的六个标准接口共用集群注册检查和管理客户端，不在此按租户过滤资源。
  *
- * <h2>访问控制：默认声明 {@link AccessBoundary#PLATFORM}（务必读完再新增子类）</h2>
- * 本基类声明 {@code PLATFORM}，由 {@code BoundaryAuthorizationManager} 在请求期要求 token 持有
- * {@code PLATFORM_SCOPE}（= {@code data.platformRoles} 非空，即持有任意 PLATFORM-scope 角色）——
- * <b>与挂载路径无关</b>，也因此不再硬编码 "admin" 这个角色名。
- *
- * <h2>历史坑（本批修掉，勿回归）</h2>
- * 本基类的闸门曾经取决于 {@code @RequestMapping} 挂在哪个前缀下：挂 {@code /admin/**} 的由
- * SecurityFilterChain 要求 {@code PLATFORM:admin}；挂 {@code /resources/**} 的
- * <b>只要求 {@code authenticated()}，任何已登录用户（含租户成员）直连即可读写</b>。
- * 于是 {@code NodeController}(/nodes)、{@code PersistentVolumeController}、
- * {@code StorageClassController}、{@code ClusterRoleController} 这些集群级端点全都裸奔，
- * 而它们的 javadoc 却写着"PLATFORM:admin，平台管理员专属"。现在边界是 controller 自己的声明。
- *
- * <p><b>新增子类的唯一要求</b>：确认它确实只给平台侧用。若某个集群级资源必须对租户可见
- * （如 PersistentVolume —— 跨租户收窄在上游 platform-api 的 {@code PersistentVolumeService} 里按
- * {@code claimRef.namespace} 做），<b>覆写 {@link #accessBoundary()} 为 {@link AccessBoundary#UPSTREAM}</b>
- * 并在类注释写明理由：让例外可被一眼搜出，而不是靠"挂在某个前缀下"隐式豁免。
+ * <p>默认声明 {@link AccessBoundary#PLATFORM}，入口授权检查执行身份是否持有 {@code PLATFORM_SCOPE}。
+ * 即使令牌包含平台角色，切入租户后也无法凭这些角色访问平台端点。
+ * <p>子类若由上游限定租户可见范围，需显式声明 {@link AccessBoundary#UPSTREAM} 并说明依据。
+ * 例如持久卷由 platform-api 的 {@code PersistentVolumeService} 核对有效分配和 PVC 双向绑定关系。
  */
 public abstract class AbstractClusterResourceController<T extends BaseResources> implements AccessBoundaryAware {
 
@@ -61,7 +46,7 @@ public abstract class AbstractClusterResourceController<T extends BaseResources>
      */
     protected abstract ResourceType resourceType();
 
-    /**集群级资源默认只给平台侧；租户可见的集群级资源（当前仅 PV）覆写为 {@link AccessBoundary#UPSTREAM}。 */
+    /** 集群级资源默认要求平台身份。由上游核对归属的持久卷控制器会覆写此声明。 */
     @Override
     public AccessBoundary accessBoundary() {
         return AccessBoundary.PLATFORM;

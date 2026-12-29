@@ -56,6 +56,26 @@ public final class GpuValidationGroups {
                         String resourceKey, String officialStatus, String officialSource, List<String> nodes,
                         String representative, Map<String, String> selector, Map<String, String> baseline,
                         String scope, String blockedReason, @JsonIgnore Set<String> busyNodes) {
+        /**
+         * 将本轮已无空闲卡的节点保存为不可变集合。未提供该集合时，不推定任何节点缺卡。
+         * 节点的忙碌状态只参与本轮选点判断，不写入验收快照。
+         *
+         * @param groupKey 由验收基线计算的分组指纹
+         * @param pool 节点所属的 GPU 资源池
+         * @param specId 本组验收的整卡规格标识
+         * @param product 该规格的 GPU 型号
+         * @param architecture 节点架构
+         * @param resourceKey 该规格对应的设备资源键
+         * @param officialStatus 当前环境的官方支持情况
+         * @param officialSource 对应 GPU Operator 版本的支持矩阵地址
+         * @param nodes 组内候选节点名称
+         * @param representative 可调度且有空闲卡的代表节点，缺失时为空
+         * @param selector 用于选择验收节点的标签条件
+         * @param baseline 参与分组的设备及运行环境信息
+         * @param scope 按资源池或单节点划分的验收范围
+         * @param blockedReason 组内所有候选节点都受阻时的原因
+         * @param busyNodes 满足调度条件但该规格已无空闲卡的节点名称
+         */
         public Group {
             busyNodes = busyNodes == null ? Set.of() : Set.copyOf(busyNodes);
         }

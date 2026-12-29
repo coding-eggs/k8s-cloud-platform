@@ -18,6 +18,13 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/certificates")
 public class TenantCertificateController extends AbstractCertificateController {
+    /**
+     * 将共享的证书操作限定在租户入口，按目标命名空间的租户归属和读写权限校验请求。
+     *
+     * @param access 核对命名空间归属和当前权限
+     * @param management 执行证书的查询、签发、续期和删除
+     * @param references 查询租户范围内的证书引用
+     */
     public TenantCertificateController(CertificateAccess access, CertificateManagement management,
                                         CertificateReferences references) {
         super(access, management, references, AccessBoundary.TENANT);

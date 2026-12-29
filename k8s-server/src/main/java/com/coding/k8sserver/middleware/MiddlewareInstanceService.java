@@ -38,6 +38,14 @@ public class MiddlewareInstanceService {
     private final MiddlewareClients clients;
     private final Map<String, MiddlewareLifecycle> lifecycles;
 
+    /**
+     * 按产品编码注册实例生命周期。Operator 适配器共用资源处理流程，Nacos 单独走 Helm 安装。
+     *
+     * @param clients 提供实例操作所需的集群客户端
+     * @param nacos 负责 Nacos 的 Chart 安装
+     * @param adapters 以自定义资源管理实例的产品适配器
+     * @throws IllegalStateException 适配器的产品编码重复或占用了 Nacos 的编码
+     */
     public MiddlewareInstanceService(MiddlewareClients clients,
                                      NacosChartInstaller nacos,
                                      List<MiddlewareAdapter> adapters) {

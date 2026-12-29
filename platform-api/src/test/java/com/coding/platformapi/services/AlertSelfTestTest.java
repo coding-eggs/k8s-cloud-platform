@@ -10,6 +10,9 @@ import com.coding.data.mapper.alert.AlertDeliveryMapper;
 import com.coding.data.mapper.alert.NotificationChannelMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.mock.http.client.MockClientHttpRequest;
@@ -60,6 +63,21 @@ class AlertSelfTestTest {
                 mock(NotificationChannelMapper.class),
                 mock(AlertDeliveryMapper.class),
                 mock(AlertNotifyContextService.class), builder, token, "http://127.0.0.1:8081/api");
+    }
+
+    /** 反查失败时自检仍发送两条告警，日志不回显数据库报错或鉴权配置。 */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void namespaceLookupFailureKeepsTheLoopbackCheck(CapturedOutput output) {
+        when(allocs.listByCluster("c1")).thenThrow(new IllegalStateException("private-sql"));
+        server.expect(requestTo("http://127.0.0.1:8081/api/alert/webhook?clusterId=c1"))
+                .andExpect(jsonPath("$.alerts", hasSize(2)))
+                .andExpect(jsonPath("$.alerts[0].labels.namespace").doesNotExist())
+                .andRespond(withSuccess());
+
+        assertThat(svc.selfTest("c1").status()).isEqualTo(200);
+        server.verify();
+        assertThat(output.getAll()).contains("自检", "IllegalStateException").doesNotContain("private-sql", "s3cret");
     }
 
     @Test

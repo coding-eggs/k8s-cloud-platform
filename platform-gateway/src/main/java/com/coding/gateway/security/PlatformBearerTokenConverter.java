@@ -25,6 +25,12 @@ public class PlatformBearerTokenConverter implements ServerAuthenticationConvert
     private final ServerBearerTokenAuthenticationConverter headerOnly = new ServerBearerTokenAuthenticationConverter();
     private final ServerBearerTokenAuthenticationConverter headerOrQuery = new ServerBearerTokenAuthenticationConverter();
 
+    /**
+     * 仅为 API 服务内以 {@code /ws/} 开头的路径启用查询参数令牌解析。其他受保护路径只读取请求头。
+     *
+     * @param publicPaths 在解析令牌前跳过公开请求的匹配器
+     * @param routes 将外部路径解析为目标服务和服务内路径的路由表
+     */
     public PlatformBearerTokenConverter(ServerWebExchangeMatcher publicPaths, PlatformRouteResolver routes) {
         this.publicPaths = publicPaths;
         this.routes = routes;

@@ -33,11 +33,8 @@ public class AuditService {
     /**
      * 候选动作码上限。
      *
-     * <p><b>上界的推导</b>（决定这个数够不够）：候选 = {@code AuditAction} 常量（今天 23 个）
-     * ∪ API 域**权限码去重后**的集合（DENIED 记录的 {@code action} 存的是权限码）。
-     * API 权限**行**有 262 行，但多行共享同一个码（如 `/audit/list` 与 `/audit/actions` 都是
-     * `platform:audit:read`），所以码数远少于行数 —— 2026-10-13 **实测 137**（23 动作码 + 114 权限码）。
-     * 上界 ≈ 23 + 262 ≈ 285（去重后必 ≤ 行数），取 2000 是留 7 倍余量，避免后续增长后悄悄触顶。
+     * <p>候选来自 {@code AuditAction} 和 API 域的有效权限码，合并去重后按上限截取。
+     * 网关拒绝时可能记录权限码，Pod 终端拒绝时仍使用连接或下载动作码。
      *
      * <p><b>为什么取「可能值全集」而不是「审计表里的观测值」</b>：观测值在新装 / 刚上线时几乎是空的
      * （表里只有一两条记录 → 下拉只剩一两个候选），筛选根本用不了。可能值全集与数据量无关、开箱即用；
@@ -74,7 +71,7 @@ public class AuditService {
      */
     public List<String> listActions() {
         Set<String> merged = new LinkedHashSet<>(AuditAction.all());
-        // 与 PermissionRegistryFactory 同一口径：DENIED 记录的 action 是被判的权限码，只可能是 API 域
+        // 终端动作已在 AuditAction 中，这里补充网关拒绝请求时可能记录的 API 权限码。
         permissionMapper.selectAllActive().stream()
                 .filter(p -> "API".equals(p.getDomain()))
                 .map(PlatformPermission::getCode)

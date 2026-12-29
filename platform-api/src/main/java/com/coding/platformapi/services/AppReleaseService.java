@@ -99,6 +99,28 @@ public class AppReleaseService {
     @Autowired
     private PipelineRunService runs;
 
+    /**
+     * 配置发布计划和执行入口。启动执行时在事务内锁定应用，复核计划所依据的版本，再写入发布和执行记录。
+     * 启动事务失败时清除该次已保存的执行凭据。
+     *
+     * @param apps 锁定应用并维护应用状态和设置
+     * @param services 读取和更新服务的期望配置
+     * @param dependencyRows 读取生成快照所需的依赖清单
+     * @param releases 保存并查询应用发布版本
+     * @param executions 检查活动执行并写入本次执行记录
+     * @param dependencies 判断依赖是否就绪或降级
+     * @param pipeline 校验发布计划并构建渲染请求
+     * @param executor 处理执行的继续与取消
+     * @param credentials 保存或清理本次执行的凭据
+     * @param leases 在创建执行时设置实例归属和租约期限
+     * @param client 查询渲染结果、监听器和应用资源状态
+     * @param imageUpdates 查询服务可用的镜像标签
+     * @param transactionManager 管理启动发布时的数据库事务
+     * @param featureGate 校验应用发布功能是否可用
+     * @param ingressPorts 查询应用占用的入口端口
+     * @param copyBindings 检查复制应用中尚未完成的资源绑定
+     * @param artifactLookup 查找发布使用的制品信息
+     */
     public AppReleaseService(PlatformApplicationMapper apps, PlatformAppServiceMapper services,
                              PlatformAppDependencyMapper dependencyRows, PlatformAppReleaseMapper releases,
                              PlatformAppExecutionMapper executions, AppDependencyService dependencies,

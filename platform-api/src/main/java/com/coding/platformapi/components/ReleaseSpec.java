@@ -35,12 +35,33 @@ public record ReleaseSpec(String releaseName, String namespace, String chartCode
     public static final String APPLY_SERVER_SIDE =
             ReleaseInstallSpecDTO.APPLY_SERVER_SIDE;
 
+    /**
+     * 创建普通 Helm 发布规格，不标记为主发布。渲染时遇到无法识别的占位符会报错。
+     *
+     * @param releaseName 平台用于安装和探测的发布名
+     * @param namespace 目标命名空间
+     * @param chartCode 内置 Chart 目录标识
+     * @param chartVersion 本次使用的 Chart 版本
+     * @param contractValues 禁止用户覆盖的配置项
+     * @param editableValues 允许用户调整的默认值
+     */
     public ReleaseSpec(String releaseName, String namespace, String chartCode, String chartVersion,
                        Map<String, Object> contractValues, Map<String, Object> editableValues) {
         this(releaseName, namespace, chartCode, chartVersion, contractValues, editableValues,
                 false, false, null, null);
     }
 
+    /**
+     * 为普通 Helm 发布指定占位符处理方式。即使保留未知占位符，已知占位符也必须能解析到有效值。
+     *
+     * @param releaseName 平台用于安装和探测的发布名
+     * @param namespace 目标命名空间
+     * @param chartCode 内置 Chart 目录标识
+     * @param chartVersion 本次使用的 Chart 版本
+     * @param contractValues 禁止用户覆盖的配置项
+     * @param editableValues 允许用户调整的默认值
+     * @param preserveUnknownPlaceholders 是否将未知占位符原样交给运行时处理
+     */
     public ReleaseSpec(String releaseName, String namespace, String chartCode, String chartVersion,
                        Map<String, Object> contractValues, Map<String, Object> editableValues,
                        boolean preserveUnknownPlaceholders) {

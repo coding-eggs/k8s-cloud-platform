@@ -56,6 +56,13 @@ public class SessionRenewalAuthenticationProvider implements AuthenticationProvi
     private final OAuth2AuthorizationService authorizationService;
     private final OAuth2TokenGenerator<? extends OAuth2Token> tokenGenerator;
 
+    /**
+     * 配置会话续期所需的令牌签发和授权保存组件。续期签发访问令牌，授权范围包含 {@code openid} 时另发 ID 令牌。
+     *
+     * @param authorizationService 保存续期产生的授权记录
+     * @param tokenGenerator 使用会话中的登录用户身份生成令牌
+     * @throws IllegalArgumentException 授权服务或令牌生成器为空
+     */
     public SessionRenewalAuthenticationProvider(OAuth2AuthorizationService authorizationService,
                                                 OAuth2TokenGenerator<? extends OAuth2Token> tokenGenerator) {
         Assert.notNull(authorizationService, "authorizationService cannot be null");

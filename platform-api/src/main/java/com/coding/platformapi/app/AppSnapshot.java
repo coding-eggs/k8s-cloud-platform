@@ -29,6 +29,13 @@ import java.util.TreeMap;
 public record AppSnapshot(Map<String, Map<String, Object>> services, List<PlatformAppDependency> dependencies,
                           Map<String, Object> app, Set<String> retained) {
 
+    /**
+     * 构建包含应用级设置的发布快照，所有服务都参与本次发布。
+     *
+     * @param services 按服务键保存的期望配置
+     * @param dependencies 发布所需的依赖清单
+     * @param app 应用级设置，传入 {@code null} 视为未设置
+     */
     public AppSnapshot(Map<String, Map<String, Object>> services, List<PlatformAppDependency> dependencies,
                        Map<String, Object> app) {
         this(services, dependencies, app, Set.of());
@@ -84,10 +91,24 @@ public record AppSnapshot(Map<String, Map<String, Object>> services, List<Platfo
 
     public static final ObjectMapper JSON = JsonMapper.builder().build();
 
+    /**
+     * 缺少应用级设置时使用空映射，已有配置原样保留。保留服务仍在完整快照中，发布时按服务键排除。
+     *
+     * @param services 按服务键保存的期望配置
+     * @param dependencies 发布所需的依赖清单
+     * @param app 应用级设置，传入 {@code null} 视为未设置
+     * @param retained 保留现有配置、本次无需发布的服务键
+     */
     public AppSnapshot {
         app = app == null ? new LinkedHashMap<>() : app;
     }
 
+    /**
+     * 仅用服务和依赖创建快照，不附加应用级设置，也不排除任何服务。
+     *
+     * @param services 按服务键保存的期望配置
+     * @param dependencies 发布所需的依赖清单
+     */
     public AppSnapshot(Map<String, Map<String, Object>> services, List<PlatformAppDependency> dependencies) {
         this(services, dependencies, null);
     }

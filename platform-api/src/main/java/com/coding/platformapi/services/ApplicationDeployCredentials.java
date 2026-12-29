@@ -47,6 +47,11 @@ public class ApplicationDeployCredentials {
         this.redis = null;
     }
 
+    /**
+     * 发布凭据优先从本实例读取。本地未命中时才查询 Redis，未提供 Redis 时仅在本实例保存和读取。
+     *
+     * @param redis 可选的 Redis 客户端，用于跨实例共享执行凭据
+     */
     @Autowired
     public ApplicationDeployCredentials(ObjectProvider<StringRedisTemplate> redis) {
         this.redis = redis.getIfAvailable();

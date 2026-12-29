@@ -370,7 +370,9 @@ public class AlertService {
                 }
             }
         } catch (Exception e) {
-            // 反查失败不该让自检连第一步都走不到 —— 没有 namespace 也能落库
+            // 自检可以不带命名空间，保留反查故障的诊断，避免记录 SQL 或回调凭据。
+            log.warn("告警自检未能读取命名空间分配，继续执行无命名空间自检，异常类型 {}",
+                    e.getClass().getSimpleName());
         }
         return null;
     }

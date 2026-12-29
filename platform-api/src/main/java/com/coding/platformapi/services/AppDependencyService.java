@@ -107,6 +107,21 @@ public class AppDependencyService {
      */
     private final ExecutorService ownedPool;
 
+    /**
+     * 为依赖初始化创建专用线程池，最多并行执行 4 项，另可排队 16 项。服务销毁时关闭该线程池。
+     *
+     * @param apps 核实应用存在且归属当前租户
+     * @param services 核对服务键和依赖引用
+     * @param dependencies 保存依赖配置和初始化进度
+     * @param releases 读取已发布版本的依赖快照
+     * @param executions 检查应用是否有活动的发布任务
+     * @param instances 查询与应用关联的中间件实例
+     * @param references 维护应用对外部资源的引用记录
+     * @param middleware 管理托管实例并获取连接信息
+     * @param client 同步依赖凭据并在集群中执行初始化
+     * @param copyBindings 校验或清除复制应用时留下的依赖绑定
+     * @param executionAuthorization 异步执行时复核并恢复应用操作身份
+     */
     @Autowired
     public AppDependencyService(PlatformApplicationMapper apps, PlatformAppServiceMapper services,
                                 PlatformAppDependencyMapper dependencies, PlatformAppReleaseMapper releases,

@@ -17,6 +17,13 @@ public record MiddlewareOperatorResources(
         @Schema(description = "Helm 发布名称") String releaseName,
         @Schema(description = "所需 CRD 列表") List<String> requiredCrds,
         @Schema(description = "Helm 发布状态") ReleaseState releaseState) {
-    /** 用于判定 Operator 安装情况的发布状态。 */
-    public enum ReleaseState { PRESENT, MISSING, UNKNOWN }
+    /** Helm 发布的探测结果，与 Operator 的工作负载就绪状态分开判断。 */
+    public enum ReleaseState {
+        /** Helm 已成功返回发布清单。工作负载是否就绪还需单独检查。 */
+        PRESENT,
+        /** Helm 明确返回发布不存在，可据此判断是否有残留资源。 */
+        MISSING,
+        /** 未能确认发布是否存在，例如查询超时或访问被拒。不能据此判定尚未安装。 */
+        UNKNOWN
+    }
 }

@@ -70,6 +70,13 @@ public class IngressPortService {
     private final PlatformComponentOperationMapper operations;
     private final Clock clock;
 
+    /**
+     * 使用系统时钟记录端口分配和释放时间，并据此判断已释放端口是否结束冷却。
+     *
+     * @param mapper 维护网关端口的占用及释放记录
+     * @param components 查询网关 Service 实际声明的端口
+     * @param operations 核对 Istio 变更状态并读取最近成功的安装记录
+     */
     @Autowired
     public IngressPortService(PlatformIngressPortMapper mapper, K8sAppClient components,
                               PlatformComponentOperationMapper operations) {

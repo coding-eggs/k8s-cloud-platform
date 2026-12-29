@@ -32,6 +32,12 @@ public class MiddlewareUserService {
     private final Map<String, MiddlewareUserAdapter> adapters;
     private final MiddlewareClients clients;
 
+    /**
+     * 按产品编码选择账号管理适配器。多个适配器声明同一编码时保留列表中的第一个。
+     *
+     * @param adapters 提供用户和角色操作的产品适配器，顺序决定重复编码的取舍
+     * @param clients 按租户、集群和命名空间获取操作客户端
+     */
     public MiddlewareUserService(List<MiddlewareUserAdapter> adapters, MiddlewareClients clients) {
         this.adapters = adapters.stream()
                 .collect(Collectors.toMap(MiddlewareUserAdapter::code, Function.identity(), (a, b) -> a));

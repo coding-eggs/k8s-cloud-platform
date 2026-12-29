@@ -54,11 +54,30 @@ public record PipelineRunSnapshotDTO(String clusterId,
      */
     public record StepLog(String nodeName, String status, String log,
                           boolean truncated, int sizeBytes, PipelineImageArtifact artifact, PipelineGitCommit gitCommit) {
+        /**
+         * 保留节点日志和镜像产物，Git 提交信息留空。
+         *
+         * @param nodeName 流水线节点名称
+         * @param status 节点执行状态
+         * @param log 归档时采集到的节点日志
+         * @param truncated 日志采集时是否触及截断上限
+         * @param sizeBytes 采集端记录的日志长度
+         * @param artifact 节点构建的镜像产物
+         */
         public StepLog(String nodeName, String status, String log, boolean truncated, int sizeBytes,
                        PipelineImageArtifact artifact) {
             this(nodeName, status, log, truncated, sizeBytes, artifact, null);
         }
 
+        /**
+         * 仅归档节点状态和日志，镜像产物与 Git 提交信息均留空。
+         *
+         * @param nodeName 流水线节点名称
+         * @param status 节点执行状态
+         * @param log 归档时采集到的节点日志
+         * @param truncated 日志采集时是否触及截断上限
+         * @param sizeBytes 采集端记录的日志长度
+         */
         public StepLog(String nodeName, String status, String log, boolean truncated, int sizeBytes) {
             this(nodeName, status, log, truncated, sizeBytes, null);
         }

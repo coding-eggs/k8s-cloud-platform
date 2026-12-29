@@ -18,6 +18,11 @@ import java.util.List;
 @RestController
 @RequestMapping("/certificates")
 public class TenantCertificateController extends AbstractCertificateController {
+    /**
+     * 将共享证书接口绑定到租户侧，由服务按租户范围处理请求。
+     *
+     * @param service 处理租户侧证书查询、签发和维护的服务
+     */
     public TenantCertificateController(CertificateService service) {
         super(service, false);
     }

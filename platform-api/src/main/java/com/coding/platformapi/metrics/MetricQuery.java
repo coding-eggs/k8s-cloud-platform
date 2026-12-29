@@ -10,186 +10,204 @@ import com.coding.platformapi.metrics.labels.NamespaceLabels;
 import com.coding.platformapi.metrics.labels.WaypointPodLabels;
 
 /**
- * 具名查询目录：每个常量 = 一条查询 =（返回类型 + 带 {@code %s} 的 promql）。纯数据，零逻辑。
- * <p>命名 = {@code {范围}_{指标}_{语义}}；本功能一律纯 {@code sum()}（无 by），网络/磁盘的方向是第一个 {@code %s}。
- * <p>返回类型本功能均为空父类 {@link MetricLabels}（sum() 不产生 label，业务只读数值）；
- * 未来需要 {@code by(xxx)} 拆分的查询再加子类补字段。
+ * 指标查询目录。每个常量包含 PromQL 模板及其返回序列的标签类型。
+ * 无分组的汇总查询使用 {@link MetricLabels}，分组查询保留设备、命名空间或工作负载等标签。
+ * 网络收发和磁盘读写各用独立的模板，调用方按资源范围填入查询参数。
  */
 public enum MetricQuery {
 
-    // ===== Pod 详情（%s = clusterName, namespace, pod[, 方向]）=====
+    // Pod 详情按集群名、命名空间和 Pod 名精确匹配。
+    /** 按 Pod 汇总最近 2 分钟的平均 CPU 用量，单位为核，排除名为 POD 的基础容器。 */
     POD_CPU_USED(MetricLabels.class,
         "sum(rate(container_cpu_usage_seconds_total{cluster_name=\"%s\",namespace=\"%s\",pod=\"%s\",container!=\"POD\", pod!=\"\"}[2m]))"),
+    /** 按 Pod 汇总容器内存工作集，单位为字节，排除名为 POD 的基础容器。 */
     POD_MEMORY_USED(MetricLabels.class,
         "sum(container_memory_working_set_bytes{cluster_name=\"%s\",namespace=\"%s\",pod=\"%s\",container!=\"POD\", pod!=\"\"})"),
-    // 方向  RX / TX（netns 在 pod 级，container="POD"）
+    // Pod 网络指标使用 interface 标识网卡，不能套用文件系统指标的 device 过滤条件。
+    /** 指定 Pod 最近 2 分钟的网络接收速率，汇总各接口，单位为字节/秒。 */
     POD_NETWORK_RECEIVE(MetricLabels.class,
         "sum(rate(container_network_receive_bytes_total{cluster_name=\"%s\",namespace=\"%s\",pod=\"%s\"}[2m]))"),
 
+    /** 指定 Pod 最近 2 分钟的网络发送速率，汇总各接口，单位为字节/秒。 */
     POD_NETWORK_TRANSMIT(MetricLabels.class,
-            "sum(rate(container_network_transmit_bytes_total{cluster_name=\"%s\",namespace=\"%s\",pod=\"%s\", device=~\"/dev/dm-.*\"}[2m]))"),
+            "sum(rate(container_network_transmit_bytes_total{cluster_name=\"%s\",namespace=\"%s\",pod=\"%s\"}[2m]))"),
 
 
+    /** 指定 Pod 在匹配 {@code /dev/dm-.*} 的设备上的磁盘读取速率，按 2 分钟计算，单位为字节/秒。 */
     POD_DISK_READ(MetricLabels.class,
         "sum(rate(container_fs_reads_bytes_total{cluster_name=\"%s\",namespace=\"%s\",pod=\"%s\",container!=\"POD\", device=~\"/dev/dm-.*\"}[2m]))"),
 
+    /** 指定 Pod 在匹配 {@code /dev/dm-.*} 的设备上的磁盘写入速率，按 2 分钟计算，单位为字节/秒。 */
     POD_DISK_WRITE(MetricLabels.class,
             "sum(rate(container_fs_writes_bytes_total{cluster_name=\"%s\",namespace=\"%s\",pod=\"%s\",container!=\"POD\", device=~\"/dev/dm-.*\"}[2m]))"),
 
 
 
-    // ===== 工作负载详情（占位符 = 集群、命名空间、owner_kind、owner_name 正则）=====
-    // pod 归并到工作负载靠 kube_pod_owner：owner_kind 用 K8s 原生 PascalCase（Deployment/StatefulSet/DaemonSet）。
-    // 注意 Deployment 的 pod 实际归 ReplicaSet 管，不能直接按 owner_kind=Deployment 查——
-    //   由 MetricsService 先列出该 Deployment 名下的 RS，把 RS 名拼成正则填进 owner_name（owner_kind 传 ReplicaSet）。
+    // 工作负载按集群名、命名空间、直接属主类型和属主名称正则关联 kube_pod_owner。
+    // Deployment 的 Pod 由 ReplicaSet 直接管理，调用方先根据选择器查询 ReplicaSet，再按名称匹配。
+    /** 按直接属主匹配 Pod，汇总最近 2 分钟的平均 CPU 用量，单位为核。 */
     WORKLOAD_CPU_USED(MetricLabels.class,
             "sum(rate(container_cpu_usage_seconds_total{cluster_name=\"%1$s\",namespace=\"%2$s\",container!=\"POD\",pod!=\"\"}[2m]) * on(namespace, pod) group_left(owner_kind, owner_name, owner_is_controller) kube_pod_owner{cluster_name=\"%1$s\",namespace=\"%2$s\",owner_kind=\"%3$s\",owner_name=~\"%4$s\"})"),
+    /** 按直接属主匹配 Pod，汇总容器内存工作集，单位为字节。 */
     WORKLOAD_MEMORY_USED(MetricLabels.class,
             "sum(container_memory_working_set_bytes{cluster_name=\"%1$s\",namespace=\"%2$s\",container!=\"POD\",pod!=\"\"} * on(namespace, pod) group_left(owner_kind, owner_name, owner_is_controller) kube_pod_owner{cluster_name=\"%1$s\",namespace=\"%2$s\",owner_kind=\"%3$s\",owner_name=~\"%4$s\"})"),
 
+    /** 对匹配属主的 Pod 汇总最近 2 分钟的网络接收速率，单位为字节/秒。 */
     WORKLOAD_NETWORK_RECEIVE(MetricLabels.class,
             "sum(rate(container_network_receive_bytes_total{cluster_name=\"%1$s\",namespace=\"%2$s\",container!=\"POD\",pod!=\"\"}[2m]) * on(namespace, pod) group_left(owner_kind, owner_name, owner_is_controller) kube_pod_owner{cluster_name=\"%1$s\",namespace=\"%2$s\",owner_kind=\"%3$s\",owner_name=~\"%4$s\"})"),
+    /** 对匹配属主的 Pod 汇总最近 2 分钟的网络发送速率，单位为字节/秒。 */
     WORKLOAD_NETWORK_TRANSMIT(MetricLabels.class,
             "sum(rate(container_network_transmit_bytes_total{cluster_name=\"%1$s\",namespace=\"%2$s\",container!=\"POD\",pod!=\"\"}[2m]) * on(namespace, pod) group_left(owner_kind, owner_name, owner_is_controller) kube_pod_owner{cluster_name=\"%1$s\",namespace=\"%2$s\",owner_kind=\"%3$s\",owner_name=~\"%4$s\"})"),
 
+    /** 对匹配属主的 Pod 汇总匹配 {@code /dev/dm-.*} 的设备的读取速率，按 2 分钟计算，单位为字节/秒。 */
     WORKLOAD_DISK_READ(MetricLabels.class,
             "sum(rate(container_fs_reads_bytes_total{cluster_name=\"%1$s\",namespace=\"%2$s\",container!=\"POD\", device=~\"/dev/dm-.*\",pod!=\"\"}[2m]) * on(namespace, pod) group_left(owner_kind, owner_name, owner_is_controller) kube_pod_owner{cluster_name=\"%1$s\",namespace=\"%2$s\",owner_kind=\"%3$s\",owner_name=~\"%4$s\"})"),
+    /** 对匹配属主的 Pod 汇总匹配 {@code /dev/dm-.*} 的设备的写入速率，按 2 分钟计算，单位为字节/秒。 */
     WORKLOAD_DISK_WRITE(MetricLabels.class,
             "sum(rate(container_fs_writes_bytes_total{cluster_name=\"%1$s\",namespace=\"%2$s\",container!=\"POD\", device=~\"/dev/dm-.*\",pod!=\"\"}[2m]) * on(namespace, pod) group_left(owner_kind, owner_name, owner_is_controller) kube_pod_owner{cluster_name=\"%1$s\",namespace=\"%2$s\",owner_kind=\"%3$s\",owner_name=~\"%4$s\"})"),
 
-    // ===== 中间件实例（%s = clusterName, namespace, pod 正则；跨该实例全部 Pod 聚合）=====
-    // Pod 集合由 k8s-server 按与状态判定相同的 selector 读出（中间件实例可能由多个工作负载组成，
-    // 工作负载维度按 owner 归并覆盖不到 StrimziPodSet 这类 CRD 工作负载，所以直接按 pod 名正则聚合）。
-    // 网络 TX 照集群级口径**不加** device 过滤（container_network_* 只有 interface 标签）。
+    // 中间件实例可能包含多个工作负载，按集群名、命名空间和实例关联的 Pod 名称正则聚合。
+    // 直接匹配 Pod 可以覆盖由 StrimziPodSet 等自定义资源管理的实例。
+    /** 汇总该实例关联的 Pod 最近 2 分钟的平均 CPU 用量，单位为核。 */
     INSTANCE_CPU_USED(MetricLabels.class,
             "sum(rate(container_cpu_usage_seconds_total{cluster_name=\"%s\",namespace=\"%s\",pod=~\"%s\",container!=\"POD\"}[2m]))"),
+    /** 按实例的 Pod 名称正则汇总容器内存工作集，单位为字节。 */
     INSTANCE_MEMORY_USED(MetricLabels.class,
             "sum(container_memory_working_set_bytes{cluster_name=\"%s\",namespace=\"%s\",pod=~\"%s\",container!=\"POD\"})"),
+    /** 汇总实例下各 Pod 最近 2 分钟的网络接收速率，单位为字节/秒。 */
     INSTANCE_NETWORK_RECEIVE(MetricLabels.class,
             "sum(rate(container_network_receive_bytes_total{cluster_name=\"%s\",namespace=\"%s\",pod=~\"%s\"}[2m]))"),
+    /** 汇总实例下各 Pod 最近 2 分钟的网络发送速率，单位为字节/秒。 */
     INSTANCE_NETWORK_TRANSMIT(MetricLabels.class,
             "sum(rate(container_network_transmit_bytes_total{cluster_name=\"%s\",namespace=\"%s\",pod=~\"%s\"}[2m]))"),
+    /** 汇总实例下各 Pod 在匹配 {@code /dev/dm-.*} 的设备上的磁盘读取速率，按 2 分钟计算，单位为字节/秒。 */
     INSTANCE_DISK_READ(MetricLabels.class,
             "sum(rate(container_fs_reads_bytes_total{cluster_name=\"%s\",namespace=\"%s\",pod=~\"%s\",container!=\"POD\",device=~\"/dev/dm-.*\"}[2m]))"),
+    /** 汇总实例下各 Pod 在匹配 {@code /dev/dm-.*} 的设备上的磁盘写入速率，按 2 分钟计算，单位为字节/秒。 */
     INSTANCE_DISK_WRITE(MetricLabels.class,
             "sum(rate(container_fs_writes_bytes_total{cluster_name=\"%s\",namespace=\"%s\",pod=~\"%s\",container!=\"POD\",device=~\"/dev/dm-.*\"}[2m]))"),
 
-    // ===== 节点（%s = instance，形如 "<internalIp>:9100"；node_exporter 指标）=====
-    // CPU 用 avg（跨核取平均），仍是标量无 by → MetricLabels。内存为 gauge 原值（字节）。
+    // 节点查询按 node_exporter 的 instance 标签选择目标，模板中多次出现的占位符均使用同一实例。
+    /** 用 100% 减去各核最近 5 分钟的平均空闲比例，得到节点 CPU 使用率。 */
     NODE_CPU_USED(MetricLabels.class,
             "100 - (avg(rate(node_cpu_seconds_total{instance=\"%s\",mode=\"idle\"}[5m])) * 100)"),
+    /** 节点内存总量减去可用内存 {@code MemAvailable}，单位为字节。 */
     NODE_MEMORY_USED(MetricLabels.class,
             "node_memory_MemTotal_bytes{instance=\"%s\"} - node_memory_MemAvailable_bytes{instance=\"%s\"}"),
+    /** 节点 {@code Cached} 计数中的缓存内存，单位为字节。 */
     NODE_MEMORY_CACHED(MetricLabels.class,
             "node_memory_Cached_bytes{instance=\"%s\"}"),
+    /** 节点 {@code Buffers} 计数中的缓冲区内存，单位为字节。 */
     NODE_MEMORY_BUFFERS(MetricLabels.class,
             "node_memory_Buffers_bytes{instance=\"%s\"}"),
+    /** 节点完全空闲的内存 {@code MemFree}，与计算已用量时采用的可用内存口径不同，单位为字节。 */
     NODE_MEMORY_FREE(MetricLabels.class,
             "node_memory_MemFree_bytes{instance=\"%s\"}"),
-    // 内存使用率 %（列表页当前值）：(total - available) / total * 100
+    /** 节点列表使用的内存使用率，将总量与可用量之差除以总量，再换算为百分比。 */
     NODE_MEM_PERCENT(MetricLabels.class,
             "(node_memory_MemTotal_bytes{instance=\"%s\"} - node_memory_MemAvailable_bytes{instance=\"%s\"}) / node_memory_MemTotal_bytes{instance=\"%s\"} * 100"),
-    // 网络聚合单线，只算物理网卡 ens.*（排除 lo/veth/bridge）
+    /** 仅汇总设备名匹配 {@code ens.*} 的网卡最近 5 分钟的接收速率，单位为字节/秒。 */
     NODE_NETWORK_RECEIVE(MetricLabels.class,
             "sum(rate(node_network_receive_bytes_total{instance=\"%s\",device=~\"ens.*\"}[5m]))"),
+    /** 仅汇总设备名匹配 {@code ens.*} 的网卡最近 5 分钟的发送速率，单位为字节/秒。 */
     NODE_NETWORK_TRANSMIT(MetricLabels.class,
             "sum(rate(node_network_transmit_bytes_total{instance=\"%s\",device=~\"ens.*\"}[5m]))"),
-    // 磁盘按设备拆线，排除 sr*/loop*（光驱/回环）
+    /** 按设备分别计算最近 5 分钟的磁盘读取速率，排除 sr 和 loop 开头的设备，单位为字节/秒。 */
     NODE_DISK_READ(DeviceLabels.class,
             "sum by(device) (rate(node_disk_read_bytes_total{instance=\"%s\",device!~\"sr.*|loop.*\"}[5m]))"),
+    /** 按设备分别计算最近 5 分钟的磁盘写入速率，排除 sr 和 loop 开头的设备，单位为字节/秒。 */
     NODE_DISK_WRITE(DeviceLabels.class,
             "sum by(device) (rate(node_disk_written_bytes_total{instance=\"%s\",device!~\"sr.*|loop.*\"}[5m]))"),
 
-    // ===== 命名空间（%s = clusterName, namespace；跨该 ns 全部 pod 聚合 = pod 级查询去掉 pod= 过滤）=====
+    // 命名空间汇总限定集群和空间，排除 Pod 名为空或容器名为 POD 的样本。
+    /** 汇总目标命名空间内各 Pod 最近 2 分钟的平均 CPU 用量，单位为核。 */
     NAMESPACE_CPU_USED(MetricLabels.class,
             "sum(rate(container_cpu_usage_seconds_total{cluster_name=\"%s\",namespace=\"%s\",container!=\"POD\",pod!=\"\"}[2m]))"),
+    /** 汇总目标命名空间内各 Pod 的容器内存工作集，单位为字节。 */
     NAMESPACE_MEMORY_USED(MetricLabels.class,
             "sum(container_memory_working_set_bytes{cluster_name=\"%s\",namespace=\"%s\",container!=\"POD\",pod!=\"\"})"),
-    // 方向 RX / TX（netns 在 pod 级）；与 pod 级查询同口径（transmit 沿用 device=~"/dev/dm-.*"）
+    /** 汇总目标命名空间内各 Pod 最近 2 分钟的网络接收速率，单位为字节/秒。 */
     NAMESPACE_NETWORK_RECEIVE(MetricLabels.class,
             "sum(rate(container_network_receive_bytes_total{cluster_name=\"%s\",namespace=\"%s\",pod!=\"\",container!=\"POD\"}[2m]))"),
+    /** 汇总目标命名空间内各 Pod 最近 2 分钟的网络发送速率，单位为字节/秒。 */
     NAMESPACE_NETWORK_TRANSMIT(MetricLabels.class,
-            "sum(rate(container_network_transmit_bytes_total{cluster_name=\"%s\",namespace=\"%s\", device=~\"/dev/dm-.*\",pod!=\"\",container!=\"POD\"}[2m]))"),
+            "sum(rate(container_network_transmit_bytes_total{cluster_name=\"%s\",namespace=\"%s\",pod!=\"\",container!=\"POD\"}[2m]))"),
+    /** 汇总目标命名空间内各 Pod 在匹配 {@code /dev/dm-.*} 的设备上的磁盘读取速率，按 2 分钟计算，单位为字节/秒。 */
     NAMESPACE_DISK_READ(MetricLabels.class,
             "sum(rate(container_fs_reads_bytes_total{cluster_name=\"%s\",namespace=\"%s\",container!=\"POD\", device=~\"/dev/dm-.*\",pod!=\"\"}[2m]))"),
+    /** 汇总目标命名空间内各 Pod 在匹配 {@code /dev/dm-.*} 的设备上的磁盘写入速率，按 2 分钟计算，单位为字节/秒。 */
     NAMESPACE_DISK_WRITE(MetricLabels.class,
             "sum(rate(container_fs_writes_bytes_total{cluster_name=\"%s\",namespace=\"%s\",container!=\"POD\", device=~\"/dev/dm-.*\",pod!=\"\"}[2m]))"),
 
-    // ===== 集群（%s = clusterName；无 namespace 过滤 = 跨全集群聚合）=====
-    // 「资源用量」tab 的两条曲线；by-namespace 变体喂「资源明细」表的 used 列（一条序列 = 一个命名空间）。
-    // 口径与 ns 级查询一致（container!="POD" 排除 netns 影子容器），只是把 namespace="%s" 拿掉换成 by(namespace)。
+    // 集群查询限定集群名，覆盖全部命名空间。按命名空间分组的结果还用于资源明细和租户汇总。
+    /** 跨命名空间汇总集群中各 Pod 最近 2 分钟的平均 CPU 用量，单位为核。 */
     CLUSTER_CPU_USED(MetricLabels.class,
             "sum(rate(container_cpu_usage_seconds_total{cluster_name=\"%s\",container!=\"POD\",pod!=\"\"}[2m]))"),
+    /** 跨命名空间汇总集群中各 Pod 的容器内存工作集，单位为字节。 */
     CLUSTER_MEMORY_USED(MetricLabels.class,
             "sum(container_memory_working_set_bytes{cluster_name=\"%s\",container!=\"POD\",pod!=\"\"})"),
+    /** 按命名空间分别汇总最近 2 分钟的平均 CPU 用量，每条序列保留命名空间标签，单位为核。 */
     CLUSTER_CPU_USED_BY_NS(NamespaceLabels.class,
             "sum by (namespace)(rate(container_cpu_usage_seconds_total{cluster_name=\"%s\",container!=\"POD\",pod!=\"\"}[2m]))"),
+    /** 按命名空间分别汇总容器内存工作集，每条序列保留命名空间标签，单位为字节。 */
     CLUSTER_MEMORY_USED_BY_NS(NamespaceLabels.class,
             "sum by (namespace)(container_memory_working_set_bytes{cluster_name=\"%s\",container!=\"POD\",pod!=\"\"})"),
-    // 网络 / 磁盘（照 ns 级那几条去掉 namespace 过滤）
-    // ⚠️ Pod / Workload / Namespace 级的 **TRANSMIT** 查询带 `device=~"/dev/dm-.*"`（注释写着"沿用"磁盘查询的形状），
-    //    但 container_network_* 只有 `interface` 标签、**没有 `device`** —— 该匹配器匹配不到任何序列，那三条 TX 很可能恒空。
-    //    集群级这几条**有意不沿用**它（否则新图一样空）；既有那三条待一起修（改动会动到已上线的图，另议）。
+    /** 跨命名空间汇总集群中各 Pod 最近 2 分钟的网络接收速率，单位为字节/秒。 */
     CLUSTER_NETWORK_RECEIVE(MetricLabels.class,
             "sum(rate(container_network_receive_bytes_total{cluster_name=\"%s\",container!=\"POD\", pod!=\"\"}[2m]))"),
+    /** 跨命名空间汇总集群中各 Pod 最近 2 分钟的网络发送速率，单位为字节/秒。 */
     CLUSTER_NETWORK_TRANSMIT(MetricLabels.class,
             "sum(rate(container_network_transmit_bytes_total{cluster_name=\"%s\",container!=\"POD\", pod!=\"\"}[2m]))"),
-    // 磁盘的 device 过滤是**正当的**（container_fs_* 确实带 device），照抄 ns 级
+    /** 跨命名空间汇总集群中各 Pod 在匹配 {@code /dev/dm-.*} 的设备上的磁盘读取速率，按 2 分钟计算，单位为字节/秒。 */
     CLUSTER_DISK_READ(MetricLabels.class,
             "sum(rate(container_fs_reads_bytes_total{cluster_name=\"%s\",container!=\"POD\",pod!=\"\",device=~\"/dev/dm-.*\"}[2m]))"),
+    /** 跨命名空间汇总集群中各 Pod 在匹配 {@code /dev/dm-.*} 的设备上的磁盘写入速率，按 2 分钟计算，单位为字节/秒。 */
     CLUSTER_DISK_WRITE(MetricLabels.class,
             "sum(rate(container_fs_writes_bytes_total{cluster_name=\"%s\",container!=\"POD\",pod!=\"\",device=~\"/dev/dm-.*\"}[2m]))"),
 
-    // ===== 服务网格拓扑（%s = ① 集群名 ② 命名空间过滤片段（可为空串）③ 时间窗；哨兵只要集群名）=====
-    // 一条序列 = 一条边「源工作负载 → 目标工作负载」。命名空间一并 by 出来 —— 同名 workload 跨 ns 很常见，
-    //   只按 workload 名分组会把两条边粘成一个节点。
-    // ⚠️ **必须带 cluster_name**：Thanos 是全局单端点，istio_* 指标都带 cluster_name，
-    //    不滤就会把别的集群的边一起画进来（2026-10-17 实测确认该标签存在）。
-    // ⚠️ 命名空间过滤片段拼在花括号**内部**（有值时以 `,` 开头，无过滤时为空串）。
-    // ⚠️ **不要加 `reporter="destination"`**：2026-10-17 实测本集群 `reporter` 只有 `source`（网关记的）
-    //    与 `waypoint`，抄网上那些带 destination 的查询会查出空图。将来上了 sidecar 才需要它去重。
+    // 网格调用按源和目标的工作负载名称及命名空间分组，避免跨命名空间的同名工作负载合并。
+    // Thanos 汇聚多个集群，所有查询均限制集群名。边查询另接收命名空间过滤片段和统计窗口。
+    // 拓扑覆盖网关和 waypoint 上报的流量，不能将来源限定为 destination。
     /** 拓扑的边 + QPS（请求数/秒）。 */
     MESH_TOPOLOGY_EDGES(MeshEdgeLabels.class,
             "sum by (source_workload, destination_workload, source_workload_namespace, destination_workload_namespace) (rate(istio_requests_total{cluster_name=\"%s\"%s}[%s]))"),
     /** 同为边，但只看 5xx —— 与 EDGES 相除得错误率（分母是总量）。 */
     MESH_TOPOLOGY_ERRORS(MeshErrorLabels.class,
             "sum by (source_workload, destination_workload, source_workload_namespace, destination_workload_namespace) (rate(istio_requests_total{cluster_name=\"%s\",response_code=~\"5..\"%s}[%s]))"),
-    /** 边的 P95 延迟（毫秒）。⚠️ 实测本集群只有 `..._milliseconds_bucket`，没有 `_seconds` 版、也没有裸名。 */
+    /** 按有向边汇总请求耗时的直方图桶，再计算 P95 延迟，单位为毫秒。 */
     MESH_TOPOLOGY_LATENCY(MeshLatencyLabels.class,
             "histogram_quantile(0.95, sum by (le, source_workload, destination_workload, source_workload_namespace, destination_workload_namespace) (rate(istio_request_duration_milliseconds_bucket{cluster_name=\"%s\"%s}[%s])))"),
     /**
-     * 只经 ztunnel 的 **L4** 边（ambient 下没有 waypoint / 对端不在网格里的调用）。
-     * ⚠️ 用**字节/秒**而不是连接数：`istio_tcp_connections_opened_total` 对长连接（mysql/redis）
-     * 几乎恒为 0，画出来全是细线；实测 mysql 7.9KB/s、es 1.5KB/s 才有区分度。
-     * L4 只有连接与字节，**没有响应码、没有请求延迟** —— 前端不能给它算错误率。
+     * 按有向边汇总 TCP 发送速率，单位为字节/秒。长连接即使没有新建连接，也能体现传输量。
+     * 已有同向 L7 调用时把速率附到该边上，其余连接单独生成 L4 边。
      */
     MESH_TOPOLOGY_L4_EDGES(MeshEdgeLabels.class,
             "sum by (source_workload, destination_workload, source_workload_namespace, destination_workload_namespace) (rate(istio_tcp_sent_bytes_total{cluster_name=\"%s\"%s}[%s]))"),
-    /** 哨兵：**在不在采集网格指标**。代理（istiod / ztunnel / waypoint / 网关）活着就产出，与流量无关，
-     *  所以它能区分「没接采集」和「接了但这段时间没调用」—— 这两者的主查询**都是空的**。
-     *  ⚠️ 必须按集群过滤：否则「B 集群没采集、A 集群在采集」会被误判成已采集。 */
+    /**
+     * 平台视图按集群统计 {@code istio_build} 序列。租户查询由 {@link TenantMetricScope} 改写，
+     * 只统计两端均在分配范围内的流量序列。即使当前计数为空，窗口内有可见边也视为租户采集可用。
+     */
     MESH_TOPOLOGY_SCRAPED(MetricLabels.class,
             "count(istio_build{cluster_name=\"%s\"})"),
     /**
-     * 时间窗内**哪些 Pod 是 waypoint**：{@code reporter="waypoint"} 的序列只有 waypoint 自己会产出，
-     * 抓取目标的 {@code namespace}/{@code pod} 即 waypoint Pod（去掉 Deployment 的两段哈希 = 工作负载名）。
-     * 用途：ztunnel 把「A → B 经 waypoint」记成 A→waypoint、waypoint→B 两段 L4，拓扑要把这两段中转剔掉
-     * （真实两端已由 waypoint 自己上报的 L7 边覆盖）。2026-11-09 实测本集群 L4 中转边全部来自 ztunnel。
+     * 按命名空间和 Pod 识别统计窗口内以 {@code reporter="waypoint"} 上报的代理。
+     * 服务层从符合 Deployment 命名格式的 Pod 名还原工作负载名，标记代理节点及其 L4 中转边。
      */
     MESH_TOPOLOGY_WAYPOINTS(WaypointPodLabels.class,
             "count by (namespace, pod) (count_over_time({__name__=~\"istio_requests_total|istio_tcp_sent_bytes_total\",cluster_name=\"%s\",reporter=\"waypoint\"}[%s]))"),
 
-    // ===== 入口灰度对比（位置占位符：%1$s 集群名、%2$s 命名空间、%3$s 服务名正则 stable|canary、%4$s 时间窗）=====
-    // 全部 sum by (destination_service_name)：一条序列 = 一个版本。不加 reporter 过滤（见上面拓扑段的实测注释），
-    //   只要目标 Service 匹配，网关记的那份自然在内。label 名部署后须在真集群核对（spec §10）。
+    // 灰度查询依次填入集群名、命名空间、稳定版和灰度版的工作负载名称正则、统计窗口及 reporter。
+    // 经 waypoint 路由时两个版本可能共用目标 Service，按 destination_workload 分组才能区分版本。
     /** 请求/秒 */
     CANARY_REQUESTS(DestinationWorkloadLabels.class,
             "sum by (destination_workload) (rate(istio_requests_total{cluster_name=\"%1$s\",destination_workload_namespace=\"%2$s\",destination_workload=~\"%3$s\",reporter=\"%5$s\"}[%4$s]))"),
     /** 5xx/秒，与 REQUESTS 相除得错误率 */
     CANARY_ERRORS(DestinationWorkloadLabels.class,
             "sum by (destination_workload) (rate(istio_requests_total{cluster_name=\"%1$s\",destination_workload_namespace=\"%2$s\",destination_workload=~\"%3$s\",reporter=\"%5$s\",response_code=~\"5..\"}[%4$s]))"),
+    /** 按上报来源筛选请求，分别计算稳定版与灰度版目标工作负载在指定窗口内的中位延迟，单位为毫秒。 */
     CANARY_LATENCY_P50(DestinationWorkloadLabels.class,
             "histogram_quantile(0.5, sum by (le, destination_workload) (rate(istio_request_duration_milliseconds_bucket{cluster_name=\"%1$s\",destination_workload_namespace=\"%2$s\",destination_workload=~\"%3$s\",reporter=\"%5$s\"}[%4$s])))"),
+    /** 按上报来源筛选请求，分别计算稳定版与灰度版目标工作负载在指定窗口内的 P99 延迟，单位为毫秒。 */
     CANARY_LATENCY_P99(DestinationWorkloadLabels.class,
             "histogram_quantile(0.99, sum by (le, destination_workload) (rate(istio_request_duration_milliseconds_bucket{cluster_name=\"%1$s\",destination_workload_namespace=\"%2$s\",destination_workload=~\"%3$s\",reporter=\"%5$s\"}[%4$s])))"),
     /** TCP：新建连接/秒 */

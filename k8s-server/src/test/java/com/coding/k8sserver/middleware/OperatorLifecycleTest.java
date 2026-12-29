@@ -1,5 +1,6 @@
 package com.coding.k8sserver.middleware;
 
+import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.middleware.MiddlewareCreateRequestDTO;
 import com.coding.common.models.middleware.MiddlewareDeleteRequestDTO;
 import com.coding.common.models.middleware.MiddlewareDetailRequestDTO;
@@ -8,15 +9,19 @@ import com.coding.common.models.middleware.MiddlewarePasswordRequestDTO;
 import com.coding.common.models.middleware.MiddlewareStatusRequestDTO;
 import com.coding.common.models.middleware.MiddlewareStatusResultDTO;
 import com.coding.k8sserver.KubernetesApiFixture;
+import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 import java.io.IOException;
 import java.util.List;
@@ -143,7 +148,8 @@ class OperatorLifecycleTest {
 
     /** ServiceMonitor 写入失败只撤回先写入的采集 Service，保留已成功创建的实例。 */
     @Test
-    void monitoringFailureKeepsInstanceAndCredentials() {
+    @ExtendWith(OutputCaptureExtension.class)
+    void monitoringFailureKeepsInstanceAndCredentials(CapturedOutput output) {
         String metricsName = NAME + "-platform-metrics";
         String servicePath = CORE + "services/" + metricsName;
         String monitorPath = MONITORING + "/namespaces/demo/servicemonitors/" + metricsName;
@@ -155,11 +161,12 @@ class OperatorLifecycleTest {
         acceptResource(new RedisMiddlewareAdapter().buildCreate(req).getFirst());
         api.write("PATCH", servicePath, 200, Map.of("apiVersion", "v1", "kind", "Service"));
         api.afterWrite("PATCH", servicePath, () -> writes.add("Service"));
-        api.write("PATCH", monitorPath, 403, DENIED);
+        api.write("PATCH", monitorPath, 403, Map.of("kind", "Status", "code", 403, "message", "private-monitor"));
         acceptDelete(servicePath, "Service");
 
         service.create(req);
 
+        assertThat(output.getAll()).contains("采集资源").doesNotContain("private-monitor");
         assertThat(api.written("PATCH", monitorPath)).isNotNull();
         assertThat(writes).containsExactly("Secret", "Redis", "Service", "delete Service");
         assertThat(api.written("DELETE", REDIS + "redis/" + NAME)).isNull();
@@ -216,19 +223,106 @@ class OperatorLifecycleTest {
         acceptDelete(CORE + "persistentvolumeclaims", "volumes");
         acceptDelete(storage, "storage");
         acceptDelete(auth, "auth");
+        MiddlewareDeleteRequestDTO req = deleteRequest("milvus", keepPvc);
+
+        assertThatThrownBy(() -> service.delete(req)).isInstanceOfSatisfying(
+                KubernetesClientException.class, error -> assertThat(error.getCode()).isEqualTo(403));
+        assertThat(api.written("DELETE", main)).isNotNull();
+        assertThat(writes).isEmpty();
+    }
+
+    /** 附属资源清理失败仍尝试后续对象，反馈未完成，不能将集群原始响应返回或写日志。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"storage", "auth", "monitor", "service"})
+    @ExtendWith(OutputCaptureExtension.class)
+    void partialDeleteIsReportedAndCanResume(String rejected, CapturedOutput output) {
+        String main = "/apis/milvus.io/v1beta1/namespaces/demo/milvuses/" + NAME;
+        String metrics = NAME + "-platform-metrics";
+        Map<String, String> paths = Map.of(
+                "storage", CORE + "secrets/" + NAME + "-milvus-storage",
+                "auth", CORE + "secrets/" + NAME + "-milvus-auth",
+                "monitor", MONITORING + "/namespaces/demo/servicemonitors/" + metrics,
+                "service", CORE + "services/" + metrics);
+        acceptDelete(main, "instance");
+        acceptDelete(CORE + "persistentvolumeclaims", "volumes");
+        paths.forEach((key, path) -> acceptDelete(path, key));
+        api.write("DELETE", paths.get(rejected), 403, Map.of(
+                "apiVersion", "v1", "kind", "Status", "code", 403, "message", "private-response"));
+        MiddlewareDeleteRequestDTO req = deleteRequest("milvus", false);
+
+        assertThatThrownBy(() -> service.delete(req)).isInstanceOf(CloudPlatformException.class)
+                .hasMessageContaining("清理未完成").hasMessageNotContaining("private-response");
+        assertThat(writes).startsWith("delete instance").contains("delete volumes");
+        paths.values().forEach(path -> assertThat(api.written("DELETE", path)).isNotNull());
+        assertThat(output.getAll()).contains("清理", "403").doesNotContain("private-response");
+
+        // 已经删除的主资源和附属资源重放返回 404，允许单独收尾上次失败的那项。
+        absentOnDelete(main);
+        paths.values().forEach(this::absentOnDelete);
+        acceptDelete(paths.get(rejected), rejected);
+        writes.clear();
+        service.delete(req);
+        assertThat(writes).containsExactlyInAnyOrder("delete volumes", "delete " + rejected);
+    }
+
+    /** 保留数据时仍报告采集清理失败，但不会因清理重试触碰 PVC 或两种凭据。 */
+    @Test
+    void retainingStorageStillReportsFailedMetricsCleanup() {
+        acceptDelete("/apis/milvus.io/v1beta1/namespaces/demo/milvuses/" + NAME, "instance");
+        String metrics = NAME + "-platform-metrics";
+        api.write("DELETE", MONITORING + "/namespaces/demo/servicemonitors/" + metrics, 403, DENIED);
+        acceptDelete(CORE + "services/" + metrics, "service");
+
+        assertThatThrownBy(() -> service.delete(deleteRequest("milvus", true)))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("清理未完成");
+        assertThat(writes).containsExactly("delete instance", "delete service");
+        assertThat(api.written("DELETE", CORE + "persistentvolumeclaims")).isNull();
+        assertThat(api.written("DELETE", CORE + "secrets/" + NAME + "-milvus-storage")).isNull();
+        assertThat(api.written("DELETE", CORE + "secrets/" + NAME + "-milvus-auth")).isNull();
+    }
+
+    /** 创建失败后的补偿只记录脱敏诊断，不得覆盖最初的拒绝原因。 */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void failedRollbackDoesNotMaskCreateFailure(CapturedOutput output) {
+        api.write("PATCH", "/apis/milvus.io/v1beta1/namespaces/demo/milvuses/" + NAME, 403, DENIED);
+        api.write("DELETE", CORE + "secrets/" + NAME + "-milvus-storage", 409, Map.of(
+                "apiVersion", "v1", "kind", "Status", "code", 409, "message", "private-response"));
+        acceptDelete(CORE + "secrets/" + NAME + "-milvus-auth", "auth");
+
+        assertThatThrownBy(() -> service.create(request("milvus", "CLUSTER")))
+                .isInstanceOfSatisfying(KubernetesClientException.class, error -> assertThat(error.getCode()).isEqualTo(403));
+        assertThat(writes).containsExactly("Secret", "Secret", "delete auth");
+        assertThat(output.getAll()).contains("Secret", "409").doesNotContain("private-response", "example-secret");
+    }
+
+    private void absentOnDelete(String path) {
+        api.write("DELETE", path, 404, Map.of(
+                "apiVersion", "v1", "kind", "Status", "code", 404, "reason", "NotFound"));
+    }
+
+    /** 客户端未拿到 HTTP 状态码时同样不能报清理成功，异常中可能包含凭据和请求地址。 */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void unavailableClientCannotConfirmSecretDeletion(CapturedOutput output) {
+        KubernetesClient disconnected = mock(KubernetesClient.class);
+        when(disconnected.secrets()).thenThrow(new IllegalStateException("private-client-detail"));
+
+        assertThat(MiddlewareResources.deleteSecretQuietly(disconnected, "demo", "private-secret")).isFalse();
+        assertThat(output.getAll()).contains("Secret", "IllegalStateException")
+                .doesNotContain("private-client-detail", "private-secret");
+    }
+
+    private MiddlewareDeleteRequestDTO deleteRequest(String code, boolean keepPvc) {
         MiddlewareDeleteRequestDTO req = new MiddlewareDeleteRequestDTO();
         req.setClusterId("c");
         req.setNamespace("demo");
         req.setTenantId("tenant");
         req.setName(NAME);
         req.setInstanceId("id");
-        req.setCode("milvus");
+        req.setCode(code);
         req.setKeepPvc(keepPvc);
-
-        assertThatThrownBy(() -> service.delete(req)).isInstanceOfSatisfying(
-                KubernetesClientException.class, error -> assertThat(error.getCode()).isEqualTo(403));
-        assertThat(api.written("DELETE", main)).isNotNull();
-        assertThat(writes).isEmpty();
+        return req;
     }
 
     /** 从集群凭据取旧口令。Milvus 拒绝时不改 Secret，成功后才回写。 */

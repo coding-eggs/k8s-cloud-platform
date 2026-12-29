@@ -118,6 +118,11 @@ public class AESUtils {
         return Base64.getEncoder().encodeToString(key);
     }
 
+    /**
+     * 生成一次随机密钥并将完整的 Base64 编码写入标准输出。输出包含密钥材料，应避免被日志采集。
+     *
+     * @param args 命令行参数，当前不读取
+     */
     public static void main(String[] args) {
 
         System.out.printf(generateStrongKey());

@@ -2,6 +2,11 @@ package com.coding.common.audit;
 
 import com.coding.data.models.system.PlatformAuditLog;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -9,18 +14,13 @@ import java.lang.reflect.Method;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
-/**
- * {@link AuditRecorder}：fail-open 契约（随审计迁入 platform-common，自 api 的 AuditServiceTest 拆出；
- * DENIED 记录的字段来源随拒绝判定一起去了网关，见 GatewayDeniedAuditorTest）。
- *
- * <p>外加一条**结构性钉子**（{@link #writerUsesRequiresNewIndependentTransaction()}）—— 见其 javadoc
- * 说明为什么它只能是反射断言而不是行为测试。
- */
+/** 验证普通写入异常降级、错误传播、日志脱敏及写入方法的事务注解。 */
 class AuditRecorderTest {
 
     AuditWriter writer = mock(AuditWriter.class);
@@ -31,8 +31,59 @@ class AuditRecorderTest {
         PlatformAuditLog record = new PlatformAuditLog();
         doThrow(new RuntimeException("db down")).when(writer).write(any());
 
-        // 审计写库失败绝不能冒泡到业务调用方
+        // 普通写库异常不能改变业务结果。
         assertThatCode(() -> svc.record(record)).doesNotThrowAnyException();
+    }
+
+    /** 兼顾常量和控制器直接声明的动作码，日志不得携带路径、错误正文和异常链。 */
+    @ParameterizedTest
+    @ValueSource(strings = {AuditAction.ACCOUNT_PASSWORD, "alert:handle", "node:expansion:create"})
+    @ExtendWith(OutputCaptureExtension.class)
+    void failedWriteLogsOnlyDiagnosticFields(String action, CapturedOutput output) {
+        PlatformAuditLog row = new PlatformAuditLog();
+        row.setRequestId("12345678-1234-1234-1234-123456789abc");
+        row.setAction(action);
+        row.setResult(AuditResult.FAILED.name());
+        row.setRequestPath("/private-path");
+        row.setErrorMsg("private-business-error");
+        IllegalStateException failure = new IllegalStateException("private-sql",
+                new IllegalArgumentException("private-cause"));
+        failure.addSuppressed(new IllegalArgumentException("private-suppressed"));
+        doThrow(failure).when(writer).write(row);
+
+        svc.record(row);
+
+        verify(writer).write(row);
+        assertThat(output.getAll()).containsOnlyOnce("审计写入失败")
+                .contains(row.getRequestId(), row.getAction(), row.getResult(), "IllegalStateException")
+                .doesNotContain("private-");
+    }
+
+    /** 直接写审计的后台任务也不能通过非标准字段把任意文本带入日志。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"private-action\nforged-line", "private-action:value?token=marker",
+            "private-action:this-is-a-syntactically-valid-action-that-exceeds-the-column-limit"})
+    @ExtendWith(OutputCaptureExtension.class)
+    void malformedMetadataIsNotPrinted(String action, CapturedOutput output) {
+        PlatformAuditLog row = new PlatformAuditLog();
+        row.setRequestId("private-request-id");
+        row.setAction(action);
+        row.setResult("private-result");
+        doThrow(new IllegalStateException("private-sql")).when(writer).write(row);
+
+        svc.record(row);
+
+        assertThat(output.getAll()).contains("审计写入失败", "IllegalStateException")
+                .doesNotContain("private-", "forged-line");
+    }
+
+    /** 独立的审计写入只对普通异常降级，Error 由上层结合业务执行结果处理。 */
+    @Test
+    void writerErrorReachesTheCaller() {
+        LinkageError failure = new LinkageError("writer-marker");
+        PlatformAuditLog row = new PlatformAuditLog();
+        doThrow(failure).when(writer).write(row);
+        assertThatThrownBy(() -> svc.record(row)).isSameAs(failure);
     }
 
     @Test
@@ -44,19 +95,7 @@ class AuditRecorderTest {
         verify(writer).write(record);
     }
 
-    /**
-     * ⚠️ **结构性钉子**，不是行为测试。
-     *
-     * <p>{@code REQUIRES_NEW} 是「业务回滚不带走审计记录」的唯一保证（spec §5.1），而它由 Spring 代理
-     * 在**跨 bean 调用**时实施 —— 本仓的单测一律不起 Spring 上下文（见 RoleServiceTest 等的写法），
-     * 所以这个行为在这里验证不了。退而求其次：用反射钉住注解本身。
-     *
-     * <p>本测试**能**挡住的回归：有人删掉注解、或把传播级别改小。
-     *
-     * <p>本测试**挡不住**的：有人把 {@code write} 挪进 {@code AuditRecorder} 由同类方法自调用 ——
-     * 那时注解还在、代理却被绕过，只能靠 code review 把关
-     * （{@code PermissionRowWriter} 的类注释记着同一个坑）。
-     */
+    /** 这里核对事务声明，实际提交和回滚由 API 模块的 AuditTransactionIntegrationTest 覆盖。 */
     @Test
     void writerUsesRequiresNewIndependentTransaction() throws Exception {
         Method m = AuditWriter.class.getMethod("write", PlatformAuditLog.class);

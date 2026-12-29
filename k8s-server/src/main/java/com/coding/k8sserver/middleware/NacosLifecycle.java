@@ -18,8 +18,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
 
-import static com.coding.k8sserver.middleware.MiddlewareResources.deleteMetricsResourcesQuietly;
+import static com.coding.k8sserver.middleware.MiddlewareResources.deleteMetricsResources;
 import static com.coding.k8sserver.middleware.MiddlewareResources.deleteQuietly;
+import static com.coding.k8sserver.middleware.MiddlewareResources.requireCleanupComplete;
 
 /**
  * Nacos 直接使用 Helm 管理实例，读取 StatefulSet 和 Chart 约定的资源。
@@ -56,13 +57,15 @@ record NacosLifecycle(NacosChartInstaller chart) implements MiddlewareLifecycle 
         // 卸载失败直接中断，只有成功后才清除采集资源和可选的数据卷。
         chart.delete(req.getClusterId(), req.getNamespace(), req.getName());
         // keepPvc 仅控制数据卷，采集资源始终跟随实例。
-        deleteMetricsResourcesQuietly(client, req.getNamespace(), req.getName());
+        boolean complete = deleteMetricsResources(client, req.getNamespace(), req.getName());
         if (!req.isKeepPvc()) {
             // 限定卷名的序号格式，避免删除相同前缀的其他实例卷。
             nacosPvcs(client, req.getNamespace(), req.getName())
                     .forEach(p -> client.persistentVolumeClaims().inNamespace(req.getNamespace())
                             .withName(p.getMetadata().getName()).delete());
         }
+        // 采集资源有残留时保留平台实例，不将已卸载的 Helm 发布误报为卸载失败。
+        requireCleanupComplete(complete);
     }
 
     @Override
@@ -153,7 +156,7 @@ record NacosLifecycle(NacosChartInstaller chart) implements MiddlewareLifecycle 
             // 撤销已经创建的采集资源，保留安装或升级成功的 Helm 发布。
             made.forEach(s -> deleteQuietly(client, s.context(), req.getNamespace(),
                     s.resource().getMetadata().getName()));
-            log.warn("Nacos 实例 {} 的采集资源创建失败（业务指标将不可用）：{}", req.getName(), e.getMessage());
+            log.warn("Nacos 采集资源创建失败，业务指标将不可用，异常类型 {}", e.getClass().getSimpleName());
         }
     }
 }

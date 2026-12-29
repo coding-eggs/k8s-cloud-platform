@@ -762,10 +762,25 @@ public class CredentialService {
             @Schema(description = "仓库项目") String project,
             @Schema(description = "组件异常信息") String componentIssue,
             @Schema(description = "组件警告信息") String componentWarning) {
+        /**
+         * 构建带仓库项目的连接视图，不附带组件阻断原因或降级提醒。
+         *
+         * @param id 连接标识
+         * @param name 连接展示名
+         * @param endpoint 服务地址
+         * @param project 仓库项目名称
+         */
         public ConnectionView(String id, String name, String endpoint, String project) {
             this(id, name, endpoint, project, null, null);
         }
 
+        /**
+         * 仅返回连接标识、名称和地址，仓库项目及组件状态字段留空。
+         *
+         * @param id 连接标识
+         * @param name 连接展示名
+         * @param endpoint 服务地址
+         */
         public ConnectionView(String id, String name, String endpoint) {
             this(id, name, endpoint, null);
         }

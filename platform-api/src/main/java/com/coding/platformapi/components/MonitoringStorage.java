@@ -68,11 +68,24 @@ public record MonitoringStorage(String release, String name, String prefix, Stri
         return key.endsWith(".nodeSelector") && forField(key) != null;
     }
 
-    // hostname 标签中的点不可作为 values 路径分隔符。
+    /**
+     * 将监控存储的节点选择转换为标签映射，避免把主机名标签中的点当作 Helm 配置路径分隔符。
+     *
+     * @param key 监控存储配置路径
+     * @param value 表单字段值，节点选择字段传入主机名标签值
+     * @return 节点选择字段对应的标签映射，其他字段原样返回
+     */
     public static Object chartValue(String key, Object value) {
         return isNode(key) ? Map.of(HOSTNAME, value) : value;
     }
 
+    /**
+     * 回填监控存储表单时，从节点选择器中取出主机名标签值。
+     *
+     * @param key 监控存储配置路径
+     * @param value 从 Chart 配置中读取的值
+     * @return 节点选择映射中的主机名，缺少该标签时为 {@code null}。其他输入原样返回
+     */
     public static Object displayValue(String key, Object value) {
         return isNode(key) && value instanceof Map<?, ?> m ? m.get(HOSTNAME) : value;
     }

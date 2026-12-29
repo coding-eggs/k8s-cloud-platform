@@ -12,6 +12,12 @@ import java.util.function.Supplier;
 public class DistributedLockExecutor {
     private final RedissonClient redis;
 
+    /**
+     * 绑定分布式锁客户端，实际取锁时统一为业务键添加 {@code platform:lock:} 前缀。
+     *
+     * @param redis 用于获取和检查业务锁的 Redisson 客户端
+     * @throws NullPointerException 未提供客户端
+     */
     public DistributedLockExecutor(RedissonClient redis) {
         this.redis = Objects.requireNonNull(redis, "redis");
     }

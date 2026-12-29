@@ -34,6 +34,7 @@ public class PromDiscoveryClient {
     private final RestClient restClient;
     private final JsonMapper jsonMapper;
 
+    /** 配置 Prometheus 服务发现客户端。连接和读取超时分别为 5 秒、10 秒，解析发现结果时忽略未知字段。 */
     public PromDiscoveryClient() {
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(5_000);

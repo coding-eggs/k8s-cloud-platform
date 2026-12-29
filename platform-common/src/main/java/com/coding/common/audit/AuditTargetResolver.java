@@ -119,8 +119,9 @@ public class AuditTargetResolver {
             }
             return expression.getValue(ctx);
         } catch (Exception e) {
-            // 注解写错不该让生产接口挂掉
-            log.warn("审计注解 SpEL 求值失败，字段降级为 null：spel={} err={}", spel, e.getMessage());
+            // 表达式求值失败时保留原有空值降级，不输出可能携带实际参数的表达式和异常原文。
+            log.warn("审计注解 SpEL 求值失败，字段降级为 null requestId={} type={}",
+                    AuditTrail.requestId(), e.getClass().getName());
             return null;
         }
     }
@@ -150,7 +151,8 @@ public class AuditTargetResolver {
                 }
             }
         } catch (Exception e) {
-            log.warn("审计上下文探测失败，字段降级为 null：field={} err={}", field, e.getMessage());
+            log.warn("审计上下文探测失败，字段降级为 null field={} requestId={} type={}",
+                    field, AuditTrail.requestId(), e.getClass().getName());
         }
         return null;
     }

@@ -196,6 +196,13 @@ public class PipelineCapabilityService {
             @Schema(description = "不可用时必须给原因") String reason,
             @Schema(description = "构建缓存的状态；null = 没问/没探到（前端显示「—」，不当作\"不可用\"）") PipelineCacheStatusDTO cache,
             @Schema(description = "能力检查警告") String warning) {
+        /**
+         * 创建不带降级提醒的流水线能力结果。缺少构建缓存状态不表示流水线不可用。
+         *
+         * @param available 流水线功能是否可用
+         * @param reason 功能不可用的原因
+         * @param cache 构建缓存状态，未探测或未取得结果时可为空
+         */
         public Capability(boolean available, String reason, PipelineCacheStatusDTO cache) {
             this(available, reason, cache, null);
         }

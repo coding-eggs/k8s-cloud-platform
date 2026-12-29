@@ -40,8 +40,16 @@ public class PermissionController {
     private final PermissionService permissionService;
     private final StringRedisTemplate redis;
 
-    /** 区分无需刷新、已发送刷新通知和仍待通知的状态。 */
-    public enum Refresh { NOT_REQUIRED, NOTIFIED, PENDING }
+    /** API 权限变更后向网关发布刷新通知的结果。 */
+    public enum Refresh {
+        /** 本次操作无需通知网关重新加载 API 权限规则。 */
+        NOT_REQUIRED,
+        /** Redis 返回了正的订阅者数量，尚不能据此确认网关已完成重载。 */
+        NOTIFIED,
+        /** 发送异常或未确认有订阅者收到通知，等待网关定时重载。 */
+        PENDING
+    }
+
     /**
      * 新建权限及网关刷新通知的处理结果。
      *
@@ -53,7 +61,7 @@ public class PermissionController {
             @Schema(description = "新建的权限记录") @JsonUnwrapped PlatformPermission permission,
             @Schema(description = "网关刷新通知结果") Refresh refresh) {}
 
-    // PermissionRowWriter has committed before the service returns. A broadcast is not an acknowledgement.
+    // 权限变更已提交。这里只报告广播结果，订阅者收到消息后还需自行重载规则。
     private Refresh notifyGateways(boolean changed) {
         if (!changed) {
             return Refresh.NOT_REQUIRED;

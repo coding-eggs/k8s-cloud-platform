@@ -3,9 +3,14 @@ package com.coding.platformapi.services;
 import java.util.List;
 import java.util.Map;
 
-/** 组件探测和业务请求共用的 Calico API 前提。IPAM 既读 v3 的池和保留段，也读 v1 的 IPAMBlock。 */
+/** 组件探测和业务请求共用的 Calico API 版本要求。 */
 enum CalicoApi {
-    V3("network"), IPAM("ipam"), POLICY("network");
+    /** 要求集群提供 {@code projectcalico.org/v3}。 */
+    V3("network"),
+    /** 同时依赖公共 v3 API 的地址池、保留段和旧版 CRD v1 的 IPAMBlock。 */
+    IPAM("ipam"),
+    /** 公共 v3 API 或旧版 CRD v1 任一可用即可通过策略功能的版本检查。 */
+    POLICY("network");
 
     final String feature;
 

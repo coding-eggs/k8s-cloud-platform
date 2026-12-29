@@ -102,6 +102,12 @@ public class HarborInstallLocator {
         public static final Gate CLEAR = new Gate(null, null);
         public static final Gate MISSING = new Gate("找不到平台 Harbor 安装记录，请检查管理集群的组件状态", null);
 
+        /**
+         * 阻断原因优先于降级提醒。存在阻断原因或提醒仅含空白时，清空提醒，避免同时展示两类状态。
+         *
+         * @param issue 阻止使用 Harbor 的原因，为 {@code null} 表示未发现阻断项
+         * @param warning 仍可使用 Harbor 时的降级提醒
+         */
         public Gate {
             if (issue != null || (warning != null && warning.isBlank())) {
                 warning = null;
@@ -124,6 +130,12 @@ public class HarborInstallLocator {
         }
     }
 
+    /**
+     * 仅返回阻止使用平台 Harbor 的原因。探测失败按不可用处理，单独的降级提醒不阻止使用。
+     *
+     * @param clusterId 待探测的集群标识
+     * @return 阻断原因，无阻断项时为 {@code null}
+     */
     public String unavailableReason(String clusterId) {
         return gate(clusterId).issue();
     }

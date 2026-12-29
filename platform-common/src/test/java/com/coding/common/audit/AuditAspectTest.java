@@ -9,7 +9,12 @@ import com.coding.common.security.AuthContext;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.reflect.MethodSignature;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -27,6 +32,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -185,6 +191,152 @@ class AuditAspectTest {
 
         // service.record 本身已是 fail-open；这里再钉一次 Aspect 不得因此改变业务返回
         assertThat(aspect.around(deletePjp("ok", null), ann(""))).isEqualTo("ok");
+    }
+
+    /** 敏感操作仅保存业务码和固定提示，不改变交给原调用方的异常。 */
+    @Test
+    void sensitiveFailureKeepsOnlyCodeAndSafeMessageInAudit() throws Throwable {
+        Auditable password = mock(Auditable.class);
+        when(password.action()).thenReturn(AuditAction.ACCOUNT_PASSWORD);
+        CloudPlatformException business = new CloudPlatformException(EnumResponseType.ERROR, "private-password");
+
+        assertThatThrownBy(() -> aspect.around(deletePjp(null, business), password)).isSameAs(business);
+
+        PlatformAuditLog row = capture();
+        assertThat(row.getAction()).isEqualTo(AuditAction.ACCOUNT_PASSWORD);
+        assertThat(row.getResult()).isEqualTo("FAILED");
+        assertThat(row.getErrorCode()).isEqualTo(String.valueOf(business.getCode()));
+        assertThat(row.getErrorMsg()).isEqualTo("敏感操作失败");
+        assertThat(business.getMessage()).isEqualTo("private-password");
+    }
+
+    /** 业务抛出的 Error 也要记一次失败审计，并将同一个错误对象交还调用方。 */
+    @Test
+    void businessErrorIsRecordedAndRethrownUnchanged() throws Throwable {
+        LinkageError business = new LinkageError("business-marker");
+        ProceedingJoinPoint call = deletePjp(null, business);
+
+        assertThatThrownBy(() -> aspect.around(call, ann(""))).isSameAs(business);
+
+        verify(call).proceed();
+        PlatformAuditLog row = capture();
+        assertThat(row.getResult()).isEqualTo("FAILED");
+        assertThat(row.getErrorMsg()).isEqualTo("LinkageError");
+        assertThat(AuditTrail.requestId()).isNull();
+    }
+
+    /** 业务成功后，构建或写入审计时发生的 Error 必须向上传播，不能当作业务失败再记一次。 */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void auditErrorAfterSuccessPropagatesAndRestoresOuterTrail(boolean duringBuild) throws Throwable {
+        LinkageError failure = new LinkageError("audit-marker");
+        ProceedingJoinPoint call = deletePjp("ok", null);
+        failAudit(duringBuild, failure);
+
+        try (AuditTrail outer = AuditTrail.open(null, null)) {
+            String prior = AuditTrail.requestId();
+            assertThatThrownBy(() -> aspect.around(call, ann(""))).isSameAs(failure);
+            assertThat(AuditTrail.requestId()).isEqualTo(prior);
+        }
+        verify(call).proceed();
+        if (duringBuild) {
+            verifyNoInteractions(auditRecorder);
+        } else {
+            assertThat(capture().getResult()).isEqualTo("SUCCESS");
+        }
+        assertThat(AuditTrail.requestId()).isNull();
+    }
+
+    /** 构建记录失败仍返回原结果，日志只保留受信任的请求标识、动作、结果和异常类型。 */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void failedBuildPreservesResponseAndRedactsDiagnostics(CapturedOutput output) throws Throwable {
+        String requestId = "12345678-1234-1234-1234-123456789abc";
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/private-path");
+        request.addHeader(AuditHeaders.REQUEST, requestId);
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+        Object response = new Object();
+        IllegalStateException failure = new IllegalStateException("private-message",
+                new IllegalArgumentException("private-cause"));
+        failure.addSuppressed(new IllegalStateException("private-suppressed"));
+        failAudit(true, failure);
+        try {
+            assertThat(aspect.around(deletePjp(response, null), ann(""))).isSameAs(response);
+        } finally {
+            RequestContextHolder.resetRequestAttributes();
+        }
+        verifyNoInteractions(auditRecorder);
+        assertThat(AuditTrail.requestId()).isNull();
+        assertThat(output.getAll()).contains(requestId, AuditAction.WORKLOAD_DELETE, "SUCCESS", "IllegalStateException")
+                .doesNotContain("private-");
+    }
+
+    /** 两边都失败时保留原业务异常，避免上层打印原异常时经 suppressed 泄露审计信息。 */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @ExtendWith(OutputCaptureExtension.class)
+    void businessFailureWinsOverAuditError(boolean duringBuild, CapturedOutput output) throws Throwable {
+        CloudPlatformException business = new CloudPlatformException(EnumResponseType.ERROR, "business-marker");
+        IllegalArgumentException prior = new IllegalArgumentException("existing-marker");
+        business.addSuppressed(prior);
+        ProceedingJoinPoint call = deletePjp(null, business);
+        failAudit(duringBuild, new LinkageError("private-audit-error"));
+
+        assertThatThrownBy(() -> aspect.around(call, ann(""))).isSameAs(business);
+
+        verify(call).proceed();
+        assertThat(business.getSuppressed()).containsExactly(prior);
+        assertThat(AuditTrail.requestId()).isNull();
+        assertThat(output.getAll()).contains(AuditAction.WORKLOAD_DELETE, "FAILED", "LinkageError")
+                .doesNotContain("private-audit-error", "business-marker", "existing-marker");
+        if (duringBuild) {
+            verifyNoInteractions(auditRecorder);
+        } else {
+            assertThat(capture().getResult()).isEqualTo("FAILED");
+        }
+    }
+
+    /** 业务与审计都抛普通异常时，不改业务异常的类型、实例及上下文。 */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void ordinaryAuditFailureDoesNotReplaceBusinessException(CapturedOutput output) throws Throwable {
+        IllegalArgumentException business = new IllegalArgumentException("business-marker");
+        ProceedingJoinPoint call = deletePjp(null, business);
+        failAudit(false, new IllegalStateException("private-audit-exception"));
+
+        assertThatThrownBy(() -> aspect.around(call, ann(""))).isSameAs(business);
+
+        PlatformAuditLog row = capture();
+        assertThat(row.getResult()).isEqualTo("FAILED");
+        assertThat(output.getAll()).contains(row.getRequestId(), AuditAction.WORKLOAD_DELETE,
+                "FAILED", "IllegalStateException").doesNotContain("private-audit-exception", "business-marker");
+        assertThat(AuditTrail.requestId()).isNull();
+    }
+
+    /** 动作码本身无法读取时，错误日志不能再次读取同一个失败的注解属性。 */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void brokenAnnotationCannotHideBusinessError(CapturedOutput output) throws Throwable {
+        Auditable broken = mock(Auditable.class);
+        when(broken.action()).thenThrow(new IllegalStateException("private-annotation"));
+        LinkageError business = new LinkageError("business-marker");
+        ProceedingJoinPoint call = deletePjp(null, business);
+
+        assertThatThrownBy(() -> aspect.around(call, broken)).isSameAs(business);
+
+        verify(broken).action();
+        verifyNoInteractions(auditRecorder);
+        assertThat(output.getAll()).contains("FAILED", "IllegalStateException")
+                .doesNotContain("private-annotation", "business-marker");
+        assertThat(AuditTrail.requestId()).isNull();
+    }
+
+    private void failAudit(boolean duringBuild, Throwable failure) {
+        if (duringBuild) {
+            when(authContext.current()).thenThrow(failure);
+        } else {
+            doThrow(failure).when(auditRecorder).record(any());
+        }
     }
 
     /** auth 的自助接口（改密码 / 改资料）走登录会话，principal 不是 Jwt：退回登录名，不能记成 unknown */

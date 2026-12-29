@@ -39,6 +39,12 @@ public class CertificatePolicy {
     private static final ResourceDefinitionContext BINDING = definition("ValidatingAdmissionPolicyBinding");
     private final String controller;
 
+    /**
+     * 将证书控制器的服务账号转换为 Kubernetes 用户名，供准入策略识别控制器发起的请求。
+     * 配置格式不匹配时抛出 {@code CloudPlatformException}，不接受缺少命名空间的账号名。
+     *
+     * @param sa 格式为 {@code namespace:name} 的服务账号标识
+     */
     public CertificatePolicy(@Value("${platform.certificates.controller-service-account:cert-manager:cert-manager}") String sa) {
         if (!sa.matches("[a-z0-9-]+:[a-z0-9.-]+")) {
             throw invalid("证书控制器服务账号格式应为 namespace:name");

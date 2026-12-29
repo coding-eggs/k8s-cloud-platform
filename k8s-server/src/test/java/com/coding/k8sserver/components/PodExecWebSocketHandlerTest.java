@@ -184,6 +184,20 @@ class PodExecWebSocketHandlerTest {
         assertThat(row.getAction()).isEqualTo(AuditAction.TERMINAL_DOWNLOAD);
     }
 
+    /** 客户端初始化时缺少集群配置，终端应显示对应的预定义提示，避免误报会话过期或暴露底层细节。 */
+    @Test
+    void missingKubeconfigShowsTheClusterErrorAndClosesTheTerminal() {
+        when(clients.getTenantClient("c", "checked")).thenThrow(
+                new CloudPlatformException(EnumResponseType.NON_KUBE_CONFIG, "private diagnostic"));
+
+        connect(QUERY);
+
+        assertThat(events).containsExactly("error", "close:1008");
+        assertThat(frames.getFirst().path("message").asString()).isEqualTo("kube config 不存在");
+        assertThat(audit().getResult()).isEqualTo("DENIED");
+        verifyNoInteractions(container);
+    }
+
     @Test
     void missingRouteCannotBeSelectedViaQuery() {
         attributes.remove("terminalRoute");

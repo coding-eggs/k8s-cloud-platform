@@ -82,6 +82,13 @@ public class PipelineAutoDeployService {
             @Schema(description = "节点标识") String nodeId,
             @Schema(description = "兼容旧版的单服务键") String serviceKey,
             @Schema(description = "部署备注") String note) {
+        /**
+         * 按单服务形式绑定流水线镜像节点和应用服务。解析部署目标时转换为一条绑定，不同时传入多服务列表。
+         *
+         * @param nodeId 产出镜像的流水线节点标识
+         * @param appId 接收该镜像的应用标识
+         * @param serviceKey 待更新的应用服务键
+         */
         public Target(String nodeId, String appId, String serviceKey) {
             this(appId, null, nodeId, serviceKey, null);
         }

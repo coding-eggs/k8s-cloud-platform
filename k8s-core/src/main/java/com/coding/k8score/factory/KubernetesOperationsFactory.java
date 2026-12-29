@@ -107,12 +107,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * operations 总工厂：按 {@link ResourceType} 直接 new 出对应 operation；client（tenant/admin）由三个 getter 的语义决定。
- * <p>历史上每个资源一个 per-resource factory，再靠「集群 capability 探测 + apiVersion」协商该用哪个 converter。
- * 但当前所有资源的 DTO 形状都稳定在单一 apiVersion 上，那条分支从未真正生效——不匹配时工厂返回 null，下游直接 NPE。
- * 故收敛为一处 switch 直接构造：少 14 个类、去掉每次调用前的 capability 查询（此前还带 10min 缓存污染风险）。
- * <p>跨版本字段发散的资源（HPA/Ingress/CRD/CronJob/PDB，见 {@code docs/resource-version-handling.md}）在 {@link #build}
- * 里按集群 capability 分派 converter——目前仅 HPA 落地（{@link #buildHpa}），其余待各自落地时同样处理。
+ * 根据 {@link ResourceType} 和调用入口选用的租户或管理客户端，构造对应的资源操作对象。
+ * HPA 和四层路由按集群支持的 API 版本选择实现，GRPCRoute 仅支持 v1。
+ * 节点操作由专用入口创建，Deployment 通过 {@link ResourceType#WORKLOAD} 处理。
  */
 @Slf4j
 @Component
@@ -313,9 +310,8 @@ public class KubernetesOperationsFactory {
     }
 
     /**
-     * HPA 是唯一长期共存型的发散资源（autoscaling/v1 至今仍在 served）。按集群 capability 选版本：
-     * 含 v2 → V2（v2 client 经服务端版本转换也能读 v1 创建的对象，故读写统一走高版本）；仅 v1 → V1；
-     * capability 未探测/为空 → 默认 v2（1.15+ GA，绝大多数集群）。不支持的组合显式抛错，绝不返回 null。
+     * 优先使用 autoscaling v2，集群能力未探测或版本列表为空时也默认使用 v2。
+     * 已知版本列表中没有 v2 时尝试 v1，两个版本都不支持时抛出版本异常。
      */
     private Object buildHpa(KubernetesClient client, String clusterId) {
         List<String> autoscaling = readApiVersions(clusterId, "autoscaling");

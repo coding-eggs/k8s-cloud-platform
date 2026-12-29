@@ -57,6 +57,21 @@ class ClusterClientRevisionTest {
         return cluster;
     }
 
+    /** 已启用的集群没有 kubeconfig 时，创建客户端必须报告配置缺失，不能误报用户会话过期。 */
+    @Test
+    void enabledClusterWithoutKubeconfigReportsMissingConfiguration() {
+        K8sCluster cluster = register(1, true);
+        cluster.setKubeconfig(null);
+        KubernetesClientFactory factory = new KubernetesClientFactory();
+        ReflectionTestUtils.setField(factory, "k8sClusterMapper", store);
+
+        assertThatThrownBy(() -> factory.getAdminClient("c"))
+                .isInstanceOfSatisfying(CloudPlatformException.class, error -> {
+                    assertThat(error.getCode()).isEqualTo(10055);
+                    assertThat(error.getMsg()).isEqualTo("kube config 不存在");
+                });
+    }
+
     @Test
     void everyReplicaRotatesOnAccessAndRefusesDisabledOrDeletedCluster() {
         register(1, true);

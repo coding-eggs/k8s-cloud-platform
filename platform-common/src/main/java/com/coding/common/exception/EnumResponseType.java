@@ -14,7 +14,7 @@ public enum EnumResponseType {
 
     NON_AUTH_ENTRY_POINT(403,"权限不足"),
     NON_RESOURCE(404, "资源不存在"),
-    NON_KUBE_CONFIG(4004, "kube config 不存在"),
+    NON_KUBE_CONFIG(10055, "kube config 不存在"),
     CLUSTER_DISABLED(5001, "集群已被禁用"),
 
     INVALID_FORMAT_FAIL(1003, "请求体格式不正确，请检查后重试"),
@@ -70,17 +70,15 @@ public enum EnumResponseType {
     PVC_RESIZE_INVALID(10042, "PVC 扩容参数非法"),
     K8S_OPERATION_REJECTED(10041, "集群拒绝了该操作: "),
     /**
-     * 集群侧 403 —— 与 {@link #K8S_OPERATION_REJECTED} 分开的理由：那个是「对象本身被拒」（校验、终态、
-     * 并发冲突），这个是「凭据没这个权限」，处置方式完全不同（前者改请求，后者改 RBAC 模板）。
-     * <p>租户域请求拿到它，几乎总是 {@code platform_rbac_template.rules} 少了那个 apiGroup
-     * （2026-10-17：CRD 族首见于此）；msg 尾部会拼上 apiserver 原文，apiGroup/resource/verb/SA 都在里面。
+     * 集群侧凭据缺少操作权限。执行面的通用异常处理仅在 403 明确指向用户无权访问资源或路径时使用此码。
+     * 配额和准入策略也可能返回 403，不能仅凭状态码提示用户修改 RBAC 模板。
      */
     K8S_RBAC_FORBIDDEN(10043, "集群侧 RBAC 拒绝了该操作。若这是租户操作，请检查「RBAC 模板」是否覆盖该资源的 apiGroup，并在改动后重下发。集群返回: "),
 
-    /** 资源由平台组件或中间件实例管理：通用资源页不允许修改/删除（spec §7） */
     /** 卷快照创建 / 从快照恢复的校验失败（PVC 未绑定、存储类不支持、快照未就绪等，msg 给具体原因） */
     VOLUME_SNAPSHOT_INVALID(10049, "卷快照参数非法"),
 
+    /** 由平台组件或中间件实例管理的资源，禁止从通用资源页修改或删除。 */
     RESOURCE_MANAGED_BY_PLATFORM(10048, "该资源由平台组件或中间件实例管理，不能在通用资源页修改或删除；请到对应页面操作"),
 
     /** PrometheusRule 内容不合法（alert/record 二选一、expr 必填、组名必填） */

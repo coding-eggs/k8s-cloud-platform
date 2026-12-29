@@ -23,6 +23,15 @@ public record MiddlewareMetricsResponse(
         @Schema(description = "磁盘指标") MetricSeriesResponse disk,
         @Schema(description = "业务指标") List<BusinessMetric> business) {
 
+    /**
+     * 未提供业务指标时返回空列表，仍保留四组资源用量曲线。
+     *
+     * @param cpu CPU 用量，单位为核
+     * @param memory 内存用量，单位为字节
+     * @param network 网络收发速率，单位为字节每秒
+     * @param disk 磁盘读写速率，单位为字节每秒
+     * @param business 产品定义的业务指标，可为空
+     */
     public MiddlewareMetricsResponse {
         business = business == null ? List.of() : business;
     }

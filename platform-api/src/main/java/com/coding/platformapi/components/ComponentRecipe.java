@@ -53,24 +53,62 @@ public record ComponentRecipe(String profile, List<ReleaseSpec> releases, List<S
         this(profile, releases, requires, false, false, false, false, null, false, null, false, false);
     }
 
+    /**
+     * 仅指定平台告警联动，默认不配置 Thanos 远程写入或其他组件专用表单。
+     *
+     * @param profile 组件适用的集群画像
+     * @param releases 按安装顺序排列的发布规格
+     * @param requires 安装前必须就绪的组件编码
+     * @param platformAlerting 安装或升级成功后是否配置平台告警联动
+     */
     public ComponentRecipe(String profile, List<ReleaseSpec> releases, List<String> requires,
                            boolean platformAlerting) {
         this(profile, releases, requires, platformAlerting, false, false, false, null, false, null,
                 false, false);
     }
 
+    /**
+     * 分别设置告警联动和远程写入。启用远程写入不会同时安装 Thanos。
+     *
+     * @param profile 组件适用的集群画像
+     * @param releases 按安装顺序排列的发布规格
+     * @param requires 安装前必须就绪的组件编码
+     * @param platformAlerting 安装或升级成功后是否配置平台告警联动
+     * @param thanosRemoteWrite 是否需要填写 Thanos Receive 地址
+     */
     public ComponentRecipe(String profile, List<ReleaseSpec> releases, List<String> requires,
                            boolean platformAlerting, boolean thanosRemoteWrite) {
         this(profile, releases, requires, platformAlerting, thanosRemoteWrite, false, false, null, false,
                 null, false, false);
     }
 
+    /**
+     * 分别指定是否向 Thanos 写入数据、是否部署 Thanos。配方不预填接收地址。
+     *
+     * @param profile 组件适用的集群画像
+     * @param releases 按安装顺序排列的发布规格
+     * @param requires 安装前必须就绪的组件编码
+     * @param platformAlerting 安装或升级成功后是否配置平台告警联动
+     * @param thanosRemoteWrite 是否需要填写 Thanos Receive 地址
+     * @param thanosInstall 是否在本次安装中部署 Thanos
+     */
     public ComponentRecipe(String profile, List<ReleaseSpec> releases, List<String> requires,
                            boolean platformAlerting, boolean thanosRemoteWrite, boolean thanosInstall) {
         this(profile, releases, requires, platformAlerting, thanosRemoteWrite, thanosInstall, false, null,
                 false, null, false, false);
     }
 
+    /**
+     * 增加 Calico 网络参数开关。Thanos 接收地址仍由表单或平台配置提供。
+     *
+     * @param profile 组件适用的集群画像
+     * @param releases 按安装顺序排列的发布规格
+     * @param requires 安装前必须就绪的组件编码
+     * @param platformAlerting 安装或升级成功后是否配置平台告警联动
+     * @param thanosRemoteWrite 是否需要填写 Thanos Receive 地址
+     * @param thanosInstall 是否在本次安装中部署 Thanos
+     * @param calicoNetwork 是否需要配置 Pod 网段和封装方式
+     */
     public ComponentRecipe(String profile, List<ReleaseSpec> releases, List<String> requires,
                            boolean platformAlerting, boolean thanosRemoteWrite, boolean thanosInstall,
                            boolean calicoNetwork) {
@@ -78,6 +116,18 @@ public record ComponentRecipe(String profile, List<ReleaseSpec> releases, List<S
                 null, false, null, false, false);
     }
 
+    /**
+     * 为当前集群画像指定 Thanos 接收地址的预填值。此重载不启用 Tekton、OTel、SeaweedFS 或 Harbor 表单。
+     *
+     * @param profile 组件适用的集群画像
+     * @param releases 按安装顺序排列的发布规格
+     * @param requires 安装前必须就绪的组件编码
+     * @param platformAlerting 安装或升级成功后是否配置平台告警联动
+     * @param thanosRemoteWrite 是否需要填写 Thanos Receive 地址
+     * @param thanosInstall 是否在本次安装中部署 Thanos
+     * @param calicoNetwork 是否需要配置 Pod 网段和封装方式
+     * @param thanosReceiveDefault 当前画像下预填的接收地址，可为空
+     */
     public ComponentRecipe(String profile, List<ReleaseSpec> releases, List<String> requires,
                            boolean platformAlerting, boolean thanosRemoteWrite, boolean thanosInstall,
                            boolean calicoNetwork, String thanosReceiveDefault) {

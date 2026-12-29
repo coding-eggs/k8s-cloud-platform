@@ -11,19 +11,11 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 集群域 - PersistentVolume：<b>本层不做边界判定的唯一例外</b>（{@link AccessBoundary#UPSTREAM}）。
+ * 集群级持久卷使用 {@link AccessBoundary#UPSTREAM}，允许租户通过平台 API 查询已绑定的卷。
  *
- * <h2>为什么是 UPSTREAM 而不是 PLATFORM</h2>
- * PV 是<b>集群级</b>对象（本层没有 namespace 可校验），但<b>租户必须能看自己的</b>——
- * platform-api 侧它的权限码是 {@code tenant:persistentvolume:*}、页面码是
- * {@code tenant:page:persistentvolume.list}。若声明 {@code PLATFORM}，租户侧「持久卷」页会被本层 403 打死。
- * <p>
- * 于是跨租户收窄的责任在上游：platform-api 的 {@code PersistentVolumeService} 按
- * {@code spec.claimRef.namespace ∈ 本租户在该集群的已分配命名空间} 过滤，未绑定 PV 对租户不可见。
- * <p>
- * <b>残留风险（已知并接受）</b>：持租户 token 直连 k8s-server 仍可读到全集群 PV（含他人 claimRef）。
- * 本层没有可用的判据，闭合它需要"只接受 platform-api 调用"的内部凭证 —— 不在本批。
- * 这条例外用 {@code UPSTREAM} 显式命名，就是为了让它可被一眼搜出，而不是靠路径隐式豁免。
+ * <p>执行面检查集群注册状态，使用管理客户端读取持久卷。上游 {@code PersistentVolumeService}
+ * 在租户视图下核对命名空间的有效分配，以及持久卷与当前 PVC 的双向绑定关系。
+ * 直接访问执行面会绕过上游的租户过滤，不能向租户开放该入口。
  */
 @Tag(name = "集群域-PersistentVolume", description = "集群级持久卷（边界=集群注册表；租户收窄在上游服务层）")
 @RestController

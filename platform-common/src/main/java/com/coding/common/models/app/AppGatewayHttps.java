@@ -27,6 +27,13 @@ public final class AppGatewayHttps {
     public record Settings(
             @Schema(description = "应用网关的 HTTPS 主机名") String hostname,
             @Schema(description = "Secret 名称") String secretName) {
+        /**
+         * 去除主机名和 Secret 名称的首尾空格。主机名先转小写，Secret 名称必须已经符合小写 DNS 命名规则。
+         *
+         * @param hostname HTTPS 监听使用的具体域名，不含协议、端口或路径
+         * @param secretName 位于 {@code istio-system} 的 TLS Secret 名称，不带命名空间前缀
+         * @throws IllegalArgumentException 主机名不是具体域名，或 Secret 名称不符合 DNS 命名规则
+         */
         public Settings {
             hostname = hostname == null ? "" : hostname.trim().toLowerCase(Locale.ROOT);
             secretName = secretName == null ? "" : secretName.trim();

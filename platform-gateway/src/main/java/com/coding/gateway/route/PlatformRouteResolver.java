@@ -21,6 +21,11 @@ public class PlatformRouteResolver {
 
     private final List<PlatformRouteProperties.Route> routes;
 
+    /**
+     * 按外部前缀从长到短排列路由，使鉴权和转发在前缀重叠时优先匹配更具体的路径。
+     *
+     * @param routes 用于解析目标服务和服务内路径的路由配置
+     */
     public PlatformRouteResolver(List<PlatformRouteProperties.Route> routes) {
         this.routes = routes.stream()
                 .sorted(Comparator.comparingInt((PlatformRouteProperties.Route r) -> r.externalPrefix().length()).reversed())

@@ -44,8 +44,15 @@ public class BusinessCredentials {
     private final PlatformTenantNamespaceMapper allocations;
     private final JsonMapper json;
 
-    /** 区分镜像拉取、文件挂载和环境变量引用。 */
-    public enum Use { PULL, FILE, ENV }
+    /** 工作负载引用 Secret 的方式，决定允许使用的凭据类型和数据键。 */
+    public enum Use {
+        /** 供工作负载拉取镜像，只允许使用判定为镜像拉取用途的 Secret。 */
+        PULL,
+        /** 将凭据作为文件挂载。TLS 凭据仅允许此用途，整组挂载依赖凭据时须核对全部键。 */
+        FILE,
+        /** 将凭据注入环境变量。按键引用依赖凭据时，所选键必须存在且属于允许的连接键。 */
+        ENV
+    }
 
     /** 确定业务资源操作可用的凭据范围。 */
     public Scope scope(String cluster, AppExecutionContext app) {
@@ -108,6 +115,12 @@ public class BusinessCredentials {
         private boolean preview;
         private final Map<Key, Set<String>> available = new HashMap<>();
 
+        /**
+         * 将当前凭据校验范围切换为预览模式。跨命名空间的应用依赖副本尚未创建时，可按授权只读核对源 Secret。
+         * 预览不会创建凭据副本。
+         *
+         * @return 已开启预览模式的当前校验范围
+         */
         public Scope preview() {
             preview = true;
             return this;

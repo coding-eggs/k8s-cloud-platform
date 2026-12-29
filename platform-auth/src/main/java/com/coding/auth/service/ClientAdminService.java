@@ -26,7 +26,6 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
 
 import static com.coding.auth.config.CustomClientSetting.*;
@@ -45,6 +44,14 @@ public class ClientAdminService {
     private final PasswordEncoder passwordEncoder;
     private final ExternalClientAssembler assembler;
 
+    /**
+     * 管理端直接使用可读取已停用客户端的注册仓库，并为客户端装配器提供凭据处理组件。
+     *
+     * @param repository 读取和保存完整注册信息的原始 JDBC 仓库
+     * @param adminRepository 查询全部注册客户端和删除注册记录的管理仓库
+     * @param passwordEncoder 对客户端认证密钥进行编码的密码编码器
+     * @param sealer 封存客户端配置中需要还原使用的密钥
+     */
     public ClientAdminService(@Qualifier("jdbcRegisteredClientRepository") RegisteredClientRepository repository,
                               ClientAdminJdbcRepository adminRepository, PasswordEncoder passwordEncoder,
                               ClientSecretSealer sealer) {
@@ -55,14 +62,13 @@ public class ClientAdminService {
     }
 
     /**
-     * 按注册记录顺序从原始仓库加载客户端，跳过查询主键后已不存在的记录。
+     * 按客户端标识签发时间升序返回管理列表。
      *
      * @return 包含停用客户端的管理视图列表
      */
     public List<ClientAdminView> list() {
-        return adminRepository.listIds().stream()
-                .map(repository::findById)
-                .filter(Objects::nonNull)
+        // 与详情共用管理视图，只展示密钥是否存在及其版本标识，不返回密钥材料。
+        return adminRepository.listAll().stream()
                 .map(ClientViews::toView)
                 .toList();
     }

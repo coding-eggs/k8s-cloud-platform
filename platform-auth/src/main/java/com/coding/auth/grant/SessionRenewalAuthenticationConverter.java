@@ -35,6 +35,12 @@ public class SessionRenewalAuthenticationConverter implements AuthenticationConv
 
     private final RegisteredClientRepository registeredClientRepository;
 
+    /**
+     * 为会话续期请求解析客户端身份。没有已认证的客户端时，按请求中的客户端标识查找允许免密认证的注册项。
+     *
+     * @param registeredClientRepository 根据客户端标识查询注册信息和认证方式的仓库
+     * @throws IllegalArgumentException 未提供客户端注册仓库
+     */
     public SessionRenewalAuthenticationConverter(RegisteredClientRepository registeredClientRepository) {
         Assert.notNull(registeredClientRepository, "registeredClientRepository cannot be null");
         this.registeredClientRepository = registeredClientRepository;

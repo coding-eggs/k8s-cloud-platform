@@ -118,6 +118,29 @@ public class MiddlewareService {
     /** 列表跨集群展示要带集群名（集群数量很小，一次查全表） */
     private final ClusterService clusters;
 
+    /**
+     * 按产品编码保存处理器映射的只读副本。创建时先核对目录和部署范围，缺少对应处理器时在准备配套资源前中止。
+     *
+     * @param instances 保存实例规格和归属信息
+     * @param operations 跟踪中间件操作进度
+     * @param operators 保存各集群的 Operator 安装记录
+     * @param client 向执行面提交操作并查询实时状态
+     * @param catalog 提供产品、部署模式和版本选项
+     * @param jsonMapper 读写实例规格中的 JSON 数据
+     * @param storageClasses 校验存储类并查询供应器
+     * @param allocations 核对目标命名空间的租户分配
+     * @param cache 缓存 Operator 状态和集群概览
+     * @param metrics 查询实例资源用量和业务指标
+     * @param objectStorage 删除实例时按数据保留选项清理配套存储桶
+     * @param components 查询集群的组件能力
+     * @param referenceGuard 核对应用引用，防止误删仍被使用的实例
+     * @param imageRegistry 校验并解析平台镜像仓库
+     * @param expose 清理实例对外暴露的端点
+     * @param clusters 提供集群标识与显示名称的对应关系
+     * @param ownership 解析和校验实例归属
+     * @param featureGuard 校验开启指标采集所需的组件能力
+     * @param productHandlers 以产品编码为键的创建、连接及规格处理器
+     */
     public MiddlewareService(PlatformMiddlewareInstanceMapper instances,
                              PlatformMiddlewareOperationMapper operations,
                              PlatformMiddlewareOperatorMapper operators,
@@ -946,9 +969,13 @@ public class MiddlewareService {
     }
 
     /**
-     * 扩容实例（节点数/资源）。
+     * 调整中间件规格。集群确认后仅补写实例台账，不重复下发变更。
      *
+     * @param req 实例及本次规格变更
+     * @param operator 操作人
      * @param tenantId 租户标识
+     * @return 本次调整的操作记录标识
+     * @throws CloudPlatformException 校验失败、集群拒绝操作或集群确认后无法确认规格台账同步
      */
     public Long scale(MiddlewareScaleRequest req, String operator, String tenantId) {
         PlatformMiddlewareInstance instance = requireInstance(req.getInstanceId(), tenantId);
@@ -976,23 +1003,15 @@ public class MiddlewareService {
             }
             // 只有执行面明确确认后才回写 IK、指标和 Kibana。
             requireAcknowledged(client.scale(instance.getCode(), dto));
-            if (Boolean.TRUE.equals(req.getIk())) {
-                // IK 只标记开启，沿用集群调用返回后的单向写入。
-                markSpecFlag(instance, "ik", true);
-            }
-            if (enableMetrics) {
-                // 仅在首次开启时记录，供指标查询和详情页读取。
-                markSpecFlag(instance, "metricsEnabled", true);
-            }
-            if (req.getKibana() != null) {
-                // Kibana 支持安装和移除，连接页按开关展示，实际状态仍看附属 CR。
-                markSpecFlag(instance, "kibana", req.getKibana());
-            }
         } catch (RuntimeException e) {
             finish(op, e instanceof MiddlewareResultUnknownException ? UNKNOWN_STATUS : "FAILED", e.getMessage());
             throw e;
         }
-        // 已完成的集群操作不因后续记账异常改报执行失败。
+        // 集群已确认。后续只核对并同步台账，任何回写异常都不得重新下发或改报集群执行失败。
+        Map<String, Boolean> flags = scaleFlags(req, enableMetrics);
+        if (!flags.isEmpty() && !syncScaleFlags(instance, tenantId, flags)) {
+            throw unsyncedScale(op);
+        }
         finish(op, "SUCCESS", null);
         return op.getId();
     }
@@ -1021,20 +1040,91 @@ public class MiddlewareService {
         return dto;
     }
 
-    /** 每个标记仍单独读写台账，单项回写失败时继续处理后面的标记。 */
-    @SuppressWarnings("unchecked")
-    private void markSpecFlag(PlatformMiddlewareInstance instance, String key, boolean value) {
-        try {
-            Map<String, Object> spec = isBlank(instance.getSpecJson())
-                    ? new LinkedHashMap<>()
-                    : new LinkedHashMap<>(jsonMapper.readValue(instance.getSpecJson(), Map.class));
-            spec.put(key, value);
-            instance.setSpecJson(jsonMapper.writeValueAsString(spec));
-            instance.setUpdatedAt(new Date());
-            instances.updateById(instance);
-        } catch (RuntimeException e) {
-            // 回写失败不改变已经返回的集群操作结果，台账可能仍为旧值。
+    /** 保留 IK、指标、Kibana 的写入顺序。前两项只能开启，Kibana 的 false 表示明确关闭。 */
+    private static Map<String, Boolean> scaleFlags(MiddlewareScaleRequest req, boolean enableMetrics) {
+        Map<String, Boolean> flags = new LinkedHashMap<>();
+        if (Boolean.TRUE.equals(req.getIk())) {
+            flags.put("ik", true);
         }
+        if (enableMetrics) {
+            flags.put("metricsEnabled", true);
+        }
+        if (req.getKibana() != null) {
+            flags.put("kibana", req.getKibana());
+        }
+        return flags;
+    }
+
+    /** 每次写入都包含前面的标记，最后一次成功即可确认整批。未确认时仅重试一次台账。 */
+    private boolean syncScaleFlags(PlatformMiddlewareInstance instance, String tenantId, Map<String, Boolean> flags) {
+        String id = instance.getId();
+        try {
+            Map<String, Object> spec = editableSpec(instance);
+            boolean saved = false;
+            for (Map.Entry<String, Boolean> flag : flags.entrySet()) {
+                spec.put(flag.getKey(), flag.getValue());
+                saved = writeScaleSpec(id, spec);
+            }
+            if (saved) {
+                return true;
+            }
+
+            // 更新回执可能丢失。按原租户权限回读，先核对是否已落库，避免重复覆盖新配置。
+            Map<String, Object> current = editableSpec(requireInstance(id, tenantId));
+            if (current.entrySet().containsAll(flags.entrySet())) {
+                return true;
+            }
+            current.putAll(flags);
+            if (writeScaleSpec(id, current)) {
+                return true;
+            }
+            // 重试仍未收到确认时，只再查询一次真实值，不继续写入。
+            return editableSpec(requireInstance(id, tenantId)).entrySet().containsAll(flags.entrySet());
+        } catch (RuntimeException failure) {
+            log.warn("核对中间件实例 {} 规格台账失败，异常类型 {}", id, failure.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    /** 损坏的历史规格不能当作空配置回写，否则会丢失未参与本次变更的字段。 */
+    private Map<String, Object> editableSpec(PlatformMiddlewareInstance instance) {
+        if (isBlank(instance.getSpecJson())) {
+            return new LinkedHashMap<>();
+        }
+        return jsonMapper.readValue(instance.getSpecJson(), new TypeReference<LinkedHashMap<String, Object>>() { });
+    }
+
+    /** 只提交变更列，不用之前加载的显示名或运行状态覆盖其他更新。 */
+    private boolean writeScaleSpec(String id, Map<String, Object> spec) {
+        PlatformMiddlewareInstance patch = new PlatformMiddlewareInstance();
+        patch.setId(id);
+        patch.setSpecJson(jsonMapper.writeValueAsString(spec));
+        patch.setUpdatedAt(new Date());
+        try {
+            if (instances.updateById(patch) == 1) {
+                return true;
+            }
+            log.warn("中间件实例 {} 规格台账更新行数异常", id);
+        } catch (RuntimeException failure) {
+            log.warn("中间件实例 {} 规格台账更新失败，异常类型 {}", id, failure.getClass().getSimpleName());
+        }
+        return false;
+    }
+
+    /** 操作记录保留集群成功事实，另向用户说明未确认的台账结果，避免重复操作。 */
+    private CloudPlatformException unsyncedScale(PlatformMiddlewareOperation op) {
+        String warning = "集群已确认规格变更，平台台账尚未确认同步，请核对实例配置，勿重复提交";
+        log.error("中间件操作 {} 已执行，规格台账未确认同步", op.getId());
+        try {
+            // 已被其他流程置为终态的记录不能覆盖，也不能假定提示已写入。
+            if (finish(op, "SUCCESS", warning) != 1) {
+                log.warn("中间件操作记录 {} 未写入台账同步提示", op.getId());
+            }
+        } catch (RuntimeException failure) {
+            // 数据库持续不可用时，记账失败不能掩盖集群已确认的事实。
+            log.error("保存中间件操作记录 {} 失败，异常类型 {}", op.getId(), failure.getClass().getSimpleName());
+        }
+        return new CloudPlatformException(EnumResponseType.ERROR, warning);
     }
 
     private static String text(Object o) {
@@ -1239,11 +1329,12 @@ public class MiddlewareService {
         return op;
     }
 
-    private void finish(PlatformMiddlewareOperation op, String status, String message) {
+    /** 仅更新待执行和运行中的操作，返回实际更新行数。 */
+    private int finish(PlatformMiddlewareOperation op, String status, String message) {
         op.setStatus(status);
         op.setMessage(message);
         op.setFinishedAt(new Date());
-        operations.updateById(op);
+        return operations.updateById(op);
     }
 
     /** 持久化 Operator 操作信息。 */

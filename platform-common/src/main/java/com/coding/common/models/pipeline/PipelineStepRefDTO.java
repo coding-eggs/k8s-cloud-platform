@@ -40,11 +40,30 @@ public record PipelineStepRefDTO(
         @Schema(description = "Tekton 返回的节点执行状态说明") String message,
         @Schema(description = "构建的镜像产物") PipelineImageArtifact artifact,
                                  @JsonIgnore PipelineGitCommit gitCommit) {
+    /**
+     * 记录节点的日志位置和镜像产物，省略 Git 提交信息。
+     *
+     * @param nodeName 流水线节点名称
+     * @param status 节点执行状态
+     * @param podName 日志所在的 Pod，节点未启动或被跳过时可为空
+     * @param containers 待读取日志的容器名列表
+     * @param message Tekton 返回的状态说明，如失败或跳过原因
+     * @param artifact 节点构建的镜像产物
+     */
     public PipelineStepRefDTO(String nodeName, String status, String podName, List<String> containers,
                               String message, PipelineImageArtifact artifact) {
         this(nodeName, status, podName, containers, message, artifact, null);
     }
 
+    /**
+     * 仅记录节点状态和日志位置，镜像产物与 Git 提交信息均留空。
+     *
+     * @param nodeName 流水线节点名称
+     * @param status 节点执行状态
+     * @param podName 日志所在的 Pod，节点未启动或被跳过时可为空
+     * @param containers 待读取日志的容器名列表
+     * @param message Tekton 返回的状态说明，如失败或跳过原因
+     */
     public PipelineStepRefDTO(String nodeName, String status, String podName, List<String> containers, String message) {
         this(nodeName, status, podName, containers, message, null);
     }

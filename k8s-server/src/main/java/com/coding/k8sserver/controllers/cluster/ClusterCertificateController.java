@@ -16,6 +16,13 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/components/certificates")
 public class ClusterCertificateController extends AbstractCertificateController {
+    /**
+     * 将共享的证书操作限定在平台管理入口，按集群访问权及平台管理员身份校验请求。
+     *
+     * @param access 核对集群访问范围和当前权限
+     * @param management 执行证书的查询、签发、续期和删除
+     * @param references 查询工作负载等资源对证书的引用
+     */
     public ClusterCertificateController(CertificateAccess access, CertificateManagement management,
                                         CertificateReferences references) {
         super(access, management, references, AccessBoundary.PLATFORM);

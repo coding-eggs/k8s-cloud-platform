@@ -127,7 +127,16 @@ public class CertificateIssuers {
         return issuer;
     }
 
-    // 与平台的分配、首次加入普通成员及管理员降级共享行锁。只覆盖签发资源的创建。
+    /**
+     * 创建命名空间或集群级签发者。使用已有 CA 或初始化根 CA 时，先锁定并复核密钥存储空间的归属。
+     * 创建签发资源期间与空间分配、首次加入普通成员和管理员降级共用行锁。
+     * 仅初始化根 CA 时允许复用归属、管理标记和根密钥引用均匹配的同名签发者。
+     *
+     * @param client 访问目标集群中签发者、证书和密钥的客户端
+     * @param setup 签发者范围、名称、签发方式及确认过的 CA 归属信息
+     * @return 新建或复用的签发者的当前状态
+     * @throws CloudPlatformException 签发配置无效、CA 归属变化或已有资源冲突
+     */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Issuer create(KubernetesClient client, IssuerSetup setup) {
         CertificateRules.namespace(setup.namespace());

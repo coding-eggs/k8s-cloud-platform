@@ -15,6 +15,12 @@ public record ComponentHealth(
         @Schema(description = "组件编码") String code,
         @Schema(description = "组件问题列表") List<Issue> issues,
         @Schema(description = "工作负载健康信息") List<Workload> workloads) {
+    /**
+     * 仅返回组件诊断问题，将 {@code workloads} 置为 {@code null}，以区别于已查询但未匹配到工作负载的空列表。
+     *
+     * @param code 被诊断的组件编码
+     * @param issues 组件级诊断结果
+     */
     public ComponentHealth(String code, List<Issue> issues) {
         this(code, issues, null);
     }

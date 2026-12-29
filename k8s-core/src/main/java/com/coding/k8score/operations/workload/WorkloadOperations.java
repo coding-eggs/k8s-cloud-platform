@@ -71,6 +71,13 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
     private final Consumer<PodSpec> validateScheduling;
     private final BiConsumer<HasMetadata, HasMetadata> validateUpdate;
 
+    /**
+     * 创建尚未配置 Pod、调度和更新检查的工作负载操作实例。
+     * 需要这些检查的调用方须使用 {@code withPodGuard} 和 {@code withSchedulingGuards} 返回的实例。
+     *
+     * @param client 操作工作负载的集群客户端
+     * @param converter 工作负载资源转换器
+     */
     public WorkloadOperations(KubernetesClient client, WorkloadConverter converter) {
         this(client, converter, (c, ns, spec, scale) -> {}, spec -> {}, (old, next) -> {});
     }

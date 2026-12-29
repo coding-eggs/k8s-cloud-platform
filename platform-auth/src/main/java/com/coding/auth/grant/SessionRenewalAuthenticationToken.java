@@ -33,6 +33,14 @@ public class SessionRenewalAuthenticationToken extends OAuth2AuthorizationGrantA
     @Nullable
     private final String tenantId;
 
+    /**
+     * 分别保存发起续期的客户端和会话中的用户身份。租户标识缺失或全为空白时按无租户上下文处理。
+     *
+     * @param sessionId 当前会话标识，无会话时为空
+     * @param endUserPrincipal 从会话读取的用户身份，缺失时由续期认证提供方拒绝请求
+     * @param clientPrincipal 已解析的客户端身份，作为本次授权请求的主体
+     * @param tenantId 请求切换或续期的目标租户标识
+     */
     public SessionRenewalAuthenticationToken(String sessionId,
                                              @Nullable Authentication endUserPrincipal,
                                              Authentication clientPrincipal,

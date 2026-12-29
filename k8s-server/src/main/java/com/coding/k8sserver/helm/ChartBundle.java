@@ -30,6 +30,12 @@ public class ChartBundle {
 
     private final Path root;
 
+    /**
+     * 优先使用配置的目录。目录不存在时，尝试使用类路径中可直接访问的 charts 目录。
+     * 无法取得文件系统路径时，保留配置路径供查找 Chart 时使用。
+     *
+     * @param chartsDir 内置 Chart 根目录，相对路径按当前工作目录解析
+     */
     public ChartBundle(@Value("${platform.components.charts-dir:charts}") String chartsDir) {
         this.root = resolveRoot(chartsDir);
     }

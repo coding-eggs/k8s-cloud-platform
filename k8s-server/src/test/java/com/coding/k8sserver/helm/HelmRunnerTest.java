@@ -361,6 +361,29 @@ class HelmRunnerTest {
         assertThat(result.output()).isEqualTo("kind: Service\n");
     }
 
+    /** 获取实际发布清单时，不能丢掉大配置前面的 Operator，也不能混入标准错误。 */
+    @Test
+    void getManifestPreservesTheFirstWorkloadAndSeparatesWarnings() throws IOException {
+        Path output = tmp.resolve("release.yaml");
+        String head = "kind: Deployment\nmetadata: {name: controller}\n";
+        String release = head + "---\nkind: ConfigMap\nmetadata: {name: config}\ndata:\n  text: "
+                + "x".repeat(70_000) + "\n---\nkind: StatefulSet\nmetadata: {name: helper}\n";
+        Files.writeString(output, release);
+        Map<String, String> env = Map.of("FAKE_HELM_STDOUT_FILE", output.toString(), "FAKE_HELM_WARNING", "yes");
+        HelmRunner helm = runner(tmp.resolve("argv.log"), 0, env, Duration.ofSeconds(10));
+        HelmResult result = helm.manifest("kc", "operator", "system");
+
+        assertThat(result.ok()).isTrue();
+        assertThat(result.output()).hasSize(release.length()).startsWith(head).isEqualTo(release);
+        Files.writeString(output, head);
+        assertThat(helm.manifest("kc", "operator", "system").output()).isEqualTo(head);
+        Files.writeString(output, release);
+        HelmResult failed = runner(tmp.resolve("argv.log"), 1, env, Duration.ofSeconds(10))
+                .manifest("kc", "operator", "system");
+        assertThat(failed.ok()).isFalse();
+        assertThat(failed.output()).hasSize(64 * 1024).contains("helm warning");
+    }
+
     @Test
     void renderFullKeepsManifestsLargerThanTheLogTruncationLimit() throws Exception {
         // server-side apply 的清单必须完整：render() 为日志截到 64KB，

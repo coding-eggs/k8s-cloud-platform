@@ -88,6 +88,14 @@ public class MiddlewareConnectionDTO {
         @Schema(description = "需要额外约定的键（例如 ES 的 index 前缀）；v1 只读不写")
         private Map<String, String> extra = Map.of();
 
+        /**
+         * 从集群内访问地址开始组装连接信息，需要认证时再指定凭据所在的 Secret 和数据键。
+         *
+         * @param protocol 中间件连接协议
+         * @param host 集群内的服务域名或完整 URL
+         * @param port 服务连接端口
+         * @return 仅初始化协议、地址和端口的连接信息构造器
+         */
         public static Builder of(String protocol, String host, Integer port) {
             return new Builder(protocol, host, port);
         }
@@ -111,6 +119,12 @@ public class MiddlewareConnectionDTO {
                 return this;
             }
 
+            /**
+             * 替换协议特有的连接参数，传入 {@code null} 时清空。非空映射由连接信息直接引用。
+             *
+             * @param extra 中间件的附加参数，如索引前缀
+             * @return 当前构造器，供继续配置连接信息
+             */
             public Builder extra(Map<String, String> extra) {
                 info.extra = extra == null ? Map.of() : extra;
                 return this;

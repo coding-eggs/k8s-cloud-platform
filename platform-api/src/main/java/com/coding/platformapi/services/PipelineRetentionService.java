@@ -5,7 +5,6 @@ import com.coding.data.mapper.system.PlatformPipelineRunMapper;
 import com.coding.data.models.system.PlatformPipelineRun;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -39,7 +38,9 @@ public class PipelineRetentionService {
     }
 
     /**
-     * @param now 便于单测注入"现在"
+     * 在同一事务内先删过期运行的日志，再删运行记录，任一步失败都由调用方接收异常。
+     *
+     * @param now 计算保留期截止时间的基准时刻
      * @return 删掉了多少条运行
      */
     @Transactional
@@ -57,18 +58,5 @@ public class PipelineRetentionService {
         runMapper.deleteByIds(ids);             // ← 再运行
         log.info("流水线运行保留清理：删掉 {} 条早于 {} 的运行及其日志", ids.size(), cutoff);
         return ids.size();
-    }
-
-    /**
-     * 每日一次。**有意错开整点**（03:17）—— 与其它日任务挤在同一秒没有好处。
-     */
-    @Scheduled(cron = "${platform.pipeline.log.retention-cron:0 17 3 * * *}")
-    public void nightly() {
-        try {
-            purge(Instant.now());
-        } catch (Exception e) {
-            // 清理失败不该让调度器带着异常往下跑 —— 明天再来
-            log.warn("流水线运行保留清理失败（明天再试）", e);
-        }
     }
 }

@@ -33,6 +33,12 @@ public class ChartFetcher {
     private final Path workDir;
     private final long maxBytes;
 
+    /**
+     * 每次拉取 Chart 时在 JVM 临时目录下创建独立目录。下载完成后按压缩包大小检查上限。
+     *
+     * @param helm 执行 Chart 拉取的 Helm 客户端
+     * @param maxBytes 允许的单个 tgz 文件大小上限，单位为字节
+     */
     @Autowired
     public ChartFetcher(HelmRunner helm,
                         @Value("${platform.chart.max-size-bytes:52428800}") long maxBytes) {

@@ -131,6 +131,15 @@ public class HarborInstallRequest {
         this("nodePort", host, 30002, 80);
     }
 
+    /**
+     * 按入口参数初始化 Harbor，数据库和 Redis 默认使用内部实例。
+     * 数据库端口预置为 5432，库名为 {@code registry}，SSL 模式为 {@code disable}。
+     *
+     * @param exposeMode 对外暴露方式
+     * @param host 不含端口的访问域名或地址
+     * @param nodePort NodePort 模式的节点端口
+     * @param port LoadBalancer 模式的服务端口
+     */
     public HarborInstallRequest(String exposeMode, String host, Integer nodePort, Integer port) {
         this.exposeMode = exposeMode;
         this.host = host;

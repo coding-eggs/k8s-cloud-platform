@@ -135,6 +135,17 @@ class K8sServerGatewayTest {
                 .hasMessageContaining("响应解析失败").hasMessageNotContaining("example-private-key");
     }
 
+    /** 执行面返回的集群配置错误必须保留原始业务码，不能触发重新认证。 */
+    @Test
+    void missingKubeconfigKeepsItsBusinessCode() {
+        respondOn("/kube", 200, "{\"code\":10055,\"msg\":\"kube config 不存在\",\"data\":null}");
+        assertThatThrownBy(() -> call("/kube"))
+                .isNotInstanceOf(K8sServerUnauthorizedException.class)
+                .isInstanceOfSatisfying(CloudPlatformException.class, error ->
+                        assertThat(error.getCode()).isEqualTo(10055));
+    }
+
+    /** 旧执行面可能返回 4004，仍按 HTTP 状态判断是否为认证失败。 */
     @Test
     void otherErrorsAreNotUnauthorized() {
         respondOn("/kube", 200, "{\"code\":4004,\"msg\":\"kube config 不存在\",\"data\":null}");

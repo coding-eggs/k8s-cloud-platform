@@ -3,6 +3,7 @@ package com.coding.k8sserver.chart;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.k8s.dto.ChartApplyRequestDTO;
 import com.coding.common.models.k8s.dto.ChartApplyResultDTO;
+import com.coding.common.models.k8s.dto.ChartInspectRequestDTO;
 import com.coding.common.models.k8s.dto.ChartPreviewRequestDTO;
 import com.coding.common.models.k8s.dto.ChartPreviewResultDTO;
 import com.coding.common.models.k8s.dto.ChartRefDTO;
@@ -10,8 +11,11 @@ import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8sserver.helm.HelmResult;
 import com.coding.k8sserver.helm.HelmRunner;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentMatchers;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -58,6 +62,23 @@ class ChartInstallServiceTest {
         // apply 走带 upgrade 标志的重载（复审 I4）
         when(helm.render(anyString(), any(), any(), anyString(), ArgumentMatchers.anyBoolean()))
                 .thenReturn(new HelmResult(true, 0, manifest));
+    }
+
+    /** 清理包文件失败不掩盖原始错误，也不把本地路径写入服务日志。 */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void temporaryChartCleanupPreservesTheOriginalFailure(CapturedOutput output) throws Exception {
+        Path archive = Files.createDirectory(tmp.resolve("private-chart-path"));
+        Files.writeString(archive.resolve("unremoved"), "content");
+        when(fetcher.fetch(any())).thenReturn(new ChartFetcher.FetchedChart(archive, "sha256:abc"));
+        IllegalStateException failure = new IllegalStateException("inspect failure");
+        when(helm.showValues(archive)).thenThrow(failure);
+        ChartInspectRequestDTO req = new ChartInspectRequestDTO();
+        req.setChart(chart());
+
+        assertThatThrownBy(() -> service.inspect(req)).isSameAs(failure);
+        assertThat(output.getAll()).contains("Chart", "DirectoryNotEmptyException")
+                .doesNotContain("private-chart-path");
     }
 
     @Test

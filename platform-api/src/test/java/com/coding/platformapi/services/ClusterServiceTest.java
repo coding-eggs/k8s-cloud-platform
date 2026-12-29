@@ -414,6 +414,19 @@ class ClusterServiceTest {
 
     // ==================== 集群画像（S3.6）====================
 
+    /** 空白 kubeconfig 在发起集群探测前返回独立的配置错误码。 */
+    @Test
+    void missingKubeconfigIsRejectedBeforeProbingTheCluster() {
+        ClusterCreateRequest request = new ClusterCreateRequest();
+        request.setClusterName("missing-config");
+        request.setKubeconfig("  ");
+
+        assertThatThrownBy(() -> svc.create(request))
+                .isInstanceOfSatisfying(CloudPlatformException.class, error ->
+                        assertThat(error.getCode()).isEqualTo(10055));
+        verifyNoInteractions(adminClient);
+    }
+
     @Test
     void createRejectsASecondManagementCluster() {
         // 全局只允许一个 MANAGEMENT（平台自身所在集群）

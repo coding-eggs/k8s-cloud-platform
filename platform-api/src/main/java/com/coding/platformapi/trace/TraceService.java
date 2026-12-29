@@ -109,10 +109,10 @@ public class TraceService {
             if (!StringUtils.hasText(row.getId()) || !StringUtils.hasText(row.getNamespaceUid())) {
                 continue;
             }
-            try {
-                out.add(new TraceScope(clusters.requireName(row.getClusterId()), row.getNamespace(), row.getId()));
-            } catch (Exception e) {
-                // 集群已删除：分配行还在，跳过
+            // 仅忽略仍有分配记录的已删除集群。其余查询失败必须在访问 Tempo 前终止。
+            TraceScope scope = allocationScope(row);
+            if (scope != null) {
+                out.add(scope);
             }
         }
         if (out.isEmpty()) {
@@ -120,5 +120,19 @@ public class TraceService {
                     "该租户当前没有可访问的集群，无法查询链路");
         }
         return new ArrayList<>(out);
+    }
+
+    /** 集群已不存在时返回空，查询故障和其他业务错误沿原调用链上抛。 */
+    private TraceScope allocationScope(PlatformTenantNamespace row) {
+        String clusterName;
+        try {
+            clusterName = clusters.requireName(row.getClusterId());
+        } catch (CloudPlatformException failure) {
+            if (EnumResponseType.CLUSTER_NOT_EXIST.getCode().equals(failure.getCode())) {
+                return null;
+            }
+            throw failure;
+        }
+        return new TraceScope(clusterName, row.getNamespace(), row.getId());
     }
 }

@@ -46,6 +46,17 @@ public class CertificateAccess {
     private final PlatformTenantNamespaceMapper allocations;
     private final PermissionClosureService permissions;
 
+    /**
+     * 将集群和命名空间的访问范围与当前用户权限一起校验。证书管理和挂载凭据查询分别核对所需权限。
+     *
+     * @param clients 提供目标集群的管理端和租户客户端
+     * @param access 解析命名空间访问身份并检查集群访问权
+     * @param allocations 核对目标命名空间的分配记录
+     * @param users 按登录身份查询用户
+     * @param roles 查询用户的平台角色
+     * @param tenantRoles 查询用户在目标租户的角色
+     * @param rights 解析角色对应的权限
+     */
     public CertificateAccess(KubernetesClientFactory clients, ResourceAccessResolver access,
                              PlatformTenantNamespaceMapper allocations, PlatformUserMapper users,
                              PlatformUserRoleMapper roles, PlatformUserTenantRoleMapper tenantRoles,

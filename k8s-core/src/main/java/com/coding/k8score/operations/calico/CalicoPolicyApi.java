@@ -8,9 +8,11 @@ import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
 import java.util.List;
 
-/** 优先使用 Calico 公共 API。仅在 v3 未提供时选择旧版 KDD CRD，读写始终使用同一版本。 */
+/** 优先探测 Calico 公共 API。全局网络策略与主机端点共用选定的资源版本。 */
 public enum CalicoPolicyApi {
+    /** 优先使用公共 v3 API，要求同时提供集群级全局网络策略和主机端点。 */
     V3("projectcalico.org", "v3"),
+    /** 公共 API 未提供所需资源时尝试旧版 KDD CRD。发现接口返回 403 等非 404 错误时不切换版本。 */
     LEGACY("crd.projectcalico.org", "v1");
 
     private final String apiVersion;

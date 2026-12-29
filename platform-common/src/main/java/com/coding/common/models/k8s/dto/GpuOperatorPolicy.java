@@ -14,8 +14,19 @@ public final class GpuOperatorPolicy {
 
     private GpuOperatorPolicy() {}
 
-    /** Upstream CRI defaults only. A node's version cannot attest its local configuration or device injection. */
-    public enum CdiSupport { ALWAYS_ENABLED, DEFAULT_ENABLED, DEFAULT_DISABLED, UNSUPPORTED, UNKNOWN }
+    /** 根据容器运行时版本推断的 CDI 支持情况，无法证明节点的实际配置或设备注入结果。 */
+    public enum CdiSupport {
+        /** 识别为 containerd 2.4 或更高的 2.x 版本，按始终启用 CDI 处理。 */
+        ALWAYS_ENABLED,
+        /** 识别为 containerd 2.0 至 2.3，默认启用 CDI，本机实际配置仍需单独核实。 */
+        DEFAULT_ENABLED,
+        /** 识别为 containerd 1.7，按默认关闭 CDI 处理。 */
+        DEFAULT_DISABLED,
+        /** 识别为低于 1.7 的 containerd 1.x 版本，目标 GPU 节点的安装预检会阻止继续。 */
+        UNSUPPORTED,
+        /** 缺少可识别的运行时版本或版本未覆盖，无法据此判断 CDI 支持情况。 */
+        UNKNOWN
+    }
 
     private static final Pattern CONTAINERD_VERSION = Pattern.compile(
             "containerd://v?([12])[.](0|[1-9][0-9]{0,3})(?:[.](?:0|[1-9][0-9]*))?"

@@ -9,6 +9,12 @@ import java.util.List;
 /** 通过 MyBatis 映射访问租户命名空间分配记录。 */
 @Repository
 public interface PlatformTenantNamespaceMapper {
+    /**
+     * 检查命名空间分配的回收影响。仅类别为 {@code BLOCK} 的记录阻止回收，异常中汇总所有阻塞原因。
+     *
+     * @param row 待回收的命名空间分配记录
+     * @throws IllegalStateException 存在阻止回收的资源或依赖
+     */
     default void requireDeletable(PlatformTenantNamespace row) {
         List<String> blocked =
                 impact(row).stream().filter(i -> "BLOCK".equals(i.category())).map(Impact::detail).toList();

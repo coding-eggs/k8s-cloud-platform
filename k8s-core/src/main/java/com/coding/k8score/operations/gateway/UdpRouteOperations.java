@@ -35,6 +35,12 @@ public class UdpRouteOperations implements NamespacedOperations<UdpRouteDTO> {
 
     private final CustomResourceDefinitionContext crd;
 
+    /**
+     * 为命名空间内的 UDPRoute 配置资源入口。请求使用转换器选定的 CRD 版本，确保请求路径与资源清单版本一致。
+     *
+     * @param client 目标集群客户端
+     * @param converter 使用目标集群支持的版本读写路由的转换器
+     */
     public UdpRouteOperations(KubernetesClient client, UdpRouteConverter converter) {
         this.client = client;
         this.converter = converter;

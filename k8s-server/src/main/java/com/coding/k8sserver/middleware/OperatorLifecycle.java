@@ -24,9 +24,10 @@ import java.util.Map;
 
 import static com.coding.k8sserver.middleware.MiddlewareInstanceDetails.conditionsOf;
 import static com.coding.k8sserver.middleware.MiddlewareInstanceDetails.toCrView;
-import static com.coding.k8sserver.middleware.MiddlewareResources.deleteMetricsResourcesQuietly;
+import static com.coding.k8sserver.middleware.MiddlewareResources.deleteMetricsResources;
 import static com.coding.k8sserver.middleware.MiddlewareResources.deleteQuietly;
 import static com.coding.k8sserver.middleware.MiddlewareResources.deleteSecretQuietly;
+import static com.coding.k8sserver.middleware.MiddlewareResources.requireCleanupComplete;
 import static com.coding.k8sserver.middleware.MiddlewareResources.secretName;
 import static com.coding.k8sserver.middleware.MiddlewareResources.stripApplyMetadata;
 import static com.coding.k8sserver.middleware.MiddlewareResources.writeDataSecret;
@@ -171,31 +172,38 @@ record OperatorLifecycle(MiddlewareAdapter adapter) implements MiddlewareLifecyc
         for (CustomResourceDefinitionContext crd : adapter.contexts()) {
             deletePrimary(client, crd, req);
         }
+        // 用非短路合并保留每次清理尝试，某个附属对象失败不应跳过后续对象。
+        boolean complete = true;
         for (CustomResourceDefinitionContext crd : adapter.accessoryContexts()) {
-            deleteQuietly(client, crd, req.getNamespace(), req.getName());
+            complete &= deleteQuietly(client, crd, req.getNamespace(), req.getName());
         }
-        // 采集资源跟随实例（keepPvc 只影响数据卷）
-        deleteMetricsResourcesQuietly(client, req.getNamespace(), req.getName());
+        // 采集资源始终跟随实例，保留数据卷时必须同时保留凭据。
+        complete &= deleteMetricsResources(client, req.getNamespace(), req.getName());
         if (!req.isKeepPvc()) {
-            // PVC 的标签由各适配器决定：Redis 用平台标签，MySQL/Kafka/ES 用各自 Operator 的标签
+            // PVC 删除失败仍按原逻辑立即上抛，不能先行删除数据对应的凭据。
             client.persistentVolumeClaims().inNamespace(req.getNamespace())
                     .withLabel(adapter.pvcSelector(req.getName(), req.getInstanceId()))
                     .delete();
-            if (adapter.usesPlatformPassword()) {
-                deleteSecretQuietly(client, req.getNamespace(), secretName(req));
-            }
-            // 外部存储的凭据 Secret（Milvus）：与 PVC 同生命周期
-            String extraSecret = adapter.extraSecretName(req.getName());
-            if (extraSecret != null) {
-                deleteSecretQuietly(client, req.getNamespace(), extraSecret);
-            }
-            // 实例鉴权凭据（Milvus 开了鉴权才有；没开就是空删，静默）
-            String authSecret = adapter.authSecretName(req.getName());
-            if (authSecret != null) {
-                deleteSecretQuietly(client, req.getNamespace(), authSecret);
-            }
+            complete &= deleteCredentials(client, req);
         }
-        // keepPvc=true 时保留 Secret：数据卷还在，凭据也还给它留着
+        requireCleanupComplete(complete);
+    }
+
+    /** 回收平台密码、外部存储和实例鉴权凭据。不同凭据可能独立存在，逐一核对清理结果。 */
+    private boolean deleteCredentials(KubernetesClient client, MiddlewareDeleteRequestDTO req) {
+        boolean complete = true;
+        if (adapter.usesPlatformPassword()) {
+            complete = deleteSecretQuietly(client, req.getNamespace(), secretName(req));
+        }
+        String extraSecret = adapter.extraSecretName(req.getName());
+        if (extraSecret != null) {
+            complete &= deleteSecretQuietly(client, req.getNamespace(), extraSecret);
+        }
+        String authSecret = adapter.authSecretName(req.getName());
+        if (authSecret != null) {
+            complete &= deleteSecretQuietly(client, req.getNamespace(), authSecret);
+        }
+        return complete;
     }
 
     /** 同一实例可能涉及多个主资源，重试时允许已完成的那部分返回 404。 */
@@ -277,7 +285,8 @@ record OperatorLifecycle(MiddlewareAdapter adapter) implements MiddlewareLifecyc
                         + crd.getGroup() + "/" + crd.getPlural() + " 的 get 权限。");
             } else {
                 warnings.add(crd.getKind() + " 读取失败，无法确认是否已部署。请稍后刷新重试。");
-                log.warn("读取附属资源 {}/{} {} 失败", req.getNamespace(), req.getName(), crd.getKind(), e);
+                // 客户端解析错误可能包含资源原文和请求路径。
+                log.warn("读取附属资源 {} 失败，异常类型 {}", crd.getKind(), e.getClass().getSimpleName());
             }
         }
     }
@@ -417,7 +426,7 @@ record OperatorLifecycle(MiddlewareAdapter adapter) implements MiddlewareLifecyc
             String kind = created.isEmpty() ? null : created.get(0).resource().getKind();
             spec = adapter.metricsSpec(req.getName(), kind, req.getInstanceId());
         } catch (RuntimeException e) {
-            log.warn("中间件 {} 的指标规格生成失败：{}", req.getName(), e.getMessage());
+            log.warn("中间件指标规格生成失败，异常类型 {}", e.getClass().getSimpleName());
             return;
         }
         if (spec == null) {
@@ -437,7 +446,7 @@ record OperatorLifecycle(MiddlewareAdapter adapter) implements MiddlewareLifecyc
             // 半套比没有更糟（Service 在、ServiceMonitor 没有）：已建的一并撤掉
             made.forEach(s -> deleteQuietly(client, s.context(), req.getNamespace(),
                     s.resource().getMetadata().getName()));
-            log.warn("中间件 {} 的采集资源创建失败（业务指标将不可用）：{}", req.getName(), e.getMessage());
+            log.warn("中间件采集资源创建失败，业务指标将不可用，异常类型 {}", e.getClass().getSimpleName());
         }
     }
 
@@ -459,7 +468,7 @@ record OperatorLifecycle(MiddlewareAdapter adapter) implements MiddlewareLifecyc
                         .inNamespace(create.getNamespace()).resource(s.resource()).createOrReplace();
             }
         } catch (RuntimeException e) {
-            log.warn("中间件 {} 的采集资源创建失败（业务指标将不可用）：{}", create.getName(), e.getMessage());
+            log.warn("中间件采集资源更新失败，业务指标将不可用，异常类型 {}", e.getClass().getSimpleName());
         }
     }
 }

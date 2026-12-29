@@ -44,6 +44,7 @@ public class RemoteJwkSetCache {
      */
     private final Cache<String, JWKSet> jwkSetCache;
 
+    /** 按完整 URL 缓存远程 JWK 集，最多保留 500 个地址。条目从写入起 10 分钟过期，读取不延长有效期。 */
     public RemoteJwkSetCache() {
         this.jwkSetCache = Caffeine.newBuilder()
                 .expireAfterWrite(DEFAULT_CACHE_TTL)

@@ -204,13 +204,14 @@ class ClientAdminServiceTest {
         assertThat(svc.create(asym).secrets().getJweSecret()).isNull();
     }
 
-    /** 管理端能看到停用客户端，读取期间消失的记录不影响其他客户端的顺序。 */
+    /** 管理端保留仓库返回的顺序，停用的外部客户端仍可见。 */
     @Test
-    void listKeepsDisabledClientsAndSkipsMissingRecordsInRepositoryOrder() {
+    void listKeepsDisabledClientsInRepositoryOrder() {
         RegisteredClient builtin = seedBuiltin();
         String externalId = svc.create(publicClient()).client().getId();
         svc.setEnabled(externalId, false);
-        when(adminRepository.listIds()).thenReturn(List.of(externalId, "missing", builtin.getId()));
+        RegisteredClient disabled = repo.findById(externalId);
+        when(adminRepository.listAll()).thenReturn(List.of(disabled, builtin));
 
         List<ClientAdminView> clients = svc.list();
 

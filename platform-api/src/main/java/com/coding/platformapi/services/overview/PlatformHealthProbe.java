@@ -48,6 +48,11 @@ public class PlatformHealthProbe {
     private final Map<String, String> targets;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(TIMEOUT).build();
 
+    /**
+     * 从概览配置读取健康探测目标。地址为空的条目不参与探测，平台 API 自身始终计为可用。
+     *
+     * @param properties 包含服务名与健康检查地址的概览配置
+     */
     @Autowired
     public PlatformHealthProbe(OverviewProperties properties) {
         this(properties.getHealthTargets());

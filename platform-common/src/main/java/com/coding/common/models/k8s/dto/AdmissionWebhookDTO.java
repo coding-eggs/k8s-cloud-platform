@@ -58,7 +58,17 @@ public record AdmissionWebhookDTO(
         @Schema(description = "匹配条件") List<String> conditions,
         @Schema(description = "准入规则") List<Rule> rules) {
     /** 准入 Webhook 维护操作类型。 */
-    public enum Action { UPDATE, PAUSE, RESUME, CLEANUP }
+    public enum Action {
+        /** 更新选中 Webhook 的调用失败策略和超时秒数。 */
+        UPDATE,
+        /** 添加始终不匹配的条件，暂时跳过该 Webhook 并保留原有规则。 */
+        PAUSE,
+        /** 仅移除平台添加的停用条件，保留其他匹配条件。 */
+        RESUME,
+        /** 再次确认后端 Service 缺失后移除该条目。若它是最后一条，则删除整个 Webhook 配置。 */
+        CLEANUP
+    }
+
     /**
      * 定位待维护的 Webhook 并描述请求的变更。
      *

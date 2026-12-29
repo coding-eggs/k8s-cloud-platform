@@ -456,8 +456,8 @@ public class HelmRunner {
 
     /** 取 release 实际提交给集群的清单（装后复核用）。 */
     public HelmResult manifest(String kubeconfig, String release, String namespace) {
-        return exec(kubeconfig, new ArrayList<>(List.of(
-                "get", "manifest", release, "--namespace", namespace)));
+        // Operator 验收与装后复核需要清单头部的资源，不能按日志长度截留尾部。
+        return exec(kubeconfig, List.of("get", "manifest", release, "--namespace", namespace), false);
     }
 
     /** 卸载：CRD 与 PVC 不会被删除（Helm 语义），UI 必须明说。 */
@@ -529,8 +529,9 @@ public class HelmRunner {
     private HelmResult run(List<String> command, List<String> logicalArgs, boolean truncateOutput, Duration limit)
             throws IOException, InterruptedException {
         ProcessBuilder pb = new ProcessBuilder(command);
-        // 完整模板的标准输出是资源清单，成功时不能把 Helm 警告当成资源内容。
-        boolean manifest = !truncateOutput && "template".equals(logicalArgs.getFirst());
+        // template 和 get manifest 的标准输出均为资源清单，成功时不能混入标准错误中的警告。
+        String action = logicalArgs.getFirst();
+        boolean manifest = !truncateOutput && ("template".equals(action) || "get".equals(action));
         pb.redirectErrorStream(!manifest);
         pb.environment().putAll(extraEnv);
         Process process = pb.start();

@@ -21,30 +21,19 @@ import java.util.List;
 import java.util.function.Supplier;
 
 /**
- * k8s-server 侧唯一的授权判定：读目标 handler 自己声明的 {@link AccessBoundary}。
+ * 先排除未认证和匿名身份，再按目标处理器声明的 {@link AccessBoundary} 进行入口授权。
  *
  * <table>
  *   <tr><th>声明</th><th>本类的动作</th></tr>
  *   <tr><td>{@link AccessBoundary#PLATFORM}</td><td>要求 token 持有
  *       {@link PlatformJwtAuthenticationConverter#PLATFORM_SCOPE_AUTHORITY}，否则 403</td></tr>
- *   <tr><td>{@link AccessBoundary#TENANT}</td><td>放行；边界在 handler 内由
- *       {@link ResourceAccessResolver} 做（JWT tenantInfo + 分配表三元组 + client 选择）</td></tr>
- *   <tr><td>{@link AccessBoundary#UPSTREAM}</td><td>放行；收窄责任在上游服务层（当前仅 PV）</td></tr>
+ *   <tr><td>{@link AccessBoundary#TENANT}</td><td>由处理器复核，命名空间资源通过
+ *       {@link ResourceAccessResolver} 核对身份和分配关系并选择客户端</td></tr>
+ *   <tr><td>{@link AccessBoundary#UPSTREAM}</td><td>由上游服务限定访问范围，例如持久卷和网关类引用查询</td></tr>
  * </table>
  *
- * <h2>为什么读 handler 而不是匹配路径</h2>
- * 曾经这里用 {@code /admin/** → PLATFORM:admin} 一条路径规则。它有三个毛病：把传输寻址当授权概念、
- * 硬编码 "admin" 角色名（与 platform-api 权限表不同源）、且只覆盖 14 个路由 —— 挂在 {@code /resources/**}
- * 下的集群级端点（nodes / persistentvolumes / storageclasses / clusterroles）因此完全裸奔。
- * 边界是资源自身的属性，基类已经表达了（现在由本类消费），不该再抄一份路径清单。
- *
- * <h2>fail-closed</h2>
- * handler 存在但读不到声明 → <b>拒绝</b>。未分类的端点会对所有人 403（含平台管理员），因此不会被忽略；
- * 这也是本层<b>不需要</b>启动期交叉校验的原因（对比 platform-api 的 {@code PermissionCrossCheckRunner}：
- * 那里的失败模式是漏配 = <i>静默放行</i>，才必须启动期兜底）。
- *
- * <p><b>未匹配到 handler</b>（404 / 静态资源 / 方法不支持）时不在这里拒 —— 交给 MVC 走它自己的语义，
- * 避免把 405 变成 403。
+ * <p>匹配到处理器却读不到声明时拒绝请求，包括平台管理员的请求。
+ * 没有匹配的处理器时交给 MVC 处理，以保留 404、405 等原有响应。
  */
 @Slf4j
 @Component

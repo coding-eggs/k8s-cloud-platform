@@ -111,6 +111,7 @@ class MiddlewareServiceTest {
     @BeforeEach
     void opsGetIds() {
         when(instances.insert(any())).thenReturn(1);
+        when(instances.updateById(any())).thenReturn(1);
         when(operations.updateById(any())).thenReturn(1);
         // 实例接口只有明确返回 true 才表示执行面已完成操作。
         when(client.create(anyString(), any())).thenReturn(true);

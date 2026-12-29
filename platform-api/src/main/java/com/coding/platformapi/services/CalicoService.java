@@ -398,7 +398,13 @@ public class CalicoService {
         }
     }
 
-    // 主机端点和全局网络策略不经过缓存。k8s-server 会再读取实际资源校验所有权及版本。
+    /**
+     * 查询主机端点或全局网络策略时跳过缓存。后续写入时，执行面会再次读取资源并校验归属和版本。
+     *
+     * @param type 主机端点或全局网络策略
+     * @param query 包含目标集群的查询条件
+     * @return 目标集群中该类型资源的当前配置
+     */
     public List<CalicoPolicyResourceDTO> listPolicies(CalicoPolicyKind type, CalicoPolicyResourceDTO query) {
         return k8s.listPolicies(type, query);
     }

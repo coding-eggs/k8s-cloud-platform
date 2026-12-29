@@ -56,6 +56,13 @@ public class NodePortAllocator {
     private final PlatformMiddlewareExposeMapper middleware;
     private final Random random;
 
+    /**
+     * 自动分配时随机选择空闲 NodePort，候选范围同时排除集群已用端口和平台记录的其他服务占用。
+     *
+     * @param client 查询集群实际使用的 NodePort
+     * @param services 查询应用服务配置中的端口占用
+     * @param middleware 查询中间件暴露配置中的端口占用
+     */
     @Autowired
     public NodePortAllocator(K8sAppClient client, PlatformAppServiceMapper services,
                                 PlatformMiddlewareExposeMapper middleware) {

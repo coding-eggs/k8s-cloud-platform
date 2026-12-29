@@ -29,6 +29,12 @@ public class CalicoInstallRequest {
     @Schema(description = "编辑或升级时从集群读取的 KubeControllersConfiguration/default 版本")
     private String hostEndpointResourceVersion;
 
+    /**
+     * 仅指定 Pod 网络参数，不提交主机端点自动创建开关或资源版本。新装沿用默认值，升级保留集群现状。
+     *
+     * @param podCidr 目标集群的 Pod 地址段
+     * @param encapsulation 与集群网络方案一致的封装模式
+     */
     public CalicoInstallRequest(String podCidr, String encapsulation) {
         this(podCidr, encapsulation, null, null);
     }

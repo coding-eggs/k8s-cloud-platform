@@ -19,7 +19,17 @@ public class HarborProjectLock {
     private static final Duration WAIT_TIME = Duration.ofSeconds(30);
     private final DistributedLockExecutor locks;
 
-    // 锁内读取已提交的最新台账，MyBatis 写入须在释放锁前提交。
+    /**
+     * 按集群和项目名串行执行同步操作，最多等待 30 秒获取锁。
+     * 调用期间挂起外层事务，以便读取已提交的最新台账。回调中的数据库写入须在释放锁前提交。
+     *
+     * @param <T> 同步操作的返回类型
+     * @param clusterId Harbor 所在集群的标识
+     * @param project 集群内的 Harbor 项目名
+     * @param action 取得项目锁后在当前线程执行的同步操作
+     * @return 同步操作的返回值
+     * @throws CloudPlatformException 等待锁超时、等待被中断或项目锁已失效
+     */
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public <T> T withLock(String clusterId, String project, Supplier<T> action) {
         try {

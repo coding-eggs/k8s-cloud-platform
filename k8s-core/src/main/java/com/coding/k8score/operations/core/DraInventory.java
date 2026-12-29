@@ -298,6 +298,11 @@ public final class DraInventory {
 
     /** 同名设备类不符合当前平台管理或规格要求时报告的冲突。 */
     public static final class ClassConflict extends IllegalStateException {
+        /**
+         * 同名 DeviceClass 不归平台管理、正在删除或规格不匹配时，用设备类名标识无法复用的对象。
+         *
+         * @param id 去掉 DRA 资源键前缀后的 DeviceClass 名称
+         */
         public ClassConflict(String id) { super("已有同名 DeviceClass 与平台规格冲突 " + id); }
     }
 

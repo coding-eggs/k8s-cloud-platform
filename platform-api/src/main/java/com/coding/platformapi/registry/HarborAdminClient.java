@@ -42,6 +42,11 @@ public class HarborAdminClient {
 
     private final RestClient restClient;
 
+    /**
+     * 按平台出站规则连接 Harbor 管理接口，不自动跟随重定向。连接超时为 5 秒，读取超时为 10 秒。
+     *
+     * @param proxy 根据目标地址选择直连或代理的出站策略
+     */
     @Autowired
     public HarborAdminClient(OutboundProxy proxy) {
         HttpClient http = HttpClient.newBuilder()

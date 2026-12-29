@@ -46,14 +46,44 @@ public class MiddlewareCatalog {
     public record MetricDef(String key, String label, String unit, String query, MetricKind kind,
                             boolean goodWhenNonZero, String goodLabel, String badLabel) {
 
+        /**
+         * 将业务指标声明为时序曲线，保留查询区间内的变化趋势。
+         *
+         * @param key 产品内的指标标识
+         * @param label 展示名称
+         * @param unit 指标单位
+         * @param query 依次填入集群名称、命名空间和 Pod 名称正则的 PromQL 模板
+         * @return 展示类型为 {@code CHART} 的指标定义
+         */
         public static MetricDef chart(String key, String label, String unit, String query) {
             return new MetricDef(key, label, unit, query, MetricKind.CHART, false, null, null);
         }
 
+        /**
+         * 将业务指标声明为当前值卡片，不设置正常或异常状态的判断条件。
+         *
+         * @param key 产品内的指标标识
+         * @param label 展示名称
+         * @param unit 指标单位
+         * @param query 依次填入集群名称、命名空间和 Pod 名称正则的 PromQL 模板
+         * @return 展示类型为 {@code STAT} 的指标定义
+         */
         public static MetricDef stat(String key, String label, String unit, String query) {
             return new MetricDef(key, label, unit, query, MetricKind.STAT, false, null, null);
         }
 
+        /**
+         * 用指标值区分正常与异常状态，适用于存活标志和告警数量等判定方向不同的指标。
+         *
+         * @param key 产品内的指标标识
+         * @param label 展示名称
+         * @param unit 指标单位
+         * @param query 依次填入集群名称、命名空间和 Pod 名称正则的 PromQL 模板
+         * @param goodWhenNonZero 为真时正值表示正常，为假时零值表示正常
+         * @param goodLabel 正常时显示的文字
+         * @param badLabel 异常时显示的文字
+         * @return 带有判定方向和两种状态文案的指标定义
+         */
         public static MetricDef state(String key, String label, String unit, String query,
                                       boolean goodWhenNonZero, String goodLabel, String badLabel) {
             return new MetricDef(key, label, unit, query, MetricKind.STATE,

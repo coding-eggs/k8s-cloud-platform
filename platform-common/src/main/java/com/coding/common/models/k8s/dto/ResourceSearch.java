@@ -24,6 +24,12 @@ public final class ResourceSearch {
             @Schema(description = "命名空间名称") String namespace,
             @Schema(description = "检索关键词") String keyword,
             @Schema(description = "资源类型") String kind) {
+        /**
+         * 校验集群标识和检索词，长度限制按去除首尾空白前的原始关键词计算。
+         *
+         * @return 去除首尾空白并按 {@code Locale.ROOT} 转为小写的关键词
+         * @throws IllegalArgumentException 集群标识或关键词为空白、缺失，或原始关键词长度超过 128
+         */
         public String term() {
             if (clusterId == null || clusterId.isBlank() || keyword == null || keyword.isBlank() || keyword.length() > 128) {
                 throw new IllegalArgumentException("请选择集群并输入资源名称");

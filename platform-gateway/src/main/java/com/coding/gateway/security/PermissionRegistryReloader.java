@@ -43,10 +43,25 @@ public class PermissionRegistryReloader implements InitializingBean, DisposableB
         this(mapper, registry, null);
     }
 
+    /**
+     * 配置权限表加载方式，跳过权限规则与网关路由之间的服务名核对。
+     *
+     * @param mapper 读取启用的权限记录
+     * @param registry 接收完整 API 权限规则快照的注册表
+     * @param interval 定时重载间隔，传入 {@code null} 时仍在初始化阶段加载一次，但不启动定时任务
+     */
     public PermissionRegistryReloader(PlatformPermissionMapper mapper, PermissionRegistry registry, Duration interval) {
         this(mapper, registry, interval, null);
     }
 
+    /**
+     * 初始化时加载 API 权限规则，按配置定时刷新。找不到对应路由的规则仍会加载，服务名核对仅用于告警。
+     *
+     * @param mapper 读取启用的权限记录
+     * @param registry 接收完整 API 权限规则快照的注册表
+     * @param interval 定时重载间隔，传入 {@code null} 时仍在初始化阶段加载一次，但不启动定时任务
+     * @param routedServices 网关路由覆盖的服务标识，传入 {@code null} 时跳过核对
+     */
     public PermissionRegistryReloader(PlatformPermissionMapper mapper, PermissionRegistry registry, Duration interval,
                                       Set<String> routedServices) {
         this.mapper = mapper;

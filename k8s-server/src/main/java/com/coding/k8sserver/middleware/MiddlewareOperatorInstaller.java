@@ -169,11 +169,14 @@ public class MiddlewareOperatorInstaller {
         HelmResult manifest = helm.manifest(clients.adminKubeconfig(clusterId),
                 MiddlewareOperatorCatalog.releaseName(code), MiddlewareOperatorCatalog.NAMESPACE);
         boolean releaseExists = manifest.ok();
-        List<Workload> workloads = releaseExists ? workloadsOf(manifest.output()) : List.of();
+        // 发布存在只说明 Helm 返回成功。需要完整识别所有必要工作负载，才能据此判断状态和版本。
+        WorkloadManifest parsed = workloadsOf(releaseExists ? manifest.output() : null);
+        List<Workload> workloads = parsed.workloads();
         // 安装验收继续要求副本齐备。业务入口允许部分副本就绪，但不能略过任何必要工作负载。
         List<String> partial = new ArrayList<>();
         // CRD 不全或清单没有工作负载时不探测副本。首个不可用的工作负载即阻止创建。
-        boolean available = crds && !workloads.isEmpty() && workloadsAvailable(client, workloads, partial);
+        boolean available = crds && parsed.complete() && !workloads.isEmpty()
+                && workloadsAvailable(client, workloads, partial);
         boolean ready = available && partial.isEmpty();
 
         MiddlewareOperatorStatusDTO out = new MiddlewareOperatorStatusDTO();
@@ -191,7 +194,7 @@ public class MiddlewareOperatorInstaller {
         out.setReady(ready);
         out.setAvailable(available);
         // 「有没有升级可做」以集群里实际的 chart 版本为准：Deployment/StatefulSet 上有 helm.sh/chart 标签
-        String installedVersion = releaseExists ? installedChartVersion(client, workloads) : null;
+        String installedVersion = releaseExists && parsed.complete() ? installedChartVersion(client, workloads) : null;
         out.setInstalledChartVersion(installedVersion);
         out.setUpgradeAvailable(installedVersion != null
                 && !installedVersion.equals(entry.chartVersion()));
@@ -199,6 +202,7 @@ public class MiddlewareOperatorInstaller {
                 : available ? "Operator " + String.join("、", partial) + "，仍可创建实例。"
                 : state == ReleaseState.UNKNOWN ? "无法确认 Helm 发布状态，请检查集群连接和权限后刷新"
                 : !releaseExists ? "Operator 尚未安装（helm release 不存在）"
+                : !parsed.complete() ? "Operator 发布清单不完整，无法确认工作负载，请检查发布清单后刷新"
                 : !crds ? "CRD 未就绪（安装可能仍在进行）"
                 : workloads.isEmpty() ? "release 清单里没有 Deployment/StatefulSet"
                 : "Operator 工作负载未就绪");
@@ -340,36 +344,57 @@ public class MiddlewareOperatorInstaller {
         }
     }
 
-    /** 从 helm get manifest 里取出 Deployment / StatefulSet 的名字（chart 无关）。 */
-    List<Workload> workloadsOf(String manifest) {
-        List<Workload> out = new ArrayList<>();
-        if (manifest == null || manifest.isBlank()) {
-            return out;
-        }
-        for (String doc : manifest.split("(?m)^---\\s*$")) {
-            if (doc.isBlank()) {
-                continue;
-            }
-            // 各段 YAML 独立解析，某段损坏不影响其他工作负载和顺序。
-            addWorkload(doc, out);
-        }
-        return out;
+    /**
+     * 记录从 Helm 发布清单中识别的工作负载和文档完整性。
+     *
+     * @param workloads 按原顺序解析出的 Deployment 和 StatefulSet
+     * @param complete 所有非空文档均能解析并识别类型，且工作负载名称有效
+     */
+    record WorkloadManifest(List<Workload> workloads, boolean complete) {
     }
 
-    private static void addWorkload(String doc, List<Workload> out) {
-        try {
-            Map<?, ?> m = YAML.readValue(doc, Map.class);
-            Object kind = m.get("kind");
-            if (!"Deployment".equals(kind) && !"StatefulSet".equals(kind)) {
-                return;
-            }
-            Object meta = m.get("metadata");
-            if (meta instanceof Map<?, ?> mm && mm.get("name") != null) {
-                out.add(new Workload((String) kind, (String) mm.get("name")));
-            }
-        } catch (RuntimeException ignored) {
-            // 单个文档解析失败（如注释放错位置）不阻塞其它文档
+    /** 逐段识别工作负载，保留有效项供核对。任何损坏的文档都不能直接从验收范围中消失。 */
+    WorkloadManifest workloadsOf(String manifest) {
+        if (manifest == null || manifest.isBlank()) {
+            return new WorkloadManifest(List.of(), true);
         }
+        List<Workload> workloads = new ArrayList<>();
+        boolean complete = true;
+        for (String doc : manifest.split("(?m)^---(?:[ \\t]+#.*)?[ \\t]*$")) {
+            // 允许 Helm 插入的空段和纯注释，不能将带来源注释的分隔符并入前一个对象。
+            if (doc.lines().allMatch(line -> line.isBlank() || line.stripLeading().startsWith("#"))) {
+                continue;
+            }
+            if (!readWorkload(doc, workloads)) {
+                complete = false;
+            }
+        }
+        return new WorkloadManifest(workloads, complete);
+    }
+
+    /** 已知其他类型的资源直接跳过。解析器的错误消息可能包含 Secret 内容，只记录异常类型。 */
+    private static boolean readWorkload(String doc, List<Workload> workloads) {
+        Map<?, ?> resource;
+        try {
+            resource = YAML.readValue(doc, Map.class);
+        } catch (RuntimeException failure) {
+            log.warn("Operator 发布清单解析失败，异常类型 {}", failure.getClass().getSimpleName());
+            return false;
+        }
+        if (resource == null || !(resource.get("kind") instanceof String kind) || kind.isBlank()) {
+            log.warn("Operator 发布清单缺少有效的资源类型");
+            return false;
+        }
+        if (!"Deployment".equals(kind) && !"StatefulSet".equals(kind)) {
+            return true;
+        }
+        if (!(resource.get("metadata") instanceof Map<?, ?> metadata)
+                || !(metadata.get("name") instanceof String name) || name.isBlank()) {
+            log.warn("Operator 发布清单的 {} 缺少有效名称", kind);
+            return false;
+        }
+        workloads.add(new Workload(kind, name));
+        return true;
     }
 
     private static String tail(String output) {

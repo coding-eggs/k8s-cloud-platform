@@ -19,6 +19,13 @@ public record ComponentFlagDTO(
         @Schema(description = "人读的一句话（缺什么 / 探测不到），展示用") String reason,
         @Schema(description = "缺的组件展示名列表（前端可据此高亮）") List<String> missing,
         @Schema(description = "仍可使用时的降级提示，不能当成禁用原因") String warning) {
+    /**
+     * 返回不带降级提示的功能状态。不可用原因和缺失组件仍由调用方提供。
+     *
+     * @param available 当前功能是否可用
+     * @param reason 不可用原因
+     * @param missing 缺失组件的展示名称
+     */
     public ComponentFlagDTO(boolean available, String reason, List<String> missing) {
         this(available, reason, missing, null);
     }
