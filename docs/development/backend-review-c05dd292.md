@@ -213,7 +213,7 @@ JDK 21 语法树按直接传入 `getMessage()` 的日志调用计数，包含跨
 - **镜像**　先调度不同端点，避免多个项目同时等待同一个慢 Harbor 的预检。按连接名合并候选，保留已完成的结果。[在途查询](../../platform-api/src/main/java/com/coding/platformapi/registry/RegistrySuggestExecutor.java#L108)仅在租户、当前有效授权和业务键都相同时合并，等待方超时不取消发起方。应用提示遇到普通仓库错误，仍按可见凭据顺序尝试最多三条连接。确认没有更新或普通查询失败时，空结果保留两分钟。超时、中断和未获名额的任务不写空结果。Redis 批量读写仍使用原有客户端超时。
 - **取消**　源码和镜像分别使用[查询执行器](../../platform-api/src/main/java/com/coding/platformapi/outbound/BoundedQueryExecutor.java#L54)，两者不争用名额。超时、中断或停机后停止领取新任务。调用方无需等待忽略中断的客户端退出，工作线程在底层调用实际返回后归还名额。
 
-**回归范围**　修改前分组验证，去重后共 12 个失败或报错的用例。补充验证覆盖[迟到的返回值和名额释放](../../platform-api/src/test/java/com/coding/platformapi/outbound/BoundedQueryExecutorTest.java)、[源码基线和固定提交](../../platform-api/src/test/java/com/coding/platformapi/services/SourcePreviewConcurrencyTest.java)、[同端点预检和来源超时](../../platform-api/src/test/java/com/coding/platformapi/services/RegistryServiceTest.java#L622)、[跨身份隔离与空结果缓存](../../platform-api/src/test/java/com/coding/platformapi/services/AppImageUpdatesTest.java)以及[安装容量、失败重试和停机](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L5415)。使用本地测试依赖模拟慢查询，未对部署环境进行多副本压测。
+**回归范围**　修改前分组验证，去重后共 12 个失败或报错的用例。补充验证覆盖[迟到的返回值和名额释放](../../platform-api/src/test/java/com/coding/platformapi/outbound/BoundedQueryExecutorTest.java)、[源码基线和固定提交](../../platform-api/src/test/java/com/coding/platformapi/services/SourcePreviewConcurrencyTest.java)、[同端点预检和来源超时](../../platform-api/src/test/java/com/coding/platformapi/services/RegistryServiceTest.java#L622)、[跨身份隔离与空结果缓存](../../platform-api/src/test/java/com/coding/platformapi/services/AppImageUpdatesTest.java)以及[安装容量、失败重试和停机](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L5423)。使用本地测试依赖模拟慢查询，未对部署环境进行多副本压测。
 
 **结构复核**　使用 JDK 21 语法树核对本次涉及的 42 个生产方法和构造器，控制结构最多嵌套两层。[单节点解析](../../platform-api/src/main/java/com/coding/platformapi/services/SourcePreviewService.java#L486)在 R15 复核时共 83 行。为方便核对临时仓库的创建、差异计算失败后的降级和 `finally` 清理，保留在同一个方法中。
 
@@ -292,7 +292,7 @@ JDK 21 语法树按直接传入 `getMessage()` 的日志调用计数，包含跨
 
 详见[集群组件卸载专项](backend-review-r17.md)。R17-01 已收紧组件动作校验，区分 Longhorn 卸载结果、节点标记清理和删除确认开关补偿结果。[Longhorn](longhorn.md#卸载)、[metrics-server](backend-review-r17.md#r17-05-metrics-server-试点)、cert-manager、Tekton、NFS CSI 支持在两种画像下卸载。OTel 和 Prometheus 仅对业务集群开放。Istio、Calico、GPU Operator、Harbor、SeaweedFS 均不开放。
 
-[R17-02](backend-review-r17.md#r17-02-操作类型与配方能力) 已统一五种操作编码，API 提交校验和页面操作入口按同一份画像配方确定范围。[R17-03](backend-review-r17.md#r17-03-公共卸载流程) 已完成预检、二次确认、并发复核和结果反馈，处理了[五项关联风险](backend-review-r17.md#五项关联风险处理结果)。[R17-04](backend-review-r17.md#r17-04-longhorn-接入) 已修复 Longhorn 的六个直接问题和一个关联问题。[R17-05](backend-review-r17.md#r17-05-metrics-server-试点) 已为 metrics-server 接入归属检查、HPA 依赖保护和公共卸载流程。[R17-06](backend-review-r17.md#r17-06-其他组件逐项评估) 已实现五个组件的条件卸载，检查平台配置、全局使用情况和 CRD 保护。[配方目录及构造方式](backend-review-r17.md#后续优化独立安排)另行优化。
+[R17-02](backend-review-r17.md#r17-02-操作类型与配方能力) 已统一五种操作编码，API 提交校验和页面操作入口按同一份画像配方确定范围。[R17-03](backend-review-r17.md#r17-03-公共卸载流程) 已完成预检、二次确认、并发复核和结果反馈，处理了[五项关联风险](backend-review-r17.md#五项关联风险处理结果)。[R17-04](backend-review-r17.md#r17-04-longhorn-接入) 已修复 Longhorn 的六个直接问题和一个关联问题。[R17-05](backend-review-r17.md#r17-05-metrics-server-试点) 已为 metrics-server 接入归属检查、HPA 依赖保护和公共卸载流程。[R17-06](backend-review-r17.md#r17-06-其他组件逐项评估) 已实现五个组件的条件卸载，检查平台配置、全局使用情况和 CRD 保护。[配方目录及构造方式](backend-review-r17.md#配方目录与构造方式)已按组件拆分，支持的操作、发布顺序和表单在各自配方中声明。
 
 ## 覆盖范围和回归结果
 

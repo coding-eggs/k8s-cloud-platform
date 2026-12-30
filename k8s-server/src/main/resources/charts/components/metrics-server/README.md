@@ -66,8 +66,7 @@ kubectl top nodes
 
 1. `helm pull metrics-server --repo https://kubernetes-sigs.github.io/metrics-server --version <x.y.z> --untar`；
 2. 入库到 `metrics-server/<x.y.z>/chart/` + `provenance.yaml`，并写 `<x.y.z>/README.md`（来源/appVersion/变化）；
-3. `ComponentRecipeCatalog.METRICS_SERVER_RELEASES` **最前面**加 `ReleaseSpec`
-   （release 名/namespace/契约 values 不变）；
+3. 更新 `MetricsServerPlan.VERSION` 和 `MetricsServerRecipes.METRICS_SERVER_RELEASES` 中的应用版本。安装与卸载共用目标，保留发布名、命名空间和固定参数。
 4. `helm template` 确认新版本的 `args` / `defaultArgs` / `fullnameOverride` key 没改名；
 5. 非生产集群真装一次，`kubectl top` 与组件探测都正常；
 6. 重建 k8s-server + platform-api。

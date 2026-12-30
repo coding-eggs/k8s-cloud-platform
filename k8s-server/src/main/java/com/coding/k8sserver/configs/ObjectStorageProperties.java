@@ -15,7 +15,7 @@ import org.springframework.context.annotation.Configuration;
 @ConfigurationProperties(prefix = "platform.object-storage")
 public class ObjectStorageProperties {
 
-    /** SeaweedFS 组件安装的命名空间（与 ComponentRecipeCatalog.SEAWEEDFS_RELEASES 一致） */
+    /** SeaweedFS 组件安装的命名空间（与 SeaweedRecipes.SEAWEEDFS_RELEASES 一致） */
     private String namespace = "platform-storage";
 
     /** 平台接管的 S3 identities 配置文件 Secret（chart 的 s3.existingConfigSecret） */

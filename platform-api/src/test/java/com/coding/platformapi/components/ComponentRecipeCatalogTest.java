@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -21,14 +22,105 @@ class ComponentRecipeCatalogTest {
 
     private final ComponentRecipeCatalog catalog = new ComponentRecipeCatalog();
 
+    /** 组装管理集群的多阶段发布时，不能把新增的阶段或依赖带回已生成的业务配方。 */
+    @Test
+    void recipeKeepsItsOwnReleaseOrderAndDependencies() {
+        ComponentRecipe source = catalog.recipeOf("otel-operator", "BUSINESS");
+        List<ReleaseSpec> stages = new ArrayList<>(source.releases());
+        List<String> dependencies = new ArrayList<>(source.requires());
+        ComponentRecipe business = ComponentRecipe.builder("BUSINESS", stages).requires(dependencies).build();
+
+        stages.clear();
+        dependencies.clear();
+
+        assertThat(business.releases()).extracting(ReleaseSpec::primary).containsExactly(true, false);
+        assertThat(business.requires()).containsExactly("cert-manager");
+        assertThatThrownBy(() -> business.releases().clear()).isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> business.requires().clear()).isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    /** 各组件独立声明表单时，不能把其他组件的专项输入或安装联动一起打开。 */
+    @Test
+    void onlyTheOwningRecipeEnablesItsFormAndIntegration() {
+        for (String profile : List.of("BUSINESS", "MANAGEMENT")) {
+            for (String code : catalog.codes()) {
+                assertProfileOptions(code, profile);
+            }
+        }
+    }
+
+    private void assertProfileOptions(String code, String profile) {
+        ComponentRecipe recipe = catalog.recipeOf(code, profile);
+        boolean management = "MANAGEMENT".equals(profile);
+        if ("harbor".equals(code) && !management) {
+            assertThat(recipe).isNull();
+            return;
+        }
+        String id = code + " / " + profile;
+        boolean prometheus = "prometheus-operator".equals(code);
+        boolean otel = "otel-operator".equals(code);
+        assertThat(recipe).as(id).isNotNull();
+        assertThat(recipe.profile()).as(id).isEqualTo(profile);
+        assertThat(recipe.requires()).as(id).isEqualTo(otel ? List.of("cert-manager") : List.of());
+        assertThat(recipe.platformAlerting()).as(id).isEqualTo(prometheus);
+        assertThat(recipe.thanosRemoteWrite()).as(id).isEqualTo(prometheus);
+        assertThat(recipe.thanosInstall()).as(id).isEqualTo(prometheus && management);
+        assertThat(recipe.thanosReceiveDefault()).as(id).isEqualTo(prometheus && management
+                ? "http://platform-thanos-receive.monitor.svc:10908/api/v1/receive" : null);
+        assertThat(recipe.calicoNetwork()).as(id).isEqualTo("calico".equals(code));
+        assertThat(recipe.tektonProfile()).as(id).isEqualTo("tekton".equals(code));
+        assertThat(recipe.seaweedStorage()).as(id).isEqualTo("seaweedfs".equals(code));
+        assertThat(recipe.harborRegistry()).as(id).isEqualTo("harbor".equals(code));
+        assertThat(recipe.otel() != null).as(id).isEqualTo(otel);
+    }
+
+    /** 拆分组件声明后，表单不能因为漏登记字段而把 Chart 路径直接展示给用户。 */
+    @Test
+    void everyPublishedFormFieldHasALabel() {
+        for (String profile : List.of("BUSINESS", "MANAGEMENT")) {
+            for (String code : catalog.codes()) {
+                assertFieldLabels(code, profile);
+            }
+        }
+    }
+
+    private void assertFieldLabels(String code, String profile) {
+        ComponentRecipe recipe = catalog.recipeOf(code, profile);
+        if (recipe == null) {
+            return;
+        }
+        for (ReleaseSpec release : recipe.releases()) {
+            for (String key : release.editableValues().keySet()) {
+                assertThat(ComponentRecipeCatalog.labelOf(key)).as("%s / %s / %s", code, profile, key)
+                        .isNotBlank().isNotEqualTo(key);
+            }
+        }
+    }
+
+    /** 选项按页面显示顺序返回，历史未分组的字段和未登记的键都保留原来的回退行为。 */
+    @Test
+    void formMetadataKeepsItsSelectionOrderAndFallbacks() {
+        assertThat(ComponentRecipeCatalog.optionsOf("service.type"))
+                .containsExactly("LoadBalancer", "NodePort", "ClusterIP");
+        assertThat(ComponentRecipeCatalog.optionsOf("storageClass.reclaimPolicy")).containsExactly("Retain", "Delete");
+        assertThat(ComponentRecipeCatalog.optionsOf("volumeSnapshotClass.deletionPolicy"))
+                .containsExactly("Delete", "Retain");
+        assertThat(ComponentRecipeCatalog.labelOf("driver.enabled")).isEqualTo("由 Operator 部署驱动");
+        assertThat(ComponentRecipeCatalog.groupOf("driver.enabled")).isEqualTo("其他配置");
+        assertThat(ComponentRecipeCatalog.labelOf("unknown.field")).isEqualTo("unknown.field");
+        assertThat(ComponentRecipeCatalog.groupOf("unknown.field")).isEqualTo("其他配置");
+        assertThat(ComponentRecipeCatalog.optionsOf("unknown.field")).isEmpty();
+    }
+
     /** 同一组发布可以按画像设置不同能力。创建后不得通过原集合或访问器修改共享配方。 */
     @Test
     void actionsAreIsolatedByRecipeAndCannotBeMutated() {
         List<ReleaseSpec> releases = catalog.recipeOf("metrics-server", "BUSINESS").releases();
         Set<ComponentAction> actions = EnumSet.of(ComponentAction.INSTALL);
-        ComponentRecipe business = new ComponentRecipe("BUSINESS", releases, List.of(), actions);
+        ComponentRecipe business = ComponentRecipe.builder("BUSINESS", releases).supportedActions(actions).build();
         actions.clear();
-        ComponentRecipe management = new ComponentRecipe("MANAGEMENT", releases, List.of(), actions);
+        ComponentRecipe management = ComponentRecipe.builder("MANAGEMENT", releases)
+                .supportedActions(actions).build();
 
         assertThat(business.supportedActions()).containsExactly(ComponentAction.INSTALL);
         assertThat(management.supportedActions()).isEmpty();
@@ -170,7 +262,12 @@ class ComponentRecipeCatalogTest {
     }
 
     @Test
-    void anUnknownComponentOrProfileHasNoRecipe() {        assertThat(catalog.recipeOf("no-such", "BUSINESS")).isNull();
+    void anUnknownComponentOrProfileHasNoRecipe() {
+        assertThat(catalog.recipeOf("no-such", "BUSINESS")).isNull();
+        assertThat(catalog.recipeOf(null, "BUSINESS")).isNull();
+        assertThat(catalog.recipeOf("metrics-server", null)).isNull();
+        assertThat(catalog.recipeOf("metrics-server", "UNKNOWN")).isNull();
+        assertThat(catalog.supportsProfile("harbor", "BUSINESS")).isFalse();
         assertThat(catalog.supports("metrics-server")).isTrue();
     }
 

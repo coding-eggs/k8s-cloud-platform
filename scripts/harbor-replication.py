@@ -199,7 +199,7 @@ IMAGES = {
         'tektoncd/operator/proxy-webhook-f6167da7bc41b96a27c5529f850e63d1:v0.81.2',
         # ⚠️ IMAGE_JOB_PRUNER_TKN 不搬：chart 里 tag 字段写的是 digest（sha256:…），Harbor 的
         #    复制规则只能按 tag 过滤，digest 搬不过来（2026-11-17 把该仓库全量 tag 拉下来也没有
-        #    那一版）。平台在 TektonConfig 里把 pruner 关掉了，见 ComponentRecipeCatalog。
+        #    那一版）。平台在 TektonConfig 里把 pruner 关掉了，见 TektonRecipes.TEKTON_CONFIG。
         'tektoncd/operator/webhook-f2bb711aa8f0c0892856a4cbf6d9ddd8:v0.81.2',
     ],
     'registry.k8s.io': [

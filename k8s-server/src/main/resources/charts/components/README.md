@@ -11,7 +11,7 @@ charts/components/<chart>/
     └── README.md         # 版本级：来源 / digest / 本版本注意
 ```
 
-组件的探测判据在 platform-api `ClusterComponentCatalog`，安装契约在 `ComponentRecipeCatalog`。
+组件的探测判据在 platform-api 的 `ClusterComponentCatalog`。[安装目录](../../../../../../platform-api/src/main/java/com/coding/platformapi/components/ComponentRecipeCatalog.java)按编码注册各组件，发布顺序、固定参数、表单与操作范围见[各组件配方](../../../../../../platform-api/src/main/java/com/coding/platformapi/components/recipe)。
 **文档与代码同目录**：改 recipe 时顺手改同一目录下的 README，避免两处漂移。
 
 | 组件 code | 组件级文档 |
@@ -113,10 +113,8 @@ k8s-server 对每个 release 依次：
 
 1. `helm pull <chart> --repo <repo> --version <x.y.z> --untar`（**不改模板**）；
 2. 放到 `charts/components/<chart>/<x.y.z>/chart/`，写 `provenance.yaml`；
-3. 在 `ComponentRecipeCatalog` 对应组件的 `List<ReleaseSpec>` **最前面**加新版本，
-   并给新 release 标 `asPrimary()` + `withAppVersion(...)`（主 release 不一定是排第一的那个，
-   通常它也是新版本的那一条）；
-4. 两阶段的组件（Tekton / OTel）**两处版本一起改**；
+3. 在 `components/recipe` 下找到对应组件，更新发布步骤的 Chart 版本和 `withAppVersion(...)`。列表按执行顺序排列，每份配方只保留一个 `asPrimary()`。若版本与卸载目标共用常量，同步核对执行面的固定目标。
+4. Tekton、OTel、NFS CSI 的同名发布分两阶段执行，两处版本要一起更新。检查管理集群和业务集群是否还有各自附带的发布。
 5. 在**组件级** README 更新版本行，并在版本目录写 `<x.y.z>/README.md`（来源 / digest / 本版本注意）；
 6. 跑测试 + 在**非生产集群**真装一次；
 7. 重建 **k8s-server**（charts 入镜像）+ **platform-api**（recipe）。

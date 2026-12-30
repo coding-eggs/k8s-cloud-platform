@@ -2,7 +2,7 @@
 
 > **这是组件级 README（跨版本）**：平台怎么装、约定是什么、踩过哪些坑、加新版本要改哪里。
 > 本 chart 不是一个独立组件，而是 **`prometheus-operator` 组件在 MANAGEMENT 画像下追加的底座**
-> （recipe 里 `withThanos(...)`）。BUSINESS 不装。
+> （见 `PrometheusRecipes.definition()`）。业务集群只安装主发布。
 > 本次安装的 chart 版本与来源见版本目录：`<version>/README.md`（当前 `0.47.2/`）。
 
 ## 1. 概览
@@ -164,7 +164,7 @@ kubectl -n monitor get sts platform-thanos-compactor \
 
 1. `helm pull thanos --repo https://thanos-community.github.io/helm-charts --version <x.y.z> --untar`；
 2. 入库到 `thanos/<x.y.z>/chart/` + `provenance.yaml`；
-3. `ComponentRecipeCatalog.THANOS_RELEASES` 换版本（release 名/namespace/契约 values 不变）；
+3. `PrometheusRecipes.THANOS_RELEASE` 换版本（release 名/namespace/契约 values 不变）；
 4. 核对 receive 的 remote-write 端口是否仍是 10908（写进了
    `THANOS_RECEIVE_IN_CLUSTER` 与文档，改了要同步）；
 5. 非生产集群验证：Prometheus remoteWrite → Thanos 查询；

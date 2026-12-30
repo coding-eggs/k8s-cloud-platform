@@ -1281,13 +1281,13 @@ class ComponentInstallServiceTest {
         ComponentRecipeCatalog catalog =
                 mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("prometheus-operator", "BUSINESS")).thenReturn(
-                new ComponentRecipe("BUSINESS", List.of(
+                ComponentRecipe.builder("BUSINESS", List.of(
                         new ReleaseSpec(
                                 "platform-kps", "monitor", "prometheus-operator", "92.10.1",
                                 Map.of("prometheus", Map.of("prometheusSpec", Map.of(
                                         "externalLabels", Map.of("cluster_name", "${cluster.name}"),
                                         "ruleSelectorNilUsesHelmValues", false))),
-                                Map.of("prometheus.prometheusSpec.retention", "10d"))), List.of()));
+                                Map.of("prometheus.prometheusSpec.retention", "10d")))).build());
 
         service(catalog).apply(new ComponentApplyRequest("c1", "prometheus-operator", "INSTALL",
                 null, Map.of("prometheus.prometheusSpec.retention", "30d")), "admin");
@@ -1317,12 +1317,11 @@ class ComponentInstallServiceTest {
         ComponentRecipeCatalog catalog =
                 mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("calico", "BUSINESS")).thenReturn(
-                new ComponentRecipe("BUSINESS", List.of(
+                ComponentRecipe.builder("BUSINESS", List.of(
                         new ReleaseSpec(
                                 "platform-calico-crds", "tigera-operator", "projectcalico-crds", "v3.33.0",
                                 Map.of(), Map.of())
-                                .withApplyMode(ReleaseSpec.APPLY_SERVER_SIDE)),
-                        List.of()));
+                                .withApplyMode(ReleaseSpec.APPLY_SERVER_SIDE))).build());
 
         service(catalog).apply(new ComponentApplyRequest("c1", "calico", "INSTALL", null, Map.of()), "admin");
 
@@ -1345,12 +1344,12 @@ class ComponentInstallServiceTest {
         ComponentRecipeCatalog catalog =
                 mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("prometheus-operator", "BUSINESS")).thenReturn(
-                new ComponentRecipe("BUSINESS", List.of(
+                ComponentRecipe.builder("BUSINESS", List.of(
                         new ReleaseSpec(
                                 "platform-thanos", "monitor", "thanos", "0.47.2", Map.of(),
                                 Map.of("compactor.retention.resolutionRaw", "30d",
                                         "compactor.retention.resolution5m", "90d",
-                                        "compactor.retention.resolution1h", "365d"))), List.of()));
+                                        "compactor.retention.resolution1h", "365d")))).build());
         ComponentInstallService svc = service(catalog);
 
         assertThatThrownBy(() -> svc.apply(new ComponentApplyRequest(
@@ -1376,12 +1375,12 @@ class ComponentInstallServiceTest {
         ComponentRecipeCatalog catalog =
                 mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("prometheus-operator", "BUSINESS")).thenReturn(
-                new ComponentRecipe("BUSINESS", List.of(
+                ComponentRecipe.builder("BUSINESS", List.of(
                         new ReleaseSpec(
                                 "platform-thanos", "monitor", "thanos", "0.47.2", Map.of(),
                                 Map.of("compactor.retention.resolutionRaw", "30d",
                                         "compactor.retention.resolution5m", "90d",
-                                        "compactor.retention.resolution1h", "365d"))), List.of()));
+                                        "compactor.retention.resolution1h", "365d")))).build());
         ComponentInstallService svc = service(catalog);
 
         assertThatThrownBy(() -> svc.apply(new ComponentApplyRequest(
@@ -1399,11 +1398,11 @@ class ComponentInstallServiceTest {
         ComponentRecipeCatalog catalog =
                 mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("prometheus-operator", "BUSINESS")).thenReturn(
-                new ComponentRecipe("BUSINESS", List.of(
+                ComponentRecipe.builder("BUSINESS", List.of(
                         new ReleaseSpec(
                                 "platform-kps", "monitor", "prometheus-operator", "92.10.1",
                                 Map.of("remoteWrite", List.of(Map.of("url", "${thanos.receive.url}"))),
-                                Map.of())), List.of()));
+                                Map.of()))).build());
 
         ComponentInstallService svc = service(catalog);
 
@@ -1422,7 +1421,7 @@ class ComponentInstallServiceTest {
         ReleaseSpec release = new ReleaseSpec(
                 "platform-kps", "monitor", "prometheus-operator", "92.10.1", Map.of(), Map.of());
         when(catalog.recipeOf("prometheus-operator", "BUSINESS")).thenReturn(
-                new ComponentRecipe("BUSINESS", List.of(release), List.of(), true));
+                ComponentRecipe.builder("BUSINESS", List.of(release)).platformAlerting(true).build());
         return service(catalog, "Bearer sd");
     }
 
@@ -1469,11 +1468,12 @@ class ComponentInstallServiceTest {
         ComponentRecipeCatalog catalog =
                 mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("prometheus-operator", "BUSINESS")).thenReturn(
-                new ComponentRecipe("BUSINESS", List.of(
+                ComponentRecipe.builder("BUSINESS", List.of(
                         new ReleaseSpec(
                                 "platform-kps", "monitor", "prometheus-operator", "92.10.1",
                                 Map.of("remoteWrite", List.of(Map.of("url", "${thanos.receive.url}"))),
-                                Map.of())), List.of(), false, true));
+                                Map.of())))
+                        .thanosRemoteWrite(true).build());
 
         ComponentInstallService svc = service(catalog);
 
@@ -1493,10 +1493,11 @@ class ComponentInstallServiceTest {
         ComponentRecipeCatalog catalog =
                 mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("prometheus-operator", "BUSINESS")).thenReturn(
-                new ComponentRecipe("BUSINESS", List.of(
+                ComponentRecipe.builder("BUSINESS", List.of(
                         new ReleaseSpec(
                                 "platform-kps", "monitor", "prometheus-operator", "92.10.1",
-                                Map.of(), Map.of())), List.of(), false, true));
+                                Map.of(), Map.of())))
+                        .thanosRemoteWrite(true).build());
 
         ComponentInstallService svc = service(catalog);
 
@@ -1523,11 +1524,13 @@ class ComponentInstallServiceTest {
         ComponentRecipeCatalog catalog =
                 mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("prometheus-operator", "BUSINESS")).thenReturn(
-                new ComponentRecipe("BUSINESS", List.of(
+                ComponentRecipe.builder("BUSINESS", List.of(
                         new ReleaseSpec(
                                 "platform-kps", "monitor", "prometheus-operator", "92.10.1",
                                 Map.of("remoteWrite", List.of(Map.of("url", "${thanos.receive.url}"))),
-                                Map.of())), List.of(), true, true));
+                                Map.of())))
+                        .platformAlerting(true)
+                        .thanosRemoteWrite(true).build());
 
         ComponentInstallService svc = service(catalog, "sd");
 
@@ -1556,7 +1559,7 @@ class ComponentInstallServiceTest {
         ComponentRecipeCatalog catalog =
                 mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("prometheus-operator", "BUSINESS")).thenReturn(
-                new ComponentRecipe("BUSINESS", List.of(
+                ComponentRecipe.builder("BUSINESS", List.of(
                         new ReleaseSpec(
                                 "platform-kps", "monitor", "prometheus-operator", "92.10.1",
                                 Map.of("prometheus", Map.of("prometheusSpec", Map.of(
@@ -1566,8 +1569,7 @@ class ComponentInstallServiceTest {
                                         "prometheus.prometheusSpec.storageSpec"
                                                 + ".volumeClaimTemplate.spec.storageClassName", "",
                                         "prometheus.prometheusSpec.storageSpec"
-                                                + ".volumeClaimTemplate.spec.resources.requests.storage", "50Gi"))),
-                        List.of()));
+                                                + ".volumeClaimTemplate.spec.resources.requests.storage", "50Gi")))).build());
 
         service(catalog).apply(new ComponentApplyRequest("c1", "prometheus-operator", "INSTALL",
                 null, null), "admin");
@@ -1599,10 +1601,10 @@ class ComponentInstallServiceTest {
         ComponentRecipeCatalog catalog =
                 mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("prometheus-operator", "MANAGEMENT")).thenReturn(
-                new ComponentRecipe("MANAGEMENT", List.of(
+                ComponentRecipe.builder("MANAGEMENT", List.of(
                         new ReleaseSpec(
-                                "platform-thanos", "monitor", "thanos", "0.47.2", Map.of(), Map.of())),
-                        List.of(), false, false, true));
+                                "platform-thanos", "monitor", "thanos", "0.47.2", Map.of(), Map.of())))
+                        .thanosInstall(true).build());
 
         ComponentInstallService svc = service(catalog);
 
@@ -1623,12 +1625,11 @@ class ComponentInstallServiceTest {
         ComponentRecipeCatalog catalog =
                 mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("prometheus-operator", "MANAGEMENT")).thenReturn(
-                new ComponentRecipe("MANAGEMENT", List.of(
+                ComponentRecipe.builder("MANAGEMENT", List.of(
                         new ReleaseSpec(
                                 "platform-kps", "monitor", "prometheus-operator", "92.10.1", Map.of(), Map.of()),
                         new ReleaseSpec(
-                                "platform-thanos", "monitor", "thanos", "0.47.2", Map.of(), Map.of())),
-                        List.of()));
+                                "platform-thanos", "monitor", "thanos", "0.47.2", Map.of(), Map.of()))).build());
 
         assertThatThrownBy(() -> service(catalog).apply(new ComponentApplyRequest(
                 "c1", "prometheus-operator", "INSTALL", "0.47.2", null), "admin"))
@@ -1647,16 +1648,17 @@ class ComponentInstallServiceTest {
         ComponentRecipeCatalog catalog =
                 mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("prometheus-operator", "MANAGEMENT")).thenReturn(
-                new ComponentRecipe("MANAGEMENT", List.of(
+                ComponentRecipe.builder("MANAGEMENT", List.of(
                         new ReleaseSpec(
                                 "platform-kps", "monitor", "prometheus-operator", "92.10.1",
                                 Map.of("prometheus", Map.of("prometheusSpec", Map.of(
                                         "remoteWrite", List.of(Map.of("url", "${thanos.receive.url}"))))),
                                 Map.of()),
                         new ReleaseSpec(
-                                "platform-thanos", "monitor", "thanos", "0.47.2", Map.of(), Map.of())),
-                        List.of(), false, true, true, false,
-                        "http://platform-thanos-receive.monitor.svc:10908/api/v1/receive"));
+                                "platform-thanos", "monitor", "thanos", "0.47.2", Map.of(), Map.of())))
+                        .thanosRemoteWrite(true)
+                        .thanosInstall(true)
+                        .thanosReceiveDefault("http://platform-thanos-receive.monitor.svc:10908/api/v1/receive").build());
 
         ComponentInstallService svc = service(catalog);
 
@@ -1684,7 +1686,7 @@ class ComponentInstallServiceTest {
         ComponentRecipeCatalog catalog =
                 mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("tekton", "BUSINESS")).thenReturn(
-                new ComponentRecipe("BUSINESS", List.of(
+                ComponentRecipe.builder("BUSINESS", List.of(
                         new ReleaseSpec(
                                 "platform-tekton-operator", "tekton-operator", "tekton-operator", "0.81.2",
                                 Map.of(
@@ -1692,8 +1694,8 @@ class ComponentInstallServiceTest {
                                         "extraObjects", List.of(Map.of(
                                                 "kind", "TektonConfig",
                                                 "spec", Map.of("profile", "${tekton.profile}")))),
-                                Map.of())),
-                        List.of(), false, false, false, false, null, true));
+                                Map.of())))
+                        .tektonProfile(true).build());
 
         ComponentApplyRequest req = new ComponentApplyRequest("c1", "tekton", "INSTALL", null, null);
         req.setTektonProfile("basic");
@@ -1718,11 +1720,11 @@ class ComponentInstallServiceTest {
         ComponentRecipeCatalog catalog =
                 mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("tekton", "BUSINESS")).thenReturn(
-                new ComponentRecipe("BUSINESS", List.of(
+                ComponentRecipe.builder("BUSINESS", List.of(
                         new ReleaseSpec(
                                 "platform-tekton-operator", "tekton-operator", "tekton-operator", "0.81.2",
-                                Map.of(), Map.of())),
-                        List.of(), false, false, false, false, null, true));
+                                Map.of(), Map.of())))
+                        .tektonProfile(true).build());
 
         ComponentApplyRequest req = new ComponentApplyRequest("c1", "tekton", "INSTALL", null, null);
         req.setTektonProfile("full");
@@ -1741,10 +1743,11 @@ class ComponentInstallServiceTest {
         ComponentRecipeCatalog catalog =
                 mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("prometheus-operator", "MANAGEMENT")).thenReturn(
-                new ComponentRecipe("MANAGEMENT", List.of(
+                ComponentRecipe.builder("MANAGEMENT", List.of(
                         new ReleaseSpec(
-                                "platform-kps", "monitor", "prometheus-operator", "92.10.1", Map.of(), Map.of())),
-                        List.of(), true, false, true));
+                                "platform-kps", "monitor", "prometheus-operator", "92.10.1", Map.of(), Map.of())))
+                        .platformAlerting(true)
+                        .thanosInstall(true).build());
 
         ComponentInstallService svc = service(catalog, "sd");
 
@@ -1767,10 +1770,11 @@ class ComponentInstallServiceTest {
         ComponentRecipeCatalog catalog =
                 mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("prometheus-operator", "MANAGEMENT")).thenReturn(
-                new ComponentRecipe("MANAGEMENT", List.of(
+                ComponentRecipe.builder("MANAGEMENT", List.of(
                         new ReleaseSpec(
-                                "platform-kps", "monitor", "prometheus-operator", "92.10.1", Map.of(), Map.of())),
-                        List.of(), true, false, true));
+                                "platform-kps", "monitor", "prometheus-operator", "92.10.1", Map.of(), Map.of())))
+                        .platformAlerting(true)
+                        .thanosInstall(true).build());
 
         ComponentInstallService svc = service(catalog);
 
@@ -1805,14 +1809,15 @@ class ComponentInstallServiceTest {
         ComponentRecipeCatalog catalog =
                 mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("calico", "BUSINESS")).thenReturn(
-                new ComponentRecipe("BUSINESS", List.of(
+                ComponentRecipe.builder("BUSINESS", List.of(
                         new ReleaseSpec(
                                 "platform-tigera-operator", "tigera-operator", "tigera-operator", "v3.33.0",
                                 Map.of("installation", Map.of("calicoNetwork", Map.of(
                                         "ipPools", List.of(Map.of(
                                                 "cidr", "${calico.podCidr}",
                                                 "encapsulation", "${calico.encapsulation}"))))),
-                                Map.of())), List.of(), false, false, false, true));
+                                Map.of())))
+                        .calicoNetwork(true).build());
 
         ComponentInstallService svc = service(catalog);
 
@@ -1906,10 +1911,11 @@ class ComponentInstallServiceTest {
         ComponentRecipeCatalog catalog =
                 mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("calico", "BUSINESS")).thenReturn(
-                new ComponentRecipe("BUSINESS", List.of(
+                ComponentRecipe.builder("BUSINESS", List.of(
                         new ReleaseSpec(
                                 "platform-tigera-operator", "tigera-operator", "tigera-operator", "v3.33.0",
-                                Map.of(), Map.of())), List.of(), false, false, false, true));
+                                Map.of(), Map.of())))
+                        .calicoNetwork(true).build());
 
         ComponentApplyRequest req = new ComponentApplyRequest("c1", "calico", "INSTALL", null, Map.of(),
                 null, null, null,
@@ -1931,11 +1937,11 @@ class ComponentInstallServiceTest {
         ComponentRecipeCatalog catalog =
                 mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("seaweedfs", "BUSINESS")).thenReturn(
-                new ComponentRecipe("BUSINESS", List.of(
+                ComponentRecipe.builder("BUSINESS", List.of(
                         new ReleaseSpec(
                                 "platform-seaweedfs", "platform-storage", "seaweedfs", "4.49.0",
-                                Map.of(), Map.of())), List.of(),
-                        false, false, false, false, null, false, null, true));
+                                Map.of(), Map.of())))
+                        .seaweedStorage(true).build());
 
         ComponentInstallService svc = service(catalog);
 
@@ -1950,8 +1956,7 @@ class ComponentInstallServiceTest {
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
         ComponentRecipeCatalog catalog = mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("seaweedfs", "BUSINESS")).thenReturn(
-                new ComponentRecipe("BUSINESS", List.of(), List.of(),
-                        false, false, false, false, null, false, null, true));
+                ComponentRecipe.builder("BUSINESS", List.of()).seaweedStorage(true).build());
         Mockito.doThrow(new IllegalStateException("NFS CSI 未安装"))
                 .when(storageClasses).requireProvisioning("c1", Set.of("custom"), "配置 SeaweedFS 存储");
         ComponentApplyRequest request = new ComponentApplyRequest("c1", "seaweedfs", "INSTALL", null, Map.of(), null, null, null,
@@ -1970,11 +1975,11 @@ class ComponentInstallServiceTest {
         ComponentRecipeCatalog catalog =
                 mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("seaweedfs", "BUSINESS")).thenReturn(
-                new ComponentRecipe("BUSINESS", List.of(
+                ComponentRecipe.builder("BUSINESS", List.of(
                         new ReleaseSpec(
                                 "platform-seaweedfs", "platform-storage", "seaweedfs", "4.49.0",
-                                Map.of("fullnameOverride", "seaweedfs"), Map.of())), List.of(),
-                        false, false, false, false, null, false, null, true));
+                                Map.of("fullnameOverride", "seaweedfs"), Map.of())))
+                        .seaweedStorage(true).build());
 
         ComponentInstallService svc = service(catalog);
 
@@ -2039,11 +2044,11 @@ class ComponentInstallServiceTest {
         ComponentRecipeCatalog catalog =
                 mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("seaweedfs", "BUSINESS")).thenReturn(
-                new ComponentRecipe("BUSINESS", List.of(
+                ComponentRecipe.builder("BUSINESS", List.of(
                         new ReleaseSpec(
                                 "platform-seaweedfs", "platform-storage", "seaweedfs", "4.48.0",
-                                Map.of("fullnameOverride", "seaweedfs"), Map.of())), List.of(),
-                        false, false, false, false, null, false, null, true));
+                                Map.of("fullnameOverride", "seaweedfs"), Map.of())))
+                        .seaweedStorage(true).build());
 
         service(catalog).apply(new ComponentApplyRequest("c1", "seaweedfs", "INSTALL", null, Map.of(),
                 null, null, null, null, null, null,
@@ -2069,11 +2074,11 @@ class ComponentInstallServiceTest {
         ComponentRecipeCatalog catalog =
                 mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("seaweedfs", "BUSINESS")).thenReturn(
-                new ComponentRecipe("BUSINESS", List.of(
+                ComponentRecipe.builder("BUSINESS", List.of(
                         new ReleaseSpec(
                                 "platform-seaweedfs", "platform-storage", "seaweedfs", "4.48.0",
-                                Map.of("fullnameOverride", "seaweedfs"), Map.of())), List.of(),
-                        false, false, false, false, null, false, null, true));
+                                Map.of("fullnameOverride", "seaweedfs"), Map.of())))
+                        .seaweedStorage(true).build());
 
         ComponentInstallService svc = service(catalog);
 
@@ -2100,10 +2105,11 @@ class ComponentInstallServiceTest {
         ComponentRecipeCatalog catalog =
                 mock(ComponentRecipeCatalog.class);
         when(catalog.recipeOf("calico", "BUSINESS")).thenReturn(
-                new ComponentRecipe("BUSINESS", List.of(
+                ComponentRecipe.builder("BUSINESS", List.of(
                         new ReleaseSpec(
                                 "platform-tigera-operator", "tigera-operator", "tigera-operator", "v3.33.0",
-                                Map.of(), Map.of())), List.of(), false, false, false, true));
+                                Map.of(), Map.of())))
+                        .calicoNetwork(true).build());
 
         ComponentInstallService svc = service(catalog);
 
@@ -4455,7 +4461,7 @@ class ComponentInstallServiceTest {
         ReleaseSpec release = new ReleaseSpec("platform-metrics-server", "kube-system", "metrics-server", "1.0.0",
                 Map.of("receiver", "${thanos.receive.url}"), Map.of());
         when(catalog.recipeOf("metrics-server", "BUSINESS"))
-                .thenReturn(new ComponentRecipe("BUSINESS", List.of(release), List.of()));
+                .thenReturn(ComponentRecipe.builder("BUSINESS", List.of(release)).build());
         ComponentApplyRequest request = new ComponentApplyRequest("c1", "metrics-server", "INSTALL", null, Map.of());
         ComponentInstallService service = service(catalog);
         if (!supplied) {
@@ -4580,7 +4586,9 @@ class ComponentInstallServiceTest {
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
         ComponentRecipeCatalog catalog = mock(ComponentRecipeCatalog.class);
         ComponentRecipe original = new ComponentRecipeCatalog().recipeOf(code, "BUSINESS");
-        ComponentRecipe disabled = new ComponentRecipe("BUSINESS", original.releases(), original.requires(), Set.of());
+        ComponentRecipe disabled = ComponentRecipe.builder("BUSINESS", original.releases())
+                .requires(original.requires())
+                .supportedActions(Set.of()).build();
         when(catalog.recipeOf(code, "BUSINESS")).thenReturn(disabled);
         ComponentApplyRequest request = new ComponentApplyRequest("c1", code, action, null, Map.of());
 

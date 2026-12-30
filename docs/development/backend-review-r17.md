@@ -2,7 +2,7 @@
 
 [返回后端复审总表](backend-review-c05dd292.md#r17-集群组件卸载) · [组件安装与健康检查](../standards/api.md#组件安装与健康检查) · [Longhorn 操作说明](longhorn.md#卸载)
 
-基线为 `8c1059e4`。[组件目录](../../platform-api/src/main/java/com/coding/platformapi/components/ClusterComponentCatalog.java)与[安装配方](../../platform-api/src/main/java/com/coding/platformapi/components/ComponentRecipeCatalog.java#L772)各有 12 个组件。业务集群有 7 个组件支持条件卸载，管理集群有 5 个。适用范围见[配方能力](#r17-02-操作类型与配方能力)，新增的五个组件见 [R17-06](#r17-06-其他组件逐项评估)。R17-03 已接入公共卸载流程并处理五项安装历史与归属风险。R17-04 已完成 Longhorn 存储保护和失败补偿复核。配方目录及构造方式已列入[后续优化](#后续优化独立安排)。
+基线为 `8c1059e4`。[组件目录](../../platform-api/src/main/java/com/coding/platformapi/components/ClusterComponentCatalog.java)与[安装配方](../../platform-api/src/main/java/com/coding/platformapi/components/ComponentRecipeCatalog.java#L36)各有 12 个组件。业务集群有 7 个组件支持条件卸载，管理集群有 5 个。适用范围见[配方能力](#r17-02-操作类型与配方能力)，新增的五个组件见 [R17-06](#r17-06-其他组件逐项评估)。R17-03 已接入公共卸载流程并处理五项安装历史与归属风险。R17-04 已完成 Longhorn 存储保护和失败补偿复核。[配方目录与构造方式](#配方目录与构造方式)已按组件拆分。
 
 | 编号 | 工作内容 | 状态 |
 |---|---|---|
@@ -30,7 +30,7 @@
 
 ### 验证记录
 
-- 先补充 [API 动作与记账](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L4536)、[执行面动作](../../k8s-server/src/test/java/com/coding/k8sserver/controllers/cluster/ComponentInstallControllerTest.java#L1056)、[节点清理](../../k8s-server/src/test/java/com/coding/k8sserver/controllers/cluster/ComponentInstallControllerTest.java#L1269)和[开关补偿](../../k8s-server/src/test/java/com/coding/k8sserver/controllers/cluster/ComponentInstallControllerTest.java#L1316)回归。原实现执行 43 例，35 例断言失败，复现三项风险。修复后全部通过。
+- 先补充 [API 动作与记账](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L4542)、[执行面动作](../../k8s-server/src/test/java/com/coding/k8sserver/controllers/cluster/ComponentInstallControllerTest.java#L1056)、[节点清理](../../k8s-server/src/test/java/com/coding/k8sserver/controllers/cluster/ComponentInstallControllerTest.java#L1269)和[开关补偿](../../k8s-server/src/test/java/com/coding/k8sserver/controllers/cluster/ComponentInstallControllerTest.java#L1316)回归。原实现执行 43 例，35 例断言失败，复现三项风险。修复后全部通过。
 - 相对基线新增 40 个用例，API 26 个、执行面 14 个。组件相关 15 个测试类共 627 例通过。根目录执行 `mvn -o -fae test`，七个后端模块共 5,646 例通过，失败、错误、跳过均为 0。
 - 另用本地夹具串联 API 异步任务、请求和响应 JSON 序列化、执行面及模拟 Kubernetes API，核对 11 个场景的最终记账与刷新。涵盖节点归属和资源版本变化、外部发布、检查后出现新备份、开关写入失败以及 Helm 失败叠加补偿异常。Helm、数据库及权限服务使用测试替身，未连接真实集群或执行实际卸载。
 
@@ -38,7 +38,7 @@
 
 [ComponentAction](../../platform-common/src/main/java/com/coding/common/models/k8s/dto/ComponentAction.java) 定义五种操作编码。接口和操作记录继续用原字符串，API 只对缺省或 `null` 补 `INSTALL`，再检查所选配方。执行面要求显式动作，独立校验操作和发布身份，拒绝 `REUSE`。空白、大小写错误和未知操作均拒绝。
 
-[ComponentRecipe](../../platform-api/src/main/java/com/coding/platformapi/components/ComponentRecipe.java) 的 `supportedActions` 按[组件编码和集群画像](../../platform-api/src/main/java/com/coding/platformapi/components/ComponentRecipeCatalog.java#L772)声明。管理集群 12 份配方，业务集群 11 份，Harbor 仅管理集群可用。
+[ComponentRecipe](../../platform-api/src/main/java/com/coding/platformapi/components/ComponentRecipe.java) 的 `supportedActions` 按[组件编码和集群画像](../../platform-api/src/main/java/com/coding/platformapi/components/ComponentRecipeCatalog.java#L36)声明。管理集群 12 份配方，业务集群 11 份，Harbor 仅管理集群可用。
 
 | 组件 | 配方允许的动作 | 约束 |
 |---|---|---|
@@ -55,7 +55,7 @@
 
 ### R17-02 验证记录
 
-- 先在旧实现上验证，后端 5 例、前端 2 例未通过新增的能力断言。整改后覆盖[配方隔离](../../platform-api/src/test/java/com/coding/platformapi/components/ComponentRecipeCatalogTest.java#L26)、[状态与缓存](../../platform-api/src/test/java/com/coding/platformapi/services/ClusterComponentServiceTest.java#L1611)、[未声明操作的拒绝](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L4579)、[接口与文档](../../platform-api/src/test/java/com/coding/platformapi/controllers/ClusterComponentEndpointsTest.java#L85)和[操作按钮及表单](../../platform-web/src/components/__tests__/componentInstallForm.test.ts#L68)。
+- 先在旧实现上验证，后端 5 例、前端 2 例未通过新增的能力断言。整改后覆盖[配方隔离](../../platform-api/src/test/java/com/coding/platformapi/components/ComponentRecipeCatalogTest.java#L117)、[状态与缓存](../../platform-api/src/test/java/com/coding/platformapi/services/ClusterComponentServiceTest.java#L1611)、[未声明操作的拒绝](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L4585)、[接口与文档](../../platform-api/src/test/java/com/coding/platformapi/controllers/ClusterComponentEndpointsTest.java#L85)和[操作按钮及表单](../../platform-web/src/components/__tests__/componentInstallForm.test.ts#L68)。
 - 本地调用实际配方和 API 动作校验，23 份配方与 5 种操作共 115 个组合，其中允许 69 个、拒绝 46 个。另验证 23 个缺省输入和 230 个非法输入。可下发的 90 个请求样本（含缺省动作）通过 JSON 往返校验，未新增执行请求字段。以上只验证操作范围与传输，不代表通过权限、归属或资源检查。
 - 根目录执行 `mvn -o -fae test`，七个后端模块共 5,656 项通过，与 536 份 Surefire XML 的用例总数一致。前端执行 `node --experimental-strip-types --test` 覆盖 65 个测试文件，389 项通过。前后端均无失败、错误或跳过。前端类型检查与生产构建通过，Vite 提示部分资源包超过 500 kB。验证使用测试替身和本地渲染，未对真实集群执行安装或卸载。
 
@@ -65,15 +65,20 @@
 
 | 编号 | 风险 | 处理结果 |
 |---|---|---|
-| 1 | 重装继承卸载前的镜像来源 | [安装历史](../../platform-api/src/main/java/com/coding/platformapi/components/install/InstallHistory.java)以成功卸载为分界。未指定来源时采用新安装规则，重装失败只恢复本轮尝试。[回归](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L4597) |
+| 1 | 重装继承卸载前的镜像来源 | [安装历史](../../platform-api/src/main/java/com/coding/platformapi/components/install/InstallHistory.java)以成功卸载为分界。未指定来源时采用新安装规则，重装失败只恢复本轮尝试。[回归](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L4605) |
 | 2 | 升级资格包含卸载及更早的记录 | [尝试查询和计数](../../platform-data/src/main/resources/mapper/system/PlatformComponentOperationMapper.xml#L123)只取当前安装周期内的安装、升级与编辑。取消记录只供回填。首次安装失败或结果未知时仍可按原规则重试 |
-| 3 | 首次安装和卸载连续失败后丢失计划 | [卸载预检](../../platform-api/src/main/java/com/coding/platformapi/services/ComponentUninstallService.java)可从本轮安装尝试核对发布，失败卸载不会覆盖安装参数。执行面仍须确认实际归属和占用。[回归](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L4882) |
-| 4 | 直传 `EDIT` 绕过升级资格 | [编辑与升级](../../platform-api/src/main/java/com/coding/platformapi/services/ComponentInstallService.java#L383)均须有本轮平台安装依据。没有安装记录的旧调用会被拒绝。管理页编辑仍提交 `UPGRADE`。[回归](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L4636) |
+| 3 | 首次安装和卸载连续失败后丢失计划 | [卸载预检](../../platform-api/src/main/java/com/coding/platformapi/services/ComponentUninstallService.java)可从本轮安装尝试核对发布，失败卸载不会覆盖安装参数。执行面仍须确认实际归属和占用。[回归](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L4890) |
+| 4 | 直传 `EDIT` 绕过升级资格 | [编辑与升级](../../platform-api/src/main/java/com/coding/platformapi/services/ComponentInstallService.java#L383)均须有本轮平台安装依据。没有安装记录的旧调用会被拒绝。管理页编辑仍提交 `UPGRADE`。[回归](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L4644) |
 | 5 | 把已卸载的历史配置当成当前配置 | [组件状态](../../platform-api/src/main/java/com/coding/platformapi/services/ClusterComponentService.java)、[Harbor 地址](../../platform-api/src/main/java/com/coding/platformapi/registry/HarborInstallLocator.java)、[Istio 端口池](../../platform-api/src/main/java/com/coding/platformapi/services/IngressPortService.java)和 [OTel 采样率](../../platform-api/src/main/java/com/coding/platformapi/components/install/InstallTelemetry.java)只读有效安装。保留操作历史和清理用的历史资源定位，外部 GPU 复用不提供卸载资格 |
 
-### 后续优化（独立安排）
+### 配方目录与构造方式
 
-- [ ] **配方目录与构造方式**。梳理 [ComponentRecipeCatalog](../../platform-api/src/main/java/com/coding/platformapi/components/ComponentRecipeCatalog.java) 中各组件的发布清单、默认值、表单元数据及画像映射，减少在同一文件中来回查找。简化 [ComponentRecipe](../../platform-api/src/main/java/com/coding/platformapi/components/ComponentRecipe.java) 的构造重载和连续布尔参数，让每个组件支持的操作及表单能力可以直接读出。优化前后逐项比对两种画像的发布顺序、主版本、固定值、可编辑项、依赖和操作集合。R17-03 不调整这两个类。
+- [x] [ComponentRecipeCatalog](../../platform-api/src/main/java/com/coding/platformapi/components/ComponentRecipeCatalog.java) 统一按编码注册和查询。[各组件配方](../../platform-api/src/main/java/com/coding/platformapi/components/recipe)各占一个文件，从 `definition()` 查看支持的操作、前置依赖、专用表单和展示字段，再按发布顺序查看 Chart 版本、固定参数和默认值。
+- [ComponentRecipe](../../platform-api/src/main/java/com/coding/platformapi/components/ComponentRecipe.java) 使用具名设置代替多组布尔参数重载。发布步骤和前置依赖在构造时复制，操作按枚举顺序返回。相同配置的画像各自生成配方，只有管理集群有 Harbor。
+- [Prometheus](../../platform-api/src/main/java/com/coding/platformapi/components/recipe/PrometheusRecipes.java) 在管理集群的主发布后追加 Thanos。[OTel](../../platform-api/src/main/java/com/coding/platformapi/components/recipe/OtelOperatorRecipes.java) 在管理集群的两次 Operator 发布之间部署 Tempo。两种组件都只在业务集群声明卸载。
+- [表单回归](../../platform-api/src/test/java/com/coding/platformapi/components/ComponentRecipeCatalogTest.java)覆盖画像隔离、专项开关、字段注册、选项顺序和未知键回退。拆分前后按相同输入比较两种画像下的 23 份配方和 43 个发布步骤，主版本、发布顺序、执行方式、固定值、默认值、依赖与操作集合一致。57 个不同字段的展示名、分组、选项和表单顺序一致。此处为本地配方核对，真实集群演练仍见 [R17-06 验证记录](#r17-06-验证记录)。
+
+- 本次优化以 `8d5a7730` 为基线。9 个相关测试类共 585 项通过，根目录执行 `mvn -o -fae test`，7 个后端模块共 6,243 项通过，与 548 份 Surefire XML 报告核对一致，失败、错误和跳过均为 0。配方相关方法的控制结构最多两层。`MonitoringStorage` 只调整了 `addFields` 的可见性和注释，原有重试清理和存储校验未改动。
 
 ## R17-03 公共卸载流程
 
@@ -133,7 +138,7 @@ R17-04 已完成。沿用[公共卸载流程](#r17-03-公共卸载流程)、平�
 
 ## R17-05 metrics-server 试点
 
-[业务集群和管理集群](../../platform-api/src/main/java/com/coding/platformapi/components/ComponentRecipeCatalog.java#L777)均开放卸载。安装、升级和编辑沿用原有的标准 Chart 流程。[API 处理器](../../platform-api/src/main/java/com/coding/platformapi/components/install/MetricsServerInstallHandler.java)和[执行面生命周期](../../k8s-server/src/main/java/com/coding/k8sserver/components/install/MetricsServerLifecycle.java)分别按组件编码注册，共用[固定发布标识](../../platform-common/src/main/java/com/coding/common/models/k8s/dto/MetricsServerPlan.java)。其他组件的开放条件见 [R17-06](#r17-06-其他组件逐项评估)。
+[业务集群和管理集群](../../platform-api/src/main/java/com/coding/platformapi/components/recipe/MetricsServerRecipes.java#L18)均开放卸载。安装、升级和编辑沿用原有的标准 Chart 流程。[API 处理器](../../platform-api/src/main/java/com/coding/platformapi/components/install/MetricsServerInstallHandler.java)和[执行面生命周期](../../k8s-server/src/main/java/com/coding/k8sserver/components/install/MetricsServerLifecycle.java)分别按组件编码注册，共用[固定发布标识](../../platform-common/src/main/java/com/coding/common/models/k8s/dto/MetricsServerPlan.java)。其他组件的开放条件见 [R17-06](#r17-06-其他组件逐项评估)。
 
 ### 卸载前检查
 
@@ -158,7 +163,7 @@ R17-04 已完成。沿用[公共卸载流程](#r17-03-公共卸载流程)、平�
 
 ### R17-05 验证记录
 
-- 先补[API 回归](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L4672)、[能力刷新](../../platform-api/src/test/java/com/coding/platformapi/services/ClusterComponentServiceTest.java#L989)和[执行面回归](../../k8s-server/src/test/java/com/coding/k8sserver/controllers/cluster/MetricsServerUninstallTest.java)。原实现缺少卸载能力。追加边界测试复现了不完整列表被当作空结果、指标来源残缺、同名 Service 改指向和 Pod 模板不匹配等问题。
+- 先补[API 回归](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L4680)、[能力刷新](../../platform-api/src/test/java/com/coding/platformapi/services/ClusterComponentServiceTest.java#L989)和[执行面回归](../../k8s-server/src/test/java/com/coding/k8sserver/controllers/cluster/MetricsServerUninstallTest.java)。原实现缺少卸载能力。追加边界测试复现了不完整列表被当作空结果、指标来源残缺、同名 Service 改指向和 Pod 模板不匹配等问题。
 - Helm 离线渲染覆盖 Kubernetes 1.32、1.34、1.35，每个版本分别使用 1 和 3 个副本。6 组均核对了上述 9 个对象及指标服务的选择器、账号和 APIService 目标。
 - 编译本轮工作开始前的配方目录，与新实现逐项比较。23 份配方的 276 个非操作字段一致。对 115 个“画像配方与动作”组合调用实际动作校验，允许 71 个、拒绝 44 个，仅有两种画像下的 metrics-server 新增 `UNINSTALL`。另验证 23 个缺省动作和 230 个非法输入。
 - 在本机串联 API 异步任务、HTTP 和 JSON 传输、执行面及模拟 Kubernetes API，使用 Chart 渲染结果模拟受管对象，33 个卸载场景通过。覆盖两种画像、指标类型、发布变化、检查不完整、提交后新增依赖、明确失败和结果未知。未通过检查时 Helm 调用为零，执行结果不明时没有自动重试。
@@ -213,7 +218,7 @@ R17-04 已完成。沿用[公共卸载流程](#r17-03-公共卸载流程)、平�
 ### R17-06-04 OTel
 
 - [检查规则](../../k8s-server/src/main/java/com/coding/k8sserver/components/install/OtelUninstall.java)仅适用于业务集群的 `opentelemetry-operator-system/platform-otel-operator`。网关自身引用按 Collector、Deployment、ReplicaSet 到 Pod 的控制器 UID 识别。检查应用和服务的采集、日志配置，命名空间、Pod 和模板注入，已知网关引用、Istio Telemetry、网格默认追踪规则、采集规则和其他 OTel 实例。
-- [两遍配方](../../platform-api/src/main/java/com/coding/platformapi/components/ComponentRecipeCatalog.java)都给四项 CRD 加保留标记。只清理当前发布在 `monitor` 的三项 Instrumentation、两个 Collector，以及存在且与平台生成规格一致的网关 ServiceMonitor。保留外部追踪后端和平台单独管理的 ES 凭据。管理集群含 Tempo，不开放卸载。
+- [两遍配方](../../platform-api/src/main/java/com/coding/platformapi/components/recipe/OtelOperatorRecipes.java)都给四项 CRD 加保留标记。只清理当前发布在 `monitor` 的三项 Instrumentation、两个 Collector，以及存在且与平台生成规格一致的网关 ServiceMonitor。保留外部追踪后端和平台单独管理的 ES 凭据。管理集群含 Tempo，不开放卸载。
 
 ### R17-06-05 Prometheus
 

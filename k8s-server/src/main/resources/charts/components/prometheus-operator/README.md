@@ -171,7 +171,7 @@ kubectl -n monitor get secret platform-alert-token
 
 1. `helm pull kube-prometheus-stack --repo https://prometheus-community.github.io/helm-charts --version <x.y.z> --untar`；
 2. 入库 + `provenance.yaml` + 复制本 README；
-3. `prometheusReleases(...)` 的 `ReleaseSpec` 最前面加新版本；契约 values 原样保留，
+3. 更新 `PrometheusRecipes.prometheusRelease(...)` 中的 Chart 和应用版本。保留固定参数，
    按新 chart 实际 key 调整（上游常改名，必须 `helm template` 对比）；
 4. 检查 `crds.upgradeJob` 是否仍存在（没有就要另找 CRD 升级方案）；
 5. 非生产集群验证：装 → 指标进 Thanos → 租户 SM/PM 被抓 → 告警回调；

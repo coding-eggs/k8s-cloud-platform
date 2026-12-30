@@ -54,7 +54,7 @@ kubectl get pods -A | grep -c cert-manager   # 通常是 3 个（controller / we
 
 1. `helm pull cert-manager --repo https://charts.jetstack.io --version <vX.Y.Z> --untar`
    → 入库 `cert-manager/<vX.Y.Z>/chart/` + `provenance.yaml` + `<vX.Y.Z>/README.md`；
-2. 改 `ComponentRecipeCatalog.CERT_MANAGER_RELEASES` 的 `chartVersion` / `appVersion`
+2. 改 `CertManagerRecipes.CERT_MANAGER_RELEASES` 的 `chartVersion` / `appVersion`
    （`crds.enabled + keep` 契约不变）；
 3. 核对 CRD chart 的升级方式（cert-manager 官方的标准做法是 `kubectl apply` CRD 或 helm `--set crds.enabled=true`，
    两种都支持；平台走 chart 自带 CRD）；

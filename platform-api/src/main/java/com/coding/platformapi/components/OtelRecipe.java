@@ -1,5 +1,7 @@
 package com.coding.platformapi.components;
 
+import lombok.Builder;
+
 /**
  * OTel 组件（{@code otel-operator}）的安装表单开关。
  *
@@ -11,6 +13,7 @@ package com.coding.platformapi.components;
  * @param tempoRemoteWrite    是否引用 {@code ${tempo.endpoint}}（表单里要填 Tempo 地址）
  * @param tempoEndpointDefault 该画像下 Tempo 地址的预填默认值（可空；业务集群由用户填）
  */
+@Builder
 public record OtelRecipe(boolean instrumentation, boolean tempoInstall, boolean tempoRemoteWrite,
                          String tempoEndpointDefault) {
 }

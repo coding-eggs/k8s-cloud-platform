@@ -43,7 +43,13 @@ public record MonitoringStorage(String release, String name, String prefix, Stri
         return prefix + ".nodeSelector";
     }
 
-    static void addFields(Map<String, Object> fields, String release) {
+    /**
+     * 按监控卷声明顺序追加存储类、容量和节点三个字段，保持安装表单与存储校验使用相同路径。
+     *
+     * @param fields 当前发布的可编辑默认值
+     * @param release 只追加归属该 Helm 发布的卷
+     */
+    public static void addFields(Map<String, Object> fields, String release) {
         for (MonitoringStorage v : VOLUMES) {
             if (!v.release.equals(release)) {
                 continue;

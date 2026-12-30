@@ -133,8 +133,9 @@ class ComponentOperationHistoryTest {
     void onlyOneConcurrentSubmissionCommits(boolean sameComponent) throws Exception {
         jdbc.execute("create table k8s_cluster(cluster_id varchar primary key)");
         jdbc.update("insert into k8s_cluster values ('c')");
-        ComponentRecipe base = new ComponentRecipe("BUSINESS", List.of(), List.of(), Set.of(ComponentAction.UNINSTALL));
-        ComponentRecipe app = new ComponentRecipe("BUSINESS", List.of(), List.of("base"));
+        ComponentRecipe base = ComponentRecipe.builder("BUSINESS", List.of())
+                .supportedActions(Set.of(ComponentAction.UNINSTALL)).build();
+        ComponentRecipe app = ComponentRecipe.builder("BUSINESS", List.of()).requires(List.of("base")).build();
         ComponentRecipeCatalog catalog = mock();
         when(catalog.codes()).thenReturn(Set.of("base", "app"));
         when(catalog.recipeOf("base", "BUSINESS")).thenReturn(base);

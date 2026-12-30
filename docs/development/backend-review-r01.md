@@ -26,7 +26,7 @@
 
 ### R01-01 组件安装的参数准备与任务提交
 
-[ComponentInstallService.apply](../../platform-api/src/main/java/com/coding/platformapi/services/ComponentInstallService.java#L145) · platform-api · 基线 265 行，R01 整改时 43 行 · [新增回归用例](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L3762)
+[ComponentInstallService.apply](../../platform-api/src/main/java/com/coding/platformapi/services/ComponentInstallService.java#L145) · platform-api · 基线 265 行，R01 整改时 43 行 · [新增回归用例](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L3768)
 
 **已整改**　入口按组件编码选择处理器。按顺序完成表单解析、配置合并、存储检查、版本校验、模板渲染、镜像来源选择和任务提交。[R15](backend-review-c05dd292.md#r15-虚拟线程并发限制) 在版本校验通过后、准备 Tempo 存储前取得安装名额。GPU 复用仍直接返回。成功记录和重试基线分别使用，保留用于回填的快照和实际下发参数之间的差异。
 
@@ -36,7 +36,7 @@
 
 ### R01-02 组件安装的异步执行与终态
 
-[ComponentInstallService.run](../../platform-api/src/main/java/com/coding/platformapi/services/ComponentInstallService.java#L688) · platform-api · 基线 199 行，R01 整改时 30 行 · [原有撤权测试](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L1126) · [新增回归用例](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L3891)
+[ComponentInstallService.run](../../platform-api/src/main/java/com/coding/platformapi/services/ComponentInstallService.java#L688) · platform-api · 基线 199 行，R01 整改时 30 行 · [原有撤权测试](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L1126) · [新增回归用例](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L3897)
 
 **已整改**　主方法直接列出两次权限复核、凭据准备、整批下发、成功后联动、终态写入和刷新步骤。[InstallTask](../../platform-api/src/main/java/com/coding/platformapi/components/install/InstallTask.java) 保存操作标识、集群、组件、动作和发布列表。发起人令牌单独传递，队列中只保存 Tempo 桶的绑定与 Secret 引用，任务摘要只显示操作 ID。
 
@@ -380,7 +380,7 @@ R01-03 收尾时，将就绪等待与运行期诊断共用的代码移入 `compo
 
 ### R01-29 安装快照中的平台参数
 
-[ComponentInstallService.snapshotWithPlatformInputs](../../platform-api/src/main/java/com/coding/platformapi/services/ComponentInstallService.java#L550) · platform-api · 基线 86 行，R01 整改时 11 行 · [测试参考](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L3587)
+[ComponentInstallService.snapshotWithPlatformInputs](../../platform-api/src/main/java/com/coding/platformapi/services/ComponentInstallService.java#L550) · platform-api · 基线 86 行，R01 整改时 11 行 · [测试参考](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L3593)
 
 **已处理**　保留 R01-03 的组件处理器和 [writeSnapshot](../../platform-api/src/main/java/com/coding/platformapi/components/install/ComponentInstallHandler.java#L123)。直接修复以下配置问题。
 
@@ -931,7 +931,7 @@ mvn -o -pl platform-api -am "-Dtest=ComponentInstallServiceTest,MonitoringStorag
 
 ### Prometheus 试点的回归验证
 
-在仓库根目录执行以下定向测试，覆盖 [API 安装与快照](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L4350)、[执行顺序与失败处理](../../k8s-server/src/test/java/com/coding/k8sserver/controllers/cluster/ComponentInstallControllerTest.java#L801)、权限和通用组件逻辑。
+在仓库根目录执行以下定向测试，覆盖 [API 安装与快照](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L4356)、[执行顺序与失败处理](../../k8s-server/src/test/java/com/coding/k8sserver/controllers/cluster/ComponentInstallControllerTest.java#L801)、权限和通用组件逻辑。
 
 ```shell
 mvn -o -fae -pl k8s-server,platform-api -am "-Dtest=ComponentInstallServiceTest,MonitoringStorageTest,ThanosRetentionTest,AlertGatewayTest,ComponentRecipeCatalogTest,ClusterComponentEndpointsTest,ComponentLifecycleEndpointsTest,ClusterOperationServiceTest,ComponentInstallControllerTest,LonghornLifecycleTest,ComponentReadinessTest,ChartImageOverlayTest,IstioMonitorsTest,BoundaryAuthorizationManagerTest,ResourceAccessResolverTest" "-Dsurefire.failIfNoSpecifiedTests=false" '-Djunit.jupiter.testmethod.order.default=org.junit.jupiter.api.MethodOrderer$Random' '-Djunit.jupiter.execution.order.random.seed=840023' test
@@ -946,7 +946,7 @@ mvn -o -fae -pl k8s-server,platform-api -am "-Dtest=ComponentInstallServiceTest,
 
 ### 全部组件的回归验证
 
-本轮以 Prometheus 试点完成后的工作区为基线，新增 83 个用例，API 18 个、k8s-server 65 个。两侧分别校验 [API 处理器与配方目录](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L5334)和[执行面生命周期注册表](../../k8s-server/src/test/java/com/coding/k8sserver/controllers/cluster/ComponentInstallControllerTest.java#L1003)。[InstallValuesTest](../../platform-api/src/test/java/com/coding/platformapi/components/install/InstallValuesTest.java) 覆盖两种集群画像下的发布顺序、版本、执行方式和占位符，[ComponentInstallEndpointTest](../../k8s-server/src/test/java/com/coding/k8sserver/controllers/cluster/ComponentInstallEndpointTest.java) 覆盖接口访问约束、错误响应和集群资源写入。
+本轮以 Prometheus 试点完成后的工作区为基线，新增 83 个用例，API 18 个、k8s-server 65 个。两侧分别校验 [API 处理器与配方目录](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L5342)和[执行面生命周期注册表](../../k8s-server/src/test/java/com/coding/k8sserver/controllers/cluster/ComponentInstallControllerTest.java#L1003)。[InstallValuesTest](../../platform-api/src/test/java/com/coding/platformapi/components/install/InstallValuesTest.java) 覆盖两种集群画像下的发布顺序、版本、执行方式和占位符，[ComponentInstallEndpointTest](../../k8s-server/src/test/java/com/coding/k8sserver/controllers/cluster/ComponentInstallEndpointTest.java) 覆盖接口访问约束、错误响应和集群资源写入。
 
 | 验证项 | 结果 |
 |---|---|
@@ -985,7 +985,7 @@ mvn -o -fae -pl k8s-server,platform-api -am "-Dtest=$tests" "-Dsurefire.failIfNo
 - **行为对照**　用旧版和新版分别回放 API 192 个、批次执行 67 个、组件接口 44 个用例。每版记录 3,036 次模拟依赖调用和 248 次本地 Kubernetes API 请求，顺序和参数一致。另对照 98 个专项场景的返回值、异常和操作记录，未发现差异。时间戳只核对是否写入，快照和临时参数按 JSON 内容比较。
 - **并发隔离**　用 Spring 装配的 API 同时提交 48 个模拟集群的任务，每个组件 4 个。等待所有任务到达首次权限复核后统一放行。每轮 96 次权限复核，逐项核对发起人身份、管理员限制、快照、下发目标及操作终态。旧版一轮与新版两轮结果一致。
 - **离线渲染**　使用本机 Helm 4.2.0 和仓库中的 Chart，比较 23 种有效组件与画像组合、43 组发布。两版生成的 1,048 个资源条目的 API 版本、类型、命名空间及名称一致。41 组输出逐字节一致。对 Harbor 和管理集群 Prometheus 另行重复渲染，差异仅出现在 Harbor、Grafana 模板生成的凭据、证书及对应校验和，同一版本重复执行也有相同字段变化。
-- **回归断言**　分别在临时副本中引入 26 种错误，均触发对应测试断言。覆盖 [Longhorn 节点补偿](../../k8s-server/src/test/java/com/coding/k8sserver/controllers/cluster/ComponentInstallControllerTest.java#L1619)、[GPU 实时复核](../../k8s-server/src/test/java/com/coding/k8sserver/controllers/cluster/ComponentInstallControllerTest.java#L1575)、[Istio 证书与监听同步](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L584)、[Harbor 提示顺序](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L4151)和[已有凭据保护](../../k8s-server/src/test/java/com/coding/k8sserver/controllers/cluster/ComponentInstallEndpointTest.java#L143)等场景。
+- **回归断言**　分别在临时副本中引入 26 种错误，均触发对应测试断言。覆盖 [Longhorn 节点补偿](../../k8s-server/src/test/java/com/coding/k8sserver/controllers/cluster/ComponentInstallControllerTest.java#L1619)、[GPU 实时复核](../../k8s-server/src/test/java/com/coding/k8sserver/controllers/cluster/ComponentInstallControllerTest.java#L1575)、[Istio 证书与监听同步](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L584)、[Harbor 提示顺序](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L4157)和[已有凭据保护](../../k8s-server/src/test/java/com/coding/k8sserver/controllers/cluster/ComponentInstallEndpointTest.java#L143)等场景。
 
 本轮没有连接真实集群执行安装、升级或卸载。集群访问、持久化、第三方服务与失败补偿使用模拟对象或本地夹具验证。R01-F01 至 R01-F04 在该阶段仅记录，后续已修复。
 
@@ -1015,7 +1015,7 @@ mvn -o -fae -pl k8s-server,platform-api -am "-Dtest=$tests" "-Dsurefire.failIfNo
 
 #### 注册与异常验证
 
-- [API 注册映射](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L5334)从配方目录取编码，[执行面注册映射](../../k8s-server/src/test/java/com/coding/k8sserver/controllers/cluster/ComponentInstallControllerTest.java#L1695)使用独立清单。每侧 12 个用例核对实际 Bean 类型或标准实现的实例身份。Spring 装配测试不再显式补注册安装器及 Longhorn。迁移前仅扫描安装包时，Longhorn 的映射断言如期失败。
+- [API 注册映射](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L5342)从配方目录取编码，[执行面注册映射](../../k8s-server/src/test/java/com/coding/k8sserver/controllers/cluster/ComponentInstallControllerTest.java#L1695)使用独立清单。每侧 12 个用例核对实际 Bean 类型或标准实现的实例身份。Spring 装配测试不再显式补注册安装器及 Longhorn。迁移前仅扫描安装包时，Longhorn 的映射断言如期失败。
 - [预检入口](../../k8s-server/src/test/java/com/coding/k8sserver/controllers/cluster/ComponentInstallControllerTest.java#L1177)和[标记补偿](../../k8s-server/src/test/java/com/coding/k8sserver/controllers/cluster/ComponentInstallControllerTest.java#L1619)通过本地 Kubernetes API 夹具验证请求和写入。保留临时 Pod 的身份检查、清理及已有节点标记，检查预检单独调用时不执行 Helm。
 - 该阶段保留 R01-F06 的原有状态写入和异常处理方式。对拒绝投递和首次写状态失败分别使用可重复的测试。
 
@@ -1309,8 +1309,8 @@ mvn -pl platform-api -am "-Dtest=AppPromotionPlanTest,AppPromotionServiceTest,Ap
 
 ### OpenTelemetry 网关的回归验证
 
-- **先补回归**　在原实现执行 76 例，48 例断言失败，无异常和跳过。修复后同一组全部通过。覆盖[两种导出器的独立设置](../../platform-api/src/test/java/com/coding/platformapi/components/install/OtelInstallHandlerTest.java#L47)、[快照回放](../../platform-api/src/test/java/com/coding/platformapi/components/install/OtelInstallHandlerTest.java#L80)、[状态回填](../../platform-api/src/test/java/com/coding/platformapi/services/ClusterComponentServiceTest.java#L1334)、[身份与管道顺序](../../platform-api/src/test/java/com/coding/platformapi/components/OtelObjectsTest.java#L118)及[无效表单的零写入](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L2223)。
-- **专项**　根目录执行 `mvn -o -fae -pl platform-api,k8s-server -am "-Dtest=Otel*Test,*ComponentInstall*Test,ClusterComponentServiceTest,*ComponentRecipe*Test,InstallValuesTest,*Telemetry*Test,*SecretConsumers*Test,*ClusterComponent*Test,*LogQuery*Test,*Tempo*Test,ValueTemplateTest,*Otel*Test,AppServiceInjectionTest,WorkloadServiceTest,*ComponentRelease*Test,K8sQuantityTest,*OpenApi*Test" "-Dsurefire.failIfNoSpecifiedTests=false" test`，624 例通过，失败、错误、跳过均为 0。包含[首次安装](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L2254)、[升级时首轮不继承附加资源](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L2685)和 [Secret 写入顺序](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L2655)。
+- **先补回归**　在原实现执行 76 例，48 例断言失败，无异常和跳过。修复后同一组全部通过。覆盖[两种导出器的独立设置](../../platform-api/src/test/java/com/coding/platformapi/components/install/OtelInstallHandlerTest.java#L47)、[快照回放](../../platform-api/src/test/java/com/coding/platformapi/components/install/OtelInstallHandlerTest.java#L80)、[状态回填](../../platform-api/src/test/java/com/coding/platformapi/services/ClusterComponentServiceTest.java#L1334)、[身份与管道顺序](../../platform-api/src/test/java/com/coding/platformapi/components/OtelObjectsTest.java#L118)及[无效表单的零写入](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L2229)。
+- **专项**　根目录执行 `mvn -o -fae -pl platform-api,k8s-server -am "-Dtest=Otel*Test,*ComponentInstall*Test,ClusterComponentServiceTest,*ComponentRecipe*Test,InstallValuesTest,*Telemetry*Test,*SecretConsumers*Test,*ClusterComponent*Test,*LogQuery*Test,*Tempo*Test,ValueTemplateTest,*Otel*Test,AppServiceInjectionTest,WorkloadServiceTest,*ComponentRelease*Test,K8sQuantityTest,*OpenApi*Test" "-Dsurefire.failIfNoSpecifiedTests=false" test`，624 例通过，失败、错误、跳过均为 0。包含[首次安装](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L2260)、[升级时首轮不继承附加资源](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L2691)和 [Secret 写入顺序](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L2661)。
 - **发布清单**　对两种集群画像、日志开关、三种 Tempo 模式和两种 ES 证书开关组合生成 24 组新旧参数。除 ES 开关、仅追踪模板的日志设置和六个名称删除动作外，快照及各轮参数一致。用仓库内的 Chart 离线渲染 48 次 Operator 和 12 次 Tempo 发布，核对第二轮共 168 份附加资源及 Tempo 存储配置。
 - **历史回放**　用上述 24 组旧值构造操作快照。每组连续执行省略表单、仅调副本数、关闭日志、重新启用日志、切换 ES 证书开关和再次省略表单。通过 JSON 反序列化、实际配方合并、处理器渲染和快照写入核对 144 次回放，首轮均未继承附加资源。
 - **探针**　使用 Java Agent 2.32.0、Python 自动探针 0.66b1 与本机 OTLP 接收端，共 10 组新旧对照。传入已采样的父 Span，创建子 Span 并写一条应用日志。旧版仅追踪模板仍发出日志。新模板在两种网关日志开关下均只发链路，仅日志模板只发日志，两者都开时两种信号都收到，均无指标请求。

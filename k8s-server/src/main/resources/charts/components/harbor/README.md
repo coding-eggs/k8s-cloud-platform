@@ -178,7 +178,7 @@ kubectl -n harbor get secret platform-harbor-secrets -o jsonpath='{.data}' | jq 
    `existingSecretAdminPassword`、`existingSecretSecretKey`、
    `persistence.persistentVolumeClaim.<registry|jobservice.jobLog|database|redis|trivy>.{storageClass,size}`、
    `trivy.enabled`、各组件 `resources`）；
-3. 改 `ComponentRecipeCatalog.HARBOR_RELEASES` 的 `chartVersion` 与 `withAppVersion`（新→旧）；
+3. 更新 `HarborRecipes.HARBOR_RELEASES` 的 `chartVersion` 和 `withAppVersion(...)`。
 4. 跑 `ComponentRecipeCatalogTest`（会与 `Chart.yaml` 交叉校验）；
 5. 真集群装一次，按 §5 验证；
 6. 重建 k8s-server（chart 入镜像）+ platform-api。

@@ -300,7 +300,7 @@ kubectl -n istio-system get telemetry platform-tracing-ingress
    Istio 的 helm repo 是 **`https://blob.istio.io/istio-release/charts`**（308 → `istio-release.r2.istio.io`）——
    旧地址 `https://istio-release.storage.googleapis.com/charts` 的 index 停在 `1.30.7`/`1.31.0-rc.0`，
    取不到 1.31 稳定版（2026-10-26 实测）；
-2. `ComponentRecipeCatalog.ISTIO_RELEASES` 按 release 顺序更新版本；
+2. `IstioRecipes.ISTIO_RELEASES` 按 release 顺序更新版本；
    Gateway API 仍排第一；给新 release 补 `asPrimary()`（istiod）与 `withAppVersion(...)`；
 3. 检查 `extensionProviders` 的 schema（Istio 新版本可能改 API）；
 4. 检查 ambient 相关 values key（`pilot.env.PILOT_ENABLE_AMBIENT`、`cni.ambient.enabled`、

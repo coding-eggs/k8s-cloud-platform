@@ -21,7 +21,7 @@ class UninstallPlanTest {
 
     @Test
     void stagesDoNotDuplicateTargetsOrChangeTheDeclaredOrder() {
-        plan.validate(new ComponentRecipe("BUSINESS", List.of(base, app, app.asPrimary()), List.of()));
+        plan.validate(ComponentRecipe.builder("BUSINESS", List.of(base, app, app.asPrimary())).build());
         assertThat(plan.targets()).containsExactly(first, second);
         assertThat(plan.confirmRelease()).isEqualTo("app");
     }
@@ -33,19 +33,22 @@ class UninstallPlanTest {
         ComponentUninstallTarget alias = new ComponentUninstallTarget("other", "app", "app", "2");
         UninstallPlan ambiguous = new UninstallPlan(List.of(first, alias), "影响", "保留");
 
-        assertThatThrownBy(() -> ambiguous.validate(new ComponentRecipe("BUSINESS", List.of(app, other), List.of())))
+        assertThatThrownBy(() -> ambiguous.validate(ComponentRecipe.builder("BUSINESS", List.of(app, other)).build()))
                 .hasMessageContaining("发布");
     }
 
     @Test
     void unsupportedManifestOrMismatchedReleaseCannotBecomeAnUninstallTarget() {
-        assertThatThrownBy(() -> plan.validate(new ComponentRecipe("BUSINESS",
-                List.of(base.withApplyMode(ReleaseSpec.APPLY_SERVER_SIDE), app), List.of())))
+        // 直接下发的资源不属于 Helm 发布，即使名称匹配也不能当作可卸载目标。
+        ReleaseSpec manifest = base.withApplyMode(ReleaseSpec.APPLY_SERVER_SIDE);
+        ComponentRecipe mixed = ComponentRecipe.builder("BUSINESS", List.of(manifest, app)).build();
+        assertThatThrownBy(() -> plan.validate(mixed))
                 .hasMessageContaining("清单");
-        assertThatThrownBy(() -> plan.validate(new ComponentRecipe("BUSINESS", List.of(app), List.of())))
+        ComponentRecipe single = ComponentRecipe.builder("BUSINESS", List.of(app)).build();
+        assertThatThrownBy(() -> plan.validate(single))
                 .hasMessageContaining("发布");
         UninstallPlan duplicate = new UninstallPlan(List.of(first, first), "影响", "保留");
-        assertThatThrownBy(() -> duplicate.validate(new ComponentRecipe("BUSINESS", List.of(app), List.of())))
+        assertThatThrownBy(() -> duplicate.validate(single))
                 .hasMessageContaining("发布");
     }
 }

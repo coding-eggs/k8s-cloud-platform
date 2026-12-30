@@ -176,7 +176,7 @@ kubectl -n platform-storage get secret seaweedfs-s3-secret -o jsonpath='{.data}'
 1. `helm pull seaweedfs --repo https://seaweedfs.github.io/seaweedfs/helm --version <x.y.z> --untar`
    → 入库 `seaweedfs/<x.y.z>/chart/` + `provenance.yaml` + `<x.y.z>/README.md`；
 2. **先验证镜像存在**（§2.1）：chart 的 appVersion 必须能在 Docker Hub 拉到；
-3. 改 `ComponentRecipeCatalog.SEAWEEDFS_RELEASES` 的 `chartVersion` / `appVersion`（**顺序新→旧**）；
+3. 更新 `SeaweedRecipes.SEAWEEDFS_RELEASES` 的 `chartVersion` 和 `appVersion`。
 4. 核对 values 字段是否改名（本次用到：`fullnameOverride`、`global.seaweedfs.*`、`s3.enabled/enableAuth/port`、
    `master/volume/filer.data(.size/.storageClass)`、`volume.dataDirs`）；改名要同步
    `ComponentInstallService.applySeaweedValues`；

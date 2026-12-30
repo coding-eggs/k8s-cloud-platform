@@ -35,9 +35,10 @@ class ComponentOperationGuardTest {
     private final ClusterService service = mock();
     private final ComponentOperationGuard guard =
             new ComponentOperationGuard(mapper, clusters, catalog, service, components);
-    private final ComponentRecipe base = new ComponentRecipe("BUSINESS", List.of(), List.of(),
-            Set.of(ComponentAction.INSTALL, ComponentAction.UNINSTALL));
-    private final ComponentRecipe app = new ComponentRecipe("BUSINESS", List.of(), List.of("base"));
+    private final ComponentRecipe base = ComponentRecipe.builder("BUSINESS", List.of())
+            .supportedActions(Set.of(ComponentAction.INSTALL, ComponentAction.UNINSTALL)).build();
+    private final ComponentRecipe app = ComponentRecipe.builder("BUSINESS", List.of())
+            .requires(List.of("base")).build();
 
     @BeforeEach
     void setup() {

@@ -144,7 +144,7 @@ curl -s http://platform-tempo.monitor.svc:3200/ready
 
 1. `helm pull tempo --repo https://grafana-community.github.io/helm-charts --version <x.y.z> --untar`；
 2. 入库 `tempo/<x.y.z>/chart/` + `provenance.yaml` + 复制本 README；
-3. `ComponentRecipeCatalog.TEMPO_RELEASE` 换版本（release 名/namespace/契约 values 不变）；
+3. `OtelOperatorRecipes.TEMPO_RELEASE` 换版本（release 名/namespace/契约 values 不变）；
 4. 核对 S3 values 路径、`persistence`、`retention` key；
 5. 非生产集群验证：写一条 trace、查 Tempo、重启后数据仍在（S3）；
 6. 重建 k8s-server + platform-api。
