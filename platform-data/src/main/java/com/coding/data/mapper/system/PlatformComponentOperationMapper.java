@@ -6,9 +6,37 @@ import org.springframework.stereotype.Repository;
 
 import java.util.List;
 
-/** 组件安装/升级操作记录（S3.6）。只追加与更新状态，不删除。 */
+/** 组件操作记录。只追加与更新状态，不删除。 */
 @Repository
 public interface PlatformComponentOperationMapper {
+
+    /**
+     * 仅供卸载保护检查，禁止把配置原文带到响应或日志中。
+     *
+     * @param source 平台配置来源，区分应用设置、服务草稿与中间件实例
+     * @param namespace 业务资源所在命名空间
+     * @param name 用于提示管理员定位使用者的名称
+     * @param configuration 当前保存的 JSON 配置
+     */
+    record ConsumerConfig(String source, String namespace, String name, String configuration) {}
+
+    /**
+     * 平台管理员卸载前按目标集群跨租户检查当前配置，包括尚未发布的草稿。
+     *
+     * @param clusterId 卸载目标集群
+     * @param tracing 为真时检查应用级追踪设置，为假时检查中间件存储或监控
+     * @return 目标集群所有未删除应用的服务和本次相关的配置
+     */
+    List<ConsumerConfig> selectComponentConsumers(@Param("clusterId") String clusterId,
+                                                 @Param("tracing") boolean tracing);
+
+    /**
+     * 仅供平台管理员卸载预检，查询指定集群中任一租户的流水线画布或在途运行。
+     *
+     * @param clusterId 卸载目标集群
+     * @return 首条阻断项的类型、命名空间和名称，未占用时为空
+     */
+    String selectTektonConsumer(@Param("clusterId") String clusterId);
 
     /**
      * 写入一条组件操作记录。
@@ -43,8 +71,7 @@ public interface PlatformComponentOperationMapper {
     List<PlatformComponentOperation> selectLatestPerComponent(@Param("clusterId") String clusterId);
 
     /**
-     * 每个组件最近一次**成功**操作。编辑表单用它的 {@code values_snapshot.__platform}
-     * 预填"当前生效"的告警回调地址 / Thanos Receive 地址。
+     * 每个组件最近一次成功操作，包含成功卸载。读取生效配置时需判断动作。
      *
      * @param clusterId 目标集群 ID
      * @return 各组件排除 REUSE 后 ID 最大的成功记录，按组件编码排序
@@ -52,30 +79,30 @@ public interface PlatformComponentOperationMapper {
     List<PlatformComponentOperation> selectLatestSuccesses(@Param("clusterId") String clusterId);
 
     /**
-     * 每个组件最近一次操作（**任何状态**）。
+     * 每个组件最近一次成功卸载之后的安装、升级或编辑尝试（含取消）。
      *
      * <p>只用来给编辑表单预填「上次提交过的参数」—— 装失败后表单不应该全变默认值。
      * <b>不能</b>拿它判断「已装版本 / 升级基线」，那两件事只看成功记录。
      *
      * @param clusterId 目标集群 ID
-     * @return 各组件排除 REUSE 后 ID 最大的操作记录，按组件编码排序
+     * @return 各组件当前安装周期内 ID 最大的尝试，按组件编码排序
      */
     List<PlatformComponentOperation> selectLatestAttempts(@Param("clusterId") String clusterId);
 
     /**
-     * 某组件最近一次操作（**任何状态**）。
+     * 某组件最近一次成功卸载之后的安装、升级或编辑尝试（含取消）。
      *
      * <p>没有成功记录时当「上次提交的参数」兜底用：前端「没改动就不下发」的字段要靠它补回来。
      *
      * @param clusterId 目标集群 ID
      * @param componentCode 组件编码
-     * @return 排除 REUSE 后 ID 最大的操作记录，未找到时为 {@code null}
+     * @return 当前安装周期内 ID 最大的尝试，未找到时为 {@code null}
      */
     PlatformComponentOperation selectLatestAttempt(@Param("clusterId") String clusterId,
                                                    @Param("componentCode") String componentCode);
 
     /**
-     * 最近一次成功的操作（升级时用它取 fromVersion）
+     * 最近一次成功的操作，包含成功卸载，保留历史展示所需的原始动作。
      *
      * @param clusterId 目标集群 ID
      * @param componentCode 组件编码
@@ -98,7 +125,7 @@ public interface PlatformComponentOperationMapper {
      *
      * @param clusterId 目标集群 ID
      * @param componentCode 组件编码
-     * @return 该组件除 REUSE 外的全部操作记录数
+     * @return 当前安装周期内成功、失败或结果未知的安装、升级和编辑次数，不含取消或在途操作
      */
     int countAttempted(@Param("clusterId") String clusterId, @Param("componentCode") String componentCode);
 

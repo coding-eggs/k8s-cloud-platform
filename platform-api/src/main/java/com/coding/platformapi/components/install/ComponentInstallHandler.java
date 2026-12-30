@@ -3,6 +3,7 @@ package com.coding.platformapi.components.install;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.k8s.dto.ReleaseInstallSpecDTO;
 import com.coding.data.models.system.PlatformComponentOperation;
+import com.coding.platformapi.components.ComponentRecipe;
 import com.coding.platformapi.components.ReleaseSpec;
 
 import java.util.List;
@@ -14,9 +15,6 @@ import java.util.Map;
  */
 public interface ComponentInstallHandler {
 
-    /** 纯 Chart 组件共用标准合并、渲染和下发流程。 */
-    ComponentInstallHandler STANDARD = form -> Prepared.NONE;
-
     /**
      * 根据当前表单和历史快照准备组件配置，此时尚未检查升级归属。
      *
@@ -25,6 +23,25 @@ public interface ComponentInstallHandler {
      * @throws CloudPlatformException 表单不满足组件安装条件
      */
     Prepared prepareInputs(InstallForm form);
+
+    /**
+     * 提供当前画像的固定卸载范围。此步骤不能准备安装表单或修改集群。
+     *
+     * @param recipe 当前集群画像的配方
+     * @return 专用卸载计划，未实现卸载保护时返回 null
+     */
+    default UninstallPlan uninstallPlan(ComponentRecipe recipe) {
+        return null;
+    }
+
+    /**
+     * 预检、确认及排队后复查平台保存的依赖。仅集群内有使用者的组件由执行面检查。
+     *
+     * @param clusterId 当前平台管理员选择的集群，检查需覆盖其全部租户和命名空间
+     * @throws CloudPlatformException 仍有使用者或平台记录无法核实
+     */
+    default void requireUnused(String clusterId) {
+    }
 
     /** 单次安装的参数处理及执行步骤。默认实现保留通用 Chart 行为。 */
     interface Prepared {

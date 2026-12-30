@@ -1,5 +1,6 @@
 package com.coding.platformapi.components.install;
 
+import com.coding.common.models.k8s.dto.ComponentAction;
 import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO;
 import com.coding.platformapi.components.ComponentRecipe;
 import com.coding.platformapi.models.ComponentApplyRequest;
@@ -17,8 +18,9 @@ import java.util.Map;
  * @param variables 由表单、历史和配方默认值确定的公共模板变量
  * @param preflight GPU 安装或升级时在依赖检查前取得的探测结果，其他组件为空
  */
-public record InstallForm(ComponentApplyRequest request, String operator, ComponentRecipe recipe, String action,
-                          InstallHistory history, Map<String, String> variables, GpuOperatorPreflightDTO preflight) {
+public record InstallForm(ComponentApplyRequest request, String operator, ComponentRecipe recipe,
+                          ComponentAction action, InstallHistory history, Map<String, String> variables,
+                          GpuOperatorPreflightDTO preflight) {
 
     @Override
     public String toString() {

@@ -1,5 +1,6 @@
 package com.coding.platformapi.components.install;
 
+import com.coding.common.models.k8s.dto.ComponentAction;
 import com.coding.platformapi.components.ReleaseSpec;
 
 import java.util.List;
@@ -13,7 +14,8 @@ import java.util.List;
  * @param action 操作记录中的安装、升级或卸载等动作
  * @param releases 按配方顺序交给执行面的发布配置
  */
-public record InstallTask(Long id, String clusterId, String componentCode, String action, List<ReleaseSpec> releases) {
+public record InstallTask(Long id, String clusterId, String componentCode, ComponentAction action,
+                          List<ReleaseSpec> releases) {
     @Override
     public String toString() {
         return "InstallTask[id=" + id + "]";

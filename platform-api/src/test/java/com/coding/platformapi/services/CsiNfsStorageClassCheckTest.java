@@ -1,6 +1,7 @@
 package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.models.k8s.dto.ComponentAction;
 import com.coding.common.models.k8s.dto.StorageClassDTO;
 import com.coding.platformapi.components.ReleaseSpec;
 import com.coding.platformapi.components.install.CsiNfsInstallHandler;
@@ -115,8 +116,8 @@ class CsiNfsStorageClassCheckTest {
         K8sClient client = mock(K8sClient.class);
         when(client.list(any(StorageClassDTO.class))).thenThrow(new IllegalStateException("private-storage"));
         InstallForm form = new InstallForm(new ComponentApplyRequest("c", "csi-driver-nfs", "INSTALL", null,
-                Map.of()), "admin", null, "INSTALL", null, Map.of(), null);
-        CsiNfsInstallHandler handler = new CsiNfsInstallHandler(client);
+                Map.of()), "admin", null, ComponentAction.INSTALL, null, Map.of(), null);
+        CsiNfsInstallHandler handler = new CsiNfsInstallHandler(client, mock());
         assertThatThrownBy(() -> handler.configureReleases(form, null, List.of(release("nfs", "/", "Retain"))))
                 .isInstanceOf(CloudPlatformException.class).hasMessageContaining("存储类")
                 .hasMessageNotContaining("private-storage");

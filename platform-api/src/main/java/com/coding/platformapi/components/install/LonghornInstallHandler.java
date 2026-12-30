@@ -1,7 +1,8 @@
 package com.coding.platformapi.components.install;
 
+import com.coding.common.models.k8s.dto.ComponentAction;
 import com.coding.common.models.k8s.dto.LonghornPlan;
-import com.coding.data.models.system.PlatformComponentOperation;
+import com.coding.platformapi.components.ComponentRecipe;
 import com.coding.platformapi.components.ReleaseSpec;
 import com.coding.platformapi.images.ImageRegistry;
 import com.coding.platformapi.images.ImageRegistryService;
@@ -27,6 +28,13 @@ public final class LonghornInstallHandler implements ComponentInstallHandler, Co
     private final K8sComponentClient client;
 
     @Override
+    public UninstallPlan uninstallPlan(ComponentRecipe recipe) {
+        return new UninstallPlan(List.of(LonghornPlan.UNINSTALL_TARGET),
+                "卸载 Longhorn 存储驱动及其 Helm 发布，清理平台写入的节点标记。请先停止创建新卷，迁出数据并处理保留卷、快照和备份。",
+                "保留节点磁盘目录，不强删命名空间或 finalizer，不代删业务卷、快照和备份。");
+    }
+
+    @Override
     public Prepared prepareInputs(InstallForm form) {
         // 计划依赖本次可编辑值与历史快照，待升级归属和通用合并完成后再检查。
         return this;
@@ -37,34 +45,21 @@ public final class LonghornInstallHandler implements ComponentInstallHandler, Co
         InstallHistory history = form.history();
         Map<String, Object> editable = values.editable();
         ReleaseSpec release = form.recipe().releases().getFirst();
-        PlatformComponentOperation baseline = history.baseline();
-        // 用作基线的操作若为卸载，后续只能重新安装，不能升级或再次卸载。
-        boolean owned = baseline != null && !"UNINSTALL".equals(baseline.getAction());
-        if (!owned && !"INSTALL".equals(form.action())) {
+        if (history.baseline() == null && form.action() != ComponentAction.INSTALL) {
             LonghornPlan.reject("没有平台安装 Longhorn 的记录");
         }
-        Map<String, Object> parameters;
-        if ("UNINSTALL".equals(form.action())) {
-            if (editable == null || !LonghornPlan.RELEASE.equals(editable.get("confirmRelease"))) {
-                LonghornPlan.reject("请确认要卸载的 Longhorn release 名称");
-            }
-            parameters = Map.of("confirmRelease", LonghornPlan.RELEASE);
-        } else {
-            // 本次可编辑参数携带磁盘计划，历史配置仅用于下面的兼容检查。
-            LonghornPlan plan =
-                    editable == null ? null : JSON.convertValue(editable.get("longhorn"), LonghornPlan.class);
-            if (plan == null) {
-                LonghornPlan.reject("请配置 Longhorn 节点与数据盘");
-            }
-            // 先校验本次节点、磁盘路径、副本数和预留比例。
-            plan.validate();
-            if (history.lastSuccess() != null) {
-                // 升级可增加节点，不能移除原节点或修改磁盘路径、副本数和预留比例。
-                plan.requireCompatible(savedLonghornPlan(values.previous()));
-            }
-            parameters = Map.of("platformLonghorn", JSON.convertValue(plan, Map.class));
+        // 安装和升级只读取本次提交的磁盘计划。卸载不进入安装表单。
+        LonghornPlan plan = editable == null ? null : JSON.convertValue(editable.get("longhorn"), LonghornPlan.class);
+        if (plan == null) {
+            LonghornPlan.reject("请配置 Longhorn 节点与数据盘");
         }
-        // 只下发固定的主发布，避免通用合并携带旧的磁盘计划或卸载确认。
+        plan.validate();
+        if (history.lastSuccess() != null) {
+            // 升级可增加节点，不能移除原节点或修改磁盘路径、副本数和预留比例。
+            plan.requireCompatible(savedLonghornPlan(values.previous()));
+        }
+        Map<String, Object> parameters = Map.of("platformLonghorn", JSON.convertValue(plan, Map.class));
+        // 只下发固定的主发布，避免通用合并携带旧的磁盘计划。
         return List.of(new ReleaseSpec(release.releaseName(), release.namespace(), release.chartCode(),
                 release.chartVersion(), parameters, Map.of()).withAppVersion(release.appVersion()).asPrimary());
     }

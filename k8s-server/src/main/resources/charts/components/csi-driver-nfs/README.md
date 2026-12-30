@@ -39,7 +39,7 @@
 
 - **两遍同名 release**：CRD 在 `templates/`，与快照类同一份 manifest 会报 `no matches for kind`（Tekton / OTel 同类问题，本组件未实测复现）。
   第一遍不写 `create`：新装取 chart 默认 false，重装从快照继承 true，所以编辑不会先删快照类。
-- **平台不删任何存储类**，也不改默认存储类。切默认、迁移数据、下线 nfs-subdir 都由管理员决定。
+- **安装和编辑时保留现有存储类**，不改默认存储类。卸载时平台发布自带的类随发布移除，详见第 7 节。切默认、迁移数据、下线 nfs-subdir 都由管理员决定。
 - **不设 `mountOptions`**：NFS 协议版本由客户端和服务端协商。
 
 ## 4. 已知限制（来自 chart 参数与上游说明，**未在本平台真集群验证**）
@@ -63,3 +63,9 @@ kubectl get volumesnapshotclass nfs-csi-snapclass
 ## 6. 加新版本
 
 按 [通用流程](../README.md) §2.4；两个 `ReleaseSpec` 的版本要一起改。
+
+## 7. 条件卸载
+
+两种画像均可在组件页预检。确认存储类、卷、挂载和工作负载模板均无依赖。发布会移除 `nfs-csi`、`nfs-csi-snapclass` 和共享快照控制器，保留三项快照 CRD。默认类、额外快照类和其他驱动的快照同样会阻断卸载。
+
+操作边界和失败处理见[组件卸载专项](../../../../../../../docs/development/backend-review-r17.md#r17-06-其他组件逐项评估)。

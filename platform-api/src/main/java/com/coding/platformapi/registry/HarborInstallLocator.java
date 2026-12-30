@@ -4,6 +4,7 @@ import com.coding.common.exception.FailureDiagnostics;
 import com.coding.data.mapper.system.PlatformComponentOperationMapper;
 import com.coding.data.models.k8s.K8sCluster;
 import com.coding.data.models.system.PlatformComponentOperation;
+import com.coding.platformapi.components.install.InstallHistory;
 import com.coding.platformapi.models.ComponentFlagDTO;
 import com.coding.platformapi.services.K8sProvisioningService;
 import com.coding.platformapi.services.ClusterComponentService;
@@ -72,7 +73,9 @@ public class HarborInstallLocator {
     public List<InstalledHarbor> all() {
         List<InstalledHarbor> out = new ArrayList<>();
         for (K8sCluster c : provisioning.enabledClusters()) {
-            PlatformComponentOperation op = operations.selectLatestSuccess(c.getClusterId(), COMPONENT);
+            // 管理入口只展示当前安装，历史地址仅供清理使用。
+            PlatformComponentOperation op = InstallHistory.installation(
+                    operations.selectLatestSuccess(c.getClusterId(), COMPONENT));
             if (op == null) {
                 continue;
             }
@@ -85,6 +88,13 @@ public class HarborInstallLocator {
                     harbor.get("exposeMode") instanceof String s ? s : null));
         }
         return out;
+    }
+
+    /** 查询当前安装地址。同步、浏览和拉取还需检查提供服务的集群。 */
+    public Access currentAccess(String clusterId) {
+        // 先取原始最新记录再排除成功卸载，避免重新选中更早的 Harbor。
+        PlatformComponentOperation op = InstallHistory.installation(operations.selectLatestSuccess(clusterId, COMPONENT));
+        return op == null ? null : accessOf(harborBlock(op.getValuesSnapshot()));
     }
 
     /** 历史记录只用于定位和清理。同步、浏览和拉取必须检查提供服务的集群。 */

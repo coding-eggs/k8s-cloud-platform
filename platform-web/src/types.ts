@@ -1359,6 +1359,8 @@ export interface K8sComponentStatus {
   detail?: string | null
   /** 它支撑的平台功能 code（依赖关系只在后端目录里写一遍） */
   features: string[]
+  /** 当前画像的配方支持的操作。字段缺失或为空时不开放组件写操作。 */
+  supportedActions?: K8sComponentAction[]
   /** 平台可安装的 chart 版本（空 = 没有 recipe，不支持安装）；⚠️ chart 版本，与上面 version 不是一套编号 */
   availableVersions?: string[]
   /**
@@ -1767,9 +1769,23 @@ export interface K8sEditableField {
 }
 
 /** 组件安装/升级操作（S3.6）。chart 版本与应用版本是两套编号 —— from/to 指 chart 版本 */
-export type K8sComponentOperationStatus = 'PENDING' | 'RUNNING' | 'SUCCESS' | 'FAILED' | 'UNKNOWN' | 'CANCELED'
+export type K8sComponentOperationStatus = 'PENDING' | 'RUNNING' | 'SUCCESS' | 'FAILED' | 'UNKNOWN' | 'CANCELED' | 'PARTIAL'
 
-export type K8sComponentAction = 'INSTALL' | 'UPGRADE' | 'REUSE' | 'UNINSTALL'
+/** 被阻断的预检没有可提交的确认版本。 */
+export interface K8sComponentUninstallPreview {
+  clusterId: string
+  clusterName?: string | null
+  componentCode: string
+  releases: { namespace: string; releaseName: string; chartCode: string; chartVersion: string }[]
+  impact?: string | null
+  retained?: string | null
+  confirmRelease?: string | null
+  revision?: string | null
+  blockReason?: string | null
+}
+
+/** EDIT 用于兼容已有接口和操作记录，页面编辑仍提交 UPGRADE。 */
+export type K8sComponentAction = 'INSTALL' | 'UPGRADE' | 'EDIT' | 'REUSE' | 'UNINSTALL'
 
 export interface K8sComponentOperation {
   id: number

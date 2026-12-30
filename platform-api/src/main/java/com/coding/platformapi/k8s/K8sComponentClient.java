@@ -13,7 +13,9 @@ import com.coding.common.models.k8s.dto.GpuNamespaceQuota;
 import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO;
 import com.coding.common.models.k8s.dto.ManagedTlsCertificate;
 import com.coding.common.models.k8s.dto.CalicoHostEndpointStatusDTO;
+import com.coding.common.models.k8s.dto.ComponentAction;
 import com.coding.common.models.k8s.dto.ComponentInstallRequestDTO;
+import com.coding.common.models.k8s.dto.ComponentUninstallCheck;
 import com.coding.common.models.k8s.dto.ComponentInstallResultDTO;
 import com.coding.common.models.k8s.dto.ExternalGatewayRequestDTO;
 import com.coding.common.models.k8s.dto.GatewayListenerDTO;
@@ -75,7 +77,26 @@ public class K8sComponentClient {
     }
 
     /**
-     * 安装/升级（长任务）：POST /components/apply。
+     * 只读检查组件卸载条件，预检不走 Helm 长任务通道。
+     *
+     * @param clusterId 目标集群标识
+     * @param componentCode 组件编码
+     * @param releases 组件处理器声明的有序固定发布
+     * @return 执行面读取的资源版本或阻断原因
+     */
+    public ComponentUninstallCheck uninstallPreflight(String clusterId, String componentCode,
+                                                       List<ReleaseInstallSpecDTO> releases) {
+        ComponentInstallRequestDTO body = new ComponentInstallRequestDTO();
+        body.setClusterId(clusterId);
+        body.setComponentCode(componentCode);
+        body.setAction(ComponentAction.UNINSTALL.name());
+        body.setReleases(releases);
+        return gateway.exchange(HttpMethod.POST, "/components/uninstall/preflight", null, body,
+                gateway.responseType(ComponentUninstallCheck.class));
+    }
+
+    /**
+     * 安装、升级或卸载（长任务）：POST /components/apply。
      * 用**慢速通道**（30 分钟读超时）—— helm 装一个栈可能要几分钟，常规 120s 会提前断开。
      */
     public ComponentInstallResultDTO applyComponent(String clusterId, String componentCode, String action,

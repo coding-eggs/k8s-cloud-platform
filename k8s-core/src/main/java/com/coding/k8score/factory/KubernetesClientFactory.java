@@ -178,6 +178,32 @@ public class KubernetesClientFactory {
         return client;
     }
 
+    /**
+     * 单独读取启用中的连接版本，供跨客户端和 Helm 的操作核对目标一致性。
+     *
+     * @param clusterId 目标集群标识
+     * @return 当前登记的连接版本，不加载连接凭据
+     * @throws CloudPlatformException 集群不存在或已停用
+     */
+    public long enabledConnectionRevision(String clusterId) {
+        K8sCluster state = k8sClusterMapper.selectConnectionState(clusterId);
+        requireEnabled(state);
+        return state.getConnectionRevision();
+    }
+
+    /**
+     * 从登记信息核实集群画像，不接受执行请求自行声明的角色。
+     *
+     * @param clusterId 目标集群标识
+     * @return 当前启用的集群是否明确登记为业务集群
+     * @throws CloudPlatformException 集群不存在或已停用
+     */
+    public boolean isBusinessCluster(String clusterId) {
+        K8sCluster state = k8sClusterMapper.selectConnectionState(clusterId);
+        requireEnabled(state);
+        return "BUSINESS".equals(state.getClusterRole());
+    }
+
     /** 核对集群当前连接版本并取得对应客户端集合。 */
     private ClusterClients currentClients(String clusterId) {
         // 复用客户端之前先查启用状态和连接版本，版本相同才直接命中缓存。

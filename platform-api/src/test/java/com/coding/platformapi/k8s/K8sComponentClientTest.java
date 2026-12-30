@@ -98,6 +98,19 @@ class K8sComponentClientTest {
     }
 
     @Test
+    void uninstallPreviewUsesTheReadOnlyEndpointWithAnExplicitAction() {
+        K8sServerGateway gateway = mock(K8sServerGateway.class);
+        new K8sComponentClient(gateway).uninstallPreflight("c1", "longhorn", List.of());
+        ArgumentCaptor<Object> body = ArgumentCaptor.forClass(Object.class);
+        verify(gateway).exchange(eq(HttpMethod.POST), eq("/components/uninstall/preflight"),
+                isNull(), body.capture(), any());
+        ComponentInstallRequestDTO req = (ComponentInstallRequestDTO) body.getValue();
+        assertThat(req.getClusterId()).isEqualTo("c1");
+        assertThat(req.getComponentCode()).isEqualTo("longhorn");
+        assertThat(req.getAction()).isEqualTo("UNINSTALL");
+    }
+
+    @Test
     void itSendsTheComponentCodeAndAction() {
         K8sServerGateway gateway = mock(K8sServerGateway.class);
 

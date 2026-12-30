@@ -3,6 +3,9 @@ package com.coding.platformapi.components.install;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.exception.FailureDiagnostics;
+import com.coding.common.models.k8s.dto.ComponentReleases;
+import com.coding.data.mapper.system.PlatformComponentOperationMapper;
+import com.coding.platformapi.app.AppServiceFeatures;
 import com.coding.platformapi.components.ComponentRecipe;
 import com.coding.platformapi.components.MonitoringStorage;
 import com.coding.platformapi.components.ReleaseSpec;
@@ -33,16 +36,41 @@ public final class PrometheusInstallHandler implements ComponentInstallHandler {
 
     private final K8sClient k8s;
     private final K8sComponentClient client;
+    private final PlatformComponentOperationMapper operations;
     private final String alertGatewayUrls;
     private final String alertWebhookToken;
 
     public PrometheusInstallHandler(K8sClient k8s, K8sComponentClient client,
+                                    PlatformComponentOperationMapper operations,
                                     @Value("${platform.alert.webhook.gateway-urls:}") String alertGatewayUrls,
                                     @Value("${platform.alert.webhook.token:}") String alertWebhookToken) {
+        this.operations = operations;
         this.k8s = k8s;
         this.client = client;
         this.alertGatewayUrls = alertGatewayUrls;
         this.alertWebhookToken = alertWebhookToken;
+    }
+
+    @Override
+    public UninstallPlan uninstallPlan(ComponentRecipe recipe) {
+        if (!"BUSINESS".equals(recipe.profile())) {
+            return null;
+        }
+        return new UninstallPlan(List.of(ComponentReleases.PROMETHEUS),
+                "移除业务集群监控栈、自带规则和平台告警回调，停止本集群指标采集、远程写入和告警。",
+                "保留监控 CRD、命名空间、持久卷及平台告警令牌。远端 Thanos 和已上报数据不受卸载操作影响。");
+    }
+
+    @Override
+    public void requireUnused(String clusterId) {
+        // 草稿、部署失败或已缩容的应用和中间件都可能在下次发布时创建采集规则。
+        ComponentUsage.check(operations.selectComponentConsumers(clusterId, false), PrometheusInstallHandler::usesMetrics);
+    }
+
+    private static boolean usesMetrics(String source, Map<String, Object> config) {
+        // 中间件直接使用指标开关。应用服务沿用发布校验，必须有服务端口才生成 ServiceMonitor。
+        return "MIDDLEWARE".equals(source) ? Boolean.TRUE.equals(config.get("metricsEnabled"))
+                : AppServiceFeatures.required(config).contains(AppServiceFeatures.SERVICE_MONITOR);
     }
 
     /** 先确定告警目标，再解析远程写入地址和管理集群的 Thanos 对象存储引用。 */

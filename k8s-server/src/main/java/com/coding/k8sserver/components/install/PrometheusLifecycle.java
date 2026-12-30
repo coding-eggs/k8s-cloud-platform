@@ -3,6 +3,9 @@ package com.coding.k8sserver.components.install;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.exception.FailureDiagnostics;
+import com.coding.common.models.k8s.dto.ComponentInstallRequestDTO;
+import com.coding.common.models.k8s.dto.ComponentReleases;
+import com.coding.common.models.k8s.dto.ComponentUninstallTarget;
 import com.coding.common.models.k8s.dto.PlatformAlertingRequestDTO;
 import com.coding.common.models.k8s.dto.ReleaseInstallSpecDTO;
 import com.coding.common.models.k8s.dto.ThanosObjstoreRequestDTO;
@@ -18,6 +21,8 @@ import io.fabric8.kubernetes.client.KubernetesClient;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
+import java.util.List;
+
 import static com.coding.k8sserver.components.install.InstallSecrets.isBlank;
 import static com.coding.k8sserver.components.install.InstallSecrets.rollSecretConsumers;
 
@@ -27,6 +32,18 @@ import static com.coding.k8sserver.components.install.InstallSecrets.rollSecretC
 public final class PrometheusLifecycle implements ComponentLifecycle {
 
     private final KubernetesClientFactory clientFactory;
+
+    @Override
+    public List<ComponentUninstallTarget> uninstallTargets() {
+        return List.of(ComponentReleases.PROMETHEUS);
+    }
+
+    @Override
+    public ManagedUninstall openUninstall(ComponentInstallRequestDTO request, ComponentUninstallTarget target) {
+        // 管理集群带共享 Thanos，不允许通过只传入监控发布绕过画像限制。
+        return new ConditionalUninstall(clientFactory, request, target, "kube-prometheus-stack", true,
+                resources -> PrometheusUninstall.check(resources, request.getClusterId()));
+    }
 
     @Override
     public String afterInstall(String clusterId, ReleaseInstallSpecDTO release) {

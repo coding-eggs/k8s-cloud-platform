@@ -3,6 +3,8 @@ package com.coding.k8sserver.controllers.cluster;
 import com.coding.common.models.app.AppGatewayHttps;
 import com.coding.common.models.k8s.dto.CalicoHostEndpointStatusDTO;
 import com.coding.common.components.jwt.ComponentAuthorization;
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.ExternalGatewayRequestDTO;
 import com.coding.common.models.k8s.dto.GatewayListenerDTO;
 import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO;
@@ -32,18 +34,22 @@ import org.assertj.core.api.Assertions;
 import com.coding.common.models.k8s.dto.ComponentInstallRequestDTO;
 import com.coding.common.models.k8s.dto.ComponentInstallResultDTO;
 import com.coding.common.models.k8s.dto.ComponentInstallResultDTO.ReleaseStatusDTO;
+import com.coding.common.models.k8s.dto.ComponentUninstallCheck;
 import com.coding.common.models.k8s.dto.LonghornPlan;
 import com.coding.common.models.k8s.dto.ReleaseInstallSpecDTO;
 import com.coding.k8sserver.components.AccessBoundary;
 import com.coding.k8sserver.components.ChartImageCatalogService;
 import com.coding.k8sserver.components.ResourceAccessResolver;
 import com.coding.k8sserver.components.install.CalicoLifecycle;
+import com.coding.k8sserver.components.install.CertManagerLifecycle;
+import com.coding.k8sserver.components.install.CsiNfsLifecycle;
 import com.coding.k8sserver.components.install.ComponentLifecycle;
 import com.coding.k8sserver.components.install.ComponentReleaseInstaller;
 import com.coding.k8sserver.components.install.GpuOperatorLifecycle;
 import com.coding.k8sserver.components.install.HarborLifecycle;
 import com.coding.k8sserver.components.install.IstioLifecycle;
 import com.coding.k8sserver.components.install.LonghornLifecycle;
+import com.coding.k8sserver.components.install.MetricsServerLifecycle;
 import com.coding.k8sserver.components.install.OtelLifecycle;
 import com.coding.k8sserver.components.install.PrometheusLifecycle;
 import com.coding.k8sserver.components.install.SeaweedLifecycle;
@@ -57,9 +63,11 @@ import io.fabric8.kubernetes.api.model.APIResourceListBuilder;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8score.operations.core.GpuOperatorPreflight;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
@@ -67,12 +75,15 @@ import org.mockito.InOrder;
 import org.mockito.MockedConstruction;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
@@ -91,6 +102,9 @@ import static org.mockito.Mockito.when;
 
 /** 验证不同组件安装顺序下的前置条件。 */
 class ComponentInstallControllerTest {
+
+    static final String LONGHORN_FLAG =
+            "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/settings/deleting-confirmation-flag";
 
     @ParameterizedTest
     @CsvSource({"istio,istio-gateway,external-gateway", "prometheus-operator,prometheus-operator,platform-kps"})
@@ -588,7 +602,7 @@ class ComponentInstallControllerTest {
         return controller(helm, kubeClient("1", "35"));
     }
 
-    private static ComponentInstallController controller(
+    static ComponentInstallController controller(
             HelmRunner helm, KubernetesClient kube) {
         return controller(helm, mock(ManifestApplier.class), kube);
     }
@@ -598,11 +612,16 @@ class ComponentInstallControllerTest {
         return controller(helm, manifests, kube, mock(ComponentAuthorization.class));
     }
 
-    private static ComponentInstallController controller(HelmRunner helm, ManifestApplier manifests,
+    static ComponentInstallController controller(HelmRunner helm, ManifestApplier manifests,
             KubernetesClient kube, ComponentAuthorization auth) {
         KubernetesClientFactory factory = mock(KubernetesClientFactory.class);
         when(factory.adminKubeconfig("c1")).thenReturn("apiVersion: v1\nkind: Config\n");
         when(factory.getAdminClient("c1")).thenReturn(kube);
+        return controller(helm, manifests, auth, factory);
+    }
+
+    static ComponentInstallController controller(HelmRunner helm, ManifestApplier manifests,
+                                                 ComponentAuthorization auth, KubernetesClientFactory factory) {
         ChartBundle bundle = mock(ChartBundle.class);
         when(bundle.chartDir(anyString(), anyString())).thenReturn(Path.of("/tmp/chart"));
         when(bundle.chartDir("tigera-operator", "v3.33.0"))
@@ -620,10 +639,10 @@ class ComponentInstallControllerTest {
                 Map.entry("prometheus-operator", prometheus), Map.entry("seaweedfs", seaweed),
                 Map.entry("harbor", harbor), Map.entry("istio", istio), Map.entry("otel-operator", otel),
                 Map.entry("gpu-operator", new GpuOperatorLifecycle(factory)),
-                Map.entry("tekton", new TektonLifecycle()),
-                Map.entry("metrics-server", ComponentLifecycle.STANDARD),
-                Map.entry("cert-manager", ComponentLifecycle.STANDARD),
-                Map.entry("csi-driver-nfs", ComponentLifecycle.STANDARD));
+                Map.entry("tekton", new TektonLifecycle(factory)),
+                Map.entry("metrics-server", new MetricsServerLifecycle(factory)),
+                Map.entry("cert-manager", new CertManagerLifecycle(factory)),
+                Map.entry("csi-driver-nfs", new CsiNfsLifecycle(factory)));
         ComponentReleaseInstaller installer = new ComponentReleaseInstaller(helm, manifests, bundle, factory,
                 auth, lifecycles);
         return new ComponentInstallController(installer, mock(ResourceAccessResolver.class),
@@ -1030,12 +1049,51 @@ class ComponentInstallControllerTest {
         }
     }
 
+    /** API 应补齐缺省动作并自行处理复用。执行面不能把缺失、未知或只在 API 生效的动作交给 Helm。 */
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"", " ", "uninstall", "UNINSTALL ", "UpGrade", "DELETE", "REUSE"})
+    void invalidActionStopsBeforeReleasePreparation(String action) {
+        ComponentInstallRequestDTO request = request();
+        request.setAction(action);
+        HelmRunner helm = successfulHelm();
+        ManifestApplier manifests = mock(ManifestApplier.class);
+        ComponentAuthorization auth = mock(ComponentAuthorization.class);
+        KubernetesClient kube = mock(KubernetesClient.class);
+        ComponentInstallController endpoint = controller(helm, manifests, kube, auth);
+
+        Assertions.assertThatThrownBy(() -> endpoint.apply(request))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("不支持此操作");
+
+        Mockito.verifyNoInteractions(helm, manifests, auth, kube);
+    }
+
+    /** 清单发布不经过 Helm 安装分支，同样要在准备清单前拒绝拼错的操作。 */
+    @Test
+    void invalidActionCannotApplyServerSideManifests() {
+        ComponentInstallRequestDTO request = request("SERVER_SIDE_APPLY", "platform-calico-crds");
+        request.setComponentCode("calico");
+        request.setAction("uninstall");
+        request.getReleases().getFirst().setChartCode("projectcalico-crds");
+        HelmRunner helm = mock(HelmRunner.class);
+        ManifestApplier manifests = mock(ManifestApplier.class);
+        KubernetesClient kube = mock(KubernetesClient.class);
+        ComponentInstallController endpoint = controller(helm, manifests, kube);
+
+        Assertions.assertThatThrownBy(() -> endpoint.apply(request))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("不支持此操作");
+
+        Mockito.verifyNoInteractions(helm, manifests, kube);
+    }
+
     /** 组件编码不匹配时，必须先拦截受保护的 Chart、发布名及卸载动作。 */
     @ParameterizedTest
     @CsvSource({
             "metrics-server,longhorn,other,INSTALL,Longhorn",
             "metrics-server,other,platform-longhorn,INSTALL,Longhorn",
-            "metrics-server,other,other,UNINSTALL,Longhorn",
+            "metrics-server,other,other,UNINSTALL,固定发布",
+            "cert-manager,other,other,UNINSTALL,固定发布",
+            "istio,other,other,UNINSTALL,不支持卸载",
             "metrics-server,gpu-operator,other,INSTALL,GPU Operator",
             "metrics-server,other,platform-gpu-operator,INSTALL,GPU Operator",
             "gpu-operator,metrics-server,other,INSTALL,GPU Operator",
@@ -1121,6 +1179,7 @@ class ComponentInstallControllerTest {
         LonghornPlan plan = new LonghornPlan(List.of("n1"), "/mnt/check-disk", 1, 10);
         LonghornPlan.Probe probe = new LonghornPlan.Probe("c1", plan, "mirror.example", "infra");
         try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            api.get("/api/v1/namespaces/longhorn-system/secrets", Map.of("items", List.of()));
             api.get("/api/v1/nodes/n1", storageNode(false));
             successfulDiskProbe(api);
 
@@ -1175,30 +1234,13 @@ class ComponentInstallControllerTest {
     void longhornUninstallStopsWithoutRenderingAndPreservesTheHelmResult(boolean success) throws Exception {
         HelmRunner helm = mock(HelmRunner.class);
         when(helm.uninstall(anyString(), ArgumentMatchers.eq(LonghornPlan.RELEASE),
-                ArgumentMatchers.eq(LonghornPlan.NS)))
+                ArgumentMatchers.eq(LonghornPlan.NS), ArgumentMatchers.eq(Duration.ofMinutes(16))))
                 .thenReturn(new HelmResult(success, success ? 0 : 1, "uninstall output"));
         ComponentInstallRequestDTO request = longhornRequest(
                 "UNINSTALL", Map.of("confirmRelease", LonghornPlan.RELEASE));
         try (KubernetesApiFixture api = new KubernetesApiFixture()) {
-            // 模拟当前集群由平台安装的 Longhorn，后续检查均返回没有占用的结果。
-            Map<String, String> labels = Map.of("platform.coding/cluster", "c1",
-                    "platform.coding/component", "longhorn", "platform.coding/managed", "true");
-            Map<String, Object> secret = Map.of("metadata", Map.of("labels", labels));
-            api.get("/api/v1/namespaces/longhorn-system/secrets", Map.of("items", List.of(secret)));
-            Map<String, Object> empty = Map.of("items", List.of());
-            for (String path : List.of("/apis/storage.k8s.io/v1/storageclasses", "/api/v1/persistentvolumeclaims",
-                    "/api/v1/persistentvolumes", "/apis/storage.k8s.io/v1/volumeattachments", "/api/v1/nodes")) {
-                api.get(path, empty);
-            }
-            String base = "/apis/longhorn.io/v1beta2/";
-            for (String plural : List.of("volumes", "replicas", "volumeattachments", "snapshots", "backups",
-                    "backupvolumes", "backingimages", "backupbackingimages", "systembackups",
-                    "systemrestores", "orphans")) {
-                api.get(base + plural, empty);
-            }
-            api.get(base + "namespaces/longhorn-system/settings/deleting-confirmation-flag",
-                    Map.of("kind", "Setting", "apiVersion", "longhorn.io/v1beta2", "value", "true",
-                            "metadata", Map.of("name", "deleting-confirmation-flag", "namespace", "longhorn-system")));
+            prepareLonghornUninstall(api, true);
+            confirmUninstall(controller(helm, api.client), request);
 
             ComponentInstallResultDTO result = controller(helm, api.client).apply(request).getData();
 
@@ -1213,9 +1255,318 @@ class ComponentInstallControllerTest {
             assertThat(result.getReleases()).extracting(ReleaseStatusDTO::getStatus)
                     .containsExactly(success ? "SUCCESS" : "FAILED");
             Mockito.verify(helm).uninstall(anyString(), ArgumentMatchers.eq(LonghornPlan.RELEASE),
-                    ArgumentMatchers.eq(LonghornPlan.NS));
+                    ArgumentMatchers.eq(LonghornPlan.NS), ArgumentMatchers.eq(Duration.ofMinutes(16)));
+            Mockito.verifyNoMoreInteractions(helm);
+            // 原来已开启时，无论 Helm 成败都不改写管理员的设置。
+            assertThat(api.written("PUT", LONGHORN_FLAG)).isNull();
+        }
+    }
+
+    /** Helm 已完成时，节点列表读取失败或个别节点更新失败只能追加清理警告。 */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @ExtendWith(OutputCaptureExtension.class)
+    void longhornCleanupFailureKeepsSuccessAndReportsPendingLabels(boolean listFailure, CapturedOutput output)
+            throws Exception {
+        HelmRunner helm = mock(HelmRunner.class);
+        when(helm.uninstall(anyString(), ArgumentMatchers.eq("platform-longhorn"),
+                ArgumentMatchers.eq("longhorn-system"), ArgumentMatchers.eq(Duration.ofMinutes(16))))
+                .thenReturn(new HelmResult(true, 0, "uninstall output"));
+        ComponentInstallRequestDTO request = longhornRequest("UNINSTALL", Map.of("confirmRelease", LonghornPlan.RELEASE));
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            prepareLonghornUninstall(api, false);
+            confirmUninstall(controller(helm, api.client), request);
+            if (listFailure) {
+                api.forbid("/api/v1/nodes");
+            } else {
+                // 第一个节点拒绝修改，第二个仍需清理，第三个已不再由平台管理。
+                api.get("/api/v1/nodes", Map.of("items", List.of(
+                        storageNode(true), storageNode("n2", true), storageNode("n3", true))));
+                api.get("/api/v1/nodes/n1", storageNode(true));
+                api.write("PATCH", "/api/v1/nodes/n1", 403, forbiddenCleanup());
+                api.get("/api/v1/nodes/n2", storageNode("n2", true));
+                api.write("PATCH", "/api/v1/nodes/n2", 200, storageNode("n2", false));
+                api.get("/api/v1/nodes/n3", storageNode("n3", false));
+            }
+
+            ComponentInstallResultDTO result = controller(helm, api.client).apply(request).getData();
+
+            assertThat(result.isSuccess()).isTrue();
+            assertThat(result.getMessage()).contains("已卸载", "节点标记").doesNotContain("uninstall output", "private-");
+            ReleaseStatusDTO release = result.getReleases().getFirst();
+            assertThat(release.getStatus()).isEqualTo("SUCCESS");
+            assertThat(release.getMessage()).contains("uninstall output", "节点标记").doesNotContain("private-");
+            assertThat(api.written("PUT", LONGHORN_FLAG)).contains("\"value\":\"true\"");
+            if (!listFailure) {
+                assertThat(api.written("PATCH", "/api/v1/nodes/n1")).isNotNull();
+                assertThat(api.written("PATCH", "/api/v1/nodes/n2")).contains("remove");
+                assertThat(api.written("PATCH", "/api/v1/nodes/n3")).isNull();
+            }
+            Mockito.verify(helm).uninstall(anyString(), ArgumentMatchers.eq("platform-longhorn"),
+                    ArgumentMatchers.eq("longhorn-system"), ArgumentMatchers.eq(Duration.ofMinutes(16)));
+            Mockito.verifyNoMoreInteractions(helm);
+            assertThat(output.getAll()).doesNotContain("private-cleanup");
+        }
+    }
+
+    /** 开关回退再次失败时，第二次检查、Helm 返回失败和抛出异常的原因都要保留。 */
+    @ParameterizedTest
+    @CsvSource({"occupied,backup-late", "exit,退出码 17", "exception,发布条件已变化"})
+    @ExtendWith(OutputCaptureExtension.class)
+    void longhornRestoreFailureRetainsThePrimaryReason(String scenario, String reason, CapturedOutput output)
+            throws Exception {
+        HelmRunner helm = mock(HelmRunner.class);
+        ComponentInstallRequestDTO request = longhornRequest("UNINSTALL", Map.of("confirmRelease", LonghornPlan.RELEASE));
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            prepareLonghornUninstall(api, false);
+            confirmUninstall(controller(helm, api.client), request);
+            // 打开开关已成功。恢复时分别模拟读取失败、携带新版本写回失败。
+            api.afterWrite("PUT", LONGHORN_FLAG, () -> {
+                api.get(LONGHORN_FLAG, deletionFlag(true));
+                api.write("PUT", LONGHORN_FLAG, 403, forbiddenCleanup());
+            });
+            if ("occupied".equals(scenario)) {
+                api.afterWrite("PUT", LONGHORN_FLAG, () -> {
+                    api.forbid(LONGHORN_FLAG);
+                    api.get("/apis/longhorn.io/v1beta2/backups", Map.of("items", List.of(
+                            Map.of("metadata", Map.of("name", "backup-late")))));
+                });
+            } else if ("exit".equals(scenario)) {
+                when(helm.uninstall(anyString(), anyString(), anyString(), any(Duration.class)))
+                        .thenReturn(new HelmResult(false, 17, "private-helm"));
+            } else {
+                when(helm.uninstall(anyString(), anyString(), anyString(), any(Duration.class)))
+                        .thenThrow(new CloudPlatformException(EnumResponseType.ERROR, "发布条件已变化"));
+            }
+
+            ComponentInstallResultDTO result = controller(helm, api.client).apply(request).getData();
+
+            assertThat(result.isSuccess()).isFalse();
+            assertThat(result.getMessage()).contains(reason, "确认开关").doesNotContain("private-");
+            ReleaseStatusDTO release = result.getReleases().getFirst();
+            assertThat(release.getStatus()).isEqualTo("FAILED");
+            assertThat(release.getMessage()).isEqualTo(result.getMessage());
+            if ("occupied".equals(scenario)) {
+                Mockito.verifyNoInteractions(helm);
+                assertThat(api.written("PUT", LONGHORN_FLAG)).contains("\"value\":\"true\"");
+            } else {
+                Mockito.verify(helm).uninstall(anyString(), ArgumentMatchers.eq("platform-longhorn"),
+                        ArgumentMatchers.eq("longhorn-system"), ArgumentMatchers.eq(Duration.ofMinutes(16)));
+                assertThat(api.written("PUT", LONGHORN_FLAG)).contains("\"value\":\"false\"", "\"resourceVersion\":\"8\"");
+            }
+            assertThat(output.getAll()).doesNotContain("private-cleanup", "private-helm");
+        }
+    }
+
+    /** 即使有平台标签和正确的确认名，缺少预检版本也不能写删除开关。 */
+    @Test
+    void unversionedUninstallNeverStartsHelm() throws Exception {
+        HelmRunner helm = mock(HelmRunner.class);
+        ComponentInstallRequestDTO request = longhornRequest("UNINSTALL", Map.of("confirmRelease", LonghornPlan.RELEASE));
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            prepareLonghornUninstall(api, false);
+            ComponentInstallResultDTO result = controller(helm, api.client).apply(request).getData();
+
+            assertThat(result.isSuccess()).isFalse();
+            assertThat(result.getMessage()).contains("预检");
+            Mockito.verifyNoInteractions(helm);
+            assertThat(api.written("PUT", LONGHORN_FLAG)).isNull();
+        }
+    }
+
+    /** 复用真实预检构建执行请求，不能用测试常量绕过资源版本校验。 */
+    static void confirmUninstall(ComponentInstallController endpoint, ComponentInstallRequestDTO request) {
+        ComponentUninstallCheck check = endpoint.uninstallPreflight(request).getData();
+        assertThat(check.blockReason()).isNull();
+        assertThat(check.revision()).matches("[a-f0-9]{64}");
+        request.getReleases().getFirst().setValues(Map.of(
+                "confirmRelease", LonghornPlan.RELEASE, "uninstallRevision", check.revision()));
+    }
+
+    /** 预检不生成 Helm 凭据或写入开关，资源变更后原确认作废。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"uid", "version", "added", "setting", "occupied", "external", "removed", "pending",
+            "partial", "forbidden", "manager", "confirm"})
+    void changesAfterReadOnlyUninstallPreviewStopExecution(String change) throws Exception {
+        HelmRunner helm = mock(HelmRunner.class);
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            prepareLonghornUninstall(api, false);
+            ComponentInstallController endpoint = controller(helm, api.client);
+            ComponentInstallRequestDTO req = longhornRequest("UNINSTALL", Map.of());
+            confirmUninstall(endpoint, req);
+            Mockito.verifyNoInteractions(helm);
+            assertThat(api.written("PUT", LONGHORN_FLAG)).isNull();
+            String path = "/api/v1/namespaces/longhorn-system/secrets";
+            switch (change) {
+                case "uid" -> api.get(path, Map.of("items", List.of(releaseSecret("changed", "42", "deployed"))));
+                case "version" -> api.get(path, Map.of("items", List.of(releaseSecret("uid1", "43", "deployed"))));
+                case "added" -> api.get(path, Map.of("items", List.of(releaseSecret("uid1", "42", "deployed"),
+                        releaseSecret(2, "uid2", "43", "failed"))));
+                case "setting" -> api.get(LONGHORN_FLAG, deletionFlag(true));
+                case "occupied" -> api.get("/apis/longhorn.io/v1beta2/volumes",
+                        Map.of("items", List.of(Map.of("metadata", Map.of("name", "new-volume")))));
+                case "external" -> api.get(path, Map.of("items", List.of(releaseSecret("uid1", "42", "deployed"),
+                        Map.of("metadata", Map.of("name", "foreign")))));
+                case "removed" -> api.get(path, Map.of("items", List.of()));
+                case "pending" -> api.get(path, Map.of("items", List.of(releaseSecret("uid1", "42", "pending-upgrade"))));
+                case "partial" -> api.get("/api/v1/persistentvolumes",
+                        Map.of("items", List.of(), "metadata", Map.of("continue", "another")));
+                case "forbidden" -> api.forbid("/api/v1/persistentvolumeclaims");
+                // 新出现的管理工作负载归属正确，仍须使原预检版本失效。
+                case "manager" -> api.get("/apis/apps/v1/namespaces/longhorn-system/daemonsets/longhorn-manager",
+                        Map.of("metadata", Map.of("name", "longhorn-manager", "uid", "new", "resourceVersion", "1",
+                                "namespace", LonghornPlan.NS, "labels", Map.of("app.kubernetes.io/managed-by", "Helm"),
+                                "annotations", Map.of("meta.helm.sh/release-name", LonghornPlan.RELEASE,
+                                        "meta.helm.sh/release-namespace", LonghornPlan.NS))));
+                case "confirm" -> {
+                    // 保留原预检版本，只替换确认名，确保拒绝原因来自确认名不匹配。
+                    ReleaseInstallSpecDTO spec = req.getReleases().getFirst();
+                    spec.setValues(Map.of("confirmRelease", "other", "uninstallRevision",
+                            spec.getValues().get("uninstallRevision")));
+                }
+                default -> throw new AssertionError(change);
+            }
+
+            ComponentInstallResultDTO result = endpoint.apply(req).getData();
+            assertThat(result.isSuccess()).isFalse();
+            assertThat(result.getReleases()).extracting(ReleaseStatusDTO::getStatus).containsExactly("SKIPPED");
+            assertThat(result.getMessage()).isNotBlank().doesNotContain("private-");
+            assertThat(api.written("PUT", LONGHORN_FLAG)).isNull();
+            Mockito.verifyNoInteractions(helm);
+        }
+    }
+
+    @Test
+    void resourceOwnershipLostAfterOpeningFlagRestoresItAndSkipsHelm() throws Exception {
+        HelmRunner helm = mock(HelmRunner.class);
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            prepareLonghornUninstall(api, false);
+            ComponentInstallController endpoint = controller(helm, api.client);
+            ComponentInstallRequestDTO req = longhornRequest("UNINSTALL", Map.of());
+            confirmUninstall(endpoint, req);
+            api.afterWrite("PUT", LONGHORN_FLAG, () -> {
+                openedFlag(api);
+                api.get("/api/v1/namespaces/longhorn-system/secrets",
+                        Map.of("items", List.of(releaseSecret("new-uid", "75", "deployed"))));
+            });
+
+            ComponentInstallResultDTO result = endpoint.apply(req).getData();
+            assertThat(result.isSuccess()).isFalse();
+            assertThat(result.getMessage()).contains("变化");
+            assertThat(api.written("PUT", LONGHORN_FLAG)).contains("\"value\":\"false\"");
+            Mockito.verifyNoInteractions(helm);
+        }
+    }
+
+    @Test
+    void uninstallPreviewRejectsUnknownOwnershipAndTruncatedResultsWithoutWriting() throws Exception {
+        HelmRunner helm = mock(HelmRunner.class);
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            prepareLonghornUninstall(api, false);
+            ComponentInstallController endpoint = controller(helm, api.client);
+            ComponentInstallRequestDTO req = longhornRequest("UNINSTALL", Map.of());
+            String secrets = "/api/v1/namespaces/longhorn-system/secrets";
+            api.get(secrets, Map.of("items", List.of(releaseSecret("uid1", "42", "deployed")),
+                    "metadata", Map.of("continue", "more")));
+            ComponentUninstallCheck check = endpoint.uninstallPreflight(req).getData();
+            assertThat(check.revision()).isNull();
+            assertThat(check.blockReason()).isNotBlank();
+            api.forbid(secrets);
+            ComponentUninstallCheck denied = endpoint.uninstallPreflight(req).getData();
+            assertThat(denied.revision()).isNull();
+            assertThat(denied.blockReason()).doesNotContain("private-", "http", "403");
+            assertThat(api.written("PUT", LONGHORN_FLAG)).isNull();
+            Mockito.verifyNoInteractions(helm);
+        }
+    }
+
+    /** 已调用 Helm 但没有明确的退出结果时，只允许核查，不能自动重放。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"timeout", "empty", "exception"})
+    void uninstallRechecksAdministratorAndReportsUnknownHelmOutcome(String mode) throws Exception {
+        HelmRunner helm = mock(HelmRunner.class);
+        if ("timeout".equals(mode)) {
+            when(helm.uninstall(anyString(), anyString(), anyString(), any(Duration.class)))
+                    .thenReturn(new HelmResult(false, -1, "private-helm"));
+        } else if ("exception".equals(mode)) {
+            when(helm.uninstall(anyString(), anyString(), anyString(), any(Duration.class)))
+                    .thenThrow(new IllegalStateException("private-connection"));
+        }
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            prepareLonghornUninstall(api, true);
+            ComponentAuthorization auth = mock(ComponentAuthorization.class);
+            ComponentInstallController endpoint = controller(helm, mock(ManifestApplier.class), api.client, auth);
+            ComponentInstallRequestDTO req = longhornRequest("UNINSTALL", Map.of());
+            confirmUninstall(endpoint, req);
+            Mockito.verify(auth).checkCurrent(true);
+            ComponentInstallResultDTO result = endpoint.apply(req).getData();
+            assertThat(result.isSuccess()).isFalse();
+            assertThat(result.getReleases()).extracting(ReleaseStatusDTO::getStatus).containsExactly("UNKNOWN");
+            assertThat(result.getMessage()).contains("核对").doesNotContain("private-");
+            Mockito.verify(helm).uninstall(anyString(), anyString(), anyString(), any(Duration.class));
+            Mockito.doThrow(new ComponentAuthorization.Denied("权限已撤销")).when(auth).checkCurrent(true);
+            ComponentInstallResultDTO denied = endpoint.apply(req).getData();
+            assertThat(denied.getReleases()).extracting(ReleaseStatusDTO::getStatus).containsExactly("SKIPPED");
             Mockito.verifyNoMoreInteractions(helm);
         }
+    }
+
+    static Map<String, Object> releaseSecret(String uid, String version, String state) {
+        return releaseSecret(1, uid, version, state);
+    }
+
+    /** Helm 修订号与 Kubernetes 对象的 UID、资源版本相互独立。 */
+    static Map<String, Object> releaseSecret(int revision, String uid, String version, String state) {
+        Map<String, String> labels = Map.of("platform.coding/cluster", "c1", "owner", "helm",
+                "name", LonghornPlan.RELEASE, "status", state, "version", String.valueOf(revision),
+                "platform.coding/component", "longhorn", "platform.coding/managed", "true");
+        return Map.of("type", "helm.sh/release.v1", "metadata", Map.of("labels", labels,
+                "name", "sh.helm.release.v1.platform-longhorn.v" + revision,
+                "uid", uid, "resourceVersion", version, "namespace", LonghornPlan.NS));
+    }
+
+    /** 模拟由本集群平台安装且没有存储占用的 Longhorn。 */
+    static void prepareLonghornUninstall(KubernetesApiFixture api, boolean enabled) {
+        Map<String, Object> secret = releaseSecret("uid1", "42", "deployed");
+        api.get("/api/v1/namespaces/longhorn-system/secrets", Map.of("items", List.of(secret)));
+        Map<String, Object> empty = Map.of("items", List.of());
+        for (String path : List.of("/apis/storage.k8s.io/v1/storageclasses", "/api/v1/persistentvolumeclaims",
+                "/api/v1/persistentvolumes", "/apis/storage.k8s.io/v1/volumeattachments", "/api/v1/nodes")) {
+            api.get(path, empty);
+        }
+        String base = "/apis/longhorn.io/v1beta2/";
+        for (String plural : List.of("volumes", "replicas", "volumeattachments", "snapshots", "backups",
+                "backupvolumes", "backingimages", "backupbackingimages", "systembackups",
+                "systemrestores", "orphans", "engines", "sharemanagers", "backingimagedatasources")) {
+            api.get(base + plural, empty);
+        }
+        api.get(LONGHORN_FLAG, deletionFlag(enabled));
+        api.write("PUT", LONGHORN_FLAG, 200, deletionFlag(true));
+        // 写入后重读时返回服务端颁发的新版本，回退也需要独立的资源版本。
+        api.afterWrite("PUT", LONGHORN_FLAG, () -> openedFlag(api));
+    }
+
+    /** 模拟写入成功后的版本 8 和正常回退后的版本 9，避免回退后读取到已失效的旧值。 */
+    static void openedFlag(KubernetesApiFixture api) {
+        api.get(LONGHORN_FLAG, deletionFlag(true));
+        Map<String, Object> restored = flag("flag-uid", "9", "false");
+        api.write("PUT", LONGHORN_FLAG, 200, restored);
+        api.afterWrite("PUT", LONGHORN_FLAG, () -> api.get(LONGHORN_FLAG, restored));
+    }
+
+    static Map<String, Object> deletionFlag(boolean enabled) {
+        return flag("flag-uid", enabled ? "8" : "7", String.valueOf(enabled));
+    }
+
+    static Map<String, Object> flag(String uid, String version, String value) {
+        return Map.of("kind", "Setting", "apiVersion", "longhorn.io/v1beta2", "value", value,
+                "metadata", Map.of("name", "deleting-confirmation-flag", "namespace", "longhorn-system",
+                        "uid", uid, "resourceVersion", version));
+    }
+
+    private static Map<String, Object> forbiddenCleanup() {
+        return Map.of("kind", "Status", "apiVersion", "v1", "code", 403,
+                "reason", "Forbidden", "message", "private-cleanup");
     }
 
     /** GPU 发布标识合法后仍要重新探测集群，阻断时不能开始 Helm 或逐条执行。 */
@@ -1303,7 +1654,7 @@ class ComponentInstallControllerTest {
     }
 
     /** 只模拟集群对检查 Pod 的响应，保留实际的节点校验和 Pod 管理流程。 */
-    private static void successfulDiskProbe(KubernetesApiFixture api) {
+    static void successfulDiskProbe(KubernetesApiFixture api) {
         String pods = "/api/v1/namespaces/kube-system/pods";
         String probe = pods + "/disk-check";
         Map<String, Object> pod = Map.of("apiVersion", "v1", "kind", "Pod",
@@ -1317,11 +1668,16 @@ class ComponentInstallControllerTest {
 
     /** 两个标签和磁盘路径注解同时存在才是平台标记的节点。 */
     private static Map<String, Object> storageNode(boolean owned) {
+        return storageNode("n1", owned);
+    }
+
+    static Map<String, Object> storageNode(String name, boolean owned) {
         Map<String, String> labels = owned
                 ? Map.of(LonghornPlan.LABEL, "true", "node.longhorn.io/create-default-disk", "true") : Map.of();
         Map<String, String> annotations = owned ? Map.of(LonghornPlan.LABEL, "/mnt/longhorn") : Map.of();
         return Map.of("apiVersion", "v1", "kind", "Node", "metadata",
-                Map.of("name", "n1", "labels", labels, "annotations", annotations, "resourceVersion", "1"),
+                Map.of("name", name, "uid", "uid-" + name, "labels", labels,
+                        "annotations", annotations, "resourceVersion", "1"),
                 "spec", Map.of("taints", List.of()), "status", Map.of(
                         "nodeInfo", Map.of("operatingSystem", "linux", "architecture", "amd64"),
                         "conditions", List.of(Map.of("type", "Ready", "status", "True"))));
@@ -1357,8 +1713,9 @@ class ComponentInstallControllerTest {
                 case "prometheus-operator" -> assertThat(lifecycle).isInstanceOf(PrometheusLifecycle.class);
                 case "seaweedfs" -> assertThat(lifecycle).isInstanceOf(SeaweedLifecycle.class);
                 case "tekton" -> assertThat(lifecycle).isInstanceOf(TektonLifecycle.class);
-                case "cert-manager", "metrics-server", "csi-driver-nfs" ->
-                        assertThat(lifecycle).isSameAs(ComponentLifecycle.STANDARD);
+                case "metrics-server" -> assertThat(lifecycle.uninstallTargets()).hasSize(1);
+                case "cert-manager" -> assertThat(lifecycle).isInstanceOf(CertManagerLifecycle.class);
+                case "csi-driver-nfs" -> assertThat(lifecycle).isInstanceOf(CsiNfsLifecycle.class);
                 default -> throw new AssertionError("未核对新组件的生命周期：" + code);
             }
         }
@@ -1370,14 +1727,8 @@ class ComponentInstallControllerTest {
         HelmRunner helm = mock(HelmRunner.class);
         ComponentInstallRequestDTO req = longhornRequest("UNINSTALL", Map.of("confirmRelease", LonghornPlan.RELEASE));
         try (KubernetesApiFixture api = new KubernetesApiFixture()) {
-            Map<String, String> labels = Map.of("platform.coding/cluster", "c1",
-                    "platform.coding/component", "longhorn", "platform.coding/managed", "true");
-            api.get("/api/v1/namespaces/longhorn-system/secrets",
-                    Map.of("items", List.of(Map.of("metadata", Map.of("labels", labels)))));
-            for (String path : List.of("/apis/storage.k8s.io/v1/storageclasses", "/api/v1/persistentvolumeclaims",
-                    "/api/v1/persistentvolumes", "/apis/storage.k8s.io/v1/volumeattachments")) {
-                api.get(path, Map.of("items", List.of()));
-            }
+            prepareLonghornUninstall(api, false);
+            confirmUninstall(controller(helm, api.client), req);
             api.get("/apis/apiextensions.k8s.io/v1/customresourcedefinitions/"
                     + "volumesnapshotcontents.snapshot.storage.k8s.io", new CustomResourceDefinition());
             Map<String, Object> snapshot = Map.of("metadata", Map.of("name", "retained-snapshot"),
@@ -1392,7 +1743,7 @@ class ComponentInstallControllerTest {
         }
     }
 
-    private static ComponentInstallRequestDTO longhornRequest(String action, Map<String, Object> values) {
+    static ComponentInstallRequestDTO longhornRequest(String action, Map<String, Object> values) {
         ComponentInstallRequestDTO request = request(null, LonghornPlan.RELEASE);
         request.setAction(action);
         request.setComponentCode("longhorn");
@@ -1404,7 +1755,7 @@ class ComponentInstallControllerTest {
         return request;
     }
 
-    private static HelmRunner successfulHelm() {
+    static HelmRunner successfulHelm() {
         HelmRunner helm = mock(HelmRunner.class);
         HelmResult ok = new HelmResult(true, 0, "");
         when(helm.renderComponent(anyString(), any(), any(), anyString(), anyString(), ArgumentMatchers.anyBoolean()))

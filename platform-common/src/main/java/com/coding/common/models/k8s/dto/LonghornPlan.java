@@ -25,6 +25,9 @@ public record LonghornPlan(
     public static final String RELEASE = "platform-longhorn";
     public static final String NS = "longhorn-system";
     public static final String VERSION = "1.12.2";
+    /** 两侧都只接受平台保留的 Longhorn 发布。 */
+    public static final ComponentUninstallTarget UNINSTALL_TARGET =
+            new ComponentUninstallTarget(NS, RELEASE, "longhorn", VERSION);
     public static final String LABEL = "platform.coding/longhorn";
     public static final String PROBE_IMAGE = "docker.io/library/busybox:1.37.0";
 

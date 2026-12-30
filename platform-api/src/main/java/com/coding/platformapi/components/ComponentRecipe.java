@@ -1,6 +1,11 @@
 package com.coding.platformapi.components;
 
+import com.coding.common.models.k8s.dto.ComponentAction;
+
+import java.util.Collections;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 某画像下一条组件的安装方式。
@@ -24,11 +29,51 @@ import java.util.List;
  *                          editableValues 的「路径 → 标量」模型表达不了，故按表单参数单独传。
  * @param harborRegistry    Harbor 的安装参数：暴露方式 + 访问地址 + 端口。暴露方式决定
  *                          Service/HTTPRoute 的形态与 {@code externalURL}（见 {@code applyHarborValues}）。
+ * @param supportedActions  该画像的配方支持的操作，提交时仍需核对权限和组件实际状态
  */
 public record ComponentRecipe(String profile, List<ReleaseSpec> releases, List<String> requires,
                               boolean platformAlerting, boolean thanosRemoteWrite, boolean thanosInstall,
                               boolean calicoNetwork, String thanosReceiveDefault, boolean tektonProfile,
-                              OtelRecipe otel, boolean seaweedStorage, boolean harborRegistry) {
+                              OtelRecipe otel, boolean seaweedStorage, boolean harborRegistry,
+                              Set<ComponentAction> supportedActions) {
+
+    /** 普通配方保留编辑兼容操作，复用和卸载必须在目录中单独声明。 */
+    static final Set<ComponentAction> STANDARD_ACTIONS =
+            Set.of(ComponentAction.INSTALL, ComponentAction.UPGRADE, ComponentAction.EDIT);
+
+    /** 已实现卸载保护的普通 Chart 仍可编辑，Longhorn 和 GPU 保持各自的动作范围。 */
+    static final Set<ComponentAction> UNINSTALL_ACTIONS =
+            Set.of(ComponentAction.INSTALL, ComponentAction.UPGRADE, ComponentAction.EDIT, ComponentAction.UNINSTALL);
+
+    public ComponentRecipe {
+        // 配方由所有请求共享，防止调用方修改集合，状态接口按枚举声明顺序返回操作。
+        supportedActions = supportedActions.isEmpty() ? Set.of()
+                : Collections.unmodifiableSet(EnumSet.copyOf(supportedActions));
+    }
+
+    /** 只为目录明确选定的画像追加卸载，保留该配方的发布、依赖、表单和全部既有动作。 */
+    ComponentRecipe withUninstall() {
+        EnumSet<ComponentAction> actions = EnumSet.copyOf(supportedActions);
+        actions.add(ComponentAction.UNINSTALL);
+        return new ComponentRecipe(profile, releases, requires, platformAlerting, thanosRemoteWrite, thanosInstall,
+                calicoNetwork, thanosReceiveDefault, tektonProfile, otel, seaweedStorage, harborRegistry, actions);
+    }
+
+    /** 不带专项表单的配方可按画像单独指定操作范围。 */
+    public ComponentRecipe(String profile, List<ReleaseSpec> releases, List<String> requires,
+                           Set<ComponentAction> supportedActions) {
+        this(profile, releases, requires, false, false, false, false, null, false, null, false, false,
+                supportedActions);
+    }
+
+    /** 未单独指定操作范围的表单配方只支持普通安装、升级和兼容编辑。 */
+    public ComponentRecipe(String profile, List<ReleaseSpec> releases, List<String> requires,
+                           boolean platformAlerting, boolean thanosRemoteWrite, boolean thanosInstall,
+                           boolean calicoNetwork, String thanosReceiveDefault, boolean tektonProfile,
+                           OtelRecipe otel, boolean seaweedStorage, boolean harborRegistry) {
+        this(profile, releases, requires, platformAlerting, thanosRemoteWrite, thanosInstall, calicoNetwork,
+                thanosReceiveDefault, tektonProfile, otel, seaweedStorage, harborRegistry, STANDARD_ACTIONS);
+    }
 
     /** 保留 11 参形态（不含 harborRegistry）：现有调用点不必改动 */
     public ComponentRecipe(String profile, List<ReleaseSpec> releases, List<String> requires,

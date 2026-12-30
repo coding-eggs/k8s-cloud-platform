@@ -4,10 +4,11 @@ import com.coding.common.components.jwt.ComponentAuthorization;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.exception.FailureDiagnostics;
+import com.coding.common.models.k8s.dto.ComponentAction;
 import com.coding.common.models.k8s.dto.ComponentInstallRequestDTO;
 import com.coding.common.models.k8s.dto.ComponentInstallResultDTO;
 import com.coding.common.models.k8s.dto.ComponentInstallResultDTO.ReleaseStatusDTO;
-import com.coding.common.models.k8s.dto.LonghornPlan;
+import com.coding.common.models.k8s.dto.ComponentUninstallCheck;
 import com.coding.common.models.k8s.dto.ReleaseInstallSpecDTO;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8sserver.components.ChartImageOverlay;
@@ -53,6 +54,8 @@ public final class ComponentReleaseInstaller {
     private static final String SUCCESS = "SUCCESS";
     private static final String FAILED = "FAILED";
     private static final String SKIPPED = "SKIPPED";
+    private static final Set<ComponentAction> RELEASE_ACTIONS = Set.of(
+            ComponentAction.INSTALL, ComponentAction.UPGRADE, ComponentAction.EDIT, ComponentAction.UNINSTALL);
 
     private final HelmRunner helm;
     private final ManifestApplier manifests;
@@ -91,7 +94,16 @@ public final class ComponentReleaseInstaller {
         if (releases == null || releases.isEmpty()) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "没有要安装的 release");
         }
-        // 按固定 Chart、版本和命名空间核对 Longhorn，阻止其他组件借用卸载操作。
+        // API 已补齐缺省动作，REUSE 只在 API 记账。执行面拒绝缺失或未知动作，避免落入安装分支。
+        ComponentAction action = request.actionType();
+        if (action == null || !RELEASE_ACTIONS.contains(action)) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, "该组件不支持此操作");
+        }
+        if (action == ComponentAction.UNINSTALL) {
+            // 卸载走独立的完整批次校验，不加载 Chart、准备安装参数或触发安装后联动。
+            return uninstaller(request).execute(request);
+        }
+        // 核对安装和升级使用的固定 Longhorn 标识。
         boolean adminOnly = LonghornLifecycle.matches(request);
         // 所有组件都要检查保留的 GPU 标识，防止更换组件编码绕过专用校验。
         GpuOperatorLifecycle.checkIdentity(request);
@@ -120,11 +132,6 @@ public final class ComponentReleaseInstaller {
                 return skippedResult(statuses, releases.subList(index, releases.size()), failure);
             }
 
-            // Longhorn 卸载只允许单条发布，无需加载 Chart 或生成 values。
-            if (adminOnly && "UNINSTALL".equals(request.getAction())) {
-                // 先由专用生命周期确认资源未被占用，再尝试删除固定发布。
-                return uninstall(request, spec, kubeconfig, lifecycle);
-            }
             Optional<PreparedRelease> prepared;
             try {
                 // 先判断是否需要首次引导，再按组件配置和镜像来源准备 Chart 参数。
@@ -183,26 +190,22 @@ public final class ComponentReleaseInstaller {
         return result(false, first + " 未执行（" + reason + "），已停止后续操作", completed);
     }
 
-    /** 卸载前仍由 Longhorn 校验资源归属、卸载确认和存储占用。 */
-    private ComponentInstallResultDTO uninstall(ComponentInstallRequestDTO request, ReleaseInstallSpecDTO spec,
-                                               String kubeconfig, ComponentLifecycle lifecycle) {
-        List<ReleaseStatusDTO> statuses = new ArrayList<>();
-        try {
-            // 构造生命周期时核对现有 release 归属与本次卸载确认。
-            ManagedRelease managed = lifecycle.openRelease(request);
-            // 批次身份校验已将卸载限制为单条固定发布，存储检查通过后才调用 Helm。
-            HelmResult removed = managed.uninstall(
-                    () -> helm.uninstall(kubeconfig, LonghornPlan.RELEASE, LonghornPlan.NS));
-            // 失败时批次和明细使用同一安全提示，保留原有的成功明细。
-            String message = removed.ok() ? removed.output() : removed.failureMessage("组件卸载失败");
-            statuses.add(status(spec, removed.ok() ? SUCCESS : FAILED, message));
-            return result(removed.ok(), removed.ok() ? null : message, statuses);
-        } catch (Exception failure) {
-            // 卸载被业务检查拒绝时保留原因，其他异常只在明细和批次中显示通用提示。
-            String message = failureMessage(failure, "组件卸载失败，请核对发布状态");
-            statuses.add(status(spec, FAILED, message));
-            return result(false, message, statuses);
-        }
+    /**
+     * 只读预检本批卸载请求。
+     *
+     * @param request 已通过集群访问校验的固定发布清单
+     * @return 可供确认的资源版本或阻断原因
+     */
+    public ComponentUninstallCheck uninstallPreflight(ComponentInstallRequestDTO request) {
+        return uninstaller(request).inspect(request);
+    }
+
+    /** 预检与执行复用同一份注册表。标准生命周期没有可卸载目标。 */
+    private ComponentUninstaller uninstaller(ComponentInstallRequestDTO request) {
+        String code = request.getComponentCode();
+        ComponentLifecycle lifecycle = code == null ? ComponentLifecycle.STANDARD
+                : lifecycles.getOrDefault(code, ComponentLifecycle.STANDARD);
+        return new ComponentUninstaller(helm, clientFactory, authorization, lifecycle);
     }
 
     /** 业务拒绝保留可操作的原因。其他故障仅记录定位信息，不把原异常写进发布历史。 */
@@ -271,7 +274,8 @@ public final class ComponentReleaseInstaller {
         Path chartDir = release.chartDir();
         Path valuesFile = release.valuesFile();
         // 编辑和升级按已有 release 渲染，模板预检失败时不触碰集群。
-        boolean upgrade = "UPGRADE".equals(request.getAction()) || "EDIT".equals(request.getAction());
+        ComponentAction action = request.actionType();
+        boolean upgrade = action == ComponentAction.UPGRADE || action == ComponentAction.EDIT;
         HelmResult rendered = helm.renderComponent(kubeconfig, chartDir, valuesFile, name, namespace, upgrade);
         if (!rendered.ok()) {
             return status(spec, FAILED, rendered.failureMessage("预检失败"));
@@ -314,7 +318,7 @@ public final class ComponentReleaseInstaller {
     }
 
     /** 相同 release 名可在配方中出现多次，每次独立回报当前版本及结果。 */
-    private static ReleaseStatusDTO status(ReleaseInstallSpecDTO spec, String state, String message) {
+    static ReleaseStatusDTO status(ReleaseInstallSpecDTO spec, String state, String message) {
         ReleaseStatusDTO status = new ReleaseStatusDTO();
         status.setReleaseName(spec.getReleaseName());
         status.setChartVersion(spec.getChartVersion());
@@ -323,7 +327,7 @@ public final class ComponentReleaseInstaller {
         return status;
     }
 
-    private static ComponentInstallResultDTO result(boolean success, String message, List<ReleaseStatusDTO> statuses) {
+    static ComponentInstallResultDTO result(boolean success, String message, List<ReleaseStatusDTO> statuses) {
         ComponentInstallResultDTO out = new ComponentInstallResultDTO();
         out.setSuccess(success);
         out.setMessage(message);

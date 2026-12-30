@@ -3,6 +3,7 @@ package com.coding.platformapi.components.install;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.CalicoHostEndpointStatusDTO;
+import com.coding.common.models.k8s.dto.ComponentAction;
 import com.coding.common.models.k8s.dto.ReleaseInstallSpecDTO;
 import com.coding.platformapi.components.ReleaseSpec;
 import com.coding.platformapi.k8s.K8sComponentClient;
@@ -114,12 +115,12 @@ public final class CalicoInstallHandler implements ComponentInstallHandler {
     }
 
     /** 在启动异步升级前提示过期或只读配置，实际写入仍由 k8s-server 校验资源版本。 */
-    private void validateCalicoHostEndpoint(String clusterId, String action, CalicoInstallRequest calico) {
-        if ("INSTALL".equals(action)) {
+    private void validateCalicoHostEndpoint(String clusterId, ComponentAction action, CalicoInstallRequest calico) {
+        if (action == ComponentAction.INSTALL) {
             calico.setHostEndpointResourceVersion(null);
             return;
         }
-        if (!"UPGRADE".equals(action) || isBlank(calico.getHostEndpointResourceVersion())) {
+        if (action != ComponentAction.UPGRADE || isBlank(calico.getHostEndpointResourceVersion())) {
             throw new CloudPlatformException(EnumResponseType.ERROR,
                     "修改 HostEndpoint 需要当前配置版本，请重新探测 Calico 后再提交");
         }

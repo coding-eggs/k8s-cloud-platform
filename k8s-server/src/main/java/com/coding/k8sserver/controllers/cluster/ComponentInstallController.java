@@ -2,6 +2,7 @@ package com.coding.k8sserver.controllers.cluster;
 
 import com.coding.common.models.k8s.dto.CalicoHostEndpointStatusDTO;
 import com.coding.common.models.k8s.dto.ComponentInstallRequestDTO;
+import com.coding.common.models.k8s.dto.ComponentUninstallCheck;
 import com.coding.common.models.k8s.dto.ComponentInstallResultDTO;
 import com.coding.common.models.k8s.dto.ExternalGatewayRequestDTO;
 import com.coding.common.models.k8s.dto.HarborExternalSecretsRequestDTO;
@@ -108,14 +109,28 @@ public class ComponentInstallController implements AccessBoundaryAware {
     }
 
     /**
+     * 只读核对本次卸载涉及的发布、归属和业务占用。
+     *
+     * @param request API 根据配方构造的卸载目标
+     * @return 不含资源原文的版本摘要或阻断原因
+     */
+    @PostMapping("/uninstall/preflight")
+    @Operation(summary = "只读预检组件卸载归属、占用和版本")
+    public ResponseData<ComponentUninstallCheck> uninstallPreflight(@RequestBody ComponentInstallRequestDTO request) {
+        accessResolver.assertClusterAccess(request.getClusterId());
+        // 平台管理员和发布身份仍由执行面复核，预检不执行 Helm。
+        return new ResponseData<>(installer.uninstallPreflight(request));
+    }
+
+    /**
      * 校验集群访问范围，按请求顺序执行组件发布。
      *
      * @param request 目标集群、组件操作及有序发布列表
      * @return 整批执行结果和逐条明细，权限复核失败时保留未执行的发布
      */
     @PostMapping("/apply")
-    @Operation(summary = "安装/升级组件（helm upgrade --install）",
-            description = "先 helm template 硬预检，再执行；每个 release 独立回报成功/失败")
+    @Operation(summary = "安装、升级或卸载集群组件",
+            description = "按指定动作逐条执行并返回发布结果。仅卸载已开放组件的固定发布，执行前复核归属和业务占用")
     public ResponseData<ComponentInstallResultDTO> apply(@RequestBody ComponentInstallRequestDTO request) {
         // 先核对集群访问范围，通过后安装器才可读取管理凭据并逐条复核操作权限。
         accessResolver.assertClusterAccess(request.getClusterId());

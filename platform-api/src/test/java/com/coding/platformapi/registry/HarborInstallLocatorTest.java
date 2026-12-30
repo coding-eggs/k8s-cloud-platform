@@ -38,6 +38,19 @@ class HarborInstallLocatorTest {
     }
 
     @Test
+    void removedRegistryIsNotActiveEvenWhenTheLastRecordContainsItsAddress() {
+        when(provisioning.enabledClusters()).thenReturn(List.of(cluster("c1", "主集群")));
+        PlatformComponentOperation removed = op("{\"__platform\":{\"harbor\":{\"host\":\"harbor.test\"}}}");
+        removed.setAction("UNINSTALL");
+        when(operations.selectLatestSuccess("c1", "harbor")).thenReturn(removed);
+
+        assertThat(locator.all()).isEmpty();
+        assertThat(locator.currentAccess("c1")).isNull();
+        // 历史地址仍可定位待清理资源。
+        assertThat(locator.access("c1").host()).isEqualTo("harbor.test");
+    }
+
+    @Test
     void managedHostsRequireLiveHealthAndExternalRegistriesStayAvailable() {
         when(provisioning.enabledClusters()).thenReturn(List.of(cluster("c1", "主集群")));
         when(operations.selectLatestSuccess("c1", "harbor"))

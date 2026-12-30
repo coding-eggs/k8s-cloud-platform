@@ -2,11 +2,14 @@ package com.coding.k8sserver.components.install;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.k8s.dto.ComponentInstallRequestDTO;
+import com.coding.common.models.k8s.dto.ComponentUninstallTarget;
 import com.coding.common.models.k8s.dto.ReleaseInstallSpecDTO;
 import com.coding.k8sserver.helm.HelmResult;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 
@@ -42,11 +45,32 @@ public interface ComponentLifecycle {
     /**
      * 逐条复核权限后，按需创建拥有独立节点管理和验收逻辑的发布对象。
      *
-     * @param request 当前安装或卸载请求
+     * @param request 当前安装或升级请求
      * @return 专用发布对象，使用通用参数和就绪检查时返回 null
      */
     default ManagedRelease openRelease(ComponentInstallRequestDTO request) {
         return null;
+    }
+
+    /**
+     * 声明本组件允许删除的完整 Helm 发布清单，顺序即卸载顺序。
+     *
+     * @return 未实现卸载保护的组件默认返回空列表
+     */
+    default List<ComponentUninstallTarget> uninstallTargets() {
+        return List.of();
+    }
+
+    /**
+     * 为一个已经核对过的固定发布创建只属于本次请求的卸载对象。
+     *
+     * @param request 已核对组件和发布清单的请求
+     * @param target 执行面本地定义的目标
+     * @return 具备现场检查和补偿能力的卸载对象
+     * @throws IllegalStateException 未提供组件专用保护
+     */
+    default ManagedUninstall openUninstall(ComponentInstallRequestDTO request, ComponentUninstallTarget target) {
+        throw new IllegalStateException("缺少组件卸载保护");
     }
 
     /**
@@ -100,13 +124,51 @@ public interface ComponentLifecycle {
          * @return Helm 安装结果
          */
         HelmResult install(Supplier<HelmResult> helm);
+    }
+
+    /** 每次预检和执行都创建新的对象，预检只能读取资源，不能改变集群状态。 */
+    interface ManagedUninstall {
+        /**
+         * 只读核对发布归属及业务占用，任何不确定的条件都必须阻断。
+         *
+         * @return 可以用于并发比较的资源版本摘要
+         * @throws CloudPlatformException 归属、占用或资源版本未通过检查
+         */
+        String revision();
 
         /**
-         * 完成存储占用及卸载确认检查后执行卸载。
+         * 组件卸载钩子的等待时限，仅用于本次发布。
+         *
+         * @return 组件要求的 Helm 等待时长，零表示沿用普通卸载参数
+         */
+        default Duration hookTimeout() {
+            return Duration.ZERO;
+        }
+
+        /**
+         * 复核占用和归属后执行卸载，必要时补偿本次写入。
          *
          * @param helm 延迟执行的卸载操作
          * @return Helm 卸载结果
          */
         HelmResult uninstall(Supplier<HelmResult> helm);
+
+        /**
+         * 在管理员和连接复核后、启动 Helm 前执行必须由在线控制器完成的清理。
+         *
+         * @param recheck 多步清理中再次写入前的管理员和连接复核
+         * @return 是否已执行清理，执行后公共流程须再次复核管理员和连接
+         * @throws CloudPlatformException 无法确认清理已完成，此时保留控制器并停止 Helm
+         */
+        default boolean prepareRemoval(Runnable recheck) {
+            return false;
+        }
+
+        /**
+         * 读取本次卸载后的清理或补偿提示，卸载抛出异常时也可读取。
+         *
+         * @return 需人工核查的事项，无需核查时返回 null
+         */
+        String uninstallWarning();
     }
 }

@@ -4,6 +4,8 @@ import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.k8s.dto.ComponentInstallRequestDTO;
+import com.coding.common.models.k8s.dto.ComponentReleases;
+import com.coding.common.models.k8s.dto.ComponentUninstallTarget;
 import com.coding.common.models.k8s.dto.OtelEsSecretRequestDTO;
 import com.coding.common.models.k8s.dto.OtelServiceMonitorRequestDTO;
 import com.coding.common.models.k8s.dto.OtelTelemetryRequestDTO;
@@ -37,6 +39,18 @@ import static com.coding.k8sserver.components.install.InstallSecrets.rollSecretC
 public final class OtelLifecycle implements ComponentLifecycle {
 
     private final KubernetesClientFactory clientFactory;
+
+    @Override
+    public List<ComponentUninstallTarget> uninstallTargets() {
+        return List.of(ComponentReleases.OTEL);
+    }
+
+    @Override
+    public ManagedUninstall openUninstall(ComponentInstallRequestDTO request, ComponentUninstallTarget target) {
+        // 管理集群的配方还包含共享 Tempo，执行面也必须独立核实是业务集群。
+        return new ConditionalUninstall(clientFactory, request, target, "opentelemetry-operator", true,
+                OtelUninstall::check);
+    }
 
     @Override
     public boolean isBootstrap(ComponentInstallRequestDTO request, ReleaseInstallSpecDTO release) {

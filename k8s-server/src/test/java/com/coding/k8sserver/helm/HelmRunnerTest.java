@@ -441,6 +441,16 @@ class HelmRunnerTest {
         }
     }
 
+    /** 普通 Chart 卸载仍使用原有参数，不继承组件专用的卸载超时。 */
+    @Test
+    void regularChartKeepsItsOriginalUninstallArguments() throws Exception {
+        Path log = tmp.resolve("uninstall.log");
+        HelmResult result = runner(log, 0).uninstall("test-config", "demo", "demo-ns");
+        assertThat(result.ok()).isTrue();
+        assertThat(Files.readAllLines(log)).startsWith("uninstall", "demo", "--namespace", "demo-ns", "--kubeconfig")
+                .doesNotContain("--timeout", "--no-hooks");
+    }
+
     /** 进程无法启动也要清理配置文件，失败结果和日志不能携带可执行文件路径及参数。 */
     @Test
     @ExtendWith(OutputCaptureExtension.class)

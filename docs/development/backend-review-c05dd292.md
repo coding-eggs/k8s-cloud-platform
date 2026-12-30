@@ -2,7 +2,7 @@
 
 基线为 `c05dd292`，沿用[首次审查](backend-review.md)的检查口径，并按[项目规范](../../AGENTS.md)和[审查清单](../standards/review.md)补查分层、异常、契约标签及接口文档。首次报告和 CSV 保留原始数据。
 
-**当前进度**　01–06、08–10 已整改，07 按启动初始化例外保留，11–14 继续暂缓表结构调整。[R01 专项清单](backend-review-r01.md)已处理 R01-01 至 R01-29，其中 [R01-05 与 R01-27 合并为中间件重构专项](backend-review-middleware.md)。[两项 GPU 场景测试](backend-review-r01.md#测试场景)保留原结构，[27 项独立风险](backend-review-r01.md#独立风险)已修复。R02、R03 保留现状，[R04 空 catch](#r04-空-catch-复核)、[R05 审计异常](#r05-审计异常)和 [R06 流水线清理事务](#r06-流水线清理事务)已复核并整改，R07–R09 保留基线统计，[R10 客户端列表查询](#r10-客户端列表查询)已整改。[R11 至 R17](#r11-至-r17-生产代码复审) 已登记，[R11 业务异常消息](backend-review-r11.md)、[R12 异常日志脱敏](backend-review-r12.md)、[R13 客户端删除事务](#r13-oauth-客户端删除事务)、[R14 参数绑定错误提示](#r14-参数绑定错误提示)和 [R15 虚拟线程并发限制](#r15-虚拟线程并发限制)已整改，[R16 后端生产注释](#r16-复杂调用与嵌套调用注释)已复核并补充，R16-F01 至 R16-F04 已单独修复，R17 另开会话处理。编号固定，结论和复测结果记入对应讨论清单。优先级表示建议讨论顺序，与手册条款等级分开。不同项可能命中同一位置，不汇总为违规总数。
+**当前进度**　01–06、08–10 已整改，07 按启动初始化例外保留，11–14 继续暂缓表结构调整。[R01 专项清单](backend-review-r01.md)已处理 R01-01 至 R01-29，其中 [R01-05 与 R01-27 合并为中间件重构专项](backend-review-middleware.md)。[两项 GPU 场景测试](backend-review-r01.md#测试场景)保留原结构，[27 项独立风险](backend-review-r01.md#独立风险)已修复。R02、R03 保留现状，[R04 空 catch](#r04-空-catch-复核)、[R05 审计异常](#r05-审计异常)和 [R06 流水线清理事务](#r06-流水线清理事务)已复核并整改，R07–R09 保留基线统计，[R10 客户端列表查询](#r10-客户端列表查询)已整改。[R11 至 R17](#r11-至-r17-生产代码复审) 已登记，[R11 业务异常消息](backend-review-r11.md)、[R12 异常日志脱敏](backend-review-r12.md)、[R13 客户端删除事务](#r13-oauth-客户端删除事务)、[R14 参数绑定错误提示](#r14-参数绑定错误提示)和 [R15 虚拟线程并发限制](#r15-虚拟线程并发限制)已整改，[R16 后端生产注释](#r16-复杂调用与嵌套调用注释)已复核并补充，R16-F01 至 R16-F04 已单独修复，[R17 集群组件卸载](backend-review-r17.md)已完成 R17-01 至 R17-06，其中 [R17-06](backend-review-r17.md#r17-06-其他组件逐项评估) 分五项接入条件卸载。编号固定，结论和复测结果记入对应讨论清单。优先级表示建议讨论顺序，与手册条款等级分开。不同项可能命中同一位置，不汇总为违规总数。
 
 ## 01–02 请求异常与响应安全
 
@@ -163,7 +163,7 @@ API 与 AUTH 共用 [AuditAspect](../../platform-common/src/main/java/com/coding
 | [R14](#r14-参数绑定错误提示) | P2 | 基线两个异常处理器，复核覆盖 API、AUTH 和 k8s-server | 已统一字段提示和默认文案。缺少必填请求参数、查询或路径参数类型不匹配统一返回 HTTP 400 和业务码 1005 |
 | [R15](#r15-虚拟线程并发限制) | P2 | API 的组件安装、源码预览和镜像查询 | 已分别限制并发，补齐查询取消、超时后缓存和安装停机处理 |
 | [R16](#r16-复杂调用与嵌套调用注释) | P3 | 七个后端模块 | 已复核 1,828 处候选，补充或修正 283 个生产文件的注释，R16-F01 至 R16-F04 已修复 |
-| [R17](#r17-集群组件卸载) | 独立专项 | 集群组件 | 复审结束后另开会话，当前保留 Longhorn 的卸载保护 |
+| [R17](#r17-集群组件卸载) | 独立专项 | 集群组件 | [R17-01](backend-review-r17.md#r17-01-修复现有操作风险) 三项风险已整改，[R17-02](backend-review-r17.md#r17-02-操作类型与配方能力) 已统一操作类型和配方能力，[R17-03](backend-review-r17.md#r17-03-公共卸载流程) 已接入公共卸载流程，[R17-04](backend-review-r17.md#r17-04-longhorn-接入) 已完成存储保护和失败补偿，[R17-05](backend-review-r17.md#r17-05-metrics-server-试点) 新增 metrics-server 卸载，[R17-06](backend-review-r17.md#r17-06-其他组件逐项评估) 新增五个组件的条件卸载 |
 
 ### R11 业务异常消息
 
@@ -203,17 +203,17 @@ JDK 21 语法树按直接传入 `getMessage()` 的日志调用计数，包含跨
 
 | 场景 | 配置项 | 默认值与范围 |
 |---|---|---|
-| [组件安装](../../platform-api/src/main/java/com/coding/platformapi/services/ComponentInstallService.java#L216) | `platform.components.install.max-concurrent` | 4 个，跨集群共享，满额立即提示稍后重试 |
+| [组件安装](../../platform-api/src/main/java/com/coding/platformapi/services/ComponentInstallService.java#L267) | `platform.components.install.max-concurrent` | 4 个，跨集群共享，满额立即提示稍后重试 |
 | [流水线源码预览](../../platform-api/src/main/java/com/coding/platformapi/services/SourcePreviewService.java#L255) | `platform.pipeline.preview.max-concurrent`、`platform.pipeline.preview.max-per-request` | 实例共 16 个节点，单次请求最多 4 个，取两者较小值 |
 | 源码预览整批等待 | `platform.pipeline.preview.batch-timeout-ms` | 30,000 毫秒，包含排队和查询。原 `platform.pipeline.preview.timeout-ms` 仍控制单条 JGit 命令 |
 | [镜像补全](../../platform-api/src/main/java/com/coding/platformapi/services/RegistryService.java#L208)和[应用版本提示](../../platform-api/src/main/java/com/coding/platformapi/services/AppImageUpdates.java#L68) | `platform.registry.suggest.max-concurrent`、`platform.registry.suggest.timeout-ms` | 实例共 16 个查询，每批 3,000 毫秒。补全的来源读取、排队和 Harbor 预检共用这段时间 |
 
-- **安装**　在 OTel 建桶和写入 `PENDING` 之前取得名额。准备、入库或投递失败时由请求线程释放，投递成功后由工作线程在退出时释放。保留同集群同组件的数据库互斥、两次权限复核和失败记账。GPU 的 `REUSE` 只写复用记录，不占用后台名额。[停机](../../platform-api/src/main/java/com/coding/platformapi/services/ComponentInstallService.java#L236)时停止接收新安装，允许已受理的请求完成投递，最多等待 10 秒，不强行中断已经下发的 Helm 操作。仍由[原有超时检查](../../platform-api/src/main/java/com/coding/platformapi/services/ComponentInstallService.java#L854)处理长期没有结果的记录。
+- **安装**　在 OTel 建桶和写入 `PENDING` 之前取得名额。准备、入库或投递失败时由请求线程释放，投递成功后由工作线程在退出时释放。保留同集群同组件的数据库互斥、两次权限复核和失败记账。GPU 的 `REUSE` 只写复用记录，不占用后台名额。[停机](../../platform-api/src/main/java/com/coding/platformapi/services/ComponentInstallService.java#L287)时停止接收新安装，允许已受理的请求完成投递，最多等待 10 秒，不强行中断已经下发的 Helm 操作。仍由[原有超时检查](../../platform-api/src/main/java/com/coding/platformapi/services/ComponentInstallService.java#L1006)处理长期没有结果的记录。
 - **源码**　每批按需读取一次最近 20 次成功运行，逐节点匹配基线。仍校验连接和租户，按画布顺序返回。超时前没有确认提交的节点返回错误，已确认的 SHA 保留，未完成的基线或变更信息通过警告说明。分支列表、历史运行的差异和单文件补丁接口保持原有处理。
 - **镜像**　先调度不同端点，避免多个项目同时等待同一个慢 Harbor 的预检。按连接名合并候选，保留已完成的结果。[在途查询](../../platform-api/src/main/java/com/coding/platformapi/registry/RegistrySuggestExecutor.java#L108)仅在租户、当前有效授权和业务键都相同时合并，等待方超时不取消发起方。应用提示遇到普通仓库错误，仍按可见凭据顺序尝试最多三条连接。确认没有更新或普通查询失败时，空结果保留两分钟。超时、中断和未获名额的任务不写空结果。Redis 批量读写仍使用原有客户端超时。
 - **取消**　源码和镜像分别使用[查询执行器](../../platform-api/src/main/java/com/coding/platformapi/outbound/BoundedQueryExecutor.java#L54)，两者不争用名额。超时、中断或停机后停止领取新任务。调用方无需等待忽略中断的客户端退出，工作线程在底层调用实际返回后归还名额。
 
-**回归范围**　修改前分组验证，去重后共 12 个失败或报错的用例。补充验证覆盖[迟到的返回值和名额释放](../../platform-api/src/test/java/com/coding/platformapi/outbound/BoundedQueryExecutorTest.java)、[源码基线和固定提交](../../platform-api/src/test/java/com/coding/platformapi/services/SourcePreviewConcurrencyTest.java)、[同端点预检和来源超时](../../platform-api/src/test/java/com/coding/platformapi/services/RegistryServiceTest.java#L622)、[跨身份隔离与空结果缓存](../../platform-api/src/test/java/com/coding/platformapi/services/AppImageUpdatesTest.java)以及[安装容量、失败重试和停机](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L4716)。使用本地测试依赖模拟慢查询，未对部署环境进行多副本压测。
+**回归范围**　修改前分组验证，去重后共 12 个失败或报错的用例。补充验证覆盖[迟到的返回值和名额释放](../../platform-api/src/test/java/com/coding/platformapi/outbound/BoundedQueryExecutorTest.java)、[源码基线和固定提交](../../platform-api/src/test/java/com/coding/platformapi/services/SourcePreviewConcurrencyTest.java)、[同端点预检和来源超时](../../platform-api/src/test/java/com/coding/platformapi/services/RegistryServiceTest.java#L622)、[跨身份隔离与空结果缓存](../../platform-api/src/test/java/com/coding/platformapi/services/AppImageUpdatesTest.java)以及[安装容量、失败重试和停机](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L5415)。使用本地测试依赖模拟慢查询，未对部署环境进行多副本压测。
 
 **结构复核**　使用 JDK 21 语法树核对本次涉及的 42 个生产方法和构造器，控制结构最多嵌套两层。[单节点解析](../../platform-api/src/main/java/com/coding/platformapi/services/SourcePreviewService.java#L486)在 R15 复核时共 83 行。为方便核对临时仓库的创建、差异计算失败后的降级和 `finally` 清理，保留在同一个方法中。
 
@@ -231,7 +231,7 @@ JDK 21 语法树按直接传入 `getMessage()` 的日志调用计数，包含跨
 |---|---:|---:|---:|---:|---:|---:|---|
 | platform-api | 532 | 1,002 | 843 | 130 | 1,151 | 37 | [应用线上状态](../../platform-api/src/main/java/com/coding/platformapi/services/AppReleaseService.java#L1470)、组件与中间件、流水线重试、授权与事务 |
 | k8s-server | 237 | 424 | 288 | 90 | 441 | 43 | [Helm 就绪检查与回滚](../../k8s-server/src/main/java/com/coding/k8sserver/helm/HelmRunner.java#L326)、资源归属、证书授权、[运行归档](../../k8s-server/src/main/java/com/coding/k8sserver/pipeline/PipelineArchiveService.java#L107) |
-| k8s-core | 145 | 351 | 163 | 45 | 258 | 27 | [集群凭据](../../k8s-core/src/main/java/com/coding/k8score/factory/KubernetesClientFactory.java#L220)、资源转换与合并、工作负载历史、快照清理 |
+| k8s-core | 145 | 351 | 163 | 45 | 258 | 27 | [集群凭据](../../k8s-core/src/main/java/com/coding/k8score/factory/KubernetesClientFactory.java#L246)、资源转换与合并、工作负载历史、快照清理 |
 | platform-auth | 43 | 29 | 26 | 7 | 35 | 5 | [客户端密钥重置](../../platform-auth/src/main/java/com/coding/auth/service/ClientAdminService.java#L149)、认证方式、账户与授权确认 |
 | platform-gateway | 15 | 1 | 1 | 1 | 2 | 0 | [权限首次加载](../../platform-gateway/src/main/java/com/coding/gateway/security/PermissionRegistryReloader.java#L76)与[运行中重载](../../platform-gateway/src/main/java/com/coding/gateway/security/PermissionRegistryReloader.java#L94)的失败处理 |
 | platform-common | 406 | 21 | 20 | 10 | 26 | 2 | [缓存回源](../../platform-common/src/main/java/com/coding/common/components/cache/RedisJsonCache.java#L107)、代管授权、审计目标、模型字段说明 |
@@ -240,7 +240,7 @@ JDK 21 语法树按直接传入 `getMessage()` 的日志调用计数，包含跨
 
 - 1,339 处说明紧贴调用语句，另有 [两个单行方法](../../platform-api/src/main/java/com/coding/platformapi/services/AuthorizationInvalidation.java#L52)的声明与调用在同一行，说明放在声明上方。其余 487 处为简单转调、同类字段映射或附近已有足够说明，保留原状。
 - 另查 137 处涉及权限、加锁、回滚等行为的短调用，其中 77 处补充说明。沿调用链还补充了分支、回调和异常处理等说明。新增行注释包含这些位置。修订原注释按位置计数，其中 68 处为 Javadoc。
-- 核对 [Harbor 安装后处理](../../platform-api/src/main/java/com/coding/platformapi/components/install/HarborInstallHandler.java#L179)时确认，公开读配置和租户同步均使用本次安装入口，最终提示按网关、垃圾回收、公开读和租户同步排列。[规范中的旧示例](../standards/java.md#复杂调用与嵌套调用)仍写作沿用历史入口，后续更新示例时以生产实现为准。
+- 核对 [Harbor 安装后处理](../../platform-api/src/main/java/com/coding/platformapi/components/install/HarborInstallHandler.java#L174)时确认，公开读配置和租户同步均使用本次安装入口，最终提示按网关、垃圾回收、公开读和租户同步排列。[规范中的旧示例](../standards/java.md#复杂调用与嵌套调用)仍写作沿用历史入口，后续更新示例时以生产实现为准。
 
 **源码验证**　与本轮修改前逐文件比较，1,046,673 个 Java 词法标记的类型和原文一致，含注解、字符串和文本块。1,479 个文件去除注释后的语法树一致，9,934 处 Javadoc 的声明归属未变。本轮修订的 68 处 Javadoc 均通过文档语法解析。
 
@@ -290,10 +290,9 @@ JDK 21 语法树按直接传入 `getMessage()` 的日志调用计数，包含跨
 
 ### R17 集群组件卸载
 
-- [ ] **组件卸载功能**。本轮后端 Review 完成后另开会话处理。当前保留 [Longhorn 的卸载流程](longhorn.md#卸载)，[其他组件的卸载入口](../../platform-api/src/main/java/com/coding/platformapi/services/ComponentInstallService.java#L327)保持关闭。
-  - 新会话先逐组件核对卸载条件，列出可开放、有条件开放和暂不开放的组件。评估由 [ComponentRecipe](../../platform-api/src/main/java/com/coding/platformapi/components/ComponentRecipe.java) 声明支持的操作，具体名单和实现方案待讨论。
-  - 设计时核对平台管理员权限、安装归属、反向组件依赖和业务资源占用。无法确认安全条件时拒绝卸载。区分组件移除与业务数据删除，明确二次确认、审计、失败恢复及卸载后重装的行为。
-  - 验证权限不足、外部安装、依赖未清、探测失败、卸载失败和成功重装等场景，回归现有 Longhorn 保护逻辑。
+详见[集群组件卸载专项](backend-review-r17.md)。R17-01 已收紧组件动作校验，区分 Longhorn 卸载结果、节点标记清理和删除确认开关补偿结果。[Longhorn](longhorn.md#卸载)、[metrics-server](backend-review-r17.md#r17-05-metrics-server-试点)、cert-manager、Tekton、NFS CSI 支持在两种画像下卸载。OTel 和 Prometheus 仅对业务集群开放。Istio、Calico、GPU Operator、Harbor、SeaweedFS 均不开放。
+
+[R17-02](backend-review-r17.md#r17-02-操作类型与配方能力) 已统一五种操作编码，API 提交校验和页面操作入口按同一份画像配方确定范围。[R17-03](backend-review-r17.md#r17-03-公共卸载流程) 已完成预检、二次确认、并发复核和结果反馈，处理了[五项关联风险](backend-review-r17.md#五项关联风险处理结果)。[R17-04](backend-review-r17.md#r17-04-longhorn-接入) 已修复 Longhorn 的六个直接问题和一个关联问题。[R17-05](backend-review-r17.md#r17-05-metrics-server-试点) 已为 metrics-server 接入归属检查、HPA 依赖保护和公共卸载流程。[R17-06](backend-review-r17.md#r17-06-其他组件逐项评估) 已实现五个组件的条件卸载，检查平台配置、全局使用情况和 CRD 保护。[配方目录及构造方式](backend-review-r17.md#后续优化独立安排)另行优化。
 
 ## 覆盖范围和回归结果
 

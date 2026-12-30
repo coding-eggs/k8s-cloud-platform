@@ -44,7 +44,7 @@ public interface K8sClusterMapper {
     K8sCluster selectByPrimaryKey(@Param("clusterId") String clusterId);
 
     /**
-     * 读取未删除集群的启用状态和连接配置版本。
+     * 读取未删除集群的启用状态、集群画像和连接配置版本，不读取凭据。
      *
      * @param clusterId 集群 ID
      * @return 匹配的记录，未找到时为 {@code null}

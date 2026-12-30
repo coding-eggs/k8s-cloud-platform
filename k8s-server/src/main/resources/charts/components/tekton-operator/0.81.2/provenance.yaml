@@ -7,3 +7,4 @@ fetch_command: helm pull tekton-operator（见 source 仓库）
 note: >-
   基于 Tekton 官方 0.81.2 Helm chart。平台增加 runtimeImagePrefix 和 harbor-images.json，
   将平台仓库中的运行时镜像传给 Operator。TektonConfig 通过 extraObjects 下发。
+  平台在 templates/kubernetes-crds.yaml 的 13 个 CRD 上添加 helm.sh/resource-policy: keep，升级时须保留。

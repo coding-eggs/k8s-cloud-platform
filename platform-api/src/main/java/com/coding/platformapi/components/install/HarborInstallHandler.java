@@ -4,6 +4,7 @@ import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.k8s.GatewayListenerRules;
+import com.coding.common.models.k8s.dto.ComponentAction;
 import com.coding.common.models.k8s.dto.GatewayListenerDTO;
 import com.coding.common.models.k8s.dto.ReleaseInstallSpecDTO;
 import com.coding.common.models.k8s.dto.PersistentVolumeClaimDTO;
@@ -111,7 +112,7 @@ public final class HarborInstallHandler implements ComponentInstallHandler {
             requireHarborRouteDependency(form.request().getClusterId());
         }
         // 新装直连仓库无需访问 Istio。已有安装即使上一次清理失败，重试也要再次核对实际监听。
-        boolean reconcile = form.history().baseline() != null || !"INSTALL".equals(form.action());
+        boolean reconcile = form.history().baseline() != null || form.action() != ComponentAction.INSTALL;
         return new HarborInstall(form.request().getClusterId(), harbor, harborListeners(harbor), reconcile);
     }
 
@@ -375,7 +376,7 @@ public final class HarborInstallHandler implements ComponentInstallHandler {
      */
     @SuppressWarnings("unchecked")
     private static void requireHarborSource(HarborInstallRequest h, Map<String, Object> previousPlatform,
-                                            String action) {
+                                            ComponentAction action) {
         String dbMode = h.getDatabaseMode();
         String redisMode = h.getRedisMode();
         if (!"internal".equals(dbMode) && !"external".equals(dbMode)) {
@@ -386,7 +387,7 @@ public final class HarborInstallHandler implements ComponentInstallHandler {
             throw new CloudPlatformException(EnumResponseType.ERROR,
                     "不支持的 Harbor Redis 来源：" + redisMode + "（internal / external）");
         }
-        boolean install = "INSTALL".equals(action);
+        boolean install = action == ComponentAction.INSTALL;
         boolean paused = Boolean.TRUE.equals(h.getMigrationPaused());
         if (install && paused) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "请通过编辑已安装的 Harbor 暂停应用");
@@ -647,7 +648,7 @@ public final class HarborInstallHandler implements ComponentInstallHandler {
             // 本次成功记录尚未写入，用本次地址和协议访问 Harbor。重装时需重建旧凭据对应的机器人。
             HarborRegistryService.SyncResult sync = harborRegistry.ensureAll(
                     task.clusterId(), HarborValues.harborAuthority(harbor), Boolean.TRUE.equals(harbor.getHttps()),
-                    "INSTALL".equals(task.action()));
+                    task.action() == ComponentAction.INSTALL);
             if (sync.failed() > 0) {
                 return sync.failed() + " 个租户的镜像项目/凭据同步失败（见「镜像项目」面板，可重试）";
             }
@@ -660,7 +661,7 @@ public final class HarborInstallHandler implements ComponentInstallHandler {
 
     /** 仅在 UPGRADE 操作后刷新原有垃圾回收计划，失败提示不包含 Harbor 的原始响应。 */
     private String refreshHarborGcSchedule(InstallTask task, HarborInstallRequest harbor) {
-        if (!"UPGRADE".equals(task.action())) {
+        if (task.action() != ComponentAction.UPGRADE) {
             return null;
         }
         try {

@@ -984,6 +984,25 @@ class ClusterComponentServiceTest {
         assertThat(missingFlags.get("service-mesh").missing()).contains("Istio");
     }
 
+    /** 复用状态缓存模拟卸载、重装。即使 API 组发现暂时滞后，也要按最新工作负载刷新资源指标能力。 */
+    @Test
+    void metricsRemovalAndReinstallRefreshHpaCapabilityOnTheSameCluster() {
+        K8sComponentClient client = mock(K8sComponentClient.class);
+        List<WorkloadProbeResultDTO> installed = aligned(List.of(probe("kube-system", true, 1, 1, "v0.9.0")));
+        when(client.probe(eq("c1"), any())).thenReturn(installed).thenReturn(aligned(List.of())).thenReturn(installed);
+        ClusterComponentService service = svcWith(client, Map.of("metrics.k8s.io", List.of("v1beta1")));
+        assertThat(service.flags("c1").get("hpa-resource-metrics").available()).isTrue();
+
+        service.refresh("c1");
+        assertThat(find(service.status("c1"), "metrics-server").getState()).isEqualTo("NOT_INSTALLED");
+        assertThat(service.flags("c1").get("hpa-resource-metrics").available()).isFalse();
+
+        service.refresh("c1");
+        assertThat(find(service.status("c1"), "metrics-server").getState()).isEqualTo("INSTALLED_HEALTHY");
+        assertThat(service.flags("c1").get("hpa-resource-metrics").available()).isTrue();
+        verify(client, times(3)).probe(eq("c1"), any());
+    }
+
     @Test
     void gateReasonsDistinguishMissingUnhealthyAndIncompleteProbes() {
         String feature = "hpa-resource-metrics";
@@ -1030,6 +1049,9 @@ class ClusterComponentServiceTest {
 
         op.setValuesSnapshot("{\"__platform\":{\"otel\":{\"logsEnabled\":true}}}");
         assertThat(svc.flags("c1").get("otel-logs").available()).isTrue();
+        // 旧快照仍含日志配置时，卸载成功后功能也要立即关闭。
+        op.setAction("UNINSTALL");
+        assertThat(svc.flags("c1").get("otel-logs").available()).isFalse();
     }
 
     @Test
@@ -1583,6 +1605,40 @@ class ClusterComponentServiceTest {
         assertThat(find(svc.status("c1"), "istio").isPlatformAlerting()).isFalse();
     }
 
+    /** 两种画像共 23 份配方。首次探测和缓存命中都应返回相同的操作编码，不能受当前健康状态影响。 */
+    @ParameterizedTest
+    @CsvSource({"MANAGEMENT,12", "BUSINESS,11"})
+    void statusExposesRecipeActionsForEachProfile(String profile, int count) {
+        K8sComponentClient client = mock(K8sComponentClient.class);
+        when(client.probe(anyString(), any())).thenReturn(aligned(List.of()));
+        ClusterComponentService service = new ClusterComponentService(new ClusterComponentCatalog(),
+                capability(DEFAULT_GROUPS), client, cache(), profileService(profile), new ComponentRecipeCatalog(),
+                operationMapper(), ClusterComponentServiceTest::unconfiguredRegistry);
+        JsonMapper json = JsonMapper.builder().build();
+
+        List<ComponentStatusDTO> statuses = service.status("c1");
+        assertThat(statuses).hasSize(count);
+        assertThat(statuses).extracting(ComponentStatusDTO::getCode).doesNotHaveDuplicates();
+        for (ComponentStatusDTO row : statuses) {
+            List<String> expected = switch (row.getCode()) {
+                case "longhorn" -> List.of("INSTALL", "UPGRADE", "UNINSTALL");
+                case "metrics-server", "cert-manager", "tekton", "csi-driver-nfs" ->
+                        List.of("INSTALL", "UPGRADE", "EDIT", "UNINSTALL");
+                case "otel-operator", "prometheus-operator" -> "BUSINESS".equals(profile)
+                        ? List.of("INSTALL", "UPGRADE", "EDIT", "UNINSTALL") : List.of("INSTALL", "UPGRADE", "EDIT");
+                case "gpu-operator" -> List.of("INSTALL", "UPGRADE", "REUSE");
+                default -> List.of("INSTALL", "UPGRADE", "EDIT");
+            };
+            assertThat(json.valueToTree(row).path("supportedActions")).as("%s / %s", profile, row.getCode())
+                    .isEqualTo(json.valueToTree(expected));
+        }
+        // 组件页从共享状态复制管理视图，实时探测额外字段时也要保留配方能力。
+        List<ComponentStatusDTO> admin = service.adminStatus("c1");
+        assertThat(json.valueToTree(admin).findValues("supportedActions"))
+                .isEqualTo(json.valueToTree(statuses).findValues("supportedActions"));
+        verify(client, times(1)).probe(eq("c1"), any());
+    }
+
     @Test
     void whenTheProfileCannotBeReadTheVersionListIsEmpty() {
         // 画像读不到 → 取不到 recipe → 版本列表为空（探测本身照常，不因此整体失败）
@@ -1594,7 +1650,11 @@ class ClusterComponentServiceTest {
                 new ClusterComponentCatalog(), capability(DEFAULT_GROUPS), client, cache(),
                 failing, new ComponentRecipeCatalog(), operationMapper(), ClusterComponentServiceTest::unconfiguredRegistry);
 
-        assertThat(find(svc.status("c1"), "metrics-server").getAvailableVersions()).isEmpty();
+        List<ComponentStatusDTO> rows = svc.status("c1");
+        assertThat(find(rows, "metrics-server").getAvailableVersions()).isEmpty();
+        JsonMapper json = JsonMapper.builder().build();
+        assertThat(rows).isNotEmpty().allSatisfy(row ->
+                assertThat(json.valueToTree(row).path("supportedActions")).isEqualTo(json.createArrayNode()));
     }
 
     @Test

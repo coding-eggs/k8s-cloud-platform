@@ -1,6 +1,7 @@
 package com.coding.platformapi.models;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import com.coding.common.models.k8s.dto.ComponentAction;
 import com.coding.common.models.k8s.dto.ComponentHealth;
 import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO;
 import com.coding.common.models.k8s.dto.LonghornPlan;
@@ -81,6 +82,9 @@ public class ComponentStatusDTO {
     private String platformImageIssue;
     @Schema(description = "平台镜像警告")
     private String platformImageWarning;
+    /** 仅描述画像配方能力，授权、发布归属和运行条件仍需在提交时校验。 */
+    @Schema(description = "当前集群画像的配方支持的操作。无配方时为空列表，实际执行仍受权限和组件状态限制")
+    private List<ComponentAction> supportedActions = List.of();
     /**
      * 平台**可安装**的 chart 版本（来自 recipe；空 = 没有 recipe，不支持安装）。
      * ⚠️ 这是 chart 版本，不是上面 {@code version} 的应用版本 —— 两套编号。

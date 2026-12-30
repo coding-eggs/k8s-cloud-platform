@@ -232,5 +232,6 @@ operator 与 Tempo 是**两个独立 chart**，版本分别维护；operator 的
 
 ## 10. 卸载
 
-平台不提供卸载。手工卸载顺序：先删 collector/instrumentation CR，再
-`helm uninstall platform-otel-operator`；CRD 不会被删除；Tempo 与两个 Secret 单独清理。
+仅业务集群可在组件页预检。先停用应用采集、注入和网格追踪引用。平台核实归属后，先清理三项 Instrumentation、两个 Collector 和可选的网关自监控规则，再卸载 Operator。四项 CRD 和平台单独管理的 ES 凭据保留。管理集群包含 Tempo，不开放卸载。
+
+旧发布必须先通过更新后的平台按原配置升级，确认 Helm 当前清单和线上 CRD 均有 `helm.sh/resource-policy: keep`。只给线上对象补注解无法防止旧发布删除 CRD。操作边界和失败处理见[组件卸载专项](../../../../../../../docs/development/backend-review-r17.md#r17-06-其他组件逐项评估)。

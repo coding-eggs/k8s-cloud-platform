@@ -4,6 +4,7 @@ import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.k8s.dto.CalicoHostEndpointStatusDTO;
+import com.coding.common.models.k8s.dto.ComponentAction;
 import com.coding.common.models.k8s.dto.ReleaseInstallSpecDTO;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.fabric8.kubernetes.client.KubernetesClient;
@@ -94,11 +95,11 @@ public final class CalicoHostEndpoints {
     }
 
     /** 在 CRD 就绪后、Helm 安装前判断。升级时只有表单明确提交的变更才会写入。 */
-    public static Optional<CalicoHostEndpoints> prepare(KubernetesClient client, Path chartDir, String action,
+    public static Optional<CalicoHostEndpoints> prepare(KubernetesClient client, Path chartDir, ComponentAction action,
                                                        ReleaseInstallSpecDTO spec) throws IOException {
         Resource<GenericKubernetesResource> config = client.genericKubernetesResources(CONFIG).withName("default");
         Boolean requested = spec.getCalicoHostEndpointAutoCreate();
-        if ("UPGRADE".equals(action)) {
+        if (action == ComponentAction.UPGRADE) {
             if (requested == null) {
                 return Optional.empty();
             }
@@ -115,7 +116,8 @@ public final class CalicoHostEndpoints {
             return Optional.of(new CalicoHostEndpoints(config,
                     Map.of("autoCreate", requested ? "Enabled" : "Disabled"), live.resourceVersion()));
         }
-        if (!"INSTALL".equals(action) || client.genericKubernetesResources(INSTALLATION).withName("default").get() != null
+        if (action != ComponentAction.INSTALL
+                || client.genericKubernetesResources(INSTALLATION).withName("default").get() != null
                 || config.get() != null) {
             return Optional.empty();
         }

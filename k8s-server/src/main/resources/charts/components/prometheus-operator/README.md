@@ -178,3 +178,9 @@ kubectl -n monitor get secret platform-alert-token
 6. 重建 k8s-server + platform-api。
 
 > CRD 变更不可回滚（Helm 不删 CRD、不降 schema），升级前务必非生产演练。
+
+## 10. 条件卸载
+
+仅业务集群可在组件页预检。先迁移服务监控、告警路由、额外远程写入和数据源引用。启用自动删卷或存在外部规则时阻止卸载。独立 PVC、监控 CRD 和平台单独管理的告警凭据保留。管理集群包含 Thanos，不开放卸载。
+
+操作边界和失败处理见[组件卸载专项](../../../../../../../docs/development/backend-review-r17.md#r17-06-其他组件逐项评估)。

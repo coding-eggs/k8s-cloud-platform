@@ -6,8 +6,8 @@ import lombok.Data;
 import java.util.List;
 import java.util.Map;
 
-/** 一个 release 的安装规格（由 platform-api 的 recipe 解析后下发）。 */
-@Schema(description = "单个 Helm 发布的安装规格")
+/** 平台根据配方确定的单个发布。卸载仅使用固定目标和确认参数。 */
+@Schema(description = "单个 Helm 发布的操作规格")
 @Data
 public class ReleaseInstallSpecDTO {
     @Schema(description = "Helm 发布名称")
@@ -20,8 +20,8 @@ public class ReleaseInstallSpecDTO {
     /** 目标 chart 版本，如 1.0.0 */
     @Schema(description = "目标 chart 版本，如 1.0.0")
     private String chartVersion;
-    /** 平台契约值 + 用户可编辑值合并后的最终 values */
-    @Schema(description = "平台契约值 + 用户可编辑值合并后的最终 values")
+    /** 安装时合并平台契约和可编辑值，卸载时仅携带确认参数 */
+    @Schema(description = "安装时为合并后的 values。卸载只传 confirmRelease 和 uninstallRevision，预检时为空映射")
     private Map<String, Object> values;
     /**
      * 安装方式：null = 普通 Helm release；{@code SERVER_SIDE_APPLY} = 渲染后直接 server-side apply，

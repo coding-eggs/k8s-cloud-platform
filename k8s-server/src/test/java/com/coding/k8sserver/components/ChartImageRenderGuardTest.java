@@ -358,6 +358,38 @@ class ChartImageRenderGuardTest {
         }
     }
 
+    /** 实际渲染引导和完整发布。只给已安装对象补注解无法保护 Helm 保存的旧清单。 */
+    @ParameterizedTest
+    @CsvSource({"tekton-operator,0.81.2,13,false", "tekton-operator,0.81.2,13,true",
+            "otel-operator,0.126.0,4,false", "otel-operator,0.126.0,4,true"})
+    void operatorCrdsAreRetainedInBothPasses(String code, String version, int count, boolean second) throws Exception {
+        assumeTrue(helmAvailable(), "需要 Helm 离线渲染内置 Chart");
+        Path chart = CHARTS.resolve("components/" + code + "/" + version + "/chart");
+        boolean tekton = "tekton-operator".equals(code);
+        Map<String, Object> values = new LinkedHashMap<>();
+        if (tekton) {
+            values.put("installCRDs", true);
+            values.put("operator", Map.of("autoInstallComponents", false));
+        } else {
+            values.put("crds", Map.of("annotations", Map.of("helm.sh/resource-policy", "keep")));
+        }
+        if (second) {
+            values.put("extraObjects", List.of(Map.of("metadata", Map.of("name", "config"),
+                    "apiVersion", tekton ? "operator.tekton.dev/v1alpha1" : "opentelemetry.io/v1alpha1",
+                    "kind", tekton ? "TektonConfig" : "Instrumentation")));
+        }
+        String yaml = second ? render(chart, values, "--is-upgrade") : render(chart, values);
+        List<String> retained = new ArrayList<>();
+        for (String doc : yaml.split("(?m)^---[ \\t]*$")) {
+            JsonNode resource = YAML.readTree(doc);
+            if (resource != null && "CustomResourceDefinition".equals(resource.path("kind").asString(""))) {
+                assertThat(resource.at("/metadata/annotations/helm.sh~1resource-policy").asString("")).isEqualTo("keep");
+                retained.add(resource.at("/metadata/name").asString(""));
+            }
+        }
+        assertThat(retained).hasSize(count).doesNotHaveDuplicates().doesNotContain("");
+    }
+
     private static String render(Path chartDir, Map<String, Object> values, String... options) throws Exception {
         List<String> command = new ArrayList<>(List.of("helm", "template", "t",
                 chartDir.toAbsolutePath().toString(), "--namespace", "t-check"));

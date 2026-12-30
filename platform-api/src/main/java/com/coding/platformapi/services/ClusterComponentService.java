@@ -12,6 +12,7 @@ import com.coding.common.models.k8s.dto.WorkloadProbeResultDTO;
 import com.coding.common.models.k8s.dto.WorkloadProbeTargetDTO;
 import com.coding.data.mapper.system.PlatformComponentOperationMapper;
 import com.coding.data.models.system.PlatformComponentOperation;
+import com.coding.platformapi.components.install.InstallHistory;
 import com.coding.common.components.cache.RedisJsonCache;
 import com.coding.platformapi.components.ClusterComponentCatalog;
 import com.coding.platformapi.components.ComponentDef;
@@ -285,7 +286,8 @@ public class ClusterComponentService {
     private ComponentFlagDTO otelLogsFlag(String clusterId, ComponentFlagDTO collection) {
         PlatformComponentOperation last;
         try {
-            last = operationMapper.selectLatestSuccess(clusterId, "otel-operator");
+            // 卸载成功后，即使历史快照保留了日志开关也不能向应用开放。
+            last = InstallHistory.installation(operationMapper.selectLatestSuccess(clusterId, "otel-operator"));
         } catch (RuntimeException e) {
             log.warn("无法读取集群 {} 的 OTel 日志设置，异常类型={}", clusterId, e.getClass().getSimpleName());
             return new ComponentFlagDTO(false, "暂时无法获取 OTel 日志设置，请重新探测", List.of());
@@ -455,6 +457,11 @@ public class ClusterComponentService {
         } else if (probe.getDesired() <= 0 || probe.getReady() < probe.getDesired()) {
             issues.add(label + "未完全就绪（" + probe.getReady() + "/" + probe.getDesired() + "）");
         }
+    }
+
+    /** 组件变更时绕过状态缓存直接读取工作负载，不更新共享缓存或执行安装操作。 */
+    List<ComponentStatusDTO> probeDependencies(String clusterId) {
+        return probe(clusterId);
     }
 
     /**
@@ -650,7 +657,7 @@ public class ClusterComponentService {
             latest = operationMapper.selectLatestSuccesses(clusterId).stream()
                     .collect(Collectors.toMap(PlatformComponentOperation::getComponentCode,
                             o -> o, (a, b) -> a));
-            // 任何状态的最近一次：只给表单预填兜底，判断「已装版本」仍然只看成功记录
+            // 当前安装周期的尝试只用于回填，不能当作生效版本。
             attempts = operationMapper.selectLatestAttempts(clusterId).stream()
                     .collect(Collectors.toMap(PlatformComponentOperation::getComponentCode,
                             o -> o, (a, b) -> a));
@@ -660,15 +667,12 @@ public class ClusterComponentService {
             return;
         }
         for (ComponentStatusDTO s : statuses) {
-            PlatformComponentOperation op = latest.get(s.getCode());
-            if (op != null && "UNINSTALL".equals(op.getAction())) {
-                op = null;
-            }
+            PlatformComponentOperation op = InstallHistory.installation(latest.get(s.getCode()));
             if (op == null) {
-                // 没有成功记录 → 退回「最近一次提交」（任何状态），**只做表单预填**。
+                // 没有成功记录 → 使用本轮最近一次安装尝试，只做表单预填。
                 // 否则装失败后表单全变默认值，用户得凭记忆重填一遍（2026-10-27 用户撞到）。
-                PlatformComponentOperation attempt = attempts.get(s.getCode());
-                if (attempt != null && !"UNINSTALL".equals(attempt.getAction())) {
+                PlatformComponentOperation attempt = InstallHistory.installation(attempts.get(s.getCode()));
+                if (attempt != null) {
                     // 尝试记录只用于恢复表单，不能据此把版本或 Istio 证书标为已生效。
                     prefillFrom(s, parseSnapshot(attempt.getValuesSnapshot()), profile, false);
                 }
@@ -1140,6 +1144,8 @@ public class ClusterComponentService {
         s.setFeatures(def.features());
         // 按组件编码与集群画像选择配方，后续版本、发布清单和表单均以此为准。
         ComponentRecipe recipe = recipes.recipeOf(def.code(), profile);
+        // 与提交校验使用同一画像的配方。探测状态和用户权限不改变共享缓存中的操作范围。
+        s.setSupportedActions(recipe == null ? List.of() : List.copyOf(recipe.supportedActions()));
         // 组件版本只取主发布的 Chart 版本，避免把随附组件纳入升级比较。
         s.setAvailableVersions(availableVersions(recipe));
         // 按安装顺序列出各发布的版本，同名发布多次执行时只展示一次。

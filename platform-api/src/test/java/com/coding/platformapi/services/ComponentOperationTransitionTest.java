@@ -23,7 +23,8 @@ class ComponentOperationTransitionTest {
     @ParameterizedTest
     @CsvSource({"RUNNING,SUCCESS,CANCELED", "RUNNING,SUCCESS,UNKNOWN", "RUNNING,CANCELED,SUCCESS",
             "RUNNING,UNKNOWN,FAILED", "PENDING,CANCELED,RUNNING", "PENDING,FAILED,RUNNING",
-            "PENDING,RUNNING,RUNNING", "RUNNING,FAILED,SUCCESS"})
+            "PENDING,RUNNING,RUNNING", "RUNNING,FAILED,SUCCESS", "RUNNING,PARTIAL,SUCCESS",
+            "RUNNING,UNKNOWN,PARTIAL", "RUNNING,CANCELED,PARTIAL"})
     void firstTransitionWins(String before, String first, String late) throws Exception {
         DriverManagerDataSource source = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL");
         try (Connection observer = source.getConnection(); Statement setup = observer.createStatement()) {

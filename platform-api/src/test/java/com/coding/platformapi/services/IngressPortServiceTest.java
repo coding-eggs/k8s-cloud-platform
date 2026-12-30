@@ -275,6 +275,9 @@ class IngressPortServiceTest {
         last.setValuesSnapshot("{\"external-gateway\":{\"platform\":{\"ingressPortPool\":{\"from\":20000,\"to\":20099}}}}");
         when(operations.selectLatestSuccess(C, "istio")).thenReturn(last);
         assertThat(svc.currentPool(C)).isEqualTo(new PortRange(20000, 20099));
+        // 卸载记录即使带有旧快照，也不能再分配其中的端口。
+        last.setAction("UNINSTALL");
+        assertThat(svc.currentPool(C)).isNull();
         when(operations.selectLatestSuccess("c2", "istio")).thenReturn(null);
         assertThat(svc.currentPool("c2")).isNull();
     }

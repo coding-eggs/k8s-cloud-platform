@@ -1,6 +1,7 @@
 package com.coding.platformapi.components.install;
 
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.models.k8s.dto.ComponentAction;
 import com.coding.common.models.objectstorage.ObjectCredentialDTO;
 import com.coding.data.models.auth.PlatformTenant;
 import com.coding.data.models.system.PlatformComponentOperation;
@@ -44,7 +45,7 @@ class ComponentSnapshotTest {
     private final ComponentRecipe recipe = new ComponentRecipeCatalog().recipeOf("otel-operator", "MANAGEMENT");
     private final ObjectStorageService storage = mock();
     private final TenantService tenants = mock();
-    private final OtelInstallHandler handler = new OtelInstallHandler(mock(), storage, tenants, null);
+    private final OtelInstallHandler handler = new OtelInstallHandler(mock(), storage, tenants, null, mock());
     private final ObjectMapper json = new ObjectMapper();
 
     /** 新建的同名桶排在旧桶之前，模拟未指定租户时错误命中另一条台账。 */
@@ -218,8 +219,8 @@ class ComponentSnapshotTest {
 
     /** 验证表单、渲染及快照阶段均未发证，然后模拟工作线程准备 Secret。 */
     private Map<String, Object> render(TempoStorageConfig change, Map<String, Object> saved, boolean failed) {
-        String action = failed || saved.isEmpty() ? "INSTALL" : "UPGRADE";
-        ComponentApplyRequest request = new ComponentApplyRequest("c1", "otel-operator", action, null, Map.of());
+        ComponentAction action = failed || saved.isEmpty() ? ComponentAction.INSTALL : ComponentAction.UPGRADE;
+        ComponentApplyRequest request = new ComponentApplyRequest("c1", "otel-operator", action.name(), null, Map.of());
         if (change != null) {
             OtelInstallRequest otel = new OtelInstallRequest();
             otel.setTempoStorage(change);

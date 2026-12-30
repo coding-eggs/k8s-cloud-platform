@@ -3,8 +3,13 @@ package com.coding.platformapi.components.install;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.exception.FailureDiagnostics;
+import com.coding.common.models.k8s.dto.ComponentReleases;
 import com.coding.common.models.objectstorage.ObjectCredentialDTO;
+import com.coding.data.mapper.system.PlatformComponentOperationMapper;
 import com.coding.data.models.auth.PlatformTenant;
+import com.coding.platformapi.app.AppServiceFeatures;
+import com.coding.platformapi.app.AppSettings;
+import com.coding.platformapi.components.ComponentRecipe;
 import com.coding.platformapi.components.OtelObjects;
 import com.coding.platformapi.components.OtelRecipe;
 import com.coding.platformapi.components.ReleaseSpec;
@@ -28,6 +33,7 @@ import java.net.URISyntaxException;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 import static com.coding.platformapi.components.install.InstallSupport.firstNonBlank;
@@ -64,6 +70,30 @@ public final class OtelInstallHandler implements ComponentInstallHandler, Compon
     private final ObjectStorageService objectStorage;
     private final TenantService tenantService;
     private final InstallTelemetry telemetry;
+    private final PlatformComponentOperationMapper operations;
+
+    @Override
+    public UninstallPlan uninstallPlan(ComponentRecipe recipe) {
+        if (!"BUSINESS".equals(recipe.profile())) {
+            return null;
+        }
+        return new UninstallPlan(List.of(ComponentReleases.OTEL),
+                "移除业务集群的 OTel Operator、三种注入模板、两个采集器及平台网关采集规则，停止日志和链路采集。",
+                "保留 CRD、命名空间、ES 凭据和外部存储数据。管理集群的 Tempo 不在卸载范围内。");
+    }
+
+    @Override
+    public void requireUnused(String clusterId) {
+        // 同时检查应用整体追踪和服务级日志、注入配置，包括尚未生成工作负载的草稿。
+        ComponentUsage.check(operations.selectComponentConsumers(clusterId, true), OtelInstallHandler::usesOtel);
+    }
+
+    private static boolean usesOtel(String source, Map<String, Object> config) {
+        // 复用保存表单时的功能判定，避免把保留的语言和采样率当成启用采集。
+        Set<String> features = "APPLICATION".equals(source)
+                ? AppSettings.required(config) : AppServiceFeatures.required(config);
+        return features.contains(AppServiceFeatures.OTEL_COLLECTION) || features.contains(AppServiceFeatures.OTEL_LOGS);
+    }
 
     @Override
     public Prepared prepareInputs(InstallForm form) {

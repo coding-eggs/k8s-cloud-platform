@@ -472,10 +472,29 @@ public class HelmRunner {
         return exec(kubeconfig, List.of("get", "manifest", release, "--namespace", namespace), false);
     }
 
-    /** 卸载：CRD 与 PVC 不会被删除（Helm 语义），UI 必须明说。 */
+    /** 普通 Chart 卸载沿用 Helm 默认的钩子等待时间。 */
     public HelmResult uninstall(String kubeconfig, String release, String namespace) {
         return exec(kubeconfig, new ArrayList<>(List.of(
                 "uninstall", release, "--namespace", namespace)));
+    }
+
+    /**
+     * 为声明长时间卸载钩子的组件指定等待时限，给 Helm 留出收尾和回传结果的时间。
+     *
+     * @param kubeconfig 目标集群的访问配置
+     * @param release 由组件声明的发布名
+     * @param namespace 目标发布所在命名空间
+     * @param hookTimeout Helm 等待钩子的正时长，按整秒传递
+     * @return Helm 卸载结果，未取得进程退出码时返回负退出码
+     */
+    public HelmResult uninstall(String kubeconfig, String release, String namespace, Duration hookTimeout) {
+        // 保留部署环境配置的更长进程等待时间，防止本地进程先于集群中的卸载任务超时。
+        Duration minimum = hookTimeout.plusMinutes(1);
+        Duration limit = timeout.compareTo(minimum) < 0 ? minimum : timeout;
+        List<String> args = List.of("uninstall", release, "--namespace", namespace,
+                "--timeout", hookTimeout.toSeconds() + "s");
+        // 进程等待独立于 Helm 的钩子时限，输出仍按普通卸载规则截断。
+        return exec(kubeconfig, args, true, limit);
     }
 
     /** chart 自带默认 values（上架/表单初始值用）。 */

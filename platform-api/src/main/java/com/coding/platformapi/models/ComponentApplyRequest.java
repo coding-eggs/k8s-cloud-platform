@@ -1,5 +1,6 @@
 package com.coding.platformapi.models;
 
+import com.coding.common.models.k8s.dto.ComponentAction;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -9,7 +10,7 @@ import lombok.ToString;
 import java.util.Map;
 
 /** {@code POST /cluster/components/apply} 的请求体。 */
-@Schema(description = "集群组件的安装或升级请求")
+@Schema(description = "集群组件操作请求")
 @Data
 @NoArgsConstructor
 @AllArgsConstructor
@@ -18,14 +19,15 @@ public class ComponentApplyRequest {
     private String clusterId;
     @Schema(description = "组件编码")
     private String componentCode;
-    /** INSTALL / UPGRADE；Longhorn 支持 UNINSTALL，GPU 组件还支持记录外部能力的 REUSE。 */
-    @Schema(description = "INSTALL / UPGRADE；Longhorn 支持 UNINSTALL，GPU 组件还支持记录外部能力的 REUSE")
+    /** 仅缺省时按安装处理，显式指定的操作必须与组件匹配。 */
+    @Schema(description = "缺省时为 INSTALL。可选操作见当前集群组件状态的 supportedActions",
+            implementation = ComponentAction.class)
     private String action;
     /** 目标 recipe 版本（空 = 用 recipe 的当前版本） */
     @Schema(description = "目标 recipe 版本（空 = 用 recipe 的当前版本）")
     private String targetVersion;
-    /** 用户可编辑的 values（只允许 recipe 声明的字段） */
-    @Schema(description = "用户可编辑的 values（只允许 recipe 声明的字段）")
+    /** 卸载只传确认字段，不接受客户端指定发布清单。 */
+    @Schema(description = "安装时为配方允许修改的 values。卸载时只传 confirmRelease（确认名）和 uninstallRevision（预检版本）")
     private Map<String, Object> editableValues;
     /**
      * 平台告警回调地址（仅 platformAlerting 的组件用，如 Prometheus）。

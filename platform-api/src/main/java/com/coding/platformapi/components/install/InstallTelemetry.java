@@ -26,9 +26,9 @@ public final class InstallTelemetry {
      * 没有记录 → 默认 10。waypoint/ingress 的 Telemetry 用它，保证应用与网格采样一致。
      */
     public int otelSamplingPercentage(String clusterId) {
-        // 失败或待执行的记录不能覆盖已生效的采样率。
+        // 最新成功动作是卸载时不再沿用旧采样率，失败或在途操作仍不覆盖生效值。
         Map<String, Object> platform = InstallHistory.platformInputsOf(
-                mapper.selectLatestSuccess(clusterId, "otel-operator"));
+                InstallHistory.installation(mapper.selectLatestSuccess(clusterId, "otel-operator")));
         if (platform.get("otel") instanceof Map<?, ?> m && m.get("samplingPercentage") instanceof Number n) {
             return n.intValue();
         }

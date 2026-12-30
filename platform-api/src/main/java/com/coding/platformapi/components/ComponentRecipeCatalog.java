@@ -1,6 +1,8 @@
 package com.coding.platformapi.components;
 
+import com.coding.common.models.k8s.dto.ComponentAction;
 import com.coding.common.models.k8s.dto.LonghornPlan;
+import com.coding.common.models.k8s.dto.MetricsServerPlan;
 import com.coding.common.security.NamespaceOwnership;
 import com.coding.platformapi.metrics.AllocationMetrics;
 import org.springframework.stereotype.Component;
@@ -36,7 +38,7 @@ public class ComponentRecipeCatalog {
     // ==================== metrics-server（批① 试点） ====================
 
     private static final List<ReleaseSpec> METRICS_SERVER_RELEASES = List.of(new ReleaseSpec(
-            "platform-metrics-server", "kube-system", "metrics-server", "3.14.0",
+            MetricsServerPlan.RELEASE, MetricsServerPlan.NS, MetricsServerPlan.NAME, MetricsServerPlan.VERSION,
             // 🔒 契约值
             //  - args：自签 kubelet 证书的集群不加这个参数，metrics-server 永远 NotReady
             //  - defaultArgs：显式钉住（不依赖 chart 默认值漂移）——优先 InternalIP
@@ -48,7 +50,7 @@ public class ComponentRecipeCatalog {
                             "--kubelet-preferred-address-types=InternalIP",
                             "--kubelet-use-node-status-port",
                             "--metric-resolution=15s"),
-                    "fullnameOverride", "metrics-server"),
+                    "fullnameOverride", MetricsServerPlan.NAME),
             // ⚙️ 可编辑默认值
             Map.of("replicas", 1)).asPrimary().withAppVersion("0.9.0"));
 
@@ -492,6 +494,8 @@ public class ComponentRecipeCatalog {
      * <p>collector 镜像固定 contrib：operator 默认的 {@code -k8s} 发行版不含 elasticsearch exporter。
      */
     private static final Map<String, Object> OTEL_OPERATOR_VALUES = Map.of(
+            // 两个阶段都要把保留策略写入 Helm 的修订清单，避免卸载时删除 CRD 及所有命名空间的实例。
+            "crds", Map.of("annotations", Map.of("helm.sh/resource-policy", "keep")),
             // 🔒 webhook 证书由 cert-manager 签发
             "admissionWebhooks", Map.of("certManager", Map.of("enabled", true)),
             "manager", Map.of("collectorImage", Map.of(
@@ -768,31 +772,34 @@ public class ComponentRecipeCatalog {
     private static final Map<String, Map<String, ComponentRecipe>> RECIPES = Map.ofEntries(
             Map.entry("longhorn", profiles(List.of(new ReleaseSpec(LonghornPlan.RELEASE, LonghornPlan.NS,
                     "longhorn", LonghornPlan.VERSION, Map.of(), Map.of())
-                    .withAppVersion("v" + LonghornPlan.VERSION).asPrimary()), List.of())),
-            Map.entry("metrics-server", profiles(METRICS_SERVER_RELEASES, List.of())),
+                    .withAppVersion("v" + LonghornPlan.VERSION).asPrimary()),
+                    Set.of(ComponentAction.INSTALL, ComponentAction.UPGRADE, ComponentAction.UNINSTALL))),
+            Map.entry(MetricsServerPlan.NAME, profiles(METRICS_SERVER_RELEASES, Set.of(
+                    ComponentAction.INSTALL, ComponentAction.UPGRADE, ComponentAction.EDIT, ComponentAction.UNINSTALL))),
             Map.entry("prometheus-operator", Map.of(
                     // 业务集群：上报到表单里填的 Thanos Receive
                     BUSINESS, new ComponentRecipe(BUSINESS, prometheusReleases(false, "${thanos.receive.url}"),
-                            List.of(), true, true, false),
+                            List.of(), true, true, false).withUninstall(),
                     // 管理集群：自带 Thanos 底座，remoteWrite 默认指向集群内 receive；
                     // 表单仍然暴露（跨集群/外部地址场景要能改），预填这个集群内地址
                     MANAGEMENT, new ComponentRecipe(MANAGEMENT, withThanos(
                             prometheusReleases(true, THANOS_RECEIVE_IN_CLUSTER)), List.of(), true, true, true, false,
                             THANOS_RECEIVE_IN_CLUSTER))),
-            Map.entry("istio", profiles(ISTIO_RELEASES, List.of())),
+            Map.entry("istio", profiles(ISTIO_RELEASES, ComponentRecipe.STANDARD_ACTIONS)),
             // Tekton 是一个组件：operator chart + TektonConfig 同一个 release（与 calico 同形），
             // 不再单列 tekton-operator
             Map.entry("tekton", Map.of(
                     BUSINESS, new ComponentRecipe(BUSINESS, TEKTON_RELEASES, List.of(),
-                            false, false, false, false, null, true),
+                            false, false, false, false, null, true).withUninstall(),
                     MANAGEMENT, new ComponentRecipe(MANAGEMENT, TEKTON_RELEASES, List.of(),
-                            false, false, false, false, null, true))),
+                            false, false, false, false, null, true).withUninstall())),
             Map.entry("calico", Map.of(
                     BUSINESS, new ComponentRecipe(BUSINESS, CALICO_RELEASES, List.of(), false, false, false, true),
                     MANAGEMENT, new ComponentRecipe(MANAGEMENT, CALICO_RELEASES, List.of(), false, false, false, true))),
-            Map.entry("cert-manager", profiles(CERT_MANAGER_RELEASES, List.of())),
-            Map.entry("gpu-operator", profiles(GPU_RELEASES, List.of())),
-            Map.entry("csi-driver-nfs", profiles(CSI_NFS_RELEASES, List.of())),
+            Map.entry("cert-manager", profiles(CERT_MANAGER_RELEASES, ComponentRecipe.UNINSTALL_ACTIONS)),
+            Map.entry("gpu-operator", profiles(GPU_RELEASES,
+                    Set.of(ComponentAction.INSTALL, ComponentAction.UPGRADE, ComponentAction.REUSE))),
+            Map.entry("csi-driver-nfs", profiles(CSI_NFS_RELEASES, ComponentRecipe.UNINSTALL_ACTIONS)),
             // 对象存储：安装表单带 StorageClass/容量/副本数（seaweedStorage=true）
             Map.entry("seaweedfs", Map.of(
                     BUSINESS, new ComponentRecipe(BUSINESS, SEAWEEDFS_RELEASES, List.of(),
@@ -810,22 +817,18 @@ public class ComponentRecipeCatalog {
                     BUSINESS, new ComponentRecipe(BUSINESS,
                             List.of(OTEL_OPERATOR_PASS1, OTEL_OPERATOR_PASS2), List.of("cert-manager"),
                             false, false, false, false, null, false,
-                            new OtelRecipe(true, false, true, "")),
+                            new OtelRecipe(true, false, true, "")).withUninstall(),
                     MANAGEMENT, new ComponentRecipe(MANAGEMENT,
                             List.of(OTEL_OPERATOR_PASS1, TEMPO_RELEASE, OTEL_OPERATOR_PASS2),
                             List.of("cert-manager"),
                             false, false, false, false, null, false,
                             new OtelRecipe(true, true, true, "platform-tempo.monitor.svc:4317")))));
 
-    private static Map<String, ComponentRecipe> profiles(List<ReleaseSpec> releases, List<String> requires) {
-        return profiles(releases, requires, false, false);
-    }
-
-    private static Map<String, ComponentRecipe> profiles(List<ReleaseSpec> releases, List<String> requires,
-                                                         boolean platformAlerting, boolean thanosRemoteWrite) {
+    /** 无前置依赖且两个画像的发布与操作范围一致时，共用这份声明。 */
+    private static Map<String, ComponentRecipe> profiles(List<ReleaseSpec> releases, Set<ComponentAction> actions) {
         return Map.of(
-                BUSINESS, new ComponentRecipe(BUSINESS, releases, requires, platformAlerting, thanosRemoteWrite),
-                MANAGEMENT, new ComponentRecipe(MANAGEMENT, releases, requires, platformAlerting, thanosRemoteWrite));
+                BUSINESS, new ComponentRecipe(BUSINESS, releases, List.of(), actions),
+                MANAGEMENT, new ComponentRecipe(MANAGEMENT, releases, List.of(), actions));
     }
 
     /** 管理集群的 Prometheus recipe 末尾追加 Thanos 底座 */

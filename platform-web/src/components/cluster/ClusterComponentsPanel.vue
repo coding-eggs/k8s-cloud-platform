@@ -6,8 +6,8 @@
  *
  * ⚠️ 四态必须分开渲染 —— {@code UNKNOWN}（探测不到）与 {@code NOT_INSTALLED}（没装）是相反结论，
  *    都渲染成灰 tag 就等于把"不知道"说成了"没有"（本仓修过的坑）。
- * ⚠️ 安装/升级（S3.6）：能不能装由后端下发的 `availableVersions` 决定（空 = 没有 recipe），
- *    前端不再硬编码组件清单。
+ * ⚠️ 当前画像的配方通过 `supportedActions` 声明操作范围，安装还需有可用版本。
+ *    权限、实时状态和发布归属继续限制操作入口。
  *    已装但**不是平台装的**（无平台操作记录）只读 —— 与「已装的一律只探测不接管」一致。
  *    升级只在**有别的版本可选**时给按钮，点开先选版本（只有一个版本时显示「已是最新」）。
  *    UNKNOWN 不给装：「不知道」不是「没有」。
@@ -56,6 +56,10 @@ const props = defineProps<{
   /** 各组件最近一次操作（由页面统一加载） */
   operations: Record<string, K8sComponentOperation>
   operationsFailed?: boolean
+  operationsLoading?: boolean
+  /** 只显示本集群最近一次卸载预检的阻断原因，允许处理后重新检查。 */
+  uninstallIssue?: { code: string; message: string } | null
+  checkingUninstall?: string | null
   /** 正在执行的组件 code（按钮 loading） */
   applying?: string | null
   /** 集群 StorageClass 候选名称（安装表单的存储类下拉；由页面提供，面板不发请求） */
@@ -124,9 +128,30 @@ function showDetail(detail?: string | null): boolean {
   return !!detail && !/^\d+\/\d+ 就绪$/.test(detail)
 }
 
-/** 平台能不能装它：由后端下发的可安装 chart 版本决定（空 = 没有 recipe） */
+/** 配方只声明操作范围，仍需结合当前权限、探测状态和发布归属决定入口是否可用。 */
+function supportsAction(row: K8sComponentStatus, action: K8sComponentAction): boolean {
+  return row.supportedActions?.includes(action) === true
+}
+
+/** 已有平台计划但首次安装未通过验收时，允许预检残留发布，最终归属和占用由两侧重新核实。 */
+function canCheckUninstall(row: K8sComponentStatus): boolean {
+  if (!supportsAction(row, 'UNINSTALL') || !props.canRefresh || !perm.isAdmin || perm.currentTenant
+      || props.operationsFailed || props.operationsLoading || row.state === 'UNKNOWN') return false
+  const op = props.operations[row.code]
+  if (op?.status === 'RUNNING' || op?.status === 'PENDING' || op?.action === 'REUSE'
+      || (op?.action === 'UNINSTALL' && op.status === 'SUCCESS')) return false
+  if (row.code === 'longhorn' ? !row.longhorn : !op) return false
+  return row.state === 'INSTALLED_HEALTHY' || row.state === 'INSTALLED_UNHEALTHY'
+    || (row.state === 'NOT_INSTALLED' && !!op && ['FAILED', 'UNKNOWN', 'PARTIAL', 'CANCELED'].includes(op.status))
+}
+
+/** 编辑弹窗按平台内置版本重放，与升级共用同一个提交动作。 */
+function submitAction(action: ApplyDialog['action']): 'INSTALL' | 'UPGRADE' {
+  return action === 'EDIT' ? 'UPGRADE' : action
+}
+
 function installable(row: K8sComponentStatus): boolean {
-  return (row.availableVersions?.length ?? 0) > 0
+  return supportsAction(row, 'INSTALL') && (row.availableVersions?.length ?? 0) > 0
 }
 
 /**
@@ -152,7 +177,7 @@ interface ApplyDialog {
   visible: boolean
   code: string
   name: string
-  /** EDIT = 已装组件的"编辑并重放"（不带版本选择，按当前版本重放） */
+  /** 编辑不带目标版本，提交时通过 UPGRADE 按平台内置版本重放。 */
   action: 'INSTALL' | 'UPGRADE' | 'EDIT'
   version: string
   versions: string[]
@@ -699,8 +724,9 @@ function openUpgrade(row: K8sComponentStatus): void {
   openApply(row, 'UPGRADE')
 }
 
-function openApply(row: K8sComponentStatus, action: 'INSTALL' | 'UPGRADE' | 'EDIT'): void {
-  if (gpuHelmBlock(row)) return
+function openApply(row: K8sComponentStatus, action: ApplyDialog['action']): void {
+  // 以真正发给 API 的操作校验配方，Longhorn 和 GPU 的编辑也走升级。
+  if (!supportsAction(row, submitAction(action)) || gpuHelmBlock(row)) return
   const versions = action === 'UPGRADE' ? upgradeTargets(row) : []
   if (action === 'UPGRADE' && !versions.length) return
   // 状态接口优先返回成功记录，没有成功记录时提供可用于重试的表单。首次安装才使用默认值。
@@ -1247,7 +1273,7 @@ function confirmApply(): void {
     // ⚠️ 不要回传「已装版本」：存量操作记录可能记着历史/错误的版本（Istio 曾把 Gateway API 的
     //    1.6.2 记成组件版本），回传它会被后端的「目标版本必须是主 release」校验拒掉
     //    （报「未知的目标版本：1.6.2」）。不传时后端按主 release 解析，顺带把记录修正回来。
-    action: d.action === 'EDIT' ? 'UPGRADE' : d.action,
+    action: submitAction(d.action),
     targetVersion: d.action === 'UPGRADE' ? d.version : undefined,
     editableValues: Object.keys(editable).length ? editable : undefined,
     // 两个地址：只发改动过的 —— 没改的由后端沿用上次成功操作里记的值（否则升级会被平台默认值覆盖）
@@ -1280,7 +1306,9 @@ function confirmApply(): void {
 }
 
 /** 操作状态 → 色标（列与详情弹窗共用） */
-const OP_LABEL: Record<K8sComponentAction, string> = { INSTALL: '安装', UPGRADE: '升级', REUSE: '记录复用', UNINSTALL: '卸载' }
+const OP_LABEL: Record<K8sComponentAction, string> = {
+  INSTALL: '安装', UPGRADE: '升级', EDIT: '编辑', REUSE: '记录复用', UNINSTALL: '卸载',
+}
 
 const OP_STATUS: Record<K8sComponentOperation['status'], {
   label: string
@@ -1292,6 +1320,7 @@ const OP_STATUS: Record<K8sComponentOperation['status'], {
   FAILED: { label: '失败', type: 'danger' },
   UNKNOWN: { label: '结果未知', type: 'info' },
   CANCELED: { label: '已中止', type: 'info' },
+  PARTIAL: { label: '部分完成', type: 'warning' },
 }
 
 /** 上次操作色标（模板里 Safe 访问，避免 Record 索引的 undefined 类型） */
@@ -1305,7 +1334,8 @@ function opTag(code: string): {
   if (!op) {
     return { present: false, label: '', type: 'info', tooltip: '' }
   }
-  const meta = OP_STATUS[op.status]
+  const cleanup = op.action === 'UNINSTALL' && op.status === 'SUCCESS' && !!op.message?.trim()
+  const meta = cleanup ? { label: '成功，待核查', type: 'warning' as const } : OP_STATUS[op.status]
   const action = op.action === 'REUSE' ? '复用' : OP_LABEL[op.action]
   return { present: true, label: `${action}${meta.label}`, type: meta.type,
     tooltip: [fmtDate(op.finishedAt ?? op.startedAt), op.operator, '点击查看详情'].filter(Boolean).join(' · ') }
@@ -1594,8 +1624,8 @@ function copyImage(text: string): void {
       </el-table-column>
       <el-table-column label="操作" width="150" fixed="right">
         <template #default="{ row }">
-          <el-button v-if="canRecordGpuReuse(row)" link type="primary" :disabled="!canRefresh"
-                     :loading="props.applying === row.code"
+          <el-button v-if="supportsAction(row, 'REUSE') && canRecordGpuReuse(row)" link type="primary"
+                     :disabled="!canRefresh" :loading="props.applying === row.code"
                      @click="emit('apply', { code: row.code, action: 'REUSE' })">沿用现有 GPU 组件</el-button>
           <span v-if="row.code === 'longhorn' && (!canRefresh || !perm.isAdmin)" class="cc-readonly">只读</span>
           <el-tooltip v-else-if="gpuHelmBlock(row)" :content="gpuHelmBlock(row) || ''" placement="top">
@@ -1614,21 +1644,20 @@ function copyImage(text: string): void {
               <span class="cc-readonly">只读</span>
             </el-tooltip>
             <template v-else>
-              <!-- 平台装的都能编辑：告警回调地址 / Thanos Receive / 可编辑字段，按当前版本重放一次 -->
-              <el-button link type="primary" :loading="props.applying === row.code"
-                         @click="openApply(row, 'EDIT')">
-                编辑
-              </el-button>
-              <!-- 有可升级版本才给按钮；只有一个版本时不是"能升级"，说清楚 -->
-              <el-button v-if="upgradeTargets(row).length" link type="primary"
-                         :loading="props.applying === row.code" @click="openUpgrade(row)">
-                升级
-              </el-button>
-              <el-tooltip v-else content="平台内置的就是当前版本，暂无可升级版本" placement="top">
-                <span class="cc-readonly">已是最新</span>
-              </el-tooltip>
-              <el-button v-if="row.code === 'longhorn'" link type="danger" :disabled="!!props.applying"
-                         @click="emit('apply', { code: row.code, action: 'UNINSTALL' })">卸载</el-button>
+              <template v-if="supportsAction(row, 'UPGRADE')">
+                <el-button link type="primary" :loading="props.applying === row.code"
+                           @click="openApply(row, 'EDIT')">
+                  编辑
+                </el-button>
+                <el-button v-if="upgradeTargets(row).length" link type="primary"
+                           :loading="props.applying === row.code" @click="openUpgrade(row)">
+                  升级
+                </el-button>
+                <el-tooltip v-else content="平台内置的就是当前版本，暂无可升级版本" placement="top">
+                  <span class="cc-readonly">已是最新</span>
+                </el-tooltip>
+              </template>
+              <span v-if="!row.supportedActions?.length" class="cc-readonly">只读</span>
               <el-button v-if="row.code === 'harbor'" link type="primary"
                          @click="router.push('/registries')">
                 管理项目与连接 →
@@ -1638,6 +1667,16 @@ function copyImage(text: string): void {
           <!-- UNKNOWN / 无 recipe：不给装 —— "不知道"不是"没有"；没有 recipe 就明确说"暂不支持" -->
           <span v-else-if="row.state === 'UNKNOWN'" class="cc-readonly">—</span>
           <span v-else class="cc-readonly">暂不支持</span>
+          <template v-if="canCheckUninstall(row)">
+            <el-button link type="danger" :loading="checkingUninstall === row.code"
+                       :disabled="!!props.applying || !!checkingUninstall || loading"
+                       @click="emit('apply', { code: row.code, action: 'UNINSTALL' })">
+              {{ uninstallIssue?.code === row.code ? '重新预检' : '卸载' }}
+            </el-button>
+            <div v-if="uninstallIssue?.code === row.code" class="cc-issue" role="status">
+              {{ uninstallIssue?.message }}
+            </div>
+          </template>
           <el-button v-if="row.code === 'cert-manager' && row.state !== 'NOT_INSTALLED' && canRefresh && perm.isAdmin && perm.has(pageCodes.clusterCertificate)"
                      link type="primary" @click="router.push({ name: 'cluster-certificates', query: { clusterId } })">
             证书管理

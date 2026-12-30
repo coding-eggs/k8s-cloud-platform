@@ -53,7 +53,7 @@
     where cluster_id = #{clusterId} and connection_revision = #{revision} and enabled = 1 and deleted_at is null
   </update>
   <select id="selectConnectionState" resultMap="BaseResultMap">
-    select cluster_id, enabled, connection_revision from k8s_cluster
+    select cluster_id, enabled, connection_revision, cluster_role from k8s_cluster
     where cluster_id = #{clusterId} and deleted_at is null
   </select>
   <select id="listAll" resultMap="BaseResultMap">

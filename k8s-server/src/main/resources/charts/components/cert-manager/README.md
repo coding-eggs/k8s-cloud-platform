@@ -60,3 +60,9 @@ kubectl get pods -A | grep -c cert-manager   # 通常是 3 个（controller / we
    两种都支持；平台走 chart 自带 CRD）；
 4. 跑测试 → 非生产集群装一次 → 看 3 个 Deployment 全 Ready、CRD 存在；
 5. 重建 k8s-server + platform-api。
+
+## 7. 条件卸载
+
+业务集群和管理集群均可在组件页预检。先确认 OTel 已卸载，清理对本组件的证书、签发、自动申请和 CA 注入依赖。保留六项 CRD。
+
+操作边界和失败处理见[组件卸载专项](../../../../../../../docs/development/backend-review-r17.md#r17-06-其他组件逐项评估)。

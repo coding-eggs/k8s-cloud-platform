@@ -1,6 +1,7 @@
 package com.coding.platformapi.components.install;
 
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.models.k8s.dto.ComponentAction;
 import com.coding.platformapi.components.ComponentRecipe;
 import com.coding.platformapi.components.ComponentRecipeCatalog;
 import com.coding.platformapi.components.OtelObjects;
@@ -32,7 +33,7 @@ class OtelInstallHandlerTest {
     private final K8sComponentClient client = mock();
     private final ObjectStorageService storage = mock();
     private final OtelInstallHandler handler = new OtelInstallHandler(client, storage,
-            mock(TenantService.class), mock(InstallTelemetry.class));
+            mock(TenantService.class), mock(InstallTelemetry.class), mock());
 
     /** 同时检查两个导出器，避免把 ES 开关误当作 Tempo 的 TLS 选项。 */
     @ParameterizedTest
@@ -196,7 +197,7 @@ class OtelInstallHandlerTest {
         ComponentApplyRequest request = new ComponentApplyRequest("c1", "otel-operator", "INSTALL", null, Map.of());
         request.setOtel(otel);
         InstallHistory history = new InstallHistory(null, null, Map.of("otel", previous));
-        InstallForm form = new InstallForm(request, "admin", recipe, "INSTALL", history, Map.of(), null);
+        InstallForm form = new InstallForm(request, "admin", recipe, ComponentAction.INSTALL, history, Map.of(), null);
         return handler.afterStorage(form);
     }
 

@@ -8,7 +8,7 @@
  * 降级铁律：聚合段为 null 表示「读不到」（集群未连接/超时），**不是 0** —— 一律显示「—」。
  * 基本信息走 /cluster/get（只读 DB），集群断开也照常可见。
  */
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -35,7 +35,9 @@ import { usePermission } from '@/stores/permission'
 import ClusterComponentsPanel from '@/components/cluster/ClusterComponentsPanel.vue'
 import { useClusterComponents } from '@/composables/useClusterComponents'
 import { useComponentOperations } from '@/composables/useComponentOperations'
-import { ComponentInputError, componentOperationNotice } from '@/utils/componentOperation'
+import {
+  ComponentInputError, componentOperationNotice, confirmComponentUninstall, type UninstallConfirmation,
+} from '@/utils/componentOperation'
 import { componentSummary } from '@/utils/componentHealth'
 import { DISABLE_HOST_ENDPOINT_WARNING } from '@/utils/calicoInstall'
 import { useResourceContext } from '@/stores/context'
@@ -103,6 +105,17 @@ const components = useClusterComponents(computed(() => clusterId.value || null))
 const operations = useComponentOperations(computed(() => clusterId.value || null))
 /** 正在执行的组件（按钮 loading / 禁用） */
 const applying = ref<string | null>(null)
+const checkingUninstall = ref<string | null>(null)
+const uninstallIssue = ref<{ code: string; message: string } | null>(null)
+let uninstallEpoch = 0
+
+// 弹窗可能比路由组件存活更久。切换集群、身份或离开详情页后，旧页面不能继续提交。
+watch(() => [route.query.clusterId, clusterId.value, permission.currentTenant, permission.isAdmin,
+  components.canManage.value], () => {
+  uninstallEpoch++
+  uninstallIssue.value = null
+}, { flush: 'sync' })
+onBeforeUnmount(() => { uninstallEpoch++ })
 
 /** 安装表单的 StorageClass 候选：集群级只读列表（平台管理员可读）。
  *  存储类本身不走租户边界，tenantId 仅为满足上下文 DTO；拿不到就留空，用户仍可手输。 */
@@ -127,7 +140,66 @@ async function loadComponentSecrets(namespace: string): Promise<SecretRefOption[
   return await calicoApi.secretOptions(id, namespace)
 }
 
-/** 安装/升级：确认 → 发起 → 轮询 → 成功后刷新探测 */
+/** 用文本节点展示服务端核定的发布与影响，输入必须精确匹配，不做去空格或大小写转换。 */
+async function promptUninstall(preview: UninstallConfirmation): Promise<string> {
+  const message = h('div', { style: { overflowWrap: 'anywhere' } }, [
+    h('p', [h('strong', '目标集群　'), preview.clusterName, '（', preview.clusterId, '）']),
+    h('p', [h('strong', '卸载顺序')]),
+    h('ol', { style: { paddingLeft: '1.5em' } }, preview.releases.map(target =>
+      h('li', [h('code', `${target.namespace}/${target.releaseName}`), `（配方版本 ${target.chartVersion}）`]))),
+    h('p', [h('strong', '影响范围　'), preview.impact]),
+    h('p', [h('strong', '保留数据　'), preview.retained]),
+    h('p', ['输入 ', h('strong', preview.confirmRelease), ' 确认卸载。']),
+  ])
+  const { value } = await ElMessageBox.prompt(message, `确认卸载 ${preview.componentCode}`, {
+    type: 'warning', inputValidator: input => input === preview.confirmRelease,
+    inputErrorMessage: `请输入 ${preview.confirmRelease}`, confirmButtonText: '确认卸载', cancelButtonText: '取消',
+    closeOnClickModal: false, confirmButtonClass: 'el-button--danger',
+  })
+  return value
+}
+
+/** 卸载不读取安装表单。只有预检、二次确认及当前上下文都通过后才提交。 */
+async function onUninstall(code: string): Promise<void> {
+  if (checkingUninstall.value || applying.value) return
+  const target = clusterId.value
+  const epoch = uninstallEpoch
+  const isCurrent = () => epoch === uninstallEpoch && !!target && target === clusterId.value
+    && target === route.query.clusterId && permission.isAdmin && !permission.currentTenant && components.canManage.value
+    && components.statusOf(code)?.supportedActions?.includes('UNINSTALL') === true
+  uninstallIssue.value = null
+  checkingUninstall.value = code
+  try {
+    const confirmation = await confirmComponentUninstall(target, code, isCurrent,
+      clusterApi.componentUninstallPreflight, promptUninstall)
+    if (!isCurrent() || applying.value) return
+    checkingUninstall.value = null
+    applying.value = code
+    const id = await operations.apply(code, 'UNINSTALL', undefined, confirmation)
+    const op = await operations.wait(id)
+    if (!isCurrent()) return
+    ElMessage({ ...componentOperationNotice(op), showClose: true })
+    // 拒绝之前没有执行 Helm。其他终态或超时都可能改变了集群，需要重新探测。
+    if (op?.status === 'CANCELED') {
+      await components.loadStatuses()
+    } else {
+      inventory.hooks.refreshIfUsed()
+      inventory.crds.refreshIfUsed()
+      await refreshVersions(false)
+    }
+  } catch (failure) {
+    // 用户取消不提交。接口错误由统一拦截器提示，预检阻断同时留在组件行以便处理。
+    if (failure instanceof ComponentInputError && epoch === uninstallEpoch) {
+      uninstallIssue.value = { code, message: failure.message }
+      ElMessage.warning(failure.message)
+    }
+  } finally {
+    checkingUninstall.value = null
+    applying.value = null
+  }
+}
+
+/** 安装、升级、复用或卸载组件。 */
 async function onApply(p: {
   code: string
   action: K8sComponentAction
@@ -144,6 +216,8 @@ async function onApply(p: {
   takeIstioHttps?: () => import('@/types').K8sIstioHttpsInstall | undefined
   imageSource?: 'PLATFORM' | 'OFFICIAL'
 }): Promise<void> {
+  if (p.action === 'UNINSTALL') return onUninstall(p.code)
+  if (checkingUninstall.value) return
   const target = components.statusOf(p.code)
   const targetCluster = clusterId.value
   const editingCalico = p.code === 'calico' && p.action === 'UPGRADE' && !p.targetVersion
@@ -154,14 +228,7 @@ async function onApply(p: {
     delete istioHttps.tlsKey
   }
   try {
-    if (p.action === 'UNINSTALL') {
-      if (p.code !== 'longhorn') return
-      const { value } = await ElMessageBox.prompt(
-        '将卸载 Longhorn 并移除平台写入的节点标记。请先停止创建新卷，迁出数据并处理保留卷、快照和备份。输入 platform-longhorn 确认。', '卸载 Longhorn',
-        { type: 'warning', inputPattern: /^platform-longhorn$/, inputErrorMessage: '请输入 platform-longhorn',
-          confirmButtonText: '检查依赖并卸载', cancelButtonText: '取消' })
-      p.editableValues = { confirmRelease: value }
-    } else await ElMessageBox.confirm(
+    await ElMessageBox.confirm(
       p.action === 'REUSE'
         ? '平台会记录并沿用集群现有的 GPU 组件。这些组件仍由原维护方管理。'
         : `将${p.action === 'INSTALL' ? '安装' : editingCalico ? '重新应用' : '升级'} ${target?.name ?? p.code}。
@@ -230,6 +297,7 @@ function versionInfo(field: VersionField) {
 }
 
 async function refreshVersions(notify = true) {
+  uninstallIssue.value = null
   const target = clusterId.value
   if (notify) void operations.load()
   const saved = await components.refresh()
@@ -964,6 +1032,9 @@ function quotaBadge(state: K8sQuotaState): { text: string; type: 'danger' | 'war
             :can-refresh="components.canManage.value"
             :operations="operations.latest.value"
             :operations-failed="operations.failed.value"
+            :operations-loading="operations.loading.value"
+            :checking-uninstall="checkingUninstall"
+            :uninstall-issue="uninstallIssue"
             :applying="applying"
             :load-storage-classes="loadComponentStorageClasses"
             :load-nodes="() => nodeApi.list({ clusterId })"

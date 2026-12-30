@@ -17,6 +17,7 @@ import com.coding.platformapi.models.ClusterToggleRequest;
 import com.coding.platformapi.models.ClusterUpdateRequest;
 import com.coding.data.models.system.PlatformComponentOperation;
 import com.coding.platformapi.models.ComponentApplyRequest;
+import com.coding.platformapi.models.ComponentUninstallPreview;
 import com.coding.platformapi.models.ComponentFlagDTO;
 import com.coding.platformapi.models.ComponentOperationQuery;
 import com.coding.platformapi.models.ComponentStatusDTO;
@@ -258,6 +259,19 @@ public class ClusterController {
     }
 
     /**
+     * 只读检查组件卸载条件，供管理员核对目标和影响范围。
+     *
+     * @param request 目标集群和组件
+     * @return 卸载范围与确认版本，或未通过检查的原因
+     */
+    @PostMapping("/components/uninstall/preflight")
+    @Operation(summary = "预检集群组件卸载范围、归属与业务占用",
+            description = "限平台管理员。预检通过后在组件操作中提交确认名称和版本，提交与执行时将再次检查")
+    public ResponseData<ComponentUninstallPreview> uninstallPreflight(@RequestBody ComponentUninstallPreview.Query request) {
+        return new ResponseData<>(operations.uninstallPreflight(request));
+    }
+
+    /**
      * 安装、升级或卸载集群组件（异步，返回操作 id）。
      *
      * @param request 请求参数
@@ -266,7 +280,7 @@ public class ClusterController {
     @PostMapping("/components/apply")
     @Auditable(action = AuditAction.COMPONENT_APPLY, target = "#request.componentCode")
     @Operation(summary = "安装、升级或卸载集群组件（异步，返回操作 id）",
-            description = "helm 执行；平台只管理自己装的 release。进度用 /cluster/components/operations/get 轮询")
+            description = "仅管理平台发布。卸载需先调用 /cluster/components/uninstall/preflight。进度用 /cluster/components/operations/get 轮询")
     public ResponseData<Long> applyComponent(@RequestBody ComponentApplyRequest request) {
         return new ResponseData<>(operations.applyComponent(request));
     }

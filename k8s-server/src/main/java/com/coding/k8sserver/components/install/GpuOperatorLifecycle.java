@@ -2,6 +2,7 @@ package com.coding.k8sserver.components.install;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.k8s.dto.ComponentAction;
 import com.coding.common.models.k8s.dto.ComponentInstallRequestDTO;
 import com.coding.common.models.k8s.dto.GpuOperatorPolicy;
 import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO;
@@ -29,6 +30,7 @@ public final class GpuOperatorLifecycle implements ComponentLifecycle {
      */
     public static void checkIdentity(ComponentInstallRequestDTO request) {
         boolean gpu = "gpu-operator".equals(request.getComponentCode());
+        ComponentAction action = request.actionType();
         for (ReleaseInstallSpecDTO spec : request.getReleases()) {
             if (!gpu && !"gpu-operator".equals(spec.getChartCode())
                     && !"platform-gpu-operator".equals(spec.getReleaseName())) {
@@ -38,7 +40,7 @@ public final class GpuOperatorLifecycle implements ComponentLifecycle {
             if (!gpu || request.getReleases().size() != 1 || !"gpu-operator".equals(spec.getChartCode())
                     || !"gpu-operator".equals(spec.getNamespace())
                     || !"platform-gpu-operator".equals(spec.getReleaseName()) || spec.getApplyMode() != null
-                    || !("INSTALL".equals(request.getAction()) || "UPGRADE".equals(request.getAction()))) {
+                    || (action != ComponentAction.INSTALL && action != ComponentAction.UPGRADE)) {
                 throw new CloudPlatformException(EnumResponseType.ERROR, "GPU Operator release 与安装契约不一致");
             }
         }

@@ -103,7 +103,8 @@ final class LonghornPreflight {
     }
 
     /** 每次预检使用独立线程池，最多并行检查十个节点，按计划中的顺序汇总结果。 */
-    static Report inspect(KubernetesClient client, LonghornPlan plan, String host, String project) {
+    static Report inspect(KubernetesClient client, LonghornPlan plan, String host, String project,
+                          boolean managedRelease) {
         plan.validate();
         // 根据本次选择的镜像源生成探测镜像，所有节点使用同一镜像。
         String image = ImageReference.parse(PROBE_IMAGE).mirror(host, project);
@@ -115,7 +116,7 @@ final class LonghornPreflight {
                 new ThreadPoolExecutor.AbortPolicy())) {
             // 先提交所有节点，再按原顺序等待，单个节点的探测失败仍保留其他节点的结果。
             List<Future<Result>> checks = plan.nodes().stream()
-                    .map(name -> pool.submit(() -> inspectNode(client, name, plan, image))).toList();
+                    .map(name -> pool.submit(() -> inspectNode(client, name, plan, image, managedRelease))).toList();
             for (Future<Result> check : checks) {
                 results.add(check.get());
             }
@@ -130,7 +131,8 @@ final class LonghornPreflight {
     }
 
     /** 单个节点先核对准入条件，再创建临时 Pod。预检失败只影响该节点的报告。 */
-    private static Result inspectNode(KubernetesClient client, String name, LonghornPlan plan, String image) {
+    private static Result inspectNode(KubernetesClient client, String name, LonghornPlan plan, String image,
+                                      boolean managedRelease) {
         try {
             Node node = client.nodes().withName(name).get();
             // 缺少系统信息、已暂停调度等情形直接返回，不能创建探测 Pod。
@@ -138,8 +140,8 @@ final class LonghornPreflight {
             if (reason != null) {
                 return new Result(name, false, reason);
             }
-            // 只有已由平台管理的节点才沿用已有磁盘检查条件。
-            boolean existing = LonghornManagedRelease.owned(node);
+            // 只有当前平台发布仍在、节点标记与实际磁盘配置都匹配，才允许保留盘内已有数据。
+            boolean existing = managedRelease && LonghornManagedRelease.hasDisk(client, node, plan.diskPath());
             Pod pod = pod(name, plan.diskPath(), image, existing);
             NonNamespaceOperation<Pod, PodList, PodResource> pods = client.pods().inNamespace(PROBE_NS);
             Pod created = pods.resource(pod).create();

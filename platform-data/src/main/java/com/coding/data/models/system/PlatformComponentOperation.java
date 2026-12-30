@@ -24,8 +24,8 @@ public class PlatformComponentOperation {
     @Schema(description = "组件编码")
     private String componentCode;
 
-    /** INSTALL / UPGRADE */
-    @Schema(description = "操作类型（INSTALL / UPGRADE）")
+    /** 记录提交的操作编码，复用外部 GPU 能力只在平台记账。 */
+    @Schema(description = "操作类型（INSTALL 安装、UPGRADE 升级、EDIT 兼容编辑、REUSE 复用、UNINSTALL 卸载）")
     private String action;
 
     /** 本次使用的画像（MANAGEMENT / BUSINESS） */
@@ -44,11 +44,11 @@ public class PlatformComponentOperation {
     private String releaseNames;
 
     /** 最终合并后的 values（升级时复用） */
-    @Schema(description = "最终合并后的 values（升级时复用）")
+    @Schema(description = "安装时合并的 values，升级时复用。卸载不保存表单")
     private String valuesSnapshot;
 
     /** PENDING / RUNNING / SUCCESS / FAILED / UNKNOWN */
-    @Schema(description = "状态（PENDING / RUNNING / SUCCESS / FAILED / UNKNOWN）")
+    @Schema(description = "状态（PENDING / RUNNING / SUCCESS / FAILED / UNKNOWN / CANCELED / PARTIAL），PARTIAL 表示仅部分发布已卸载")
     private String status;
 
     @Schema(description = "操作结果说明")

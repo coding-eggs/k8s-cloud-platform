@@ -5,6 +5,12 @@ import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.app.AppGatewayHttps;
 import com.coding.common.models.app.NodePortUseDTO;
 import com.coding.common.models.k8s.dto.CalicoHostEndpointStatusDTO;
+import com.coding.common.models.k8s.dto.ComponentAction;
+import com.coding.common.models.k8s.dto.ComponentUninstallCheck;
+import com.coding.common.models.k8s.dto.ComponentUninstallTarget;
+import com.coding.common.models.k8s.dto.LonghornPlan;
+import com.coding.data.mapper.k8s.K8sClusterMapper;
+import com.coding.platformapi.models.ComponentUninstallPreview;
 import com.coding.common.models.k8s.dto.ComponentInstallResultDTO.ReleaseStatusDTO;
 import com.coding.common.models.k8s.dto.ComponentInstallResultDTO;
 import com.coding.common.models.k8s.dto.GatewayListenerDTO;
@@ -29,6 +35,7 @@ import com.coding.platformapi.components.HboneWindows;
 import com.coding.platformapi.components.ReleaseSpec;
 import com.coding.platformapi.components.ValueTemplate;
 import com.coding.platformapi.components.install.CalicoInstallHandler;
+import com.coding.platformapi.components.install.CertManagerInstallHandler;
 import com.coding.platformapi.components.install.ComponentInstallHandler.Prepared;
 import com.coding.platformapi.components.install.ComponentInstallHandler;
 import com.coding.platformapi.components.install.CsiNfsInstallHandler;
@@ -41,6 +48,7 @@ import com.coding.platformapi.components.install.InstallTask;
 import com.coding.platformapi.components.install.InstallTelemetry;
 import com.coding.platformapi.components.install.IstioInstallHandler;
 import com.coding.platformapi.components.install.LonghornInstallHandler;
+import com.coding.platformapi.components.install.MetricsServerInstallHandler;
 import com.coding.platformapi.components.install.OtelInstallHandler;
 import com.coding.platformapi.components.install.PrometheusInstallHandler;
 import com.coding.platformapi.components.install.SeaweedInstallHandler;
@@ -141,13 +149,32 @@ class ComponentInstallServiceTest {
     private final IngressListenerSync ingressListeners = mock(IngressListenerSync.class);
     private final StorageClassService storageClasses = mock(StorageClassService.class);
     private final ComponentAuthorization authorization = mock();
+    private final K8sClusterMapper clusterRows = mock();
+
+    private final AtomicReference<List<PlatformComponentOperation>> currentOperations = new AtomicReference<>(List.of());
 
     @BeforeEach
     void insertReturnsAnId() {
-        // 默认模拟当前状态允许写入，竞争用例显式返回零行。
-        when(mapper.updateById(any())).thenReturn(1);
+        // 每个测试集群都有独立生命周期行，可卸载组件的安装与卸载均先锁定当前集群。
+        when(clusterRows.lockLifecycle(anyString())).thenAnswer(call -> call.getArgument(0));
+        // OTel 的证书依赖可并发卸载。探测与页面状态使用同一组测试数据，运行中记录要能被工作线程重读。
+        when(components.probeDependencies("c1")).thenAnswer(call -> components.status("c1"));
+        AtomicReference<String> insertedCode = new AtomicReference<>();
+        when(mapper.selectLatestPerComponent("c1")).thenAnswer(call -> currentOperations.get());
+        doAnswer(call -> {
+            PlatformComponentOperation row = call.getArgument(0);
+            if ("RUNNING".equals(row.getStatus())) {
+                PlatformComponentOperation running = new PlatformComponentOperation();
+                running.setId(row.getId());
+                running.setComponentCode(insertedCode.get());
+                running.setStatus("RUNNING");
+                currentOperations.set(List.of(running));
+            }
+            return 1;
+        }).when(mapper).updateById(any(PlatformComponentOperation.class));
         // MyBatis 的 useGeneratedKeys 在真实 DB 上回填 id；mock 必须模拟这件事
         doAnswer(inv -> {
+            insertedCode.set(inv.getArgument(0, PlatformComponentOperation.class).getComponentCode());
             inv.getArgument(0, PlatformComponentOperation.class).setId(1L);
             return 1;
         }).when(mapper).insert(any());
@@ -173,24 +200,27 @@ class ComponentInstallServiceTest {
     private ComponentInstallService service(ComponentRecipeCatalog catalog, String token) {
         String gateways = "http://gateway:8090/api/alert/webhook,https://gateway.example/api/alert/webhook,"
                 + "http://prev:8090/api/alert/webhook";
-        PrometheusInstallHandler monitoring = new PrometheusInstallHandler(k8s, client, gateways, token);
+        PrometheusInstallHandler monitoring = new PrometheusInstallHandler(k8s, client, mapper, gateways, token);
         InstallTelemetry telemetry = new InstallTelemetry(mapper, client);
         GpuInstallHandler gpu = new GpuInstallHandler(client, mapper);
         LonghornInstallHandler longhorn = new LonghornInstallHandler(clusterService, imageRegistry, client);
         // 使用真实处理器，测试只替换数据库、集群客户端和外部服务。
         Map<String, ComponentInstallHandler> handlers = Map.ofEntries(
-                Map.entry("metrics-server", ComponentInstallHandler.STANDARD),
-                Map.entry("cert-manager", ComponentInstallHandler.STANDARD),
+                Map.entry("metrics-server", new MetricsServerInstallHandler()),
+                Map.entry("cert-manager", new CertManagerInstallHandler()),
                 Map.entry("gpu-operator", gpu), Map.entry("longhorn", longhorn),
-                Map.entry("prometheus-operator", monitoring), Map.entry("tekton", new TektonInstallHandler()),
+                Map.entry("prometheus-operator", monitoring), Map.entry("tekton", new TektonInstallHandler(mapper)),
                 Map.entry("calico", new CalicoInstallHandler(client)), Map.entry("harbor", harborHandler("", "")),
                 Map.entry("seaweedfs", new SeaweedInstallHandler(storageClasses, client)),
-                Map.entry("csi-driver-nfs", new CsiNfsInstallHandler(k8s)),
+                Map.entry("csi-driver-nfs", new CsiNfsInstallHandler(k8s, mapper)),
                 Map.entry("istio", new IstioInstallHandler(
                         client, ingressPorts, nodePorts, ingressListeners, telemetry)),
-                Map.entry("otel-operator", new OtelInstallHandler(client, objectStorage, tenantService, telemetry)));
+                Map.entry("otel-operator", new OtelInstallHandler(client, objectStorage, tenantService, telemetry, mapper)));
+        ComponentOperationGuard guard = new ComponentOperationGuard(mapper, clusterRows, catalog, clusterService, components);
+        ComponentUninstallService uninstalls = new ComponentUninstallService(mapper, client, catalog, clusterService,
+                handlers, guard);
         return new ComponentInstallService(mapper, client, catalog, clusterService, components, imageRegistry,
-                authorization, storageClasses, gpu, longhorn, telemetry, handlers);
+                authorization, storageClasses, gpu, longhorn, telemetry, handlers, guard, uninstalls);
     }
 
     private HarborInstallHandler harborHandler(String cert, String key) {
@@ -516,6 +546,8 @@ class ComponentInstallServiceTest {
     }
 
     private ComponentApplyRequest istioRequest(IstioHttpsInstallRequest input) {
+        // 编辑网关和连接参数的场景已有平台安装尝试，单独测试无归属时的拒绝。
+        when(mapper.countAttempted("c1", "istio")).thenReturn(1);
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
         when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
         ComponentApplyRequest req = new ComponentApplyRequest("c1", "istio", "EDIT", null, Map.of());
@@ -755,6 +787,8 @@ class ComponentInstallServiceTest {
 
     @Test
     void istioHboneWindowsThatCanStallConnectionsAreRejectedBeforeHelm() {
+        // 编辑网关和连接参数的场景已有平台安装尝试，单独测试无归属时的拒绝。
+        when(mapper.countAttempted("c1", "istio")).thenReturn(1);
         // 2026-11-12：100 × 4MiB > 16MiB（Istio 默认）就是 movie 看视频卡死全站的配置，不能下发
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
         when(mapper.countRunning("c1", "istio")).thenReturn(0);
@@ -770,6 +804,8 @@ class ComponentInstallServiceTest {
 
     @Test
     void istioHboneWindowsReachHelmAsStringsEvenWhenSentAsNumbers() {
+        // 编辑网关和连接参数的场景已有平台安装尝试，单独测试无归属时的拒绝。
+        when(mapper.countAttempted("c1", "istio")).thenReturn(1);
         // chart 把 env 写成 value: "{{ $val }}"：数字到 Helm 是 float64，268435456 会变成 2.68435456e+08
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
         when(mapper.countRunning("c1", "istio")).thenReturn(0);
@@ -4494,11 +4530,666 @@ class ComponentInstallServiceTest {
         Mockito.verifyNoInteractions(client, objectStorage, storageClasses);
     }
 
-    /** 只有 Longhorn 可以卸载，普通组件不能借用卸载动作跳过升级资格校验或镜像检查。 */
+    /** 拼错的卸载动作必须在 GPU 探测、依赖检查或表单准备之前被拒绝，不能变成安装任务。 */
     @ParameterizedTest
-    @ValueSource(strings = {"metrics-server", "cert-manager", "istio", "tekton", "csi-driver-nfs"})
-    void uninstallIsRejectedForOrdinaryComponents(String code) {
+    @MethodSource("recipeCodes")
+    void lowercaseUninstallNeverReachesAnyComponent(String code) {
+        when(clusterService.requireProfile("c1")).thenReturn("MANAGEMENT");
+        ComponentApplyRequest request = new ComponentApplyRequest("c1", code, "uninstall", null, Map.of());
+
+        assertThatThrownBy(() -> service().apply(request, "admin"))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("不支持此操作");
+
+        verify(mapper, never()).insert(any());
+        Mockito.verifyNoInteractions(client, authorization, components, objectStorage, storageClasses, k8s);
+    }
+
+    /** 仅缺省动作沿用安装语义。显式的空白、拼写错误和未知操作不能入库或下发。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"", " ", "INSTALL ", " UNINSTALL", "Upgrade", "DELETE", "UPGRAED"})
+    void invalidActionCannotStartAnOrdinaryInstall(String action) {
         when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
+        ComponentApplyRequest request = new ComponentApplyRequest("c1", "metrics-server", action, null, Map.of());
+
+        assertThatThrownBy(() -> service().apply(request, "admin"))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("不支持此操作");
+
+        verify(mapper, never()).insert(any());
+        Mockito.verifyNoInteractions(client, authorization);
+    }
+
+    /** 动作名称合法也要核对组件范围，拒绝的请求不应进入 GPU 探测或 OTel 依赖检查。 */
+    @ParameterizedTest
+    @CsvSource({"metrics-server,REUSE", "longhorn,REUSE", "longhorn,EDIT", "gpu-operator,EDIT",
+            "gpu-operator,UNINSTALL", "otel-operator,UNINSTALL"})
+    void supportedActionsAreRestrictedToTheirComponents(String code, String action) {
+        when(clusterService.requireProfile("c1")).thenReturn("MANAGEMENT");
+        ComponentApplyRequest request = new ComponentApplyRequest("c1", code, action, null, Map.of());
+
+        assertThatThrownBy(() -> service().apply(request, "admin")).isInstanceOf(CloudPlatformException.class);
+
+        verify(mapper, never()).insert(any());
+        Mockito.verifyNoInteractions(client, authorization, components, objectStorage, storageClasses);
+    }
+
+    /** 当前画像没有声明的操作必须在准备资源前拒绝，缺省的 INSTALL 也要校验。 */
+    @ParameterizedTest
+    @CsvSource({"gpu-operator,REUSE", "longhorn,UNINSTALL", "metrics-server,", "metrics-server,INSTALL",
+            "metrics-server,EDIT", "metrics-server,UPGRADE", "metrics-server,UNINSTALL"})
+    void actionRequiresDeclarationInTheSelectedRecipe(String code, String action) {
+        when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
+        ComponentRecipeCatalog catalog = mock(ComponentRecipeCatalog.class);
+        ComponentRecipe original = new ComponentRecipeCatalog().recipeOf(code, "BUSINESS");
+        ComponentRecipe disabled = new ComponentRecipe("BUSINESS", original.releases(), original.requires(), Set.of());
+        when(catalog.recipeOf(code, "BUSINESS")).thenReturn(disabled);
+        ComponentApplyRequest request = new ComponentApplyRequest("c1", code, action, null, Map.of());
+
+        assertThatThrownBy(() -> service(catalog).apply(request, "admin"))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("不支持此操作");
+
+        verify(mapper, never()).selectLatestSuccess(anyString(), anyString());
+        verify(mapper, never()).insert(any());
+        Mockito.verifyNoInteractions(client, authorization, components, objectStorage, storageClasses);
+    }
+
+    /** 成功卸载后不沿用卸载快照里的官方镜像，新安装走默认平台来源。 */
+    @Test
+    void reinstallDoesNotRestoreAnUninstallSnapshot() throws InterruptedException {
+        when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
+        PlatformComponentOperation removed = new PlatformComponentOperation();
+        removed.setAction("UNINSTALL");
+        removed.setValuesSnapshot("{\"__platform\":{\"imageSource\":\"OFFICIAL\"}}");
+        when(mapper.selectLatestSuccess("c1", "longhorn")).thenReturn(removed);
+        when(mapper.selectLatestAttempt("c1", "longhorn")).thenReturn(removed);
+        when(client.applyComponent(anyString(), anyString(), anyString(), any())).thenReturn(successResult());
+        Map<String, Object> plan = Map.of("nodes", List.of("n1"), "diskPath", "/mnt/new-disk",
+                "replicas", 1, "reservedPercentage", 10);
+
+        submitAndWait(service(), new ComponentApplyRequest("c1", "longhorn", "INSTALL", null, Map.of("longhorn", plan)));
+
+        verify(imageRegistry).resolve("c1");
+        ArgumentCaptor<PlatformComponentOperation> record = ArgumentCaptor.forClass(PlatformComponentOperation.class);
+        verify(mapper).insert(record.capture());
+        assertThat(record.getValue().getFromVersion()).isNull();
+        assertThat(record.getValue().getValuesSnapshot()).contains("\"imageSource\":\"PLATFORM\"", "/mnt/new-disk");
+    }
+
+    /** 已卸载组件的旧成功记录不再提供编辑或升级资格，原始成功历史仍可查询。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"EDIT", "UPGRADE"})
+    void removedReleaseNoLongerProvidesAnUpgradeBaseline(String action) {
+        when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
+        PlatformComponentOperation removed = new PlatformComponentOperation();
+        removed.setAction("UNINSTALL");
+        when(mapper.selectLatestSuccess("c1", "metrics-server")).thenReturn(removed);
+        ComponentInstallService service = service();
+
+        assertThatThrownBy(() -> service.apply(new ComponentApplyRequest("c1", "metrics-server", action, null,
+                Map.of()), "admin")).hasMessageContaining("不是平台安装");
+        assertThat(service.latest("c1", "metrics-server")).isSameAs(removed);
+        verify(mapper, never()).insert(any());
+        Mockito.verifyNoInteractions(client);
+    }
+
+    /** 直接发送兼容的 EDIT 也不允许接管没有平台记录的发布。 */
+    @Test
+    void editDoesNotBypassOwnershipOnFirstRequest() {
+        when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
+        ComponentApplyRequest request = new ComponentApplyRequest("c1", "metrics-server", "EDIT", null, Map.of());
+        assertThatThrownBy(() -> service().apply(request, "admin")).hasMessageContaining("不是平台安装");
+        verify(mapper, never()).insert(any());
+        Mockito.verifyNoInteractions(client);
+    }
+
+    @Test
+    void uninstalledTelemetryDoesNotSupplyAValueForNewGateways() {
+        PlatformComponentOperation removed = new PlatformComponentOperation();
+        removed.setAction("UNINSTALL");
+        removed.setValuesSnapshot("{\"__platform\":{\"otel\":{\"samplingPercentage\":66}}}");
+        when(mapper.selectLatestSuccess("c1", "otel-operator")).thenReturn(removed);
+        assertThat(service().otelSamplingPercentage("c1")).isEqualTo(10);
+    }
+
+    /** 预检或资源版本缺失时不能只凭发布名下发卸载。 */
+    @Test
+    void confirmationWithoutPreflightCannotStartUninstall() {
+        when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
+        PlatformComponentOperation installed = new PlatformComponentOperation();
+        installed.setAction("INSTALL");
+        installed.setId(12L);
+        when(mapper.selectLatestSuccess("c1", "longhorn")).thenReturn(installed);
+        ComponentApplyRequest request = new ComponentApplyRequest("c1", "longhorn", "UNINSTALL", null,
+                Map.of("confirmRelease", "platform-longhorn"));
+
+        assertThatThrownBy(() -> service().apply(request, "admin")).hasMessageContaining("预检");
+        verify(mapper, never()).insert(any());
+        Mockito.verifyNoInteractions(client);
+    }
+
+    /** 两种画像使用相同的固定发布。页面只能确认预检目标，实际下发必须使用执行面返回的版本。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"BUSINESS", "MANAGEMENT"})
+    void metricsUninstallBindsTargetAndRefreshesCapabilities(String profile) throws InterruptedException {
+        ownedMetrics(profile);
+        ComponentInstallService service = service();
+        ComponentUninstallPreview preview = service.uninstallPreflight(
+                new ComponentUninstallPreview.Query("c1", "metrics-server"));
+        ComponentUninstallTarget target = new ComponentUninstallTarget(
+                "kube-system", "platform-metrics-server", "metrics-server", "3.14.0");
+        assertThat(preview.blockReason()).isNull();
+        assertThat(preview.releases()).containsExactly(target);
+        assertThat(preview.confirmRelease()).isEqualTo(target.releaseName());
+        assertThat(preview.impact()).contains("metrics.k8s.io", "kubectl top", "HPA");
+        assertThat(preview.retained()).contains("工作负载", "HPA");
+        assertThat(preview.revision()).matches("[a-f0-9]{64}").isNotEqualTo("a".repeat(64));
+        verify(mapper, never()).insert(any());
+
+        when(client.applyComponent(eq("c1"), eq("metrics-server"), eq("UNINSTALL"), any())).thenReturn(successResult());
+        submitAndWait(service, metricsConfirmation(preview));
+        verify(client, Mockito.times(2)).uninstallPreflight("c1", "metrics-server", List.of(target.spec(Map.of())));
+        verify(client).applyComponent("c1", "metrics-server", "UNINSTALL", List.of(target.spec(Map.of(
+                "confirmRelease", "platform-metrics-server", "uninstallRevision", "a".repeat(64)))));
+        verify(authorization, Mockito.times(2)).checkBearer(any(), eq(true));
+        verify(clusterRows).lockLifecycle("c1");
+        ArgumentCaptor<PlatformComponentOperation> record = ArgumentCaptor.captor();
+        verify(mapper).insert(record.capture());
+        assertThat(record.getValue().getFromVersion()).isEqualTo("3.14.0");
+        assertThat(record.getValue().getValuesSnapshot()).isNull();
+        assertThat(record.getValue().getReleaseNames()).isEqualTo("[\"platform-metrics-server\"]");
+        assertThat(completedOperation("SUCCESS").getLogTail()).contains("platform-metrics-server：成功");
+        verify(components).refresh("c1");
+        verify(clusterService).refreshCapabilityQuietly("c1");
+        Mockito.verifyNoInteractions(imageRegistry, storageClasses, objectStorage, harborRegistry);
+    }
+
+    private static ComponentApplyRequest metricsConfirmation(ComponentUninstallPreview preview) {
+        return new ComponentApplyRequest("c1", "metrics-server", "UNINSTALL", null,
+                Map.of("confirmRelease", preview.confirmRelease(), "uninstallRevision", preview.revision()));
+    }
+
+    /** 缺少平台安装记录、确认后新增资源指标依赖或发布被替换时，均不得登记卸载操作。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"external", "hpa", "changed", "unverifiable"})
+    void metricsUninstallStopsBeforeRegistrationIfUnconfirmed(String scenario) {
+        ownedMetrics("BUSINESS");
+        ComponentInstallService service = service();
+        ComponentUninstallPreview.Query query = new ComponentUninstallPreview.Query("c1", "metrics-server");
+        if ("external".equals(scenario)) {
+            when(mapper.selectLatestSuccess("c1", "metrics-server")).thenReturn(null);
+            assertThat(service.uninstallPreflight(query).blockReason()).contains("平台安装记录");
+            Mockito.verifyNoInteractions(client);
+        } else {
+            ComponentUninstallPreview preview = service.uninstallPreflight(query);
+            assertThat(preview.blockReason()).isNull();
+            ComponentUninstallCheck check = switch (scenario) {
+                case "hpa" -> new ComponentUninstallCheck(null, "HPA 使用资源指标");
+                case "changed" -> new ComponentUninstallCheck("c".repeat(64), null);
+                default -> new ComponentUninstallCheck(null, "无法核实资源归属");
+            };
+            when(client.uninstallPreflight(eq("c1"), eq("metrics-server"), any())).thenReturn(check);
+            assertThatThrownBy(() -> service.apply(metricsConfirmation(preview), "admin"))
+                    .hasMessageContaining(check.blockReason() == null ? "重新预检" : check.blockReason());
+        }
+        verify(mapper, never()).insert(any());
+        verify(client, never()).applyComponent(any(), any(), any(), any());
+    }
+
+    /** 卸载成功后只能从当前配方重新安装，不能从上轮快照恢复副本数、旧镜像来源或确认参数。 */
+    @Test
+    void metricsReinstallUsesCurrentRecipeWithoutOldOverrides() throws InterruptedException {
+        when(clusterService.requireProfile("c1")).thenReturn("BUSINESS");
+        PlatformComponentOperation removed = new PlatformComponentOperation();
+        removed.setComponentCode("metrics-server");
+        removed.setId(9L);
+        removed.setStatus("SUCCESS");
+        when(mapper.selectLatestSuccess("c1", "metrics-server")).thenReturn(removed);
+        // 工作线程重新读取时必须看到本次 RUNNING，不能一直返回上轮的成功卸载记录。
+        currentOperations.set(List.of(removed));
+        removed.setAction("UNINSTALL");
+        removed.setValuesSnapshot("{\"platform-metrics-server\":{\"replicas\":7},"
+                + "\"__platform\":{\"imageSource\":\"OFFICIAL\"}}");
+        when(client.applyComponent(eq("c1"), eq("metrics-server"), eq("INSTALL"), any())).thenReturn(successResult());
+        submitAndWait(service(), new ComponentApplyRequest("c1", "metrics-server", "INSTALL", null, Map.of()));
+        ArgumentCaptor<List<ReleaseInstallSpecDTO>> sent = ArgumentCaptor.captor();
+        verify(client).applyComponent(eq("c1"), eq("metrics-server"), eq("INSTALL"), sent.capture());
+        assertThat(sent.getValue().getFirst().getValues()).containsEntry("replicas", 1)
+                .containsEntry("fullnameOverride", "metrics-server")
+                .doesNotContainKeys("confirmRelease", "uninstallRevision");
+        ArgumentCaptor<PlatformComponentOperation> record = ArgumentCaptor.captor();
+        verify(mapper).insert(record.capture());
+        assertThat(record.getValue().getFromVersion()).isNull();
+        assertThat(record.getValue().getValuesSnapshot()).contains("\"imageSource\":\"PLATFORM\"");
+        completedOperation("SUCCESS");
+        verify(components).refresh("c1");
+        verify(clusterService).refreshCapabilityQuietly("c1");
+    }
+
+    /** 模拟平台安装及实际提交后的记录变化，版本号由真实预检和配方生成。 */
+    private PlatformComponentOperation ownedLonghorn() {
+        return ownedRelease("longhorn", "BUSINESS", "1.11.0");
+    }
+
+    private PlatformComponentOperation ownedMetrics(String profile) {
+        return ownedRelease("metrics-server", profile, "3.14.0");
+    }
+
+    private PlatformComponentOperation ownedRelease(String code, String profile, String version) {
+        when(clusterService.requireProfile("c1")).thenReturn(profile);
+        when(clusterService.requireName("c1")).thenReturn("业务集群");
+        PlatformComponentOperation installed = new PlatformComponentOperation();
+        installed.setId(9L);
+        installed.setAction("INSTALL");
+        installed.setComponentCode(code);
+        installed.setProfile(profile);
+        installed.setStatus("SUCCESS");
+        installed.setReleaseNames("[\"platform-" + code + "\"]");
+        installed.setToVersion(version);
+        installed.setValuesSnapshot("{\"__platform\":{\"imageSource\":\"OFFICIAL\"}}");
+        when(mapper.selectLatestSuccess("c1", code)).thenReturn(installed);
+        AtomicReference<PlatformComponentOperation> latest = new AtomicReference<>(installed);
+        when(mapper.selectLatestPerComponent("c1")).thenAnswer(invocation -> List.of(latest.get()));
+        doAnswer(invocation -> {
+            PlatformComponentOperation op = invocation.getArgument(0);
+            if ("RUNNING".equals(op.getStatus())) {
+                op.setComponentCode(code);
+                op.setAction("UNINSTALL");
+                latest.set(op);
+            }
+            return 1;
+        }).when(mapper).updateById(any());
+        when(client.uninstallPreflight(eq("c1"), eq(code), any()))
+                .thenReturn(new ComponentUninstallCheck("a".repeat(64), null));
+        return installed;
+    }
+
+    private static ComponentApplyRequest confirmedRemoval(ComponentInstallService service) {
+        ComponentUninstallPreview preview = service.uninstallPreflight(new ComponentUninstallPreview.Query("c1", "longhorn"));
+        assertThat(preview.blockReason()).isNull();
+        assertThat(preview.releases()).containsExactly(LonghornPlan.UNINSTALL_TARGET);
+        assertThat(preview.confirmRelease()).isEqualTo(LonghornPlan.RELEASE);
+        assertThat(preview.revision()).matches("[a-f0-9]{64}");
+        assertThat(preview.clusterName()).isEqualTo("业务集群");
+        assertThat(preview.impact()).contains("Longhorn");
+        assertThat(preview.retained()).contains("磁盘");
+        return new ComponentApplyRequest("c1", "longhorn", "UNINSTALL", null,
+                Map.of("confirmRelease", preview.confirmRelease(), "uninstallRevision", preview.revision()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"external", "removed", "reused", "otherProfile", "unknown", "releaseMismatch",
+            "notSupported", "inFlight", "blocked", "missing", "malformed", "blankReason", "exception"})
+    void previewFailsClosedWithNoWrites(String scenario) {
+        PlatformComponentOperation installed = ownedLonghorn();
+        String code = "longhorn";
+        switch (scenario) {
+            case "external" -> when(mapper.selectLatestSuccess("c1", "longhorn")).thenReturn(null);
+            case "removed" -> installed.setAction("UNINSTALL");
+            case "reused" -> installed.setAction("REUSE");
+            case "otherProfile" -> installed.setProfile("MANAGEMENT");
+            case "unknown" -> installed.setAction("other");
+            case "releaseMismatch" -> installed.setReleaseNames("[\"external\"]");
+            case "notSupported" -> code = "istio";
+            case "inFlight" -> installed.setStatus("RUNNING");
+            case "blocked" -> when(client.uninstallPreflight(any(), any(), any()))
+                    .thenReturn(new ComponentUninstallCheck(null, "存在保留卷"));
+            case "missing" -> when(client.uninstallPreflight(any(), any(), any())).thenReturn(null);
+            case "blankReason" -> when(client.uninstallPreflight(any(), any(), any()))
+                    .thenReturn(new ComponentUninstallCheck("a".repeat(64), " "));
+            case "malformed" -> when(client.uninstallPreflight(any(), any(), any()))
+                    .thenReturn(new ComponentUninstallCheck("partial", null));
+            case "exception" -> when(client.uninstallPreflight(any(), any(), any()))
+                    .thenThrow(new IllegalStateException("private-credentials"));
+            default -> throw new AssertionError(scenario);
+        }
+        ComponentUninstallPreview preview = service().uninstallPreflight(new ComponentUninstallPreview.Query("c1", code));
+        assertThat(preview.blockReason()).isNotBlank().doesNotContain("private-");
+        if ("blocked".equals(scenario)) {
+            assertThat(preview.blockReason()).contains("保留卷");
+        }
+        assertThat(preview.revision()).isNull();
+        verify(mapper, never()).insert(any());
+        verify(client, never()).applyComponent(any(), any(), any(), any());
+        Mockito.verifyNoInteractions(clusterRows, imageRegistry, objectStorage);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"confirmation", "resource", "operation", "clusterName", "image", "probeError"})
+    void staleOrChangedConfirmationIsRejectedBeforeDispatch(String change) {
+        PlatformComponentOperation installed = ownedLonghorn();
+        ComponentInstallService service = service();
+        ComponentApplyRequest request = confirmedRemoval(service);
+        switch (change) {
+            case "confirmation" -> request.setEditableValues(Map.of("confirmRelease", " platform-longhorn",
+                    "uninstallRevision", request.getEditableValues().get("uninstallRevision")));
+            case "resource" -> when(client.uninstallPreflight(any(), any(), any()))
+                    .thenReturn(new ComponentUninstallCheck("b".repeat(64), null));
+            case "operation" -> installed.setId(18L);
+            case "clusterName" -> when(clusterService.requireName("c1")).thenReturn("new-name");
+            case "image" -> request.setEditableValues(Map.of("confirmRelease", "platform-longhorn",
+                    "uninstallRevision", request.getEditableValues().get("uninstallRevision"), "image", "unexpected"));
+            case "probeError" -> when(client.uninstallPreflight(any(), any(), any()))
+                    .thenThrow(new IllegalStateException("private-details"));
+            default -> throw new AssertionError(change);
+        }
+        assertThatThrownBy(() -> service.apply(request, "admin")).isInstanceOf(CloudPlatformException.class)
+                .hasMessageNotContaining("private-");
+        verify(mapper, never()).insert(any());
+        verify(client, never()).applyComponent(any(), any(), any(), any());
+    }
+
+    /** 首次安装未通过验收，随后卸载也失败，仍只能在实际归属复核成功后重试卸载。 */
+    @Test
+    void retryAfterFailedInstallAndUninstallUsesTheOriginalPlanWithoutInstallationHooks() throws Exception {
+        PlatformComponentOperation attempt = ownedLonghorn();
+        attempt.setStatus("FAILED");
+        when(mapper.selectLatestSuccess("c1", "longhorn")).thenReturn(null);
+        when(mapper.selectLatestAttempt("c1", "longhorn")).thenReturn(attempt);
+        when(mapper.countAttempted("c1", "longhorn")).thenReturn(1);
+        PlatformComponentOperation failedRemoval = new PlatformComponentOperation();
+        failedRemoval.setComponentCode("longhorn");
+        failedRemoval.setId(10L);
+        failedRemoval.setAction("UNINSTALL");
+        failedRemoval.setStatus("FAILED");
+        PlatformComponentOperation running = new PlatformComponentOperation();
+        running.setId(1L);
+        running.setStatus("RUNNING");
+        running.setComponentCode("longhorn");
+        when(mapper.selectLatestPerComponent("c1")).thenReturn(List.of(failedRemoval),
+                List.of(failedRemoval), List.of(failedRemoval), List.of(running));
+        ComponentInstallService service = service();
+        ComponentApplyRequest request = confirmedRemoval(service);
+        request.setImageSource("PLATFORM");
+        request.setThanosReceiveUrl("http://ignore:private-password@example.test");
+        ComponentInstallResultDTO result = successResult();
+        result.getReleases().getFirst().setReleaseName("platform-longhorn");
+        when(client.applyComponent(eq("c1"), eq("longhorn"), eq("UNINSTALL"), any())).thenReturn(result);
+
+        submitAndWait(service, request);
+
+        completedOperation("SUCCESS");
+        ArgumentCaptor<PlatformComponentOperation> saved = ArgumentCaptor.captor();
+        verify(mapper).insert(saved.capture());
+        assertThat(saved.getValue().getValuesSnapshot()).isNull();
+        assertThat(saved.getValue().getReleaseNames()).isEqualTo("[\"platform-longhorn\"]");
+        assertThat(saved.getValue().getToVersion()).isNull();
+        assertThat(saved.getValue().getFromVersion()).isNull();
+        assertThat(saved.getValue().getOperator()).isEqualTo("admin");
+        ArgumentCaptor<List<ReleaseInstallSpecDTO>> captured = ArgumentCaptor.captor();
+        verify(client).applyComponent(eq("c1"), eq("longhorn"), eq("UNINSTALL"), captured.capture());
+        assertThat(captured.getValue()).hasSize(1);
+        assertThat(captured.getValue().getFirst().getValues()).containsOnlyKeys("confirmRelease", "uninstallRevision");
+        verify(client, Mockito.times(2)).uninstallPreflight(eq("c1"), eq("longhorn"), any());
+        Mockito.verifyNoInteractions(imageRegistry, storageClasses, objectStorage, harborRegistry);
+        verify(authorization, Mockito.times(2)).checkBearer(any(), eq(true));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void revokedAdministratorBeforeOrAfterWorkerChecksCannotUninstall(boolean first) throws Exception {
+        ownedLonghorn();
+        ComponentInstallService service = service();
+        ComponentApplyRequest request = confirmedRemoval(service);
+        if (first) {
+            doThrow(new ComponentAuthorization.Denied("权限已撤销")).when(authorization).checkBearer(any(), eq(true));
+        } else {
+            Mockito.doNothing().doThrow(new ComponentAuthorization.Denied("权限已撤销"))
+                    .when(authorization).checkBearer(any(), eq(true));
+        }
+        submitAndWait(service, request);
+
+        assertThat(completedOperation("CANCELED").getMessage()).contains("权限已撤销");
+        verify(client, never()).applyComponent(any(), any(), any(), any());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"timeout,UNKNOWN", "missing,UNKNOWN", "invalid,UNKNOWN", "releaseChanged,UNKNOWN",
+            "failed,FAILED", "refused,CANCELED", "uncertain,UNKNOWN"})
+    void uninstallResultIsRecordedOnceWithoutBlindRetries(String scenario, String status) throws Exception {
+        ownedLonghorn();
+        ComponentInstallService service = service();
+        ComponentApplyRequest request = confirmedRemoval(service);
+        ComponentInstallResultDTO result = successResult();
+        ReleaseStatusDTO release = result.getReleases().getFirst();
+        release.setReleaseName("platform-longhorn");
+        switch (scenario) {
+            case "missing" -> result = null;
+            case "invalid" -> result.setReleases(List.of());
+            case "releaseChanged" -> release.setReleaseName("other");
+            case "failed", "refused", "uncertain" -> {
+                result.setSuccess(false);
+                release.setStatus("failed".equals(scenario) ? "FAILED" : "refused".equals(scenario) ? "SKIPPED" : "UNKNOWN");
+            }
+            case "timeout" -> when(client.applyComponent(any(), any(), any(), any()))
+                    .thenThrow(new IllegalStateException("private-helm-output"));
+            default -> throw new AssertionError(scenario);
+        }
+        if (!"timeout".equals(scenario)) {
+            when(client.applyComponent(any(), any(), any(), any())).thenReturn(result);
+        }
+        submitAndWait(service, request);
+
+        PlatformComponentOperation done = completedOperation(status);
+        if ("UNKNOWN".equals(status)) {
+            assertThat(done.getMessage()).contains("核对").doesNotContain("private-");
+            verify(components).refresh("c1");
+            verify(clusterService).refreshCapabilityQuietly("c1");
+        }
+        verify(client).applyComponent(eq("c1"), eq("longhorn"), eq("UNINSTALL"), any());
+    }
+
+    /** 明确部分删除、撤权中断和结果未知必须分开记账，不允许将前一项成功误报为整批成功。 */
+    @ParameterizedTest
+    @CsvSource({"SKIPPED,PARTIAL", "FAILED,PARTIAL", "UNKNOWN,UNKNOWN"})
+    void batchRemovalKeepsTheCompleteOutcome(String second, String expected) {
+        ComponentInstallResultDTO result = successResult();
+        result.setSuccess(false);
+        ReleaseStatusDTO first = result.getReleases().getFirst();
+        ReleaseStatusDTO last = new ReleaseStatusDTO();
+        last.setReleaseName("base");
+        last.setStatus(second);
+        result.setReleases(List.of(first, last));
+        List<ComponentUninstallTarget> targets = List.of(
+                new ComponentUninstallTarget("ns", first.getReleaseName(), "app", "1"),
+                new ComponentUninstallTarget("ns", "base", "base", "1"));
+
+        PlatformComponentOperation op = ComponentInstallService.uninstallResult(12L, targets, result);
+
+        assertThat(op.getStatus()).isEqualTo(expected);
+        assertThat(op.getMessage()).contains("核对");
+        assertThat(op.getLogTail()).contains("platform-metrics-server：成功", "base：");
+    }
+
+    /** 执行面已卸载，残留标记的警告应进入成功记录，仍要重新探测集群。 */
+    @Test
+    void successfulLonghornUninstallPersistsCleanupWarningAndRefreshes() throws InterruptedException {
+        ownedLonghorn();
+        ComponentInstallService service = service();
+        ComponentInstallResultDTO result = successResult();
+        result.setMessage("Longhorn 已卸载，请核查节点标记");
+        ReleaseStatusDTO release = result.getReleases().getFirst();
+        release.setReleaseName("platform-longhorn");
+        release.setMessage(result.getMessage());
+        when(client.applyComponent(eq("c1"), eq("longhorn"), eq("UNINSTALL"), any())).thenReturn(result);
+        ComponentApplyRequest request = confirmedRemoval(service);
+
+        submitAndWait(service, request);
+
+        PlatformComponentOperation done = completedOperation("SUCCESS");
+        assertThat(done.getMessage()).contains("已卸载", "节点标记");
+        assertThat(done.getLogTail()).contains("platform-longhorn", "成功", "节点标记");
+        verify(components).refresh("c1");
+        verify(clusterService).refreshCapabilityQuietly("c1");
+        verify(client).applyComponent(eq("c1"), eq("longhorn"), eq("UNINSTALL"), any());
+    }
+
+    /** 以平台的实际发布名固定八种允许组合。引导和完整安装可以有两条记录，卸载只允许一次。 */
+    @ParameterizedTest
+    @CsvSource({
+            "cert-manager,BUSINESS,cert-manager,platform-cert-manager,cert-manager,v1.21.2",
+            "cert-manager,MANAGEMENT,cert-manager,platform-cert-manager,cert-manager,v1.21.2",
+            "tekton,BUSINESS,tekton-operator,platform-tekton-operator,tekton-operator,0.81.2",
+            "tekton,MANAGEMENT,tekton-operator,platform-tekton-operator,tekton-operator,0.81.2",
+            "csi-driver-nfs,BUSINESS,kube-system,platform-csi-driver-nfs,csi-driver-nfs,4.13.6",
+            "csi-driver-nfs,MANAGEMENT,kube-system,platform-csi-driver-nfs,csi-driver-nfs,4.13.6",
+            "otel-operator,BUSINESS,opentelemetry-operator-system,platform-otel-operator,otel-operator,0.126.0",
+            "prometheus-operator,BUSINESS,monitor,platform-kps,prometheus-operator,92.10.1"
+    })
+    void conditionalRemovalConfirmsOneOwnedTargetAndBypassesInstallSideEffects(
+            String code, String profile, String namespace, String name, String chart, String version)
+            throws InterruptedException {
+        PlatformComponentOperation installed = ownedRelease(code, profile, version);
+        boolean staged = Set.of("tekton", "csi-driver-nfs", "otel-operator").contains(code);
+        installed.setReleaseNames(staged ? "[\"" + name + "\",\"" + name + "\"]" : "[\"" + name + "\"]");
+        if ("cert-manager".equals(code)) {
+            when(components.probeDependencies("c1")).thenReturn(List.of(absentOtel()));
+        }
+        ComponentInstallService service = service();
+        ComponentUninstallTarget target = new ComponentUninstallTarget(namespace, name, chart, version);
+        // 预检不登记操作。确认只发送预检的发布名和执行面版本，不能携带安装表单。
+        ComponentUninstallPreview preview = service.uninstallPreflight(new ComponentUninstallPreview.Query("c1", code));
+        assertThat(preview.blockReason()).isNull();
+        assertThat(preview.releases()).containsExactly(target);
+        assertThat(preview.confirmRelease()).isEqualTo(name);
+        assertThat(preview.impact()).isNotBlank();
+        assertThat(preview.retained()).contains("CRD");
+        verify(mapper, never()).insert(any());
+
+        when(client.applyComponent(eq("c1"), eq(code), eq("UNINSTALL"), any())).thenReturn(monitoringSuccess(name));
+        submitAndWait(service, new ComponentApplyRequest("c1", code, "UNINSTALL", null,
+                Map.of("confirmRelease", name, "uninstallRevision", preview.revision())));
+
+        verify(client, Mockito.times(2)).uninstallPreflight("c1", code, List.of(target.spec(Map.of())));
+        verify(client).applyComponent("c1", code, "UNINSTALL", List.of(target.spec(Map.of(
+                "confirmRelease", name, "uninstallRevision", "a".repeat(64)))));
+        Mockito.verifyNoMoreInteractions(client);
+        verify(authorization, Mockito.times(2)).checkBearer(any(), eq(true));
+        verify(clusterRows).lockLifecycle("c1");
+        assertThat(completedOperation("SUCCESS").getLogTail()).contains(name + "：成功");
+        verify(components).refresh("c1");
+        verify(clusterService).refreshCapabilityQuietly("c1");
+        Mockito.verifyNoInteractions(imageRegistry, storageClasses, objectStorage, harborRegistry);
+    }
+
+    /** 八种组合在卸载后均从当前表单重装，不能沿用旧版本、镜像来源或卸载确认参数。 */
+    @ParameterizedTest
+    @CsvSource({
+            "cert-manager,BUSINESS,platform-cert-manager,1", "cert-manager,MANAGEMENT,platform-cert-manager,1",
+            "tekton,BUSINESS,platform-tekton-operator,2", "tekton,MANAGEMENT,platform-tekton-operator,2",
+            "csi-driver-nfs,BUSINESS,platform-csi-driver-nfs,2", "csi-driver-nfs,MANAGEMENT,platform-csi-driver-nfs,2",
+            "otel-operator,BUSINESS,platform-otel-operator,2", "prometheus-operator,BUSINESS,platform-kps,1"
+    })
+    void reinstallAfterConditionalRemovalStartsANewCycle(String code, String profile, String name, int stages)
+            throws InterruptedException {
+        when(clusterService.requireProfile("c1")).thenReturn(profile);
+        PlatformComponentOperation removed = new PlatformComponentOperation();
+        removed.setId(9L);
+        removed.setComponentCode(code);
+        removed.setStatus("SUCCESS");
+        removed.setToVersion("old-version");
+        when(mapper.selectLatestSuccess("c1", code)).thenReturn(removed);
+        // 工作线程重新读取时必须看到本次 RUNNING，不能一直返回上轮的成功卸载记录。
+        currentOperations.set(List.of(removed));
+        removed.setAction("UNINSTALL");
+        removed.setValuesSnapshot("{\"__platform\":{\"imageSource\":\"OFFICIAL\"},\"" + name
+                + "\":{\"confirmRelease\":\"old\",\"uninstallRevision\":\"old\"}}");
+        when(clusterService.requireName("c1")).thenReturn("cluster-test");
+        when(components.status("c1")).thenReturn(List.of(healthy("cert-manager")));
+        when(client.applyComponent(eq("c1"), eq(code), eq("INSTALL"), any())).thenReturn(
+                stages == 2 ? monitoringSuccess(name, name) : monitoringSuccess(name));
+
+        // 使用真实表单准备逻辑，尤其要确保两阶段发布没有被卸载计划的去重逻辑合并。
+        submitAndWait(service(new ComponentRecipeCatalog(), "test-token"), reinstallRequest(code));
+        ArgumentCaptor<List<ReleaseInstallSpecDTO>> sent = ArgumentCaptor.captor();
+        verify(client).applyComponent(eq("c1"), eq(code), eq("INSTALL"), sent.capture());
+        assertThat(sent.getValue()).hasSize(stages).allSatisfy(spec -> {
+            assertThat(spec.getReleaseName()).isEqualTo(name);
+            assertThat(spec.getValues()).doesNotContainKeys("confirmRelease", "uninstallRevision");
+        });
+        ArgumentCaptor<PlatformComponentOperation> record = ArgumentCaptor.captor();
+        verify(mapper).insert(record.capture());
+        assertThat(record.getValue().getFromVersion()).isNull();
+        assertThat(record.getValue().getValuesSnapshot()).contains("\"imageSource\":\"PLATFORM\"");
+        completedOperation("SUCCESS");
+    }
+
+    private static ComponentApplyRequest reinstallRequest(String code) {
+        Map<String, Object> values = "csi-driver-nfs".equals(code) ? Map.of(
+                "storageClass.parameters.server", "nfs.test", "storageClass.parameters.share", "/share") : Map.of();
+        ComponentApplyRequest request = new ComponentApplyRequest("c1", code, "INSTALL", null, values);
+        switch (code) {
+            case "tekton" -> request.setTektonProfile("basic");
+            case "otel-operator" -> request.setOtel(baseOtel());
+            case "prometheus-operator" -> {
+                request.setThanosReceiveUrl("https://receive.test/api/v1/receive");
+                request.setAlertWebhookUrl("http://gateway:8090/api/alert/webhook");
+            }
+            default -> { /* 其余表单无需专属字段。 */ }
+        }
+        return request;
+    }
+
+    /** 已经确认的卸载在排队后也要重查平台配置。画布不必先生成 PipelineRun。 */
+    @Test
+    void tektonStopsIfAPipelineIsSavedInQueue() throws InterruptedException {
+        PlatformComponentOperation installation = ownedRelease("tekton", "BUSINESS", "0.81.2");
+        installation.setReleaseNames("[\"platform-tekton-operator\"]");
+        when(mapper.selectTektonConsumer("c1")).thenReturn(null, null, "流水线 ns/new-draft");
+        ComponentInstallService service = service();
+        ComponentUninstallPreview preview = service.uninstallPreflight(new ComponentUninstallPreview.Query("c1", "tekton"));
+        assertThat(preview.blockReason()).isNull();
+        submitAndWait(service, new ComponentApplyRequest("c1", "tekton", "UNINSTALL", null,
+                Map.of("confirmRelease", preview.confirmRelease(), "uninstallRevision", preview.revision())));
+
+        assertThat(completedOperation("CANCELED").getMessage()).contains("ns/new-draft");
+        verify(client, never()).applyComponent(any(), any(), any(), any());
+    }
+
+    private static ComponentStatusDTO absentOtel() {
+        ComponentStatusDTO status = new ComponentStatusDTO();
+        status.setCode("otel-operator");
+        status.setState(ClusterComponentService.NOT_INSTALLED);
+        return status;
+    }
+
+    /** 依赖端必须明确未安装。已装、不健康、未知、缺失都不能绕过证书续期保护。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"INSTALLED_HEALTHY", "INSTALLED_UNHEALTHY", "UNKNOWN", "missing"})
+    void certManagerRequiresAnExplicitlyAbsentOtel(String state) {
+        ownedRelease("cert-manager", "BUSINESS", "v1.21.2");
+        ComponentStatusDTO otel = absentOtel();
+        otel.setState(state);
+        when(components.probeDependencies("c1")).thenReturn("missing".equals(state) ? List.of() : List.of(otel));
+        ComponentUninstallPreview preview = service().uninstallPreflight(
+                new ComponentUninstallPreview.Query("c1", "cert-manager"));
+        assertThat(preview.blockReason()).contains("otel-operator");
+        assertThat(preview.revision()).isNull();
+        verify(mapper, never()).insert(any());
+        Mockito.verifyNoInteractions(client);
+    }
+
+    /** 从用户确认到工作线程取到任务期间出现 OTel，须取消本次卸载。 */
+    @Test
+    void certManagerStopsWhenOtelAppearsInQueue() throws InterruptedException {
+        ownedRelease("cert-manager", "BUSINESS", "v1.21.2");
+        when(components.probeDependencies("c1")).thenReturn(List.of(absentOtel()))
+                .thenReturn(List.of(absentOtel())).thenReturn(List.of(healthy("otel-operator")));
+        ComponentInstallService service = service();
+        ComponentUninstallPreview preview = service.uninstallPreflight(
+                new ComponentUninstallPreview.Query("c1", "cert-manager"));
+        assertThat(preview.blockReason()).isNull();
+        submitAndWait(service, new ComponentApplyRequest("c1", "cert-manager", "UNINSTALL", null,
+                Map.of("confirmRelease", preview.confirmRelease(), "uninstallRevision", preview.revision())));
+
+        assertThat(completedOperation("CANCELED").getMessage()).contains("otel-operator");
+        verify(client, never()).applyComponent(any(), any(), any(), any());
+    }
+
+    /** 管理集群中的保留组件不能借卸载动作跳过升级资格或镜像检查。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"istio", "calico", "gpu-operator",
+            "prometheus-operator", "otel-operator", "seaweedfs", "harbor"})
+    void uninstallIsRejectedForOrdinaryComponents(String code) {
+        when(clusterService.requireProfile("c1")).thenReturn("MANAGEMENT");
         ComponentApplyRequest request = new ComponentApplyRequest("c1", code, "UNINSTALL", null, Map.of());
 
         assertThatThrownBy(() -> service().apply(request, "admin")).hasMessageContaining("该组件不支持此操作");
@@ -4573,15 +5264,19 @@ class ComponentInstallServiceTest {
 
             // 两次提交先后解析，再反序执行，覆盖同一个单例处理器持有多个未完成任务的情况。
             InstallHistory empty = new InstallHistory(null, null, Map.of());
-            Prepared firstPlan = handler.prepareInputs(new InstallForm(first, "admin", management, "INSTALL", empty,
+            Prepared firstPlan = handler.prepareInputs(new InstallForm(first, "admin", management,
+                    ComponentAction.INSTALL, empty,
                     Map.of(ValueTemplate.THANOS_RECEIVE_URL, management.thanosReceiveDefault()), null));
-            Prepared secondPlan = handler.prepareInputs(new InstallForm(second, "admin", business, "INSTALL", empty,
+            Prepared secondPlan = handler.prepareInputs(new InstallForm(second, "admin", business,
+                    ComponentAction.INSTALL, empty,
                     Map.of(ValueTemplate.THANOS_RECEIVE_URL, second.getThanosReceiveUrl()), null));
             storage.setBucket("changed-after-submit");
             secondPlan.beforeInstall(business.releases());
-            secondPlan.afterInstall(new InstallTask(2L, "b", "prometheus-operator", "INSTALL", business.releases()));
+            secondPlan.afterInstall(new InstallTask(2L, "b", "prometheus-operator",
+                    ComponentAction.INSTALL, business.releases()));
             firstPlan.beforeInstall(management.releases());
-            firstPlan.afterInstall(new InstallTask(1L, "m", "prometheus-operator", "INSTALL", management.releases()));
+            firstPlan.afterInstall(new InstallTask(1L, "m", "prometheus-operator",
+                    ComponentAction.INSTALL, management.releases()));
 
             InOrder order = Mockito.inOrder(client);
             order.verify(client).applyPlatformAlerting("b", "monitor",
@@ -4598,6 +5293,8 @@ class ComponentInstallServiceTest {
     private void registerInstallDependencies(AnnotationConfigApplicationContext context,
                                              ComponentRecipeCatalog catalog) {
         context.getBeanFactory().registerSingleton("mapper", mapper);
+        context.getBeanFactory().registerSingleton("clusterRows", clusterRows);
+        context.register(ComponentOperationGuard.class, ComponentUninstallService.class);
         context.getBeanFactory().registerSingleton("client", client);
         context.getBeanFactory().registerSingleton("catalog", catalog);
         context.getBeanFactory().registerSingleton("clusterService", clusterService);
@@ -4631,13 +5328,13 @@ class ComponentInstallServiceTest {
         return new ComponentRecipeCatalog().codes();
     }
 
-    /** 仅比较编码集合无法发现两个处理器交换了注册名。通用组件还必须共用标准实现。 */
+    /** 用实际处理器类型核对注册名，防止不同组件之间误换。 */
     @ParameterizedTest(name = "{0} 应分发到对应的表单处理器")
     @MethodSource("recipeCodes")
     void springSelectsTheExpectedHandlerForEveryRecipe(String code) {
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
             registerInstallDependencies(context, new ComponentRecipeCatalog());
-            // 只模拟外部依赖，处理器由 Spring 读取生产注解和标准组件配置注册。
+            // 只模拟外部依赖，处理器由 Spring 扫描生产包注册。
             context.scan(ComponentInstallHandler.class.getPackageName());
             context.refresh();
             ComponentInstallHandler handler = context.getBean(code, ComponentInstallHandler.class);
@@ -4652,7 +5349,9 @@ class ComponentInstallServiceTest {
                 case "prometheus-operator" -> assertThat(handler).isInstanceOf(PrometheusInstallHandler.class);
                 case "seaweedfs" -> assertThat(handler).isInstanceOf(SeaweedInstallHandler.class);
                 case "tekton" -> assertThat(handler).isInstanceOf(TektonInstallHandler.class);
-                case "cert-manager", "metrics-server" -> assertThat(handler).isSameAs(ComponentInstallHandler.STANDARD);
+                case "metrics-server" -> assertThat(handler.uninstallPlan(
+                        new ComponentRecipeCatalog().recipeOf(code, "BUSINESS"))).isNotNull();
+                case "cert-manager" -> assertThat(handler).isInstanceOf(CertManagerInstallHandler.class);
                 default -> throw new AssertionError("未核对新配方的处理器：" + code);
             }
         }

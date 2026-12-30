@@ -5,6 +5,7 @@ import com.coding.common.exception.EnumResponseType;
 import com.coding.data.mapper.system.PlatformComponentOperationMapper;
 import com.coding.data.mapper.system.PlatformIngressPortMapper;
 import com.coding.data.models.system.PlatformComponentOperation;
+import com.coding.platformapi.components.install.InstallHistory;
 import com.coding.data.models.system.PlatformIngressPort;
 import com.coding.platformapi.components.IngressPortPool;
 import com.coding.platformapi.k8s.K8sAppClient;
@@ -101,7 +102,8 @@ public class IngressPortService {
             throw new CloudPlatformException(EnumResponseType.ERROR,
                     "Istio 组件正在变更，暂不能分配网关端口，请等组件操作完成后重试");
         }
-        PlatformComponentOperation last = operations.selectLatestSuccess(clusterId, "istio");
+        // 卸载记录即使附带旧快照，也不再提供可分配的网关端口。
+        PlatformComponentOperation last = InstallHistory.installation(operations.selectLatestSuccess(clusterId, "istio"));
         return last == null ? null : IngressPortPool.fromSnapshot(last.getValuesSnapshot());
     }
 

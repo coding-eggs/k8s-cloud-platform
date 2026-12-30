@@ -11,6 +11,8 @@ import com.coding.data.models.system.PlatformComponentOperation;
 import com.coding.data.models.system.TokenUserInfo;
 import com.coding.platformapi.images.ImageRegistryService;
 import com.coding.platformapi.models.ComponentApplyRequest;
+import com.coding.platformapi.models.ComponentUninstallPreview;
+import com.coding.common.models.k8s.dto.ComponentAction;
 import com.coding.platformapi.models.ComponentOperationQuery;
 import com.coding.platformapi.models.ComponentStatusDTO;
 import lombok.RequiredArgsConstructor;
@@ -58,16 +60,30 @@ public class ClusterOperationService {
     }
 
     /**
-     * 以当前用户提交组件操作，Longhorn 额外要求平台管理员角色。
+     * 只向平台管理员展示卸载目标及业务占用。
+     *
+     * @param request 目标集群和组件
+     * @return 本次预检可以确认的范围或阻断原因
+     */
+    public ComponentUninstallPreview uninstallPreflight(ComponentUninstallPreview.Query request) {
+        requireUninstallAdmin();
+        return installs.uninstallPreflight(request);
+    }
+
+    /**
+     * 以当前用户提交组件操作，所有卸载和 Longhorn 变更额外要求平台管理员角色。
      *
      * @param request 目标组件和操作参数
      * @return 用于查询进度的操作标识
      */
     public Long applyComponent(ComponentApplyRequest request) {
-        if ("longhorn".equals(request.getComponentCode())) {
+        if (ComponentAction.UNINSTALL.name().equals(request.getAction())) {
+            // 即使客户端直接提交，也不能借用其他组件编码绕过平台视图与管理员要求。
+            requireUninstallAdmin();
+        } else if ("longhorn".equals(request.getComponentCode())) {
             requirePlatformAdmin();
         }
-        // 操作人从当前身份获取，Longhorn 额外通过平台管理员检查后才会提交。
+        // 操作人从当前身份取得，权限检查通过后才提交。
         return installs.apply(request, operator());
     }
 
@@ -137,11 +153,19 @@ public class ClusterOperationService {
         auditAdmission(change + " " + target, scope);
     }
 
-    private void requirePlatformAdmin() {
+    /** 卸载只允许平台视图。租户视图即便保留平台角色也不能查看或操作集群级资源。 */
+    private void requireUninstallAdmin() {
+        if (requirePlatformAdmin().getTenantInfo() != null) {
+            throw new CloudPlatformException(EnumResponseType.NON_AUTH_ENTRY_POINT);
+        }
+    }
+
+    private TokenUserInfo requirePlatformAdmin() {
         TokenUserInfo user = auth.current();
         if (user == null || user.getPlatformRoles() == null || !user.getPlatformRoles().contains("admin")) {
             throw new CloudPlatformException(EnumResponseType.NON_AUTH_ENTRY_POINT);
         }
+        return user;
     }
 
     private String operator() {

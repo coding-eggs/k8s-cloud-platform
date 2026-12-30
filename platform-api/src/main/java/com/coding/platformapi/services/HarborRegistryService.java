@@ -110,7 +110,7 @@ public class HarborRegistryService {
      * （{@code CredentialService} 也要用它拒掉指向平台 Harbor 的手工新建）。
      */
     public HarborInstallLocator.Access harborAccess(String clusterId) {
-        return harborInstalls.access(clusterId);
+        return harborInstalls.currentAccess(clusterId);
     }
 
     /** 查询镜像源端点的不可用原因。 */
@@ -308,7 +308,8 @@ public class HarborRegistryService {
         String cluster = row.getClusterId();
         String project = row.getProjectName();
         try {
-            HarborInstallLocator.Access access = harborAccess(cluster);
+            // 仅在清理租户机器人时允许使用最近成功记录中保留的历史地址。
+            HarborInstallLocator.Access access = harborInstalls.access(cluster);
             if (access != null) {
                 Basic auth = adminOf(cluster);
                 // 先按远端项目名确认当前项目 ID，项目已不存在时跳过机器人删除。

@@ -33,8 +33,9 @@ class ClusterConnectionRevisionMapperTest {
         try (SqlSession session = new SqlSessionFactoryBuilder().build(config).openSession(true);
              Statement sql = session.getConnection().createStatement()) {
             sql.execute("CREATE TABLE k8s_cluster (cluster_id VARCHAR PRIMARY KEY, enabled INT, "
-                    + "kubeconfig VARCHAR, status VARCHAR, deleted_at TIMESTAMP, probed_versions VARCHAR, connection_revision BIGINT DEFAULT 1)");
-            sql.execute("INSERT INTO k8s_cluster (cluster_id,enabled) VALUES ('c',1)");
+                    + "kubeconfig VARCHAR, status VARCHAR, deleted_at TIMESTAMP, probed_versions VARCHAR, "
+                    + "cluster_role VARCHAR, connection_revision BIGINT DEFAULT 1)");
+            sql.execute("INSERT INTO k8s_cluster (cluster_id,enabled,cluster_role,kubeconfig) VALUES ('c',1,'BUSINESS','private')");
             K8sClusterMapper mapper = session.getMapper(K8sClusterMapper.class);
             K8sCluster patch = new K8sCluster();
             patch.setClusterId("c");
@@ -46,6 +47,10 @@ class ClusterConnectionRevisionMapperTest {
             assertThat(mapper.selectProbedVersions("c").getProbedVersionsJson()).isEqualTo("{}");
             assertThat(mapper.lockProbedVersions("c").getProbedVersionsJson()).isEqualTo("{}");
             assertThat(mapper.selectConnectionState("c").getConnectionRevision()).isOne();
+            // 画像与连接版本必须来自同一次轻量查询，不能顺带取出管理凭据。
+            K8sCluster state = mapper.selectConnectionState("c");
+            assertThat(state.getClusterRole()).isEqualTo("BUSINESS");
+            assertThat(state.getKubeconfig()).isNull();
             patch.setKubeconfig("rotated");
             mapper.updateByPrimaryKeySelective(patch);
             assertThat(mapper.selectConnectionState("c").getConnectionRevision()).isEqualTo(2);

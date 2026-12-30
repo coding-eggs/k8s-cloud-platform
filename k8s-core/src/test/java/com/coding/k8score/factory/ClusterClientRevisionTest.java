@@ -57,6 +57,20 @@ class ClusterClientRevisionTest {
         return cluster;
     }
 
+    /** 卸载使用连接版本比较，仅读取启用状态和版本，不能顺带加载管理凭据。 */
+    @Test
+    void enabledRevisionIsAlwaysReadFromCurrentClusterState() {
+        KubernetesClientFactory factory = replica();
+        register(11L, true);
+        assertThat(factory.enabledConnectionRevision("c")).isEqualTo(11L);
+        register(12L, true);
+        assertThat(factory.enabledConnectionRevision("c")).isEqualTo(12L);
+        register(13L, false);
+        assertThatThrownBy(() -> factory.enabledConnectionRevision("c")).isInstanceOf(CloudPlatformException.class);
+        assertThatThrownBy(() -> factory.enabledConnectionRevision("absent")).isInstanceOf(CloudPlatformException.class);
+        verify(store, never()).selectByPrimaryKey(any());
+    }
+
     /** 已启用的集群没有 kubeconfig 时，创建客户端必须报告配置缺失，不能误报用户会话过期。 */
     @Test
     void enabledClusterWithoutKubeconfigReportsMissingConfiguration() {

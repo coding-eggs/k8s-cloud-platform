@@ -1,6 +1,39 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.coding.data.mapper.system.PlatformComponentOperationMapper">
+  <!-- 仅由平台管理员的卸载流程按集群调用。所有服务草稿都需检查，已软删除的应用和实例不再提供配置。 -->
+  <select id="selectComponentConsumers"
+          resultType="com.coding.data.mapper.system.PlatformComponentOperationMapper$ConsumerConfig">
+    select 'SERVICE' as source, a.namespace, concat(a.name, '/', s.service_key) as name,
+           s.desired_json as configuration
+    from platform_application a join platform_app_service s on s.app_id = a.id
+    where a.cluster_id = #{clusterId} and a.deleted_at is null
+    union all
+    <choose>
+      <when test="tracing">
+        select 'APPLICATION', namespace, name, settings_json from platform_application
+        where cluster_id = #{clusterId} and deleted_at is null and settings_json is not null
+      </when>
+      <otherwise>
+        select 'MIDDLEWARE', namespace, name, spec_json from platform_middleware_instance
+        where cluster_id = #{clusterId} and deleted_at is null
+      </otherwise>
+    </choose>
+  </select>
+
+  <!-- 画布未运行时集群中没有 Pipeline。运行可能晚于画布被删除，独立核查在途任务和自动部署。 -->
+  <select id="selectTektonConsumer" resultType="string">
+    select concat('流水线 ', namespace, '/', name)
+    from platform_pipeline where cluster_id = #{clusterId}
+    union all
+    select concat('流水线运行 ', namespace, '/', run_name)
+    from platform_pipeline_run
+    where cluster_id = #{clusterId}
+      and (status not in ('SUCCEEDED', 'FAILED', 'CANCELLED', 'TIMEOUT')
+        or deploy_status in ('WAITING', 'DEPLOYING'))
+    limit 1
+  </select>
+
   <sql id="OperationAliasedColumns">
     o.`id`, o.`cluster_id`, o.`component_code`, o.`action`, o.`profile`, o.`from_version`, o.`to_version`,
     o.`release_names`, o.`values_snapshot`, o.`status`, o.`message`, o.`log_tail`, o.`operator`,
@@ -54,7 +87,7 @@
     <!-- 抢占只允许从待执行开始。终态先写先得，迟到的结果不得改写状态或摘要。 -->
     <choose>
       <when test="status == 'RUNNING'">and `status` = 'PENDING'</when>
-      <when test="status == 'SUCCESS'">and `status` = 'RUNNING'</when>
+      <when test="status == 'SUCCESS' or status == 'PARTIAL'">and `status` = 'RUNNING'</when>
       <when test="status == 'FAILED' or status == 'UNKNOWN' or status == 'CANCELED'">
         and `status` in ('PENDING', 'RUNNING')
       </when>
@@ -87,11 +120,21 @@
     order by o.component_code
   </select>
 
+  <!-- 失败卸载不能遮住配置，成功卸载前的尝试不能再用于回填和重试。 -->
+  <sql id="CurrentInstallAttempts">
+    a.`action` in ('INSTALL', 'UPGRADE', 'EDIT')
+    and not exists (
+      select 1 from platform_component_operation u
+      where u.cluster_id = a.cluster_id and u.component_code = a.component_code
+        and u.`action` = 'UNINSTALL' and u.`status` = 'SUCCESS' and u.id &gt; a.id
+    )
+  </sql>
+
   <select id="selectLatestAttempts" resultMap="BaseResultMap">
     select <include refid="OperationAliasedColumns" /> from platform_component_operation o
     join (select component_code, max(id) as mid
-          from platform_component_operation
-          where cluster_id = #{clusterId,jdbcType=VARCHAR} and `action` != 'REUSE'
+          from platform_component_operation a
+          where a.cluster_id = #{clusterId,jdbcType=VARCHAR} and <include refid="CurrentInstallAttempts" />
           group by component_code) t on o.id = t.mid
     order by o.component_code
   </select>
@@ -108,9 +151,9 @@
 
   <select id="selectLatestAttempt" resultMap="BaseResultMap">
     select <include refid="Base_Column_List" />
-    from platform_component_operation
-    where cluster_id = #{clusterId,jdbcType=VARCHAR}
-      and component_code = #{componentCode,jdbcType=VARCHAR} and `action` != 'REUSE'
+    from platform_component_operation a
+    where a.cluster_id = #{clusterId,jdbcType=VARCHAR} and a.component_code = #{componentCode,jdbcType=VARCHAR}
+      and <include refid="CurrentInstallAttempts" />
     order by id desc
     limit 1
   </select>
@@ -122,9 +165,10 @@
   </select>
 
   <select id="countAttempted" resultType="int">
-    select count(*) from platform_component_operation
-    where cluster_id = #{clusterId,jdbcType=VARCHAR}
-      and component_code = #{componentCode,jdbcType=VARCHAR} and `action` != 'REUSE'
+    select count(*) from platform_component_operation a
+    where a.`status` in ('SUCCESS', 'FAILED', 'UNKNOWN')
+      and a.cluster_id = #{clusterId,jdbcType=VARCHAR} and a.component_code = #{componentCode,jdbcType=VARCHAR}
+      and <include refid="CurrentInstallAttempts" />
   </select>
 
   <select id="selectStaleRunning" resultMap="BaseResultMap">

@@ -81,7 +81,7 @@ class LonghornLifecycleTest {
 
             // 第二个节点先返回，报告仍应先列出计划中的第一个节点。
             KubernetesClient client = delayFirstNodeUntilSecondRead(api.client);
-            LonghornPlan.Report report = LonghornPreflight.inspect(client, PLAN, null, null);
+            LonghornPlan.Report report = LonghornPreflight.inspect(client, PLAN, null, null, false);
 
             assertThat(report.results()).extracting(LonghornPlan.Result::node).containsExactly("n1", "n2");
             assertThat(report.results()).noneMatch(LonghornPlan.Result::passed);
@@ -138,7 +138,8 @@ class LonghornLifecycleTest {
             api.write("DELETE", path, 200, created);
 
             LonghornPlan plan = new LonghornPlan(List.of("n1"), PLAN.diskPath(), 1, 10);
-            LonghornPlan.Result result = LonghornPreflight.inspect(api.client, plan, null, null).results().getFirst();
+            LonghornPlan.Result result = LonghornPreflight.inspect(api.client, plan, null, null, false)
+                    .results().getFirst();
 
             assertThat(result.passed()).isFalse();
             assertThat(result.message()).contains(reason);
@@ -169,7 +170,8 @@ class LonghornLifecycleTest {
             assertThat(LonghornPreflight.mountFailure(List.of(warning), "previous", PLAN.diskPath())).isNull();
             api.get(base + "events", Map.of("items", List.of(warning)));
             LonghornPlan plan = new LonghornPlan(List.of("n1"), PLAN.diskPath(), 1, 10);
-            LonghornPlan.Result result = LonghornPreflight.inspect(api.client, plan, null, null).results().getFirst();
+            LonghornPlan.Result result = LonghornPreflight.inspect(api.client, plan, null, null, false)
+                    .results().getFirst();
             assertThat(result.passed()).isFalse();
             assertThat(result.message()).contains("/mnt/longhorn 不存在");
             assertThat(api.written("DELETE", base + "pods/check")).isNotNull();
@@ -208,8 +210,11 @@ class LonghornLifecycleTest {
             LonghornLifecycle entry = new LonghornLifecycle(factory);
             String secrets = "/api/v1/namespaces/longhorn-system/secrets";
             api.get(secrets, Map.of("items", List.of(Map.of("metadata",Map.of("name","foreign")))));
-            assertThatThrownBy(() -> entry.openRelease(req)).hasMessageContaining("不能接管");
-            api.get(secrets, Map.of("items",List.of(Map.of("metadata",Map.of("labels",Map.of(
+            assertThatThrownBy(() -> entry.openUninstall(req, LonghornPlan.UNINSTALL_TARGET)).hasMessageContaining("不能接管");
+            api.get(secrets, Map.of("items",List.of(Map.of("type", "helm.sh/release.v1", "metadata",Map.of(
+                    "namespace", LonghornPlan.NS, "name", "sh.helm.release.v1.platform-longhorn.v1",
+                    "uid", "release-uid", "resourceVersion", "9",
+                    "labels",Map.of("name", LonghornPlan.RELEASE, "owner", "helm", "status", "deployed",
                     "platform.coding/cluster","c1","platform.coding/component","longhorn","platform.coding/managed","true"))))));
             Map<String, List<Object>> empty = Map.of("items", List.of());
             api.get("/apis/storage.k8s.io/v1/storageclasses",empty);
@@ -217,9 +222,9 @@ class LonghornLifecycleTest {
                     new PersistentVolumeClaimBuilder().withNewMetadata().withNamespace("app").withName("cache").endMetadata()
                             .withNewSpec().withStorageClassName("longhorn").endSpec().build())));
             // 同一单例处理重复请求时重新核对集群归属，每次成功检查都产生独立的发布对象。
-            ComponentLifecycle.ManagedRelease lifecycle = entry.openRelease(req);
+            ComponentLifecycle.ManagedUninstall lifecycle = entry.openUninstall(req, LonghornPlan.UNINSTALL_TARGET);
             assertThat(lifecycle).isInstanceOf(LonghornManagedRelease.class);
-            assertThat(entry.openRelease(req)).isNotSameAs(lifecycle);
+            assertThat(entry.openUninstall(req, LonghornPlan.UNINSTALL_TARGET)).isNotSameAs(lifecycle);
             AtomicBoolean ran = new AtomicBoolean();
             assertThatThrownBy(() -> lifecycle.uninstall(() -> {ran.set(true); return null;})).hasMessageContaining("app/cache");
             assertThat(ran.get()).isFalse();
@@ -232,29 +237,39 @@ class LonghornLifecycleTest {
             api.get("/apis/storage.k8s.io/v1/volumeattachments",empty);
             String base = "/apis/longhorn.io/v1beta2/";
             for (String plural : List.of("volumes", "replicas", "volumeattachments", "snapshots", "backups",
-                    "backupvolumes", "backingimages", "backupbackingimages", "systembackups", "systemrestores", "orphans")) {
+                    "backupvolumes", "backingimages", "backupbackingimages", "systembackups", "systemrestores",
+                    "orphans", "engines", "sharemanagers", "backingimagedatasources")) {
                 api.get(base + plural, empty);
             }
             String setting = base + "namespaces/longhorn-system/settings/deleting-confirmation-flag";
-            Map<String, Object> flag = Map.of("apiVersion","longhorn.io/v1beta2","kind","Setting","value","false",
-                    "metadata",Map.of("name","deleting-confirmation-flag","namespace","longhorn-system","resourceVersion","7"));
-            api.get(setting,flag);
-            api.write("PUT",setting,200,flag);
+            Map<String, Object> flag = deletionSetting("false", "7");
+            Map<String, Object> opened = deletionSetting("true", "8");
+            api.get(setting, flag);
+            api.write("PUT", setting, 200, opened);
+            api.afterWrite("PUT", setting, () -> api.get(setting, opened));
             api.get("/api/v1/nodes",empty);
             api.get(base+"backups", Map.of("items",List.of(Map.of("metadata",Map.of("name","backup-one")))));
             assertThatThrownBy(() -> lifecycle.uninstall(() -> null)).hasMessageContaining("backup-one");
             assertThat(api.written("PUT",setting)).isNull();
             api.get(base+"backups",empty);
+            assertThat(lifecycle.revision()).isNotBlank();
             assertThat(lifecycle.uninstall(() -> {
-                api.get(setting, Map.of("apiVersion","longhorn.io/v1beta2","kind","Setting","value","true",
-                        "metadata",Map.of("name","deleting-confirmation-flag","namespace","longhorn-system","resourceVersion","8")));
+                // 模拟回退已落地，同一设置的版本由服务端更新。
+                api.write("PUT", setting, 200, deletionSetting("false", "9"));
                 return new HelmResult(false,1,"hook failure");
             }).ok()).isFalse();
             assertThat(api.written("PUT",setting)).contains("\"value\":\"false\"");
             api.get(setting, flag);
+            api.write("PUT", setting, 200, opened);
             assertThat(lifecycle.uninstall(() -> new HelmResult(true,0,"ok")).ok()).isTrue();
             assertThat(api.written("PUT",setting)).contains("\"value\":\"true\"");
         }
+    }
+
+    private static Map<String, Object> deletionSetting(String value, String version) {
+        return Map.of("apiVersion", "longhorn.io/v1beta2", "kind", "Setting", "value", value,
+                "metadata", Map.of("name", "deleting-confirmation-flag", "namespace", LonghornPlan.NS,
+                        "uid", "flag", "resourceVersion", version));
     }
 
     @Test

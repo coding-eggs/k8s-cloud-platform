@@ -1283,6 +1283,7 @@ INSERT INTO platform_permission (id,domain,service,resource,action,code,descript
   ('perm_res_cluster_component_flags_tenant', 'API', 'platform-api', '/cluster/component-flags', 'POST', 'tenant:cluster:capability:view', '组件功能旗标（租户可读的集群只读快照，门控用）'),
   ('perm_res_cluster_components', 'API', 'platform-api', '/cluster/components', 'POST', 'platform:cluster:manage', '集群组件清单（全量：状态/版本/健康/命名空间/影响的功能）'),
   ('perm_res_cluster_components_apply', 'API', 'platform-api', '/cluster/components/apply', 'POST', 'platform:cluster:manage', '安装/升级集群组件（helm 执行，cluster-admin 级写入）'),
+  ('perm_component_uninstall_check', 'API', 'platform-api', '/cluster/components/uninstall/preflight', 'POST', 'platform:cluster:manage', '预检集群组件卸载归属、占用和影响范围'),
   ('perm_cluster_lh_preflight', 'API', 'platform-api', '/cluster/components/longhorn/preflight', 'POST', 'platform:cluster:manage', '预检 Longhorn 节点和磁盘'),
   ('perm_res_cluster_components_images', 'API', 'platform-api', '/cluster/components/images', 'POST', 'platform:cluster:manage', '组件/中间件的镜像清单'),
   ('perm_res_cluster_components_op_abandon', 'API', 'platform-api', '/cluster/components/operations/{id}/abandon', 'POST', 'platform:cluster:manage', '中止进行中的组件操作（只释放平台侧并发锁）'),
@@ -1483,6 +1484,7 @@ INSERT INTO platform_role (id,name,code,description,status,scope,built_in) VALUE
   ('builtin_role_tenant_member', '租户成员', 'tenant-member', '租户内只读边界', '1', 'TENANT', '1');
 
 INSERT INTO platform_role_permission (id,role_id,permission_id) VALUES
+  ('rp_component_uninstall_check', 'builtin_role_admin', 'perm_component_uninstall_check'),
   ('rp_cluster_lh_preflight', 'builtin_role_admin', 'perm_cluster_lh_preflight'),
   ('rp_admin_app_copy_create', 'builtin_role_admin', 'perm_app_copy_create'),
   ('rp_tenant_admin_app_copy_create', 'builtin_role_tenant_admin', 'perm_app_copy_create'),

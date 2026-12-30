@@ -35,6 +35,7 @@ import type {
   K8sClusterOption,
   K8sClusterOverview,
   K8sComponentAction,
+  K8sComponentUninstallPreview,
   K8sComponentFlag,
   K8sComponentOperation,
   K8sComponentStatus,
@@ -230,6 +231,9 @@ export const clusterApi = {
     imageSource: 'PLATFORM' | 'OFFICIAL'
   }) => http.post<never, { results: import('@/types').LonghornCheck[] }>(
     '/cluster/components/longhorn/preflight', payload, { timeout: 120000 }),
+  /** 仅查询本次卸载范围，发布和命名空间由服务端确定。 */
+  componentUninstallPreflight: (clusterId: string, componentCode: string) =>
+    http.post<never, K8sComponentUninstallPreview>('/cluster/components/uninstall/preflight', { clusterId, componentCode }),
   /** 安装/升级/卸载组件（异步，返回 operationId；需 platform:cluster:manage） */
   componentApply: (payload: {
     clusterId: string

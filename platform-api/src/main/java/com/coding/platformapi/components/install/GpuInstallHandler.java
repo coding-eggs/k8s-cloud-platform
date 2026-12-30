@@ -2,6 +2,7 @@ package com.coding.platformapi.components.install;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.models.k8s.dto.ComponentAction;
 import com.coding.common.models.k8s.dto.GpuOperatorPolicy;
 import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO;
 import com.coding.data.mapper.system.PlatformComponentOperationMapper;
@@ -32,16 +33,16 @@ public final class GpuInstallHandler implements ComponentInstallHandler {
     private final PlatformComponentOperationMapper mapper;
 
     /** GPU 复用和安装都只在依赖检查前探测一次，保留原来的拒绝顺序。 */
-    public GpuOperatorPreflightDTO preflight(String clusterId, String action) {
+    public GpuOperatorPreflightDTO preflight(String clusterId, ComponentAction action) {
         // 按当前集群的节点、驱动和组件归属确认可用操作。
         GpuOperatorPreflightDTO live = client.gpuPreflight(clusterId);
-        if ("REUSE".equals(action)) {
+        if (action == ComponentAction.REUSE) {
             if (!GpuOperatorPolicy.reusable(live)) {
                 reject("当前探测结果无法确认可复用的外部 GPU 组件");
             }
             return live;
         }
-        if (!List.of("INSTALL", "UPGRADE").contains(action)) {
+        if (action != ComponentAction.INSTALL && action != ComponentAction.UPGRADE) {
             reject("无效的 GPU 组件操作");
         }
         // 外部组件冲突、权限不足或不支持 DRA 时禁止提交 Helm。
@@ -55,7 +56,7 @@ public final class GpuInstallHandler implements ComponentInstallHandler {
         op.setClusterId(clusterId);
         op.setProfile(profile);
         op.setComponentCode(GpuOperatorPolicy.CODE);
-        op.setAction("REUSE");
+        op.setAction(ComponentAction.REUSE.name());
         op.setStatus("SUCCESS");
         op.setStartedAt(new Date());
         op.setFinishedAt(op.getStartedAt());

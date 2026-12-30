@@ -3,7 +3,10 @@ package com.coding.platformapi.components.install;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.exception.FailureDiagnostics;
+import com.coding.common.models.k8s.dto.ComponentReleases;
 import com.coding.common.models.k8s.dto.StorageClassDTO;
+import com.coding.data.mapper.system.PlatformComponentOperationMapper;
+import com.coding.platformapi.components.ComponentRecipe;
 import com.coding.platformapi.components.ComponentRecipeCatalog;
 import com.coding.platformapi.components.ReleaseSpec;
 import com.coding.platformapi.k8s.K8sClient;
@@ -21,6 +24,36 @@ import java.util.Map;
 public final class CsiNfsInstallHandler implements ComponentInstallHandler, ComponentInstallHandler.Prepared {
 
     private final K8sClient k8s;
+    private final PlatformComponentOperationMapper operations;
+
+    @Override
+    public UninstallPlan uninstallPlan(ComponentRecipe recipe) {
+        return new UninstallPlan(List.of(ComponentReleases.NFS_CSI),
+                "移除 NFS CSI、nfs-csi 存储类、nfs-csi-snapclass 和共享快照控制器，期间请暂停创建卷和快照。",
+                "保留快照 CRD、原生 NFS 挂载及服务端目录。不会删除业务卷、快照或命名空间。");
+    }
+
+    @Override
+    public void requireUnused(String clusterId) {
+        // 没有 PVC 的服务草稿及尚未落地的中间件仍可能指定 NFS CSI。
+        ComponentUsage.check(operations.selectComponentConsumers(clusterId, false), CsiNfsInstallHandler::usesDriver);
+    }
+
+    private static boolean usesDriver(String source, Map<String, Object> config) {
+        boolean storage = ComponentReleases.NFS_STORAGE_CLASS.equals(config.get("storageClass"));
+        if ("MIDDLEWARE".equals(source)) {
+            return storage;
+        }
+        if (storage && config.get("port") != null && Boolean.TRUE.equals(config.get("persistenceEnabled"))) {
+            return true;
+        }
+        // 应用也能在卷定义中直接引用 CSI 驱动，不经过 StorageClass。
+        if (config.get("volumes") instanceof List<?> volumes) {
+            return volumes.stream().anyMatch(volume -> volume instanceof Map<?, ?> value
+                    && value.get("csi") instanceof Map<?, ?> csi && ComponentReleases.NFS_DRIVER.equals(csi.get("driver")));
+        }
+        return false;
+    }
 
     @Override
     public Prepared prepareInputs(InstallForm form) {

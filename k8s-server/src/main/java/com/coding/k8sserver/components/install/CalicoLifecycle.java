@@ -1,6 +1,7 @@
 package com.coding.k8sserver.components.install;
 
 import com.coding.common.models.k8s.dto.CalicoHostEndpointStatusDTO;
+import com.coding.common.models.k8s.dto.ComponentAction;
 import com.coding.common.models.k8s.dto.ComponentInstallRequestDTO;
 import com.coding.common.models.k8s.dto.ReleaseInstallSpecDTO;
 import com.coding.k8score.factory.KubernetesClientFactory;
@@ -22,14 +23,15 @@ public final class CalicoLifecycle implements ComponentLifecycle {
     @Override
     public Runnable beforeInstall(ComponentInstallRequestDTO request, ReleaseInstallSpecDTO release,
                                   Path chartDir) throws IOException {
+        ComponentAction action = request.actionType();
         // 升级时未提交开关就沿用现状，首次安装则需检查默认设置。
         if (!"tigera-operator".equals(release.getChartCode())
-                || (!"INSTALL".equals(request.getAction()) && release.getCalicoHostEndpointAutoCreate() == null)) {
+                || (action != ComponentAction.INSTALL && release.getCalicoHostEndpointAutoCreate() == null)) {
             return () -> {};
         }
         // 用当前版本和资源归属校验本次开关，只有通过检查的变更才能在 Helm 成功后执行。
         Optional<CalicoHostEndpoints> endpoints = CalicoHostEndpoints.prepare(
-                clientFactory.getAdminClient(request.getClusterId()), chartDir, request.getAction(), release);
+                clientFactory.getAdminClient(request.getClusterId()), chartDir, action, release);
         // 仅返回待执行的写入，安装器会在 Helm 失败时跳过它。
         return () -> endpoints.ifPresent(CalicoHostEndpoints::apply);
     }

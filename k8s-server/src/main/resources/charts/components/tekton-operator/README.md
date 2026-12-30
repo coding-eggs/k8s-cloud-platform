@@ -165,5 +165,6 @@ kubectl -n tekton-pipelines get cm config-defaults -o jsonpath='{.data.default-c
 
 ## 9. 卸载
 
-平台不提供卸载。手工 `helm -n tekton-operator uninstall platform-tekton-operator`；
-Tekton 的 CRD 与 `tekton-pipelines` 下的工作负载需单独确认清理。
+业务集群和管理集群均可在组件页预检。先核对所有租户的流水线、任务、运行记录和触发器。平台孤立删除受管的 `TektonConfig/config`，保留 `tekton-pipelines` 命名空间，等 Operator 处理完成再卸载发布。两遍模板的 13 项 Operator CRD 均须保留。Operator 0.81.2 子组件的终结器仍可能删除空的流水线、触发器等业务 CRD。整个维护窗口需暂停新增任务和触发器。
+
+旧发布必须先通过更新后的平台按原配置升级，确认 Helm 当前清单和线上 CRD 均有 `helm.sh/resource-policy: keep`。只给线上对象补注解无法防止旧发布删除 CRD。操作边界和失败处理见[组件卸载专项](../../../../../../../docs/development/backend-review-r17.md#r17-06-其他组件逐项评估)。

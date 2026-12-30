@@ -1,6 +1,8 @@
 package com.coding.platformapi.security;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -22,6 +24,8 @@ class OverviewPermissionMigrationTest {
 
     private static final String[][] ROWS = {
             // id, resource, action, code, roles...
+            {"perm_component_uninstall_check", "/cluster/components/uninstall/preflight", "POST",
+                    "platform:cluster:manage", "builtin_role_admin"},
             {"perm_res_sc_options", "/storageclasses/options", "POST", "tenant:pvc:list",
                     "builtin_role_admin", "builtin_role_tenant_admin", "builtin_role_tenant_member"},
             {"perm_cluster_policy_list", "/cluster/admission-policies", "POST", "platform:cluster:manage", "builtin_role_admin"},
@@ -61,14 +65,46 @@ class OverviewPermissionMigrationTest {
         String sql = Files.readString(SQL);
         for (String migration : new String[]{"V2026_12_16_5__cluster_admission_webhooks.sql",
                 "V2026_12_16_6__cluster_custom_resources.sql", "V2026_12_16_7__admission_webhook_maintenance.sql",
-                "V2026_12_17_1__native_admission_policies.sql"}) {
+                "V2026_12_17_1__native_admission_policies.sql",
+                "V2026_12_29_1__component_uninstall_preflight.sql"}) {
             String script = Files.readString(DB.resolve("migration").resolve(migration));
             List<String> rows = script.lines().map(String::strip).filter(l -> l.startsWith("('")).toList();
-            assertThat(rows).hasSize(migration.contains("maintenance") ? 4 : migration.contains("admission_webhooks") ? 2 : 6);
+            int expectedRows = migration.contains("admission_webhooks") || migration.contains("uninstall_preflight")
+                    ? 2 : migration.contains("maintenance") ? 4 : 6;
+            assertThat(rows).hasSize(expectedRows);
             for (String row : rows) {
                 assertThat(sql).containsOnlyOnce(row.substring(0, row.lastIndexOf(')') + 1));
             }
             assertThat(script).doesNotContain("tenant:", "builtin_role_tenant");
+        }
+    }
+
+    /** 在同一数据库连续执行增量脚本，管理员只能得到一条绑定，既有的租户权限保持不变。 */
+    @Test
+    void uninstallPreflightMigrationIsIdempotentAndOnlyGrantsAdmin() throws Exception {
+        String sql = Files.readString(DB.resolve("migration/V2026_12_29_1__component_uninstall_preflight.sql"));
+        try (SingleConnectionDataSource source = new SingleConnectionDataSource("jdbc:h2:mem:;MODE=MySQL", true)) {
+            JdbcTemplate db = new JdbcTemplate(source);
+            db.execute("""
+                    create table platform_permission(id varchar(64) primary key, domain varchar(32), service varchar(32),
+                      resource varchar(64), action varchar(32), code varchar(128), description varchar(255))
+                    """);
+            db.execute("""
+                    create table platform_role_permission(id varchar(64) primary key, role_id varchar(64),
+                      permission_id varchar(64), unique(role_id, permission_id))
+                    """);
+            db.execute("insert into platform_role_permission values ('existing','builtin_role_tenant_admin','other')");
+            db.execute(sql);
+            db.execute(sql);
+
+            assertThat(db.queryForList("""
+                    select rp.role_id from platform_role_permission rp
+                      join platform_permission p on p.id = rp.permission_id
+                    where p.service = 'platform-api' and p.resource = '/cluster/components/uninstall/preflight'
+                      and p.action = 'POST' and p.code = 'platform:cluster:manage'
+                    """, String.class)).containsExactly("builtin_role_admin");
+            assertThat(db.queryForList("select permission_id from platform_role_permission", String.class))
+                    .containsExactlyInAnyOrder("other", "perm_component_uninstall_check");
         }
     }
 

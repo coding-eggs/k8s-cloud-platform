@@ -1,22 +1,56 @@
 package com.coding.platformapi.components;
 
+import com.coding.common.models.k8s.dto.ComponentAction;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** 验证不同部署配置下组件目录与安装定义的对应。 */
 class ComponentRecipeCatalogTest {
 
     private final ComponentRecipeCatalog catalog = new ComponentRecipeCatalog();
+
+    /** 同一组发布可以按画像设置不同能力。创建后不得通过原集合或访问器修改共享配方。 */
+    @Test
+    void actionsAreIsolatedByRecipeAndCannotBeMutated() {
+        List<ReleaseSpec> releases = catalog.recipeOf("metrics-server", "BUSINESS").releases();
+        Set<ComponentAction> actions = EnumSet.of(ComponentAction.INSTALL);
+        ComponentRecipe business = new ComponentRecipe("BUSINESS", releases, List.of(), actions);
+        actions.clear();
+        ComponentRecipe management = new ComponentRecipe("MANAGEMENT", releases, List.of(), actions);
+
+        assertThat(business.supportedActions()).containsExactly(ComponentAction.INSTALL);
+        assertThat(management.supportedActions()).isEmpty();
+        assertThatThrownBy(() -> business.supportedActions().add(ComponentAction.UNINSTALL))
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThat(catalog.recipeOf("metrics-server", "BUSINESS").supportedActions())
+                .containsExactly(ComponentAction.INSTALL, ComponentAction.UPGRADE, ComponentAction.EDIT,
+                        ComponentAction.UNINSTALL);
+        assertThat(catalog.recipeOf("istio", "BUSINESS").supportedActions())
+                .containsExactly(ComponentAction.INSTALL, ComponentAction.UPGRADE, ComponentAction.EDIT);
+    }
+
+    /** 两种画像的两遍 Operator 都要在发布清单中写入保留策略，避免升级重放后丢失保护。 */
+    @Test
+    void otelRetainsCrdsInEveryOperatorRelease() {
+        for (String profile : List.of("BUSINESS", "MANAGEMENT")) {
+            List<ReleaseSpec> operators = catalog.recipeOf("otel-operator", profile).releases().stream()
+                    .filter(spec -> "otel-operator".equals(spec.chartCode())).toList();
+            assertThat(operators).hasSize(2).allSatisfy(spec -> assertThat(spec.contractValues())
+                    .containsEntry("crds", Map.of("annotations", Map.of("helm.sh/resource-policy", "keep"))));
+        }
+    }
 
     @Test
     void everyCatalogComponentHasARecipeForBothProfiles() {
