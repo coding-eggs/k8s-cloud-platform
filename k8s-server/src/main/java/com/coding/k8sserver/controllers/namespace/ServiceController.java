@@ -1,6 +1,7 @@
 package com.coding.k8sserver.controllers.namespace;
 
 import com.coding.common.security.BusinessResourcePolicy;
+import com.coding.common.security.RestrictedResourceAccess;
 import com.coding.common.models.k8s.ResourceType;
 import com.coding.common.models.k8s.dto.ServiceDTO;
 import com.coding.k8score.factory.KubernetesOperationsFactory;
@@ -18,18 +19,22 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/services")
 public class ServiceController extends AbstractNamespacedResourceController<ServiceDTO> {
 
-    public ServiceController(KubernetesOperationsFactory operationsFactory, ResourceAccessResolver accessResolver) {
+    private final RestrictedResourceAccess restricted;
+
+    public ServiceController(KubernetesOperationsFactory operationsFactory, ResourceAccessResolver accessResolver,
+                             RestrictedResourceAccess restricted) {
         super(operationsFactory, accessResolver);
+        this.restricted = restricted;
     }
 
     @Override
     protected void beforeCreate(ServiceDTO body, String clusterId) {
-        BusinessResourcePolicy.checkExposure(body.getType(), body.getExternalIps());
+        BusinessResourcePolicy.checkExposure(body.getType(), body.getExternalIps(), restricted::canManage);
     }
 
     @Override
     protected void beforeUpdate(ServiceDTO body, String clusterId) {
-        BusinessResourcePolicy.checkExposure(body.getType(), body.getExternalIps());
+        BusinessResourcePolicy.checkExposure(body.getType(), body.getExternalIps(), restricted::canManage);
     }
 
     @Override

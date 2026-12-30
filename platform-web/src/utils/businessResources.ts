@@ -1,11 +1,9 @@
-/** 第三个参数仅供应用表单传入，独立工作负载继续使用平台视图的代管权限。 */
+/** 第三个参数仅供应用表单兼容旧版 API 单独授予的 hostPath 资格。 */
 export function restrictedVolumeMessage(type: string, canManage: boolean, canUseAppHostPath?: boolean): string {
-  if (type === 'hostPath' && canUseAppHostPath !== undefined) {
-    return canUseAppHostPath ? '' : '仅平台管理员可在应用中挂载宿主机目录。请改用 PVC，或移除该卷及对应挂载点。'
-  }
-  if (canManage || !['hostPath', 'nfs', 'csi'].includes(type)) return ''
+  const allowed = type === 'hostPath' ? (canUseAppHostPath ?? canManage) : canManage
+  if (allowed || !['hostPath', 'nfs', 'csi'].includes(type)) return ''
   const name = type === 'nfs' ? '直接挂载 NFS' : type === 'csi' ? 'CSI 内联卷' : '宿主机目录'
-  return `${name}仅限平台管理员代管。请改用 PVC，或移除该卷及对应挂载点。`
+  return `${name}仅限平台管理员使用。请改用 PVC，或移除该卷及对应挂载点。`
 }
 
 export function nodePortError(port: number | null | undefined, original?: number | null): string {

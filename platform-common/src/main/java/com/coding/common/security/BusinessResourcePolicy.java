@@ -1,16 +1,13 @@
 package com.coding.common.security;
 
-import com.coding.common.components.jwt.PlatformJwtAuthenticationConverter;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.GrantedAuthority;
-import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.util.function.SingletonSupplier;
 
-import java.util.Collection;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 
-/** 业务资源写入规则。权限来自当前视图的实时授权，不能用请求里的 tenantId 或使用的集群客户端推断。 */
+/** 业务资源配置校验。受限配置只认服务端核实的操作人，不依赖资源创建人或所使用的集群客户端。 */
 public final class BusinessResourcePolicy {
     private BusinessResourcePolicy() {}
 
@@ -18,45 +15,36 @@ public final class BusinessResourcePolicy {
     public static final int NODE_PORT_MIN = 30000;
     public static final int NODE_PORT_MAX = 32767;
 
-    private static boolean platformAdmin() {
-        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth == null || !auth.isAuthenticated()) {
-            return false;
-        }
-        Collection<? extends GrantedAuthority> authorities = auth.getAuthorities();
-        return authorities.stream().anyMatch(a -> PlatformJwtAuthenticationConverter.PLATFORM_SCOPE_AUTHORITY.equals(a.getAuthority()))
-                && authorities.stream().anyMatch(a -> (PlatformJwtAuthenticationConverter.PLATFORM_AUTHORITY_PREFIX + "admin").equals(a.getAuthority()));
-    }
-
     /**
-     * 检查业务工作负载允许使用的卷类型。
+     * 为一次资源校验创建延迟查询，未涉及受限配置时无需查询平台角色。
      *
-     * @param name 目标名称
+     * @param access 当前账号资格检查
+     * @return 仅限本次操作使用的判断，禁止跨请求或跨发布阶段复用
      */
-    public static void checkVolume(Object name, String type) {
-        if (type != null && RESTRICTED_VOLUMES.contains(type) && !platformAdmin()) {
-            throw denied("volumes[" + name + "]." + type + " 只允许平台管理员在平台视图代管时使用，请移除该挂载或改用 PVC");
-        }
+    public static BooleanSupplier forOperation(RestrictedResourceAccess access) {
+        SingletonSupplier<Boolean> allowed = SingletonSupplier.of(access::canManage);
+        return allowed::obtain;
     }
 
     /**
-     * 应用允许平台管理员切入租户后使用宿主机目录。独立工作负载继续使用原有卷校验。
+     * 应用和独立工作负载使用同一组受限卷规则，PVC 不受底层存储类型影响。
      *
      * @param name 卷名
-     * @param adminInTenantView 服务端对当前租户身份的平台管理员资格复核结果
-     * @throws CloudPlatformException 当前操作者无权挂载宿主机目录
+     * @param type 卷类型
+     * @param canManage 当前操作的管理员资格
+     * @throws CloudPlatformException 当前操作人无权直接挂载该卷
      */
-    public static void checkAppHostPath(Object name, boolean adminInTenantView) {
-        if (!adminInTenantView && !platformAdmin()) {
-            throw denied("volumes[" + name + "].hostPath 只允许平台管理员使用，请移除该挂载或改用 PVC");
+    public static void checkVolume(Object name, String type, BooleanSupplier canManage) {
+        if (type != null && RESTRICTED_VOLUMES.contains(type) && !canManage.getAsBoolean()) {
+            throw denied("volumes[" + name + "]." + type + " 只允许平台管理员使用，请移除该挂载或改用 PVC");
         }
     }
 
-    /** 核对服务的对外暴露方式。 */
-    public static void checkExposure(String type, List<String> externalIps) {
+    /** 仅 LoadBalancer 和手填外部 IP 需要管理员资格，端口分配规则保持独立。 */
+    public static void checkExposure(String type, List<String> externalIps, BooleanSupplier canManage) {
         boolean lb = "LoadBalancer".equals(type);
-        if ((lb || externalIps != null && !externalIps.isEmpty()) && !platformAdmin()) {
-            throw denied((lb ? "LoadBalancer" : "externalIPs") + " 只允许平台管理员在平台视图代管时配置，请改用 ClusterIP、NodePort 或平台网关，并移除外部 IP");
+        if ((lb || externalIps != null && !externalIps.isEmpty()) && !canManage.getAsBoolean()) {
+            throw denied((lb ? "LoadBalancer" : "externalIPs") + " 只允许平台管理员配置，请改用 ClusterIP、NodePort 或平台网关，并移除外部 IP");
         }
     }
 

@@ -1,6 +1,5 @@
 package com.coding.platformapi.services;
 
-import com.coding.common.security.AppHostPathAccess;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.app.AppNodeDTO;
 import com.coding.common.models.app.AppObjectRefDTO;
@@ -13,6 +12,7 @@ import com.coding.common.models.middleware.MiddlewareConnectionDTO;
 import com.coding.common.models.middleware.MiddlewareConnectionDTO.ConnInfo;
 import com.coding.common.models.pipeline.PipelineImageArtifact;
 import com.coding.common.security.AuthContext;
+import com.coding.common.security.RestrictedResourceAccess;
 import com.coding.data.mapper.system.PlatformAppDependencyMapper;
 import com.coding.data.mapper.system.PlatformAppCopyMapper;
 import com.coding.data.mapper.system.PlatformAppExecutionMapper;
@@ -98,7 +98,7 @@ class AppReleaseServiceTest {
     private AppReleaseService service;
     private final ReleaseArtifactLookup artifactLookup = mock(ReleaseArtifactLookup.class);
     private AppReleasePipeline pipeline;
-    private final AppHostPathAccess hostPaths = mock(AppHostPathAccess.class);
+    private final RestrictedResourceAccess access = mock(RestrictedResourceAccess.class);
     private final NodePortAllocator nodePorts = mock(NodePortAllocator.class);
     private PlatformApplication app;
     private AppImageUpdates imageUpdates;
@@ -127,7 +127,7 @@ class AppReleaseServiceTest {
         when(componentFlags.flags(any())).thenReturn(Map.of());
         pipeline = new AppReleasePipeline(apps, releases, dependencies, services,
                 mock(IngressPortService.class), mock(IngressListenerSync.class),
-                new AppControlPlaneGuard(mock(AuthContext.class)), new AppVolumeGuard(hostPaths), nodePorts);
+                new AppControlPlaneGuard(mock(AuthContext.class), access), new AppVolumeGuard(access), nodePorts);
         ingressPorts = mock(IngressPortService.class);
         copies = mock(PlatformAppCopyMapper.class);
         copyBindings = new AppCopyBindings(copies, apps, services, depRows,
@@ -517,7 +517,7 @@ class AppReleaseServiceTest {
         assertThatThrownBy(publish::run).hasMessageContaining("volumes[movie-data].hostPath");
         verify(executions, never()).insert(any());
         // 管理员切入租户后可以沿用挂载，快照中的路径须保持不变。
-        when(hostPaths.adminInTenantView()).thenReturn(true);
+        when(access.canManage()).thenReturn(true);
         publish.run();
         AppSnapshot next = AppSnapshot.parse(createdSnapshot());
         assertThat(next.services().get("svc-1")).containsEntry("volumes", desired.get("volumes"));
@@ -536,11 +536,14 @@ class AppReleaseServiceTest {
             online.put(row.getServiceKey(), desired);
         }
         live(3, online);
-        assertThatThrownBy(() -> K8sServerGateway.runAs("Bearer delegated", () ->
+        Runnable publish = () -> K8sServerGateway.runAs("Bearer delegated", () ->
                 service.createAutomatic("app1", "alice", "t1", batch.targets(),
-                        new AppReleaseService.AutomaticRelease(3, null, id -> {}))))
-                .hasMessageContaining("svc-2").hasMessageContaining("控制面");
+                        new AppReleaseService.AutomaticRelease(3, null, id -> {})));
+        assertThatThrownBy(publish::run).hasMessageContaining("svc-2").hasMessageContaining("控制面");
         verify(executions, never()).insert(any());
+        when(access.canManage()).thenReturn(true);
+        publish.run();
+        verify(executions).insert(any());
     }
 
     @Test
@@ -824,7 +827,7 @@ class AppReleaseServiceTest {
         when(services.selectByApp("app1")).thenReturn(List.of(row("server", server, false)));
         // 手动发布新镜像需要按版本更新服务配置，模拟本次更新成功。
         when(services.updateWithVersion(any())).thenReturn(1);
-        when(hostPaths.adminInTenantView()).thenReturn(true);
+        when(access.canManage()).thenReturn(true);
         List<String> selected = List.of("server");
         Map<String, String> tags = Map.of("server", "v2");
         // 预览和发布均需核对当前身份，更新镜像时须保留原挂载。

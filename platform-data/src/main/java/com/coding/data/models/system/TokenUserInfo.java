@@ -44,7 +44,12 @@ public class TokenUserInfo {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private Boolean canSwitchToPlatform;
 
-    /** 仅由 /user/me 填充，供应用挂载表单展示。 */
+    /** 由 /user/me 填充，不写入授权列表。 */
+    @Schema(description = "是否显示受限卷、Service 外部访问和控制面调度选项，提交时由服务端复核")
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Boolean canManageRestrictedResources;
+
+    /** 兼容仍使用旧字段的应用表单，取值与受限配置展示资格一致。 */
     @Schema(description = "是否在应用表单中允许选择宿主机目录，仅用于界面展示，提交时由服务端复核")
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private Boolean canUseAppHostPath;

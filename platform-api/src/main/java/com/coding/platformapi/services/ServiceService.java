@@ -1,6 +1,7 @@
 package com.coding.platformapi.services;
 
 import com.coding.common.security.BusinessResourcePolicy;
+import com.coding.common.security.RestrictedResourceAccess;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.BaseResources;
@@ -28,6 +29,7 @@ public class ServiceService {
     /** Service 级 istio.io/use-waypoint 只在「从关到开」时要求 ambient 网格可用 */
     private final ComponentFeatureGuard featureGuard;
     private final NodePortAllocator nodePorts;
+    private final RestrictedResourceAccess access;
 
     /** 与 WorkloadService.LABEL_USE_WAYPOINT 同值 */
     private static final String LABEL_USE_WAYPOINT = "istio.io/use-waypoint";
@@ -76,7 +78,7 @@ public class ServiceService {
     /** 创建 Service。 */
     public ServiceDTO create(ServiceDTO body) {
         // 先核验服务类型和外部 IP 是否符合当前身份的暴露限制。
-        BusinessResourcePolicy.checkExposure(body.getType(), body.getExternalIps());
+        BusinessResourcePolicy.checkExposure(body.getType(), body.getExternalIps(), access::canManage);
         // 新建按没有旧 waypoint 处理，显式指定时检查网格能力。
         requireMeshFor(body, null);
         // 按服务类型补齐或校验 NodePort，创建时没有可沿用的线上端口。
@@ -90,7 +92,7 @@ public class ServiceService {
     /** 更新 Service。 */
     public ServiceDTO update(ServiceDTO body) {
         // 先校验本次提交的暴露方式，后续端口与网格检查都需要读取线上配置。
-        BusinessResourcePolicy.checkExposure(body.getType(), body.getExternalIps());
+        BusinessResourcePolicy.checkExposure(body.getType(), body.getExternalIps(), access::canManage);
         // 读取同一租户和空间内的线上 Service，网格和端口校验共用原配置。
         ServiceDTO live = get(body.getName(), body.getTenantId(), body.getClusterId(), body.getNamespace());
         // 对比前后 waypoint 选择，只检查本次新增或更换的绑定。

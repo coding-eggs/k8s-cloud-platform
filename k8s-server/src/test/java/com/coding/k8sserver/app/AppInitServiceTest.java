@@ -3,6 +3,7 @@ package com.coding.k8sserver.app;
 import com.coding.common.models.app.AppExecutionContext;
 import com.coding.common.models.app.AppInitRequestDTO;
 import com.coding.common.models.app.AppInitResultDTO;
+import com.coding.common.security.RestrictedResourceAccess;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8sserver.components.ResourceAccessResolver;
 import com.coding.k8sserver.components.TenantSchedulingGuard;
@@ -38,7 +39,8 @@ class AppInitServiceTest {
     private final ManifestApplier manifests = mock();
     private final KubernetesClientFactory clients = mock();
     private final AppInitService service = new AppInitService(manifests, clients,
-            new TenantSchedulingGuard(mock(ResourceAccessResolver.class), clients), Mockito.mock(BusinessCredentials.class, Mockito.RETURNS_DEEP_STUBS));
+            new TenantSchedulingGuard(mock(ResourceAccessResolver.class), clients, mock(RestrictedResourceAccess.class)),
+            Mockito.mock(BusinessCredentials.class, Mockito.RETURNS_DEEP_STUBS));
     private final AppInitRequestDTO req = new AppInitRequestDTO();
     private final List<String> calls = new CopyOnWriteArrayList<>();
     private HttpServer server;

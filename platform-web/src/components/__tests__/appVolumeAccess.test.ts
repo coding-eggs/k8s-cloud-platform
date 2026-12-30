@@ -24,7 +24,11 @@ const { volumeProblems } = load('../app-release/desiredFormUtil.ts', { '@/utils/
 function session() {
   let changed!: () => void
   let tenant: {tenantId: string} | null = { tenantId: 'tenant' }
-  const me = { canUseAppHostPath: undefined as boolean | undefined, canSwitchToPlatform: true, platformRoles: [] as string[] }
+  const me = {
+    canManageRestrictedResources: undefined as boolean | undefined,
+    canUseAppHostPath: undefined as boolean | undefined,
+    canSwitchToPlatform: true, platformRoles: [] as string[], permissions: [] as string[],
+  }
   const userApi = { me: async () => me }
   const store = load('../../stores/permission.ts', {
     vue, '@/api': { userApi }, '@/apiCodes': codes, '@/pageCodes': pages,
@@ -36,7 +40,7 @@ function session() {
   return { perm: store.usePermission(), me, userApi, toPlatform() { tenant = null; changed() } }
 }
 
-test('管理员切入租户时只开放应用 hostPath，复制、灰度仍校验路径及其他卷类型', async () => {
+test('旧版 API 只开放应用 hostPath，复制、灰度仍校验路径及其他卷类型', async () => {
   const { perm, me } = session()
   const desired = { volumes: [
     { type: 'hostPath', name: 'movie-data', hostPath: { path: '/movie' } },
@@ -59,21 +63,60 @@ test('管理员切入租户时只开放应用 hostPath，复制、灰度仍校�
   assert.match(volumeProblems(desired, perm)[0], /绝对路径/)
 })
 
+test('切入租户后的受限配置权限适用于应用和工作负载，不授予平台角色、终端或集群管理权限', async () => {
+  const { perm, me } = session()
+  const desired = { volumes: [
+    { type: 'hostPath', name: 'data', hostPath: { path: '/movie' } },
+    { type: 'nfs', name: 'share', nfs: { server: 'server', path: '/share' } },
+    { type: 'csi', name: 'driver', csi: { driver: 'driver' } },
+  ] }
+  me.canManageRestrictedResources = true
+  await perm.load()
+  assert.equal(perm.isAdmin, false)
+  assert.equal(perm.canExecClusterPod, false)
+  assert.equal(perm.canExecPod('tenant'), false)
+  assert.equal(perm.has(codes.apiCodes.clusterManage), false)
+  assert.equal(perm.canManageRestrictedResources, true)
+  assert.equal(perm.canUseAppHostPath, true)
+  assert.deepEqual([...volumeProblems(desired, perm)], ['', '', ''])
+  for (const { type } of desired.volumes) {
+    assert.equal(resources.restrictedVolumeMessage(type, perm.canManageRestrictedResources), '')
+  }
+  desired.volumes[1].nfs!.server = ''
+  assert.match(volumeProblems(desired, perm)[1], /NFS/)
+  me.canManageRestrictedResources = false
+  me.canUseAppHostPath = true
+  me.permissions = [codes.apiCodes.podExec]
+  await perm.load()
+  assert.equal(perm.canExecPod('tenant'), true)
+  assert.equal(perm.canExecPod('other'), false)
+  assert.equal(perm.canUseAppHostPath, false)
+  assert.equal(perm.canManageRestrictedResources, false)
+  for (const problem of volumeProblems(desired, perm)) assert.match(problem, /PVC/)
+})
+
 test('切换身份和权限复核失败时清除资格，显式拒绝优先于旧版兼容判断', async () => {
   const { perm, me, toPlatform, userApi } = session()
-  me.canUseAppHostPath = true
+  me.canManageRestrictedResources = true
   await perm.load()
   assert.equal(perm.canUseAppHostPath, true)
   toPlatform()
+  assert.equal(perm.canManageRestrictedResources, false)
   assert.equal(perm.canUseAppHostPath, false)
   me.platformRoles = ['admin']
+  me.canManageRestrictedResources = false
+  await perm.load()
+  assert.equal(perm.canManageRestrictedResources, false)
+  me.canManageRestrictedResources = undefined
   me.canUseAppHostPath = false
   await perm.load()
+  assert.equal(perm.canManageRestrictedResources, true)
   assert.equal(perm.canUseAppHostPath, false)
   me.canUseAppHostPath = undefined
   await perm.load()
   assert.equal(perm.canUseAppHostPath, true)
   userApi.me = async () => { throw new Error('failed') }
   await perm.load()
+  assert.equal(perm.canManageRestrictedResources, false)
   assert.equal(perm.canUseAppHostPath, false)
 })

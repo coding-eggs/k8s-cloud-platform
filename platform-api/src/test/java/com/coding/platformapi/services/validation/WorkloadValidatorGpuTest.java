@@ -2,6 +2,7 @@ package com.coding.platformapi.services.validation;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.k8s.dto.*;
+import com.coding.common.security.RestrictedResourceAccess;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -9,9 +10,11 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.mock;
 
 /** 验证主容器与初始化容器的 GPU 配置校验。 */
 class WorkloadValidatorGpuTest {
+    private final WorkloadValidator validator = new WorkloadValidator(mock(RestrictedResourceAccess.class));
     private static final String GPU = "deviceclass.resource.kubernetes.io/rtx-4090-24gb";
 
     @Test
@@ -20,7 +23,7 @@ class WorkloadValidatorGpuTest {
             for (List<String> values : List.of(List.of("", "1.5"), List.of("1", ""), List.of("1", "2"),
                     List.of("", "-1"), List.of("", "0"), List.of("0", "1"))) {
                 WorkloadDTO workload = workload(values.get(0), values.get(1), init);
-                assertThatThrownBy(() -> new WorkloadValidator().validate(workload))
+                assertThatThrownBy(() -> validator.validate(workload))
                         .isInstanceOf(CloudPlatformException.class).hasMessageContaining("worker").hasMessageContaining(GPU);
             }
         }
@@ -32,7 +35,7 @@ class WorkloadValidatorGpuTest {
             WorkloadDTO workload = workload(request, "2", true);
             ResourcesDTO resources = workload.getPodTemplate().getSpec().getInitContainers().getFirst().getResources();
             resources.setLimits(Map.of(GPU, new BigDecimal("2"), "example.com/fpga", BigDecimal.ONE));
-            assertThatCode(() -> new WorkloadValidator().validate(workload)).doesNotThrowAnyException();
+            assertThatCode(() -> validator.validate(workload)).doesNotThrowAnyException();
             assertThat(resources.getLimits()).containsEntry("example.com/fpga", BigDecimal.ONE);
         }
     }

@@ -22,9 +22,9 @@ test('HPA 创建需要编辑页和创建权限，编辑还需读取详情，删�
   check([edit, hpaGet, hpaUpdate, hpaCreate], true, true)
 })
 
-test('告警和链路页面同时要求页面和读取权限', () => {
-  const pages = [pageCodes.alert, pageCodes.mesh.traceTenant]
-  const reads = [apiCodes.tenantTraceSearch, apiCodes.alertListTenant]
+test('租户证书、告警和链路页面同时要求页面和读取权限', () => {
+  const pages = [pageCodes.alert, pageCodes.mesh.traceTenant, pageCodes.certificate]
+  const reads = [apiCodes.tenantTraceSearch, apiCodes.alertListTenant, apiCodes.certificateRead]
   assert.deepEqual(visiblePermissions(pages, pageCodes), [])
   assert.deepEqual(visiblePermissions(reads, pageCodes), reads)
   assert.deepEqual(visiblePermissions([...pages, ...reads], pageCodes), [...pages, ...reads])

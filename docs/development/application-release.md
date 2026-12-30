@@ -93,7 +93,7 @@ PRECHECK 后直接跳到 PRUNE，删掉台账 `platform_application_resource` �
 
 - **NodePort** 由应用、独立 Service 和中间件共用的 NodePortAllocator 管理。新端口范围为 30000～32767。应用保存时将分配结果写入 desired，发布和回滚复核端口占用。独立 Service 可一次指定多个端口，其余留空项由平台分配。原服务端口和协议不变时可保留已有范围外编号。
   平台检查当前集群的业务端口、网关端口、负载均衡健康检查端口，以及应用草稿和中间件预留。读取占用情况失败时停止分配。多个请求同时选中同一端口时，Kubernetes 写入仍可能拒绝其中一个请求，请刷新后重新分配。
-  独立 Service 的 LoadBalancer 和 externalIPs 仅限平台管理员代管。租户可以删除外部 IP 或切回集群内访问。
+  独立 Service 的 LoadBalancer 和 externalIPs 仅限平台管理员配置，切入租户后也可操作。普通租户可以删除外部 IP 或切回集群内访问。
 - **网关 HTTP / HTTPS / TCP** 经 `istio-system/external-gateway` 转发。应用 Service 保持 ClusterIP，外部端口从 Istio 组件的应用端口池分配，默认范围为 20000–20999。每个服务独占一个端口，端口号保存在 `platform_ingress_port`，不写入 desired。
 
 | 对外暴露 | desired 中的 `expose` | `platform-ingress` 监听名 | 路由与后端 |
@@ -315,8 +315,8 @@ live_release_no 只在执行成功时切换，所以失败的操作不改变「�
 | `volumes` | 工作负载页的 `VolumeDef[]` | 类型与工作负载页相同：`emptyDir / configMap / secret / persistentVolumeClaim / hostPath / projected / downwardAPI / csi / nfs`；卷名 DNS 标签（≤63）且唯一；`configMap`、`secret` 的 items 必须同时填 key 与 path；`projected` 至少一个来源，`downwardAPI` 至少一个文件项；`emptyDir.sizeLimit` 在 desired 里按字节存，渲染成 `Gi / Mi` 数量 |
 | `volumeMounts` | 工作负载页的 `VolumeMount[]`（`name / mountPath / readOnly / subPath`） | `name` 必须引用本次定义的卷；`mountPath` 绝对路径、唯一，不能互相覆盖，也不能与持久化数据卷（默认 `/data`）、配置文件路径、日志目录重叠 |
 
-- **应用挂载宿主机目录需要平台管理员身份**。平台管理员切入租户后，仍可使用 `hostPath`，包括只换镜像的流水线自动部署。流水线按本次触发人核对当前角色，普通成员不会继承应用创建人的权限。切入后仍使用目标租户的 ServiceAccount。
-- 直接 NFS、CSI 内联卷及独立工作负载的宿主机目录仍限平台管理员在平台视图代管。普通成员可以移除受限挂载或改用 PVC。PVC 底层使用 NFS、CSI 不受限制。
+- **受限挂载按当前操作人判断**。平台管理员切入租户后，可在应用和独立工作负载中使用 `hostPath`、直接 NFS 和 CSI 内联卷。切入后仍使用目标租户的 ServiceAccount。流水线即使只换镜像，也会复核本次触发人的当前角色。
+- 普通成员不能继承应用创建人的权限，可以移除受限挂载或改用 PVC。PVC 底层使用 NFS、CSI 不受此限制。
 - 候选下拉：节点标签来自 `nodeCatalog`（按应用所在集群）；ConfigMap / Secret / PVC 来自资源域上下文，
   切到「挂载」页签时服务页会把命名空间对齐到应用所在命名空间（与「打开工作负载页」同一做法）。
 - 渲染：`AppScheduling` 产出 `podAffinity` / `podVolumes` / `podVolumeMounts`，chart 里与
@@ -483,7 +483,7 @@ HPA / 可观测 / 服务网格（§1.7）：
 - [ ] 挂载：emptyDir / ConfigMap / Secret / PVC 各挂一次，卷定义与挂载点分开填；挂载点引用不存在的卷、
       路径与持久化 `/data` 或配置文件重叠时保存被拒；projected / downwardAPI / CSI / NFS 至少各在 helm 清单里渲染一次。
 - [ ] 平台管理员切入租户后，应用可配置 `hostPath`，手动发布和流水线换镜像后路径不变。撤销管理员角色后再次发布被拒。普通租户成员不能新增或保留该挂载发布。
-- [ ] 切入租户后，直接 NFS、CSI 内联卷及独立工作负载的 `hostPath` 仍不可新增，接口拒绝保留这些挂载提交。
+- [ ] 切入租户后，平台管理员可以使用直接 NFS、CSI 内联卷及独立工作负载的 `hostPath`。普通成员保留这些挂载提交时被拒，移除后可提交。
 - [ ] 回滚到设置调度前的版本：nodeSelector / tolerations / affinity / volumes 随之消失。
 
 入口灰度（§1.8）：
@@ -510,7 +510,7 @@ HPA / 可观测 / 服务网格（§1.7）：
 ## 6. 已知限制
 
 - **调度与挂载**：`nodeSelector` 只是标签匹配，租户能选到任何带该标签的节点（含控制面，只要标签对得上）；
-  应用的 hostPath 允许平台管理员切入租户后使用，直接 NFS、CSI 内联卷仍限平台视图代管。灰度版本若挂了 ReadWriteOnce 的 PVC，
+  平台管理员切入租户后也可以使用 hostPath、直接 NFS 和 CSI 内联卷。灰度版本若挂了 ReadWriteOnce 的 PVC，
   两个副本可能抢不到同一块盘（与「有状态服务不能灰度」同源）。
 - **灰度**：集群内调用分流依赖应用为 L7 网格（非 L7 时 canary 只接网关进来的流量）；内部 header 直达要调用方透传请求头；
   TCPRoute 挂 Service 在 waypoint 上未核对（见 §5）；有状态服务不能灰度；

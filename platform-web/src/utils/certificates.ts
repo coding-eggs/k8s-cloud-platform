@@ -6,18 +6,18 @@ import { pageCodes } from '../pageCodes.ts'
 import { ipToBigInt, isIp } from './ipUtil.ts'
 
 export type CertificateMode = 'cluster' | 'admin' | 'tenant'
-type CertificatePermissions = Pick<ReturnType<typeof usePermission>, 'isAdmin' | 'platformRoles' | 'currentTenant' | 'has'>
+type CertificatePermissions = Pick<ReturnType<typeof usePermission>, 'isAdmin' | 'currentTenant' | 'has'>
 
-// 租户视图决定查询范围。平台管理员切换到该视图后仍走平台接口，只有集群页可配置签发者和策略。
+// 切入租户后统一走租户证书接口。仅平台视图的集群证书页可配置签发者和策略。
 export function certificateAccess(perm: CertificatePermissions, clusterPage: boolean): {
   mode: CertificateMode; canWrite: boolean
 } | null {
-  if (perm.isAdmin && perm.has(pageCodes.clusterCertificate) && perm.has(apiCodes.clusterManage)) {
-    return { mode: clusterPage ? 'cluster' : 'admin', canWrite: true }
+  if (perm.currentTenant) {
+    if (clusterPage || !perm.has(pageCodes.certificate) || !perm.has(apiCodes.certificateRead)) return null
+    return { mode: 'tenant', canWrite: perm.has(apiCodes.certificateManage) }
   }
-  if (clusterPage || perm.platformRoles.length || !perm.currentTenant
-    || !perm.has(pageCodes.certificate) || !perm.has(apiCodes.certificateRead)) return null
-  return { mode: 'tenant', canWrite: perm.has(apiCodes.certificateManage) }
+  if (!perm.isAdmin || !perm.has(pageCodes.clusterCertificate) || !perm.has(apiCodes.clusterManage)) return null
+  return { mode: clusterPage ? 'cluster' : 'admin', canWrite: true }
 }
 
 export function platformCertificateSecret(secret: K8sSecret): boolean {

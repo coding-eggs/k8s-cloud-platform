@@ -265,7 +265,9 @@ async function submit(): Promise<void> {
     return
   }
   if (!perm.canManageRestrictedResources && (isLoadBalancer.value || (!isExternalName.value && cleanList(form.externalIps).length))) {
-    ElMessage.warning('LoadBalancer 和外部 IP 仅限平台管理员代管。请更换服务类型并移除外部 IP。')
+    ElMessage.warning(isLoadBalancer.value
+      ? '仅平台管理员可以使用 LoadBalancer，请更换服务类型。'
+      : '仅平台管理员可以设置外部 IP，请移除外部 IP。')
     return
   }
   if (showHealthCheckNodePort.value) {
@@ -438,7 +440,7 @@ const contextDesc = computed(() => {
                   :disabled="t === 'LoadBalancer' && !perm.canManageRestrictedResources" />
               </el-select>
               <div class="form-tip">{{ TYPE_DESC[form.type] }}</div>
-              <div v-if="!perm.canManageRestrictedResources" class="form-tip">LoadBalancer 和外部 IP 仅限平台管理员代管。</div>
+              <div v-if="!perm.canManageRestrictedResources" class="form-tip">仅平台管理员可以使用 LoadBalancer 或设置外部 IP。</div>
             </el-form-item>
             <el-form-item label="标签">
               <LabelEditor v-model="form.labels" :exclude-keys="SERVICE_RESERVED_LABELS" class="sub-editor" style="max-width: 520px" />

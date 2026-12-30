@@ -4,6 +4,7 @@ import com.coding.common.config.JsonMapperConfig;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.k8s.dto.VolumeDTO;
 import com.coding.common.models.k8s.dto.WorkloadDTO;
+import com.coding.common.security.RestrictedResourceAccess;
 import com.coding.platformapi.app.AppScheduling;
 import com.coding.platformapi.app.AppServiceDesired;
 import com.coding.platformapi.app.AppSnapshot;
@@ -33,7 +34,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 class ProjectedVolumeValidatorTest {
 
     private static final JsonMapper JSON = new JsonMapperConfig().jsonMapper();
-    private final WorkloadValidator validator = new WorkloadValidator();
+    private final WorkloadValidator validator = new WorkloadValidator(mock(RestrictedResourceAccess.class));
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', textBlock = """

@@ -2,7 +2,7 @@
 package com.coding.k8sserver.configs;
 
 import com.coding.k8sserver.components.ExecutionIdentity;
-import com.coding.common.security.AppHostPathAccess;
+import com.coding.common.security.RestrictedResourceAccess;
 import com.coding.common.components.jwt.PermissionClosureService;
 import com.coding.data.mapper.auth.*;
 import com.coding.common.components.jwt.ComponentAuthorization;
@@ -50,7 +50,7 @@ import java.util.stream.Stream;
  */
 @EnableWebSecurity
 @Configuration(proxyBeanMethods = false)
-@Import(AppHostPathAccess.class)
+@Import(RestrictedResourceAccess.class)
 public class ResourceServerConfig {
 
 	/** 安全配置中声明的忽略路径。 */

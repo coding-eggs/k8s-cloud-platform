@@ -75,7 +75,7 @@ async function download() {
     }
     ws.onclose = () => {
       if (ws !== socket) return
-      error.value = '下载连接中断，请检查 Exec 权限及网络后重试'
+      error.value = '下载连接中断，请检查当前租户的 Pod 终端权限及网络后重试。'
       stop()
     }
   } catch (cause) {

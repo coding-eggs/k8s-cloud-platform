@@ -462,7 +462,9 @@ export interface TokenUserInfo {
   status?: number
   tenantInfo?: UserTenantInfo | null
   canSwitchToPlatform?: boolean
-  /** /user/me 返回的应用宿主机目录使用资格，与切换视图的资格独立 */
+  /** /user/me 返回的受限卷、Service 暴露和控制面调度资格，不授予平台角色。 */
+  canManageRestrictedResources?: boolean
+  /** 兼容仅返回应用宿主机目录使用资格的旧版 API。 */
   canUseAppHostPath?: boolean
   /** 平台域角色 code（如 admin） */
   platformRoles?: string[] | null

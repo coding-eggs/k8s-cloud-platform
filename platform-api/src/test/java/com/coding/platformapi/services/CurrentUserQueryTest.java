@@ -50,13 +50,14 @@ class CurrentUserQueryTest {
 
         TokenUserInfo current = svc.me();
         assertThat(current.getPermissions()).containsExactly("tenant:workload:list");
+        assertThat(current.getCanManageRestrictedResources()).isFalse();
         assertThat(current.getCanUseAppHostPath()).isFalse();
     }
 
-    /** 管理员切入租户后可用应用 hostPath，其他平台角色只显示切回入口，普通成员两者都不显示。 */
+    /** 仅平台管理员可在租户表单中选择受限配置，其他平台角色只显示切回入口。 */
     @ParameterizedTest
     @CsvSource({"admin, true, true", "operator, true, false", ", false, false"})
-    void tenantViewSeparatesAppHostPathFromSwitchingPlatform(String role, boolean canSwitch, boolean canMount) {
+    void tenantViewSeparatesRestrictedResourcesFromSwitchingPlatform(String role, boolean canSwitch, boolean canMount) {
         UserTenantInfo tenant = new UserTenantInfo();
         tenant.setTenantId("t1");
         // 切入租户后令牌不携带平台角色，权限码也仅为当前租户的应用写权限。
@@ -67,11 +68,13 @@ class CurrentUserQueryTest {
                 .thenReturn(new AuthorizationView(List.of(), List.of("tenant:application:write")));
         PlatformUser user = new PlatformUser();
         user.setId("u1");
+        user.setStatus((byte) 1);
         // 角色变更后使用数据库的当前结果，不能把平台角色写回租户身份。
         when(userMapper.selectByUsername("alice")).thenReturn(user);
         when(platformRoles.selectRoleCodesByUser("u1")).thenReturn(role == null ? List.of() : List.of(role));
 
         TokenUserInfo current = svc.me();
+        assertThat(current.getCanManageRestrictedResources()).isEqualTo(canMount);
         assertThat(current.getCanUseAppHostPath()).isEqualTo(canMount);
         assertThat(current.getCanSwitchToPlatform()).isEqualTo(canSwitch);
         assertThat(current.getPlatformRoles()).isEmpty();
@@ -91,6 +94,7 @@ class CurrentUserQueryTest {
 
         TokenUserInfo current = svc.me();
         assertThat(current.getPermissions()).containsExactly("platform:role:read");
+        assertThat(current.getCanManageRestrictedResources()).isEqualTo(canMount);
         assertThat(current.getCanUseAppHostPath()).isEqualTo(canMount);
         verifyNoInteractions(userMapper, platformRoles);
     }

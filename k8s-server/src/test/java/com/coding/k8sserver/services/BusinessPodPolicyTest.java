@@ -1,6 +1,6 @@
 package com.coding.k8sserver.services;
 
-import com.coding.common.security.AppHostPathAccess;
+import com.coding.common.security.RestrictedResourceAccess;
 import io.fabric8.kubernetes.client.dsl.ServiceResource;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.models.auth.PlatformTenantNamespace;
@@ -47,10 +47,10 @@ class BusinessPodPolicyTest {
     private final PlatformMiddlewareInstanceMapper instances = mock();
     private final PlatformAppDependencyMapper dependencies = mock();
     private final PlatformTenantNamespaceMapper allocations = mock();
-    private final AppHostPathAccess hostPaths = mock();
+    private final RestrictedResourceAccess restricted = mock();
     private final CertificateAccess certificates = mock();
     private final BusinessCredentials policy = new BusinessCredentials(clients, issuers, certificates, instances, dependencies,
-            new ManagedResourceGuard("platform-system"), allocations, JsonMapper.builder().build(), hostPaths);
+            new ManagedResourceGuard("platform-system"), allocations, JsonMapper.builder().build(), restricted);
     private final AppExecutionContext app = new AppExecutionContext("app", "t", "cluster", "ns", "alloc", "uid");
 
     private Secret secret(String name, String type) {
@@ -424,23 +424,61 @@ class BusinessPodPolicyTest {
     }
 
     @Test
-    void appHostPathExceptionEndsWithTheCurrentManifestAndNeverAppliesToStandalonePods() {
-        String volumes = "volumes: [{name: data, hostPath: {path: /movie}}, {name: backup, hostPath: {path: /movie-1}}]";
-        String manifest = "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: demo, namespace: ns}\n"
-                + "spec:\n  template:\n    spec:\n      " + volumes;
-        when(hostPaths.adminInTenantView()).thenReturn(true, false, true);
-        // 独立工作负载不使用应用例外，即使是同一个用户也不能在租户视图提交。
-        assertThatThrownBy(() -> submit(volumes)).hasMessageContaining("hostPath");
-        verifyNoInteractions(hostPaths);
-        // 应用预览时保留两个目录，仍禁止自动挂载 SA 令牌。
+    void standaloneVolumesRecheckTheOperatorWithoutGrantingSecretOrAccountAccess() {
+        String volumes = """
+                volumes:
+                - {name: data, hostPath: {path: /movie}}
+                - {name: backup, nfs: {server: storage, path: /export}}
+                - {name: inline, csi: {driver: demo}}
+                """;
+        when(restricted.canManage()).thenReturn(true, false);
+        // 同一份模板共用本次授权，下一次提交重新检查。
+        PodSpec spec = Serialization.unmarshal(volumes, PodSpec.class);
+        BusinessPodPolicy.enforce(spec, "ns", client, policy.namespaceScope("cluster", "t"));
+        assertThat(spec.getVolumes()).hasSize(3);
+        assertThat(spec.getAutomountServiceAccountToken()).isFalse();
+        verify(restricted).canManage();
+        assertThatThrownBy(() -> BusinessPodPolicy.enforce(spec, "ns", client, policy.namespaceScope("cluster", "t")))
+                .hasMessageContaining("volumes[data].hostPath");
+        // 允许内联 CSI 不包括向驱动传凭据，也不开放专用服务账号。
+        when(restricted.canManage()).thenReturn(true);
+        assertThatThrownBy(() -> submit("volumes: [{name: v, csi: {driver: demo, nodePublishSecretRef: {name: db}}}]"))
+                .hasMessageContaining("不能向 CSI 驱动传递凭据");
+        assertThatThrownBy(() -> submit("serviceAccountName: privileged")).hasMessageContaining("default ServiceAccount");
+    }
+
+    @Test
+    void appVolumesAndExposureShareOneCheckPerManifestButNotAcrossPreviewAndApply() {
+        String manifest = """
+                apiVersion: apps/v1
+                kind: Deployment
+                metadata: {name: demo, namespace: ns}
+                spec:
+                  template:
+                    spec:
+                      volumes:
+                      - {name: data, hostPath: {path: /movie}}
+                      - {name: backup, hostPath: {path: /movie-1}}
+                      - {name: shared, nfs: {server: storage, path: /export}}
+                      - {name: inline, csi: {driver: demo.csi.io}}
+                ---
+                apiVersion: v1
+                kind: Service
+                metadata: {name: demo, namespace: ns}
+                spec: {type: LoadBalancer, externalIPs: [192.0.2.1]}
+                """;
+        when(restricted.canManage()).thenReturn(true, false, true);
+        // 应用预览保留卷和外部地址，仍禁止自动挂载 SA 令牌。
         assertThat(BusinessPodPolicy.manifest(manifest, app, client, policy, true))
-                .contains("/movie", "/movie-1", "automountServiceAccountToken: false");
-        verify(hostPaths).adminInTenantView();
+                .contains("/movie", "/movie-1", "/export", "demo.csi.io", "LoadBalancer", "192.0.2.1",
+                        "automountServiceAccountToken: false");
+        verify(restricted).canManage();
         // 预览成功后撤权，实际写入必须重新判断。
         assertThatThrownBy(() -> BusinessPodPolicy.manifest(manifest, app, client, policy))
                 .hasMessageContaining("volumes[data].hostPath").hasMessageNotContaining("平台视图");
         // 恢复授权后重新下发，仍使用原来的挂载路径。
-        assertThat(BusinessPodPolicy.manifest(manifest, app, client, policy)).contains("/movie-1");
+        assertThat(BusinessPodPolicy.manifest(manifest, app, client, policy)).contains("/movie-1", "/export");
+        verify(restricted, times(3)).canManage();
     }
 
     @Test void restrictsDirectVolumesIncludingReplayedTemplatesButNotPvc() {
@@ -477,6 +515,7 @@ class BusinessPodPolicyTest {
         assertThatThrownBy(() -> BusinessPodPolicy.manifest(yaml, app, client, policy)).hasMessageContaining("30000");
         when(service.get()).thenReturn(null);
         assertThatThrownBy(() -> BusinessPodPolicy.manifest(yaml, app, client, policy)).hasMessageContaining("30000");
+        verifyNoInteractions(restricted);
     }
 
     @Test void rejectsExternalServiceInApplicationHistory() {

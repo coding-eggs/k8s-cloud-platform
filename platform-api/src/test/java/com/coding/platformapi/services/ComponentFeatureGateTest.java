@@ -13,6 +13,7 @@ import com.coding.common.models.k8s.dto.PrometheusRuleDTO;
 import com.coding.common.models.k8s.dto.ServiceDTO;
 import com.coding.common.models.k8s.dto.ServiceMonitorDTO;
 import com.coding.common.models.k8s.dto.WorkloadDTO;
+import com.coding.common.security.RestrictedResourceAccess;
 import com.coding.data.mapper.auth.PlatformTenantMapper;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.mapper.k8s.K8sClusterMapper;
@@ -277,7 +278,30 @@ class ComponentFeatureGateTest {
     class Service {
         private final K8sClient k8s = mock(K8sClient.class);
         private final ComponentFeatureGuard guard = unavailableGuard();
-        private final ServiceService svc = new ServiceService(k8s, guard, mock(NodePortAllocator.class));
+        private final RestrictedResourceAccess access = mock();
+        private final NodePortAllocator ports = mock();
+        private final ServiceService svc = new ServiceService(k8s, guard, ports, access);
+
+        @Test
+        void externalAddressesCheckTheOperatorAndStillAllocatePorts() {
+            ServiceDTO lb = service(Map.of());
+            lb.setType("LoadBalancer");
+            ServiceDTO external = service(Map.of());
+            external.setType("ClusterIP");
+            external.setExternalIps(List.of("192.0.2.1"));
+            when(access.canManage()).thenReturn(true, true, false);
+            when(k8s.get(any(ServiceDTO.class))).thenReturn(lb);
+            svc.create(lb);
+            svc.update(external);
+            verify(ports).assignService(lb, null);
+            verify(ports).assignService(external, lb);
+            // 撤权后不允许重新提交同样的配置，但允许移除外部地址。
+            assertThatThrownBy(() -> svc.create(lb)).hasMessageContaining("LoadBalancer");
+            assertThatThrownBy(() -> svc.update(external)).hasMessageContaining("externalIPs");
+            verify(k8s).create(lb);
+            verify(k8s).update(external);
+            svc.update(service(Map.of()));
+        }
 
         @Test
         void create_with_waypoint_is_rejected() {

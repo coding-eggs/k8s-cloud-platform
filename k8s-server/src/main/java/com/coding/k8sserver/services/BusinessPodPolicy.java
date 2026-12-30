@@ -59,14 +59,14 @@ public final class BusinessPodPolicy {
                 throw deny(field + " 普通业务不能向 CSI 驱动传递凭据，请使用已配置的 PVC");
             }
             if (volume.getHostPath() != null) {
-                // 应用与独立工作负载的宿主机目录权限不同，按已核验的执行上下文区分。
-                checkHostPath(volume.getName(), scope);
+                // 应用和独立工作负载使用相同的挂载权限，按当前操作者核对。
+                BusinessResourcePolicy.checkVolume(volume.getName(), "hostPath", scope::canManageRestrictedResources);
             }
             if (volume.getNfs() != null) {
-                BusinessResourcePolicy.checkVolume(volume.getName(), "nfs");
+                BusinessResourcePolicy.checkVolume(volume.getName(), "nfs", scope::canManageRestrictedResources);
             }
             if (volume.getCsi() != null) {
-                BusinessResourcePolicy.checkVolume(volume.getName(), "csi");
+                BusinessResourcePolicy.checkVolume(volume.getName(), "csi", scope::canManageRestrictedResources);
             }
             if (volume.getSecret() != null) {
                 scope.require(client, namespace, volume.getSecret().getSecretName(), FILE, field + ".secret");
@@ -81,15 +81,6 @@ public final class BusinessPodPolicy {
                     }
                 }
             }
-        }
-    }
-
-    private static void checkHostPath(String name, BusinessCredentials.Scope scope) {
-        if (scope.applicationScope()) {
-            // 仅应用允许平台管理员切入租户后继续使用宿主机目录。
-            BusinessResourcePolicy.checkAppHostPath(name, scope.adminInTenantView());
-        } else {
-            BusinessResourcePolicy.checkVolume(name, "hostPath");
         }
     }
 
@@ -141,7 +132,8 @@ public final class BusinessPodPolicy {
                 Service svc = K8S.convertValue(obj, Service.class);
                 ServiceSpec spec = svc.getSpec();
                 if (spec != null) {
-                    BusinessResourcePolicy.checkExposure(spec.getType(), spec.getExternalIPs());
+                    // 清单内的服务和工作负载复用同一次管理员资格检查。
+                    BusinessResourcePolicy.checkExposure(spec.getType(), spec.getExternalIPs(), scope::canManageRestrictedResources);
                     if ("NodePort".equals(spec.getType())) {
                         for (ServicePort p : spec.getPorts()) {
                             if (p.getNodePort() == null) {

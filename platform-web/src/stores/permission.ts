@@ -20,6 +20,7 @@ const state = reactive({
   /** 当前身份的 /user/me 请求是否已完成，路由守卫据此等待 */
   ready: false,
   canSwitchToPlatform: false,
+  canManageRestrictedResources: false,
   canUseAppHostPath: false,
   permissions: [] as string[],
   platformRoles: [] as string[],
@@ -27,8 +28,6 @@ const state = reactive({
   tenant: null as TenantContext | null,
   bootstrapping: false,
 })
-
-const canManageRestrictedResources = computed(() => !state.tenant && state.platformRoles.includes(ADMIN_ROLE))
 
 let generation = 0
 let pending: Promise<boolean> | null = null
@@ -39,6 +38,7 @@ function refreshPermission(): void {
   state.permissions = []
   state.platformRoles = []
   state.canSwitchToPlatform = false
+  state.canManageRestrictedResources = false
   state.canUseAppHostPath = false
   state.tenant = getCurrentTenant()
   state.ready = !getAccessToken()
@@ -61,11 +61,16 @@ async function loadCurrent(request: number): Promise<boolean> {
     state.permissions = visiblePermissions(me.permissions ?? [], pageCodes)
     state.platformRoles = me.platformRoles ?? []
     state.canSwitchToPlatform = !!me.canSwitchToPlatform || state.platformRoles.length > 0
-    // 旧版 API 未返回专用字段时，仅沿用原平台视图规则。切换视图资格不代表管理员身份。
-    state.canUseAppHostPath = me.canUseAppHostPath ?? canManageRestrictedResources.value
+    // 旧版 API 只给应用 hostPath 单独授权。能切回平台不代表可以编辑受限配置。
+    state.canManageRestrictedResources = me.canManageRestrictedResources
+      ?? (!state.tenant && state.platformRoles.includes(ADMIN_ROLE))
+    state.canUseAppHostPath = me.canManageRestrictedResources ?? me.canUseAppHostPath ?? state.canManageRestrictedResources
     return true
   } catch {
-    if (request === generation) state.canUseAppHostPath = false
+    if (request === generation) {
+      state.canManageRestrictedResources = false
+      state.canUseAppHostPath = false
+    }
     // 新身份的权限已清空。后台复核失败时保留页面，不视为本次授权成功。
     return false
   } finally {
@@ -110,7 +115,7 @@ export function usePermission() {
     permissions: computed(() => state.permissions),
     platformRoles: computed(() => state.platformRoles),
     canSwitchToPlatform: computed(() => state.canSwitchToPlatform),
-    canManageRestrictedResources,
+    canManageRestrictedResources: computed(() => state.canManageRestrictedResources),
     canUseAppHostPath: computed(() => state.canUseAppHostPath),
     isAdmin: computed(() => state.platformRoles.includes(ADMIN_ROLE)),
     /** 当前租户上下文；null = 平台视图（base token） */

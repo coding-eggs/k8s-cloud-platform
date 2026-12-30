@@ -3,7 +3,6 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import { useRoute, useRouter } from 'vue-router'
 import { usePermission } from '@/stores/permission'
-import { apiCodes } from '@/apiCodes'
 import { nodeApi, podApi } from '@/api'
 import type { K8sPod, PodContainerDetail } from '@/types'
 import { useResourceContext } from '@/stores/context'
@@ -42,6 +41,9 @@ const perm = usePermission()
 const downloading = ref(false)
 const loading = ref(false)
 const loadError = ref(false)
+const canDownload = computed(() => !props.nodeScoped && perm.canExecPod(ctxParams.value.tenantId)
+  && pod.value?.phase === 'Running' && !loadError.value)
+watch(canDownload, allowed => { if (!allowed) downloading.value = false })
 /** 监控面板引用：全局刷新时联动重取指标 */
 const metricsRef = ref<InstanceType<typeof MetricsPanel> | null>(null)
 
@@ -164,10 +166,10 @@ watch([name, ctxParams, nodeName, () => route.query.kind], () => {
           <el-option v-for="o in REFRESH_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
         </el-select>
       </span>
-      <el-button v-if="!nodeScoped && perm.has(apiCodes.podExec) && pod?.phase === 'Running' && !loadError" @click="downloading = true">下载文件</el-button>
+      <el-button v-if="canDownload" @click="downloading = true">下载文件</el-button>
       <el-button @click="goBack">返回</el-button>
     </PageHeader>
-    <PodFileDownload v-if="!nodeScoped && perm.has(apiCodes.podExec) && downloading && pod" v-bind="ctxParams" :pod="pod" @close="downloading = false" />
+    <PodFileDownload v-if="canDownload && downloading && pod" v-bind="ctxParams" :pod="pod" @close="downloading = false" />
 
     <EmptyState v-if="!ready" title="尚未选择上下文" description="请在顶栏依次选择租户、集群、命名空间后查看 Pod 详情。" />
 

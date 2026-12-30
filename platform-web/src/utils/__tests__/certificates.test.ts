@@ -13,19 +13,29 @@ function permissions(platformRoles: string[], codes: string[], tenantId = 't1') 
   }
 }
 
-test('管理员在租户资源页使用平台身份，只有平台证书管理页可配置签发者和授权', () => {
+test('平台视图保留代管能力，只有平台证书管理页可配置签发者和授权', () => {
   const codes = [pageCodes.clusterCertificate, apiCodes.clusterManage]
-  const admin = permissions(['admin'], codes)
+  const admin = permissions(['admin'], codes, '')
   assert.deepEqual(certificateAccess(admin, false), { mode: 'admin', canWrite: true })
   assert.deepEqual(certificateAccess(permissions(['admin'], codes, ''), true), { mode: 'cluster', canWrite: true })
   const tenantCodes = [pageCodes.certificate, apiCodes.certificateRead, apiCodes.certificateManage]
-  assert.deepEqual(certificateAccess(permissions(['admin'], [...codes, ...tenantCodes]), false), { mode: 'admin', canWrite: true })
+  assert.deepEqual(certificateAccess(permissions(['admin'], [...codes, ...tenantCodes], ''), false), { mode: 'admin', canWrite: true })
   for (const missing of codes) {
-    const partial = permissions(['admin'], [...codes.filter(code => code !== missing), ...tenantCodes])
+    const partial = permissions(['admin'], [...codes.filter(code => code !== missing), ...tenantCodes], '')
     assert.equal(certificateAccess(partial, false), null)
     assert.equal(certificateAccess(partial, true), null)
   }
-  assert.equal(certificateAccess(permissions(['operator'], [...codes, ...tenantCodes]), false), null)
+  assert.equal(certificateAccess(permissions(['operator'], [...codes, ...tenantCodes], ''), false), null)
+})
+
+test('切入租户后只使用租户证书权限，即便还保留旧的平台角色也不能越过签发策略', () => {
+  const codes = [pageCodes.clusterCertificate, apiCodes.clusterManage]
+  assert.equal(certificateAccess(permissions(['admin'], codes), false), null)
+  const read = [...codes, pageCodes.certificate, apiCodes.certificateRead]
+  assert.deepEqual(certificateAccess(permissions(['admin'], read), false), { mode: 'tenant', canWrite: false })
+  const write = permissions(['admin'], [...read, apiCodes.certificateManage])
+  assert.deepEqual(certificateAccess(write, false), { mode: 'tenant', canWrite: true })
+  assert.equal(certificateAccess(write, true), null)
 })
 
 test('普通租户须有租户上下文、页面和读取权限，写入另需管理权限', () => {

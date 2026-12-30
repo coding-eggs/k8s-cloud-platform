@@ -1,6 +1,8 @@
 package com.coding.platformapi.services.validation;
 
 import com.coding.common.security.BusinessResourcePolicy;
+import com.coding.common.security.RestrictedResourceAccess;
+import lombok.RequiredArgsConstructor;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.k8s.dto.*;
@@ -14,10 +16,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 
 /**工作负载业务校验（§5 硬约束，kind 感知）。失败抛 CloudPlatformException(中文)，不打到 k8s-server */
 @Component
+@RequiredArgsConstructor
 public class WorkloadValidator {
+    private final RestrictedResourceAccess access;
 
     private static final String KIND_DEPLOYMENT = "deployment";
     private static final String KIND_STATEFULSET = "statefulset";
@@ -35,20 +40,21 @@ public class WorkloadValidator {
         }
         PodSpecDTO spec = podSpecOf(dto);
         List<VolumeDTO> volumes = spec.getVolumes() == null ? List.of() : spec.getVolumes();
+        BooleanSupplier canManage = BusinessResourcePolicy.forOperation(access);
         for (VolumeDTO volume : volumes) {
             if (volume == null) {
                 throw err("卷定义不能为空");
             }
             // 先检查声明类型和实际受限子对象，不能通过修改 type 绕过原有权限限制。
-            BusinessResourcePolicy.checkVolume(volume.getName(), volume.getType());
+            BusinessResourcePolicy.checkVolume(volume.getName(), volume.getType(), canManage);
             if (volume.getHostPath() != null) {
-                BusinessResourcePolicy.checkVolume(volume.getName(), "hostPath");
+                BusinessResourcePolicy.checkVolume(volume.getName(), "hostPath", canManage);
             }
             if (volume.getNfs() != null) {
-                BusinessResourcePolicy.checkVolume(volume.getName(), "nfs");
+                BusinessResourcePolicy.checkVolume(volume.getName(), "nfs", canManage);
             }
             if (volume.getCsi() != null) {
-                BusinessResourcePolicy.checkVolume(volume.getName(), "csi");
+                BusinessResourcePolicy.checkVolume(volume.getName(), "csi", canManage);
             }
             // 创建与完整更新都在下发前检查投影来源、同卷路径和文件权限。
             ProjectedVolumeValidator.validate(volume);

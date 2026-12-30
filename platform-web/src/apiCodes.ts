@@ -153,10 +153,11 @@ export function canListAlerts(has: (code: string) => boolean) {
   return has(apiCodes.alertListTenant) || has(apiCodes.alertRead)
 }
 
-/** 观测页面只有在具备必要的读取能力时才可用。 */
-export function visiblePermissions(codes: string[], pages: { alert: string; mesh: { trace: string; traceTenant: string } }) {
+/** 证书和观测页面只有在具备必要的读取能力时才可用。 */
+export function visiblePermissions(codes: string[], pages: { certificate: string; alert: string; mesh: { trace: string; traceTenant: string } }) {
   const has = (code: string) => codes.includes(code)
   return codes.filter(code => {
+    if (code === pages.certificate) return has(apiCodes.certificateRead)
     if (code === pages.alert) return canListAlerts(has)
     if (code === pages.mesh.traceTenant) return has(apiCodes.tenantTraceSearch)
     if (code === pages.mesh.trace) return has(apiCodes.platformTraceSearch)

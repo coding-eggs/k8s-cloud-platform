@@ -31,7 +31,7 @@ public class CurrentUserQuery {
     private final PlatformUserRoleMapper platformRoles;
 
     /**
-     * 读取当前视图的权限和应用挂载表单的展示条件。
+     * 读取当前视图的权限和业务表单的受限配置展示条件。
      *
      * @return 当前用户信息，租户视图仅返回租户权限
      * @throws CloudPlatformException 缺少登录身份时抛出
@@ -43,13 +43,16 @@ public class CurrentUserQuery {
         t.setPermissions(view == null ? List.of() : view.permissions());
         List<String> roles = view == null ? List.of() : view.platformRoles();
         if (t.getTenantInfo() != null) {
-            // 租户视图只用平台角色判断切换入口和应用挂载选项，保留原有租户权限范围。
+            // 租户视图只用平台角色判断切换入口和受限配置选项，不把平台权限写回租户身份。
             PlatformUser user = userMapper.selectByUsername(t.getUsername());
             // 复用同一次平台角色查询，避免把任意能切回平台的用户都视为管理员。
-            roles = user == null ? List.of() : platformRoles.selectRoleCodesByUser(user.getId());
+            roles = user != null && Byte.valueOf((byte) 1).equals(user.getStatus())
+                    ? platformRoles.selectRoleCodesByUser(user.getId()) : List.of();
             t.setCanSwitchToPlatform(!roles.isEmpty());
         }
-        t.setCanUseAppHostPath(view != null && roles.contains(PLATFORM_ADMIN_ROLE));
+        boolean canManage = view != null && roles.contains(PLATFORM_ADMIN_ROLE);
+        t.setCanManageRestrictedResources(canManage);
+        t.setCanUseAppHostPath(canManage);
         return t;
     }
 

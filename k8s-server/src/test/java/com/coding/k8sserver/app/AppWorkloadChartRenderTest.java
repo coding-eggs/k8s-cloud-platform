@@ -3,6 +3,7 @@ package com.coding.k8sserver.app;
 import com.coding.common.models.app.AppInjectDTO;
 import com.coding.common.models.app.AppNodeDTO;
 import com.coding.common.models.k8s.dto.GpuNamespaceQuota;
+import com.coding.common.security.RestrictedResourceAccess;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8sserver.components.ResourceAccessResolver;
 import com.coding.k8sserver.components.TenantSchedulingGuard;
@@ -182,7 +183,8 @@ class AppWorkloadChartRenderTest {
     void tenantGpuTemplatesKeepGpuTolerationsWithoutForcedControlPlaneExclusions() throws Exception {
         assumeTrue(HelmProbe.available(), "本机没有 helm，跳过");
         TenantSchedulingGuard guard =
-                new TenantSchedulingGuard(mock(ResourceAccessResolver.class), mock(KubernetesClientFactory.class));
+                new TenantSchedulingGuard(mock(ResourceAccessResolver.class), mock(KubernetesClientFactory.class),
+                        mock(RestrictedResourceAccess.class));
         GpuNamespaceQuota.Row row =
                 AppWorkloadValuesTest.approved("deviceclass.resource.kubernetes.io/geforce-rtx-4090-24gb");
         for (boolean stateful : List.of(false, true)) {

@@ -47,7 +47,7 @@ public class ResourceAccessResolver {
     public record AccessContext(String tenantId, boolean adminMode) {
     }
 
-    /** 仅平台视图可代管控制面容忍和直绑，切入租户后按租户校验。 */
+    /** 判断当前请求是否处于平台视图。切入租户后即使有受限资源权限，也仍使用租户身份。 */
     public boolean isPlatformSide() {
         return isPlatformSide(SecurityContextHolder.getContext().getAuthentication());
     }

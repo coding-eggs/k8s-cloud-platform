@@ -5,17 +5,19 @@ import com.coding.common.models.k8s.dto.ContainerDTO;
 import com.coding.common.models.k8s.dto.PodSpecDTO;
 import com.coding.common.models.k8s.dto.PodTemplateDTO;
 import com.coding.common.models.k8s.dto.WorkloadDTO;
+import com.coding.common.security.RestrictedResourceAccess;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 
 /** A6：固定 IP（Calico ipAddrs）门控——仅单副本 deployment/statefulset */
 class WorkloadValidatorStaticIpTest {
 
-    private final WorkloadValidator v = new WorkloadValidator();
+    private final WorkloadValidator v = new WorkloadValidator(mock(RestrictedResourceAccess.class));
 
     private WorkloadDTO dto(String kind, Integer replicas, List<String> staticIps) {
         ContainerDTO container = new ContainerDTO();

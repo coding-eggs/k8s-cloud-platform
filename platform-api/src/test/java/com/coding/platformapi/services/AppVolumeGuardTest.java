@@ -1,7 +1,7 @@
 package com.coding.platformapi.services;
 
 import com.coding.common.security.BusinessResourcePolicy;
-import com.coding.common.security.AppHostPathAccess;
+import com.coding.common.security.RestrictedResourceAccess;
 import com.coding.data.mapper.auth.PlatformUserMapper;
 import com.coding.data.mapper.auth.PlatformUserRoleMapper;
 import com.coding.data.models.auth.PlatformUser;
@@ -23,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /** 验证应用直接引用卷时的权限要求。 */
@@ -45,7 +46,11 @@ class AppVolumeGuardTest {
             SecurityContextHolder.getContext().setAuthentication(
                     new UsernamePasswordAuthenticationToken("user", null, roles));
         }
-        return new AppVolumeGuard(mock(AppHostPathAccess.class));
+        return new AppVolumeGuard(access());
+    }
+
+    private static RestrictedResourceAccess access() {
+        return new RestrictedResourceAccess(mock(PlatformUserMapper.class), mock(PlatformUserRoleMapper.class), "data");
     }
 
     @Test
@@ -59,7 +64,7 @@ class AppVolumeGuardTest {
     }
 
     @Test
-    void tenantViewChecksCurrentPlatformRoleOnlyForApplicationHostPaths() {
+    void tenantViewRechecksTheOperatorForEveryRestrictedOperation() {
         PlatformUserMapper users = mock();
         PlatformUserRoleMapper roles = mock();
         PlatformUser user = new PlatformUser();
@@ -71,21 +76,46 @@ class AppVolumeGuardTest {
         Jwt token = Jwt.withTokenValue("test").header("alg", "test").subject("not-the-actor")
                 .expiresAt(Instant.now().plusSeconds(120))
                 .claim("data", Map.of("username", "operator", "tenantInfo", Map.of("tenantId", "tenant"),
-                        "platformRoles", List.of("admin"), "canUseAppHostPath", true)).build();
+                        "platformRoles", List.of("admin"), "canUseAppHostPath", true,
+                        "canManageRestrictedResources", true)).build();
         SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(token, List.of()));
-        AppVolumeGuard guard = new AppVolumeGuard(new AppHostPathAccess(users, roles, "data"));
-        // 同一操作的多个宿主机卷共用一次角色查询，其他卷仍执行原校验。
+        RestrictedResourceAccess access = new RestrictedResourceAccess(users, roles, "data");
+        AppVolumeGuard guard = new AppVolumeGuard(access);
+        // 同一操作的三类受限卷共用一次查询，下一次请求必须重新检查。
         Map<String, Object> volume = Map.of("name", "media", "type", "hostPath");
-        guard.assertAllowed(Map.of("volumes", List.of(volume, Map.of("name", "backup", "type", "hostPath"))));
+        guard.assertAllowed(Map.of("volumes", List.of(volume, Map.of("name", "backup", "type", "nfs"),
+                Map.of("name", "archive", "type", "csi"))));
         verify(roles).selectRoleCodesByUser("uid");
         for (String type : List.of("nfs", "csi")) {
             assertThatThrownBy(() -> guard.assertAllowed(Map.of("volumes", List.of(Map.of("name", "x", "type", type)))))
                     .hasMessageContaining("volumes[x]." + type);
         }
-        // 撤销 admin 后原租户令牌不能再挂载，平台视图专属能力也不会授予该令牌。
+        // 撤销 admin 后原租户令牌不能再挂载或配置外部地址。
         assertThatThrownBy(() -> guard.assertAllowed(HOST_PATH)).hasMessageContaining("hostPath");
-        assertThatThrownBy(() -> BusinessResourcePolicy.checkExposure("LoadBalancer", List.of()))
+        assertThatThrownBy(() -> BusinessResourcePolicy.checkExposure("LoadBalancer", List.of(), access::canManage))
                 .hasMessageContaining("LoadBalancer");
+    }
+
+    @Test
+    void disabledOperatorAndExpiredTokenCannotUseRestrictedResources() {
+        PlatformUserMapper users = mock();
+        PlatformUserRoleMapper roles = mock();
+        PlatformUser user = new PlatformUser();
+        user.setId("uid");
+        user.setStatus((byte) 0);
+        when(users.selectByUsername("operator")).thenReturn(user);
+        RestrictedResourceAccess access = new RestrictedResourceAccess(users, roles, "data");
+        AppVolumeGuard guard = new AppVolumeGuard(access);
+        for (Instant expiry : List.of(Instant.now().minusSeconds(30), Instant.now().plusSeconds(120))) {
+            Jwt token = Jwt.withTokenValue("test").header("alg", "test").expiresAt(expiry)
+                    .claim("data", Map.of("username", "operator", "tenantInfo", Map.of("tenantId", "tenant")))
+                    .build();
+            SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(token, List.of()));
+            assertThatThrownBy(() -> guard.assertAllowed(HOST_PATH)).hasMessageContaining("hostPath");
+        }
+        // 过期令牌不触发查询，停用账号不再读取角色。
+        verify(users).selectByUsername("operator");
+        verifyNoInteractions(roles);
     }
 
     @Test
@@ -103,24 +133,28 @@ class AppVolumeGuardTest {
     }
 
     @Test
-    void nonHostPathVolumesNeedNoAdmin() {
+    void pvcAndEmptyConfigurationsNeedNoAdmin() {
         Map<String, Object> pvc = Map.of("volumes", List.of(
                 Map.of("name", "d", "type", "pvc", "source", "my-pvc", "mountPath", "/mnt")));
         assertThatCode(() -> guard(null).assertAllowed(pvc)).doesNotThrowAnyException();
         assertThatCode(() -> guard(List.of("tenant-owner")).assertAllowed(Map.of())).doesNotThrowAnyException();
     }
 
-    @Test void externalAddressesRequireBothPlatformScopeAndAdminRole() {
+    @Test void platformViewExternalAddressesRequireBothPlatformScopeAndAdminRole() {
+        RestrictedResourceAccess access = access();
         for (String role : List.of("operator", "tenant-owner")) {
             guard(List.of(role));
-            assertThatThrownBy(() -> BusinessResourcePolicy.checkExposure("LoadBalancer", null)).hasMessageContaining("LoadBalancer");
-            assertThatThrownBy(() -> BusinessResourcePolicy.checkExposure("ClusterIP", List.of("192.0.2.1"))).hasMessageContaining("externalIPs");
-            BusinessResourcePolicy.checkExposure("NodePort", List.of());
+            assertThatThrownBy(() -> BusinessResourcePolicy.checkExposure("LoadBalancer", null, access::canManage))
+                    .hasMessageContaining("LoadBalancer");
+            assertThatThrownBy(() -> BusinessResourcePolicy.checkExposure("ClusterIP", List.of("192.0.2.1"), access::canManage))
+                    .hasMessageContaining("externalIPs");
+            BusinessResourcePolicy.checkExposure("NodePort", List.of(), access::canManage);
         }
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken("user", null,
                 List.of(new SimpleGrantedAuthority("PLATFORM:admin"))));
-        assertThatThrownBy(() -> BusinessResourcePolicy.checkExposure("LoadBalancer", null)).hasMessageContaining("LoadBalancer");
+        assertThatThrownBy(() -> BusinessResourcePolicy.checkExposure("LoadBalancer", null, access::canManage))
+                .hasMessageContaining("LoadBalancer");
         guard(List.of("admin"));
-        BusinessResourcePolicy.checkExposure("LoadBalancer", List.of("192.0.2.1"));
+        BusinessResourcePolicy.checkExposure("LoadBalancer", List.of("192.0.2.1"), access::canManage);
     }
 }

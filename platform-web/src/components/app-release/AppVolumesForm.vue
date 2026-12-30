@@ -2,7 +2,7 @@
 /**
  * 「挂载」页签：卷定义与挂载点分开，直接复用工作负载编辑器的 VolumeEditor / VolumeMountEditor，
  * 支持与工作负载页相同的全部卷类型（emptyDir / ConfigMap / Secret / PVC / hostPath /
- * projected / downwardAPI / CSI / NFS）。应用宿主机目录单独校验，直接 NFS 和 CSI 内联卷仍限平台视图代管。
+ * projected / downwardAPI / CSI / NFS）。与工作负载共用卷编辑器，兼容旧版 API 的应用 hostPath 授权。
  *
  * 候选下拉（ConfigMap / Secret / PVC）来自工作负载编辑器的资源选项单例，按顶栏上下文取数；
  * 服务页在切到本页签时会把命名空间对齐到应用所在命名空间（ApplicationServiceView）。

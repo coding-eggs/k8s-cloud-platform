@@ -1,6 +1,7 @@
 package com.coding.k8sserver.services;
 
-import com.coding.common.security.AppHostPathAccess;
+import com.coding.common.security.BusinessResourcePolicy;
+import com.coding.common.security.RestrictedResourceAccess;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
@@ -29,6 +30,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 
 import static com.coding.common.models.app.AppDependencySecretRequestDTO.mirrorSecretName;
 import static com.coding.common.models.k8s.dto.SecretDTO.PURPOSE_REFERENCE;
@@ -50,7 +52,7 @@ public class BusinessCredentials {
     private final ManagedResourceGuard managed;
     private final PlatformTenantNamespaceMapper allocations;
     private final JsonMapper json;
-    private final AppHostPathAccess hostPaths;
+    private final RestrictedResourceAccess restricted;
 
     /** 工作负载引用 Secret 的方式，决定允许使用的凭据类型和数据键。 */
     public enum Use {
@@ -121,20 +123,13 @@ public class BusinessCredentials {
         private final Map<String, Boolean> verified = new HashMap<>();
         private Set<Grant> grants;
         private boolean preview;
-        private Boolean tenantAdmin;
+        // 只在当前操作首次出现受限卷或对外地址时复核身份，预览与实际写入各自创建 Scope。
+        private final BooleanSupplier canManage = BusinessResourcePolicy.forOperation(restricted);
         private final Map<Key, Set<String>> available = new HashMap<>();
 
-        /** 仅应用发布和应用初始化任务带有已经过归属校验的执行上下文。 */
-        boolean applicationScope() {
-            return app != null;
-        }
-
-        /** 仅在当前应用清单内复用管理员复核结果。 */
-        boolean adminInTenantView() {
-            if (tenantAdmin == null) {
-                tenantAdmin = app != null && hostPaths.adminInTenantView();
-            }
-            return tenantAdmin;
+        /** 复核当前操作者对受限资源的权限，保留既有租户和命名空间边界。 */
+        boolean canManageRestrictedResources() {
+            return canManage.getAsBoolean();
         }
 
         /**

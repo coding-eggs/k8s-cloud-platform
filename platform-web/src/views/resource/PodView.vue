@@ -48,6 +48,8 @@ const perm = usePermission()
 /** 平台侧全局视图开关（默认关）。只有持 platform:pod:list-all 的人看得见这个开关。 */
 const allNs = ref(false)
 const canListAll = computed(() => perm.has(apiCodes.podListAll))
+// 下载和终端共用租户 Pod Exec 通道，不能跨顶栏租户或在全局列表中打开。
+const canExec = computed(() => !allNs.value && perm.canExecPod(ctxParams.value.tenantId))
 
 async function refresh(): Promise<void> {
   if (!ready.value) return
@@ -124,6 +126,7 @@ function openLogs(row: K8sPod): void {
 
 // ---------- Exec（xterm 完整终端，WS 经 platform-api 中继） ----------
 const downloadPod = ref<K8sPod | null>(null)
+watch(canExec, allowed => { if (!allowed) downloadPod.value = null })
 const execVisible = ref(false)
 const execPod = ref<K8sPod | null>(null)
 const execContainer = ref('')
@@ -234,8 +237,8 @@ const contextDesc = computed(() => {
               <template #dropdown>
                 <el-dropdown-menu>
                   <el-dropdown-item command="logs">日志</el-dropdown-item>
-                  <el-dropdown-item v-if="perm.canExecPod(ctxParams.tenantId)" command="exec" :disabled="row.phase !== 'Running'">进入终端</el-dropdown-item>
-                  <el-dropdown-item v-if="perm.has(apiCodes.podExec)" command="download" :disabled="row.phase !== 'Running'">下载文件</el-dropdown-item>
+                  <el-dropdown-item v-if="canExec" command="exec" :disabled="row.phase !== 'Running'">进入终端</el-dropdown-item>
+                  <el-dropdown-item v-if="canExec" command="download" :disabled="row.phase !== 'Running'">下载文件</el-dropdown-item>
                   <el-dropdown-item command="yaml">Yaml</el-dropdown-item>
                   <!-- 删除 Pod 不受受管保护限制：控制器会按原模板重建副本，不改任何配置 -->
                   <el-dropdown-item v-if="perm.has(apiCodes.podDelete)" divided style="color: var(--el-color-danger)" command="delete">删除</el-dropdown-item>
@@ -275,7 +278,7 @@ const contextDesc = computed(() => {
       />
     </el-dialog>
 
-    <PodFileDownload v-if="perm.has(apiCodes.podExec) && downloadPod && !allNs" :key="downloadPod.name" v-bind="ctxParams"
+    <PodFileDownload v-if="canExec && downloadPod" :key="downloadPod.name" v-bind="ctxParams"
       :pod="downloadPod" @close="downloadPod = null" />
     <!-- Yaml（只读） -->
     <el-dialog v-model="yamlVisible" :title="`Yaml · ${yamlPod?.name ?? ''}`" width="760px">

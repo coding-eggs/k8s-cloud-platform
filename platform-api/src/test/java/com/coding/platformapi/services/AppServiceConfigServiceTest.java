@@ -3,6 +3,7 @@ package com.coding.platformapi.services;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
 import com.coding.common.security.AuthContext;
+import com.coding.common.security.RestrictedResourceAccess;
 import com.coding.data.mapper.system.PlatformAppDependencyMapper;
 import com.coding.data.mapper.system.PlatformAppExecutionMapper;
 import com.coding.data.models.system.PlatformAppExecution;
@@ -82,7 +83,7 @@ class AppServiceConfigServiceTest {
         guard = mock(AppVolumeGuard.class);
         bindings = mock(AppCopyBindings.class);
         service = new AppServiceConfigService(apps, services, deps, releases, executions, harbor, gate,
-                ports, listeners, nodePorts, guard, bindings, new AppControlPlaneGuard(auth));
+                ports, listeners, nodePorts, guard, bindings, new AppControlPlaneGuard(auth, mock(RestrictedResourceAccess.class)));
         app = new PlatformApplication();
         app.setId("app1");
         app.setTenantId("t1");

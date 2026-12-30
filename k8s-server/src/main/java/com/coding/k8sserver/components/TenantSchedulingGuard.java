@@ -2,7 +2,9 @@ package com.coding.k8sserver.components;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.security.BusinessResourcePolicy;
 import com.coding.common.security.ControlPlaneScheduling;
+import com.coding.common.security.RestrictedResourceAccess;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8sserver.kube.ManifestApplier;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
@@ -13,6 +15,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 
 import static com.coding.common.security.ControlPlaneScheduling.ROLE_KEYS;
 
@@ -22,34 +25,43 @@ import static com.coding.common.security.ControlPlaneScheduling.ROLE_KEYS;
 public class TenantSchedulingGuard {
     private final ResourceAccessResolver access;
     private final KubernetesClientFactory clients;
+    private final RestrictedResourceAccess restricted;
 
     /**
      * 对租户工作负载执行调度限制检查。
      *
      * @param clusterId 目标集群标识
+     * @param spec 工作负载的 Pod 模板，缺省时跳过
+     * @throws CloudPlatformException 目标节点无效或当前操作者无权使用指定的控制面调度条件
      */
     public void enforce(String clusterId, PodSpec spec) {
         if (spec == null || access.isPlatformSide()) {
             return;
         }
+        // 只有控制面容忍、通配容忍或直绑控制面时才需要查管理员角色。
+        BooleanSupplier canManage = BusinessResourcePolicy.forOperation(restricted);
         if (spec.getTolerations() != null) {
             for (Toleration t : spec.getTolerations()) {
                 if (t != null) {
-                    ControlPlaneScheduling.validateToleration(t.getKey(), t.getOperator());
+                    ControlPlaneScheduling.validateToleration(t.getKey(), t.getOperator(), canManage);
                 }
             }
         }
-        validateBinding(clusterId, spec.getNodeName());
+        // 即使具有管理权限，也要先确认指定节点仍然存在。
+        validateBinding(clusterId, spec.getNodeName(), canManage);
     }
 
     /**
      * 校验应用配置中的调度条件。
      *
      * @param clusterId 目标集群标识
+     * @param workload 应用工作负载的调度配置
+     * @throws CloudPlatformException 指定节点无效或调度条件超出当前权限
      */
     public void validateApplication(String clusterId, Map<String, Object> workload) {
         if (!access.isPlatformSide()) {
-            validate(clusterId, workload);
+            // 同一次校验中的容忍和直接绑定共用权限结果。
+            validate(clusterId, workload, BusinessResourcePolicy.forOperation(restricted));
         }
     }
 
@@ -58,23 +70,25 @@ public class TenantSchedulingGuard {
         if (access.isPlatformSide()) {
             return;
         }
+        // 只在这一份清单内复用角色结果，不继承预览或历史发布时的身份。
+        BooleanSupplier canManage = BusinessResourcePolicy.forOperation(restricted);
         for (GenericKubernetesResource item : ManifestApplier.parse(manifest)) {
             Map<String, ?> spec = podSpec(item);
             if (spec != null) {
-                validate(clusterId, spec);
+                validate(clusterId, spec, canManage);
             }
         }
     }
 
-    private void validate(String clusterId, Map<String, ?> spec) {
-        ControlPlaneScheduling.validate(spec);
+    private void validate(String clusterId, Map<String, ?> spec, BooleanSupplier canManage) {
+        ControlPlaneScheduling.validate(spec, canManage);
         if (spec.get("nodeName") instanceof String name) {
-            validateBinding(clusterId, name);
+            validateBinding(clusterId, name, canManage);
         }
     }
 
-    // nodeName 绕过调度器，即使节点没有污点也不允许租户直绑控制面。
-    private void validateBinding(String clusterId, String name) {
+    // nodeName 绕过调度器，直绑无污点的控制面也要核对管理员身份。
+    private void validateBinding(String clusterId, String name, BooleanSupplier canManage) {
         if (name == null || name.isBlank()) {
             return;
         }
@@ -83,8 +97,8 @@ public class TenantSchedulingGuard {
         if (node == null || node.getMetadata() == null || node.getMetadata().getDeletionTimestamp() != null) {
             throw denied("无法确认指定节点 " + name + " 的角色，请重新选择工作节点");
         }
-        if (controlPlane(node)) {
-            throw denied("禁止将租户工作负载固定到控制面节点 " + name);
+        if (controlPlane(node) && !canManage.getAsBoolean()) {
+            throw denied("当前账号不能将工作负载直接绑定到控制面节点 " + name + "，请选择工作节点");
         }
     }
 
