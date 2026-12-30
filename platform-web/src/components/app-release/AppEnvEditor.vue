@@ -14,7 +14,7 @@
  *
  * Secret 行的名与键从应用所在命名空间的 Secret 里选（useNamespaceSecrets，仍可手填），旁边给「新建 Secret」入口。
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { AppDependencyRow, AppEnvRow } from '@/types'
 import { ENV_NAME_HINT, ENV_NAME_PATTERN, REF, refGroups } from './dependencyUtil'
 import { useNamespaceSecrets, type SecretCtx } from './useNamespaceSecrets'
@@ -75,12 +75,10 @@ const secretCtx = computed<SecretCtx>(() => props.ctx ?? { clusterId: '', namesp
 const secrets = useNamespaceSecrets(secretCtx)
 const hasSecretRow = computed(() => model.value.some((r) => r.kind === 'SECRET'))
 // 有 Secret 行才拉（大多数服务用不上），上下文变了重拉
-watch([hasSecretRow, () => secretCtx.value.clusterId, () => secretCtx.value.namespace], ([has], old) => {
-  if (!has) return
-  if (old && old[0] && old[1] === secretCtx.value.clusterId && old[2] === secretCtx.value.namespace) return
-  void secrets.reload()
-})
-onMounted(() => { if (hasSecretRow.value) void secrets.reload() })
+watch([hasSecretRow, () => secretCtx.value.tenantId, () => secretCtx.value.clusterId,
+  () => secretCtx.value.namespace, secrets.canList], ([has]) => {
+  if (has) void secrets.reload()
+}, { immediate: true })
 
 const importVisible = ref(false)
 function appendImported(rows: AppEnvRow[]): void {

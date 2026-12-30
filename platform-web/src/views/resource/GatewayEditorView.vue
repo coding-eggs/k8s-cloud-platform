@@ -7,6 +7,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import FieldHelp from '@/components/workload/FieldHelp.vue'
 import LabelEditor from '@/components/workload/LabelEditor.vue'
 import { gatewayApi, meshApi, secretApi } from '@/api'
+import { canUseSecret } from '@/utils/secretUsage'
 import { useResourceContext } from '@/stores/context'
 import {
   isWaypointClassName,
@@ -104,7 +105,7 @@ async function loadSecrets(): Promise<void> {
       clusterId: state.clusterId,
       namespace: state.namespace,
     })
-    secretOptions.value = (list ?? []).filter(s => s.purpose === 'TLS').map((s) => s.name).filter(Boolean).sort()
+    secretOptions.value = (list ?? []).filter(s => canUseSecret(s, 'gateway')).map((s) => s.name).filter(Boolean).sort()
   } catch {
     secretOptions.value = [] // 拿不到就退化成手输（allow-create）
   }

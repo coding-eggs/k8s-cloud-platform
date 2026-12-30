@@ -2,6 +2,7 @@ import { configMapApi, namespaceApi, pvcApi, secretApi, storageClassApi } from '
 import { apiCodes } from '@/apiCodes'
 import { useResourceContext } from '@/stores/context'
 import { usePermission } from '@/stores/permission'
+import { workloadSecretOptions } from '@/utils/secretUsage'
 import { createResourceOptions, storageClassOptions } from './resourceOptionScope'
 export { storageProblem, storageWarning } from './resourceOptionScope'
 
@@ -26,9 +27,8 @@ export const useResourceOptions = createResourceOptions(
     ])
     return {
       configMaps, pvcs, ...storageClasses, namespaces,
-      secrets: secs.filter(s => s.purpose === 'GENERAL').map(s => s.name),
-      keySecrets: secs.filter(s => s.purpose === 'GENERAL' || s.purpose === 'DEPENDENCY').map(s => s.name),
-      fileSecrets: secs.filter(s => s.purpose === 'GENERAL' || s.purpose === 'TLS').map(s => s.name),
+      ...workloadSecretOptions(secs),
     }
   },
+  secretApi.get,
 )

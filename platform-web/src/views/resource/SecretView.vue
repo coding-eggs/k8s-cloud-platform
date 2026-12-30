@@ -7,6 +7,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { secretApi } from '@/api'
 import { certificateOf, platformCertificateSecret } from '@/utils/certificates'
+import { protectedSecret } from '@/utils/secretUsage'
 import type { K8sSecret } from '@/types'
 import { useResourceContext } from '@/stores/context'
 import { usePermission } from '@/stores/permission'
@@ -112,10 +113,6 @@ const plain = ref<Record<string, string> | null>(null)
 const revealing = ref(false)
 let requestId = 0
 const detailRows = computed(() => (detail.value?.keys ?? []).map(key => ({ key, value: plain.value?.[key] })))
-
-function protectedSecret(row: K8sSecret) {
-  return row.purpose === 'BLOCKED' || row.purpose === 'DEPENDENCY' || row.name === 'platform-registry-pull'
-}
 
 function clearValues() {
   requestId++
@@ -226,6 +223,7 @@ usePaletteAction({
         <el-table-column label="可编辑" min-width="150">
           <template #default="{ row }">
             <el-tag v-if="platformCertificateSecret(row)" type="info">证书托管</el-tag>
+            <el-tag v-else-if="row.purpose === 'REFERENCE'" type="info">仅可引用</el-tag>
             <el-tag v-else-if="protectedSecret(row)" type="info">受保护</el-tag>
             <el-tag v-else :type="row.immutable ? 'warning' : 'success'">{{ !row.immutable }}</el-tag>
           </template>
@@ -274,6 +272,7 @@ usePaletteAction({
             <el-button v-if="canReveal" :loading="revealing" @click="togglePlain">
               {{ plain ? '隐藏原值' : '查看原值（记录审计）' }}
             </el-button>
+            <span v-else-if="detail?.purpose === 'REFERENCE'" class="muted">可用于环境变量或文件挂载，不显示原值。</span>
             <span v-else class="muted">{{ detail?.purpose === 'GENERAL' ? '没有查看原值的权限' : '该凭据不提供原值查看' }}</span>
           </div>
           <el-table :data="detailRows" stripe>

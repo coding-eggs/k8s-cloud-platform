@@ -31,11 +31,17 @@ import java.util.Objects;
 import java.util.Set;
 
 import static com.coding.common.models.app.AppDependencySecretRequestDTO.mirrorSecretName;
+import static com.coding.common.models.k8s.dto.SecretDTO.PURPOSE_REFERENCE;
+import static com.coding.common.models.k8s.dto.SecretDTO.PURPOSE_USER_PULL;
+import static com.coding.common.models.k8s.dto.SecretDTO.PURPOSE_USER_TLS;
 
 /** 根据实际对象和台账判断用途。Scope 只在一次查询或一次提交内复用。 */
 @Component
 @RequiredArgsConstructor
 public class BusinessCredentials {
+    private static final String BOOTSTRAP_TOKEN_TYPE = "bootstrap.kubernetes.io/token";
+    private static final Set<String> BUSINESS_TYPES = Set.of("Opaque", "kubernetes.io/basic-auth", "kubernetes.io/ssh-auth");
+    private static final Set<String> REGISTRY_TYPES = Set.of("kubernetes.io/dockerconfigjson", "kubernetes.io/dockercfg");
     private final KubernetesClientFactory clients;
     private final CertificateIssuers issuers;
     private final CertificateAccess certificates;
@@ -50,7 +56,7 @@ public class BusinessCredentials {
     public enum Use {
         /** 供工作负载拉取镜像，只允许使用判定为镜像拉取用途的 Secret。 */
         PULL,
-        /** 将凭据作为文件挂载。TLS 凭据仅允许此用途，整组挂载依赖凭据时须核对全部键。 */
+        /** 将凭据作为文件挂载。托管证书仅允许此用途，整组挂载依赖凭据时须核对全部键。 */
         FILE,
         /** 将凭据注入环境变量。按键引用依赖凭据时，所选键必须存在且属于允许的连接键。 */
         ENV
@@ -230,65 +236,115 @@ public class BusinessCredentials {
             return names;
         }
 
-        /** 判定业务凭据的使用场景。 */
+        /**
+         * 兼容旧业务空间里误选引导令牌类型的 API Key。只看元数据和键名，带有引导令牌特征的整份对象均不开放。
+         * 只接受集群已保存的数据，不将创建或编辑表单的 stringData 当作业务键。
+         */
+        private static boolean existingBusinessKey(Secret secret) {
+            ObjectMeta meta = secret.getMetadata();
+            if ("kube-system".equals(meta.getNamespace()) || meta.getName().startsWith("bootstrap-token-")
+                    || secret.getData() == null || secret.getData().isEmpty()
+                    || (secret.getStringData() != null && !secret.getStringData().isEmpty())) {
+                return false;
+            }
+            // 保留键与业务键混用时也不能按键绕过检查。
+            return secret.getData().keySet().stream().noneMatch(key -> "token-id".equals(key)
+                    || "token-secret".equals(key) || "auth-extra-groups".equals(key) || key.startsWith("usage-bootstrap-"));
+        }
+
+        /** 根据真实对象的归属和用途判定可用范围，只有排除受保护凭据后才按自建 Secret 处理。 */
         public String purpose(Secret secret) {
             ObjectMeta meta = secret.getMetadata();
-            if (meta == null || meta.getNamespace() == null || meta.getName() == null) {
+            if (meta == null || meta.getNamespace() == null || meta.getNamespace().isBlank()
+                    || meta.getName() == null || meta.getName().isBlank()) {
                 return "BLOCKED";
             }
             String ns = meta.getNamespace(), name = meta.getName();
-            Map<String, String> labels = meta.getLabels() == null ? Map.<String,String>of() : meta.getLabels();
+            Map<String, String> labels = meta.getLabels() == null ? Map.of() : meta.getLabels();
             String owner = labels.get("platform.coding/managed-by");
             String type = Objects.requireNonNullElse(secret.getType(), "Opaque");
+            // 系统令牌和 Helm 发布记录即使没有托管标签也不向业务容器开放。
+            if ("kubernetes.io/service-account-token".equals(type) || "helm.sh/release.v1".equals(type)
+                    || BOOTSTRAP_TOKEN_TYPE.equals(type) && !existingBusinessKey(secret)) {
+                return "BLOCKED";
+            }
+            // 签发密钥可能使用任意类型，先按签发者和 CA 证书的真实引用排除。
             if (labels.containsKey("platform.coding/bootstrap-ca")
                     || signingKeys.computeIfAbsent(ns, n -> issuers.signingKeys(clients.getAdminClient(cluster), n)).contains(name)) {
                 return "BLOCKED";
             }
-            if (type.equals("kubernetes.io/dockerconfigjson") || type.equals("kubernetes.io/dockercfg")) {
-                return "PULL";
-            }
+            // 旧的下发对象可能只保留约定名称。
             if ("platform-registry-pull".equals(name)) {
-                return "BLOCKED";
-            }
-            if ("kubernetes.io/tls".equals(type)) {
-                if ("cert-manager".equals(owner)) {
-                    String cert = certificateNames.computeIfAbsent(ns, this::allowedCertificates).get(name);
-                    return cert != null && meta.getAnnotations() != null
-                            && cert.equals(meta.getAnnotations().get("cert-manager.io/certificate-name")) ? "TLS" : "BLOCKED";
-                }
-                return managed.managedBy(labels, meta.getAnnotations(), null) == null ? "TLS" : "BLOCKED";
-            }
-            if (!Set.of("Opaque", "kubernetes.io/basic-auth", "kubernetes.io/ssh-auth").contains(type)) {
-                return "BLOCKED";
-            }
-            if ("app-dependency-secret".equals(owner)) {
-                if (app == null || !app.appId().equals(labels.get("platform.coding/app-id"))
-                        || !app.namespace().equals(ns) || meta.getAnnotations() == null) {
-                    return "BLOCKED";
-                }
-                String source = meta.getAnnotations().get("platform.coding/dependency-source");
-                return grants().stream().anyMatch(g -> name.equals(g.targetName)
-                        && (g.sourceNamespace + "/" + g.sourceName).equals(source)) ? "DEPENDENCY" : "BLOCKED";
-            }
-            Key key = new Key(ns, name);
-            PlatformMiddlewareInstance row = middleware().get(key);
-            if (row != null) {
-                Set<String> allowed = keys(key, row);
-                if (allowed.isEmpty() || !current(row)) {
-                    return "BLOCKED";
-                }
-                connectionKeys.put(key, allowed);
-                return "DEPENDENCY";
-            }
-            if (managed.managedBy(labels, meta.getAnnotations(), null) != null
-                    || (meta.getOwnerReferences() != null && !meta.getOwnerReferences().isEmpty())) {
-                return "BLOCKED";
+                return REGISTRY_TYPES.contains(type) ? "PULL" : "BLOCKED";
             }
             String application = labels.get("platform.coding/app");
-            if (application != null) {
-                return app != null && app.appId().equals(application) ? "GENERAL" : "BLOCKED";
+            if (application != null && (app == null || !app.appId().equals(application))) {
+                return "BLOCKED";
             }
-            return "GENERAL";
+            // 依赖副本和中间件账号先核对绑定，不能通过替换类型获得普通业务凭据的引用范围。
+            Key key = new Key(ns, name);
+            if ("app-dependency-secret".equals(owner)) {
+                return BUSINESS_TYPES.contains(type) ? mirrorPurpose(meta) : "BLOCKED";
+            }
+            PlatformMiddlewareInstance row = middleware().get(key);
+            if (row != null) {
+                return BUSINESS_TYPES.contains(type) ? middlewarePurpose(key, row) : "BLOCKED";
+            }
+            // 外部 cert-manager 签发的证书也可能只有证书关联注解，不能当作自建 TLS。
+            String certificate = meta.getAnnotations() == null ? null : meta.getAnnotations().get("cert-manager.io/certificate-name");
+            if ("cert-manager".equals(owner) || certificate != null) {
+                return issuedPurpose(key, type, certificate);
+            }
+            // 平台下发和控制器持有的仓库凭据仍可拉取镜像，但不允许把其内容注入业务容器。
+            if (KubernetesClientFactory.MANAGED_BY_VALUE.equals(labels.get(KubernetesClientFactory.MANAGED_BY_LABEL))
+                    || managed.managedBy(labels, meta.getAnnotations(), null) != null
+                    || (meta.getOwnerReferences() != null && !meta.getOwnerReferences().isEmpty())) {
+                return REGISTRY_TYPES.contains(type) ? "PULL" : "BLOCKED";
+            }
+            return userPurpose(type);
+        }
+
+        /** 依赖副本必须与当前应用和授权来源同时匹配。 */
+        private String mirrorPurpose(ObjectMeta meta) {
+            if (app == null || !app.appId().equals(meta.getLabels().get("platform.coding/app-id"))
+                    || !app.namespace().equals(meta.getNamespace()) || meta.getAnnotations() == null) {
+                return "BLOCKED";
+            }
+            String source = meta.getAnnotations().get("platform.coding/dependency-source");
+            // 同时按目标名称和来源路径匹配，不能复用其他应用的副本。
+            return grants().stream().anyMatch(g -> meta.getName().equals(g.targetName)
+                    && (g.sourceNamespace + "/" + g.sourceName).equals(source)) ? "DEPENDENCY" : "BLOCKED";
+        }
+
+        /** 仅保留归属有效的实例连接键，后续按每个引用位置校验。 */
+        private String middlewarePurpose(Key key, PlatformMiddlewareInstance row) {
+            Set<String> allowed = keys(key, row);
+            if (allowed.isEmpty() || !current(row)) {
+                return "BLOCKED";
+            }
+            connectionKeys.put(key, allowed);
+            return "DEPENDENCY";
+        }
+
+        /** 受管 TLS Secret 必须对应当前可用的叶子证书。 */
+        private String issuedPurpose(Key key, String type, String certificate) {
+            if (!"kubernetes.io/tls".equals(type) || certificate == null || certificate.isBlank()) {
+                return "BLOCKED";
+            }
+            // 按命名空间复用当前请求的证书清单，逐个核对 Secret 到 Certificate 的关联。
+            String expected = certificateNames.computeIfAbsent(key.namespace, this::allowedCertificates).get(key.name);
+            return certificate.equals(expected) ? "TLS" : "BLOCKED";
+        }
+
+        /** 自建凭据均可注入和挂载，类型仅区分额外用途以及是否支持通用表单维护。 */
+        private static String userPurpose(String type) {
+            if (REGISTRY_TYPES.contains(type)) {
+                return PURPOSE_USER_PULL;
+            }
+            if ("kubernetes.io/tls".equals(type)) {
+                return PURPOSE_USER_TLS;
+            }
+            return BUSINESS_TYPES.contains(type) ? "GENERAL" : PURPOSE_REFERENCE;
         }
 
         /**
@@ -353,6 +409,10 @@ public class BusinessCredentials {
                 }
                 available.put(key, live.getData() == null ? Set.of() : live.getData().keySet());
                 String result = purpose(live);
+                if ("BLOCKED".equals(result) && BOOTSTRAP_TOKEN_TYPE.equals(live.getType())) {
+                    throw deny(field + " 不能引用受保护的 Secret " + name
+                            + "。集群引导令牌不能用于业务，业务 API Key 请使用 Opaque 类型的 Secret");
+                }
                 if (app != null && "DEPENDENCY".equals(result) && middleware().containsKey(key)
                         && !grants().contains(new Grant(ns, name, name))) {
                     return "BLOCKED";
@@ -360,7 +420,8 @@ public class BusinessCredentials {
                 return result;
             });
             boolean allowed = switch (purpose) {
-                case "GENERAL" -> use == Use.FILE || use == Use.ENV;
+                case "GENERAL", PURPOSE_USER_TLS, PURPOSE_REFERENCE -> use == Use.FILE || use == Use.ENV;
+                case PURPOSE_USER_PULL -> use == Use.FILE || use == Use.ENV || use == Use.PULL;
                 case "DEPENDENCY" -> {
                     Key key = new Key(ns, name);
                     Set<String> allowedKeys = connectionKeys.getOrDefault(key, Set.of());
@@ -373,8 +434,15 @@ public class BusinessCredentials {
                 case "PULL" -> use == Use.PULL;
                 default -> false;
             };
-            if (allowed && secretKey != null && "DEPENDENCY".equals(purpose) && !available.get(new Key(ns, name)).contains(secretKey)) {
+            if (allowed && secretKey != null && ("DEPENDENCY".equals(purpose) || PURPOSE_REFERENCE.equals(purpose))
+                    && !available.get(new Key(ns, name)).contains(secretKey)) {
                 throw deny(field + " 引用的 Secret " + name + " 缺少键 " + secretKey);
+            }
+            if (!allowed && "PULL".equals(purpose)) {
+                throw deny(field + " 引用的 Secret " + name + " 仅用于拉取镜像，请选择自建的业务凭据");
+            }
+            if (!allowed && "TLS".equals(purpose)) {
+                throw deny(field + " 引用的托管证书 " + name + " 只能以文件形式挂载到容器");
             }
             if (!allowed && "DEPENDENCY".equals(purpose)) {
                 throw deny(field + " 请通过环境变量按键引用中间件连接凭据，可用键为 "

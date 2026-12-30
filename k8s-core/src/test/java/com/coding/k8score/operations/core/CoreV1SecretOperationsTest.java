@@ -50,7 +50,7 @@ class CoreV1SecretOperationsTest {
         Resource<Secret> resource = mock();
         when(client.secrets()).thenReturn(secrets);
         when(secrets.inNamespace("demo")).thenReturn(ns);
-        when(ns.withName("web-tls")).thenReturn(resource);
+        when(ns.withName(source.getMetadata().getName())).thenReturn(resource);
         when(resource.get()).thenReturn(source);
         when(ns.list(any(ListOptions.class))).thenReturn(new SecretListBuilder().withItems(source).build());
         return new CoreV1SecretOperations(client, new CoreV1SecretConverter());
@@ -97,6 +97,29 @@ class CoreV1SecretOperationsTest {
         assertThat(ops.reveal("demo", "web-tls").getData()).containsEntry("tls.key", "private-key");
         Assertions.assertThatThrownBy(() -> operations(source).reveal("demo", "web-tls"))
                 .hasMessageContaining("不允许");
+    }
+
+    @Test
+    void referencingBusinessSecretsDoesNotGrantManagementOrReveal() {
+        Secret source = new SecretBuilder().withNewMetadata().withNamespace("demo").withName("api-key").endMetadata()
+                .withType("bootstrap.kubernetes.io/token").withData(Map.of("key", PRIVATE)).build();
+        CoreV1SecretOperations ops = operations(source).withPolicy(s -> "REFERENCE");
+        SecretDTO summary = ops.list("demo", null, null).getFirst();
+        assertThat(summary.getPurpose()).isEqualTo("REFERENCE");
+        assertThat(summary.getKeys()).isNull();
+        SecretDTO detail = ops.get("demo", "api-key");
+        assertThat(detail.getKeys()).containsExactly("key");
+        assertThat(detail.getData()).isEmpty();
+        // 可在 Pod 中引用不等于可在 Secret 页面查看原值或修改受管对象。
+        for (String purpose : List.of("REFERENCE", "TLS", "PULL", "DEPENDENCY", "BLOCKED", "USER_TLS", "USER_PULL")) {
+            CoreV1SecretOperations scoped = ops.withPolicy(s -> purpose);
+            Assertions.assertThatThrownBy(() -> scoped.reveal("demo", "api-key")).hasMessageContaining("不允许");
+            if (!purpose.startsWith("USER_")) {
+                Assertions.assertThatThrownBy(() -> scoped.create(detail)).hasMessageContaining("受保护");
+                Assertions.assertThatThrownBy(() -> scoped.update(detail)).hasMessageContaining("受保护");
+                Assertions.assertThatThrownBy(() -> scoped.delete("demo", "api-key")).hasMessageContaining("受保护");
+            }
+        }
     }
 
     @Test void mergePreservesUnspecifiedBinaryDataAndRejectsStaleOrMaskedWrites() {

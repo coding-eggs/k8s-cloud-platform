@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ArrowDown } from '@element-plus/icons-vue'
 import { secretChanges, type SecretRow as KvRow } from '@/utils/secretEdit'
+import { protectedSecret } from '@/utils/secretUsage'
 import { usePermission } from '@/stores/permission'
 import { apiCodes } from '@/apiCodes'
 import { secretApi } from '@/api'
@@ -31,10 +32,10 @@ const SECRET_TYPES = [
 
 /** 各 Secret 类型的用途与必需 key（选中后展示在类型下方） */
 const SECRET_TYPE_DESC: Record<string, string> = {
-  Opaque: '通用类型，无特殊语义，可存任意 key-value（配置、密码等）。默认类型。',
-  'kubernetes.io/tls': 'TLS 证书。需 tls.crt 与 tls.key（可选 ca.crt），用于为 Pod / Ingress 挂载 TLS 证书。',
+  Opaque: '适合保存 API Key、密码等业务凭据。可注入容器环境变量，也可挂载为文件。',
+  'kubernetes.io/tls': '需填写 tls.crt 和 tls.key，可选填 ca.crt。自建证书可用于网关、环境变量或文件挂载。',
   'kubernetes.io/basic-auth': 'HTTP Basic 认证。需 username 与 password 两个 key。',
-  'kubernetes.io/dockerconfigjson': '私有镜像仓库拉取凭证。需单个 key .dockerconfigjson，值为 docker config JSON（~/.docker/config.json 内容），配合 imagePullSecrets 使用。',
+  'kubernetes.io/dockerconfigjson': '将 Docker 配置 JSON 填入 .dockerconfigjson。自建凭据可用于拉取镜像、注入环境变量或挂载为文件。',
 }
 
 const perm = usePermission()
@@ -195,7 +196,7 @@ async function onFileChosen(e: Event): Promise<void> {
 }
 
 // ---------- 编辑回填 ----------
-const detailState = ref<'idle' | 'loading' | 'loaded' | 'managed' | 'error'>('idle')
+const detailState = ref<'idle' | 'loading' | 'loaded' | 'managed' | 'reference' | 'error'>('idle')
 
 async function loadDetail(): Promise<void> {
   if (!editing.value || !ready.value) return
@@ -209,8 +210,8 @@ async function loadDetail(): Promise<void> {
       : await secretApi.get(editing.value, ctx)
     if (id !== loadId) return
     if (!d || !d.resourceVersion) throw new Error('Secret 版本不可用')
-    if (platformCertificateSecret(d) || d.purpose === 'BLOCKED' || d.purpose === 'DEPENDENCY' || d.name === 'platform-registry-pull') {
-      detailState.value = 'managed'
+    if (platformCertificateSecret(d) || protectedSecret(d)) {
+      detailState.value = d.purpose === 'REFERENCE' ? 'reference' : 'managed'
       hydrating.value = false
       return
     }
@@ -415,6 +416,7 @@ const contextDesc = computed(() => {
         </div>
       </div>
 
+      <EmptyState v-else-if="detailState === 'reference'" title="此类型仅支持引用" description="可用于环境变量或文件挂载。需要更换业务凭据时，可新建 Opaque 类型的 Secret 并更新引用。" />
       <EmptyState v-else-if="detailState === 'managed'" title="此 Secret 受保护" description="请通过对应的证书、镜像仓库或中间件管理入口维护。" />
       <EmptyState v-else-if="detailState === 'error'" title="加载 Secret 失败" description="请返回列表重试；若该资源已被删除，刷新列表即可。">
         <el-button type="primary" @click="goBack">返回列表</el-button>

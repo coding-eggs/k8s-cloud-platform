@@ -19,6 +19,13 @@ import java.util.Map;
 @EqualsAndHashCode(callSuper = true)
 public class SecretDTO extends BaseResources {
 
+    /** 可注入或挂载，通用表单不维护这类凭据的内容。 */
+    public static final String PURPOSE_REFERENCE = "REFERENCE";
+    /** 自建 TLS 凭据可供业务引用，也可用于网关。 */
+    public static final String PURPOSE_USER_TLS = "USER_TLS";
+    /** 自建仓库凭据可供业务引用，也可用于拉取镜像。 */
+    public static final String PURPOSE_USER_PULL = "USER_PULL";
+
     /** Secret 类型（Opaque / tls / kubernetes.io/dockerconfigjson …），缺省 Opaque；创建后不可变 */
     @Schema(description = "Secret 类型（Opaque / tls / kubernetes.io/dockerconfigjson …），缺省 Opaque；创建后不可变")
     private String type = "Opaque";
@@ -35,7 +42,8 @@ public class SecretDTO extends BaseResources {
     private Integer keyCount;
     @Schema(description = "资源版本号")
     private String resourceVersion;
-    @Schema(description = "Secret 用途")
+    @Schema(description = "后端判定的用途。GENERAL、REFERENCE、USER_TLS、USER_PULL 可注入环境变量或挂载文件。"
+            + "TLS 为托管证书，PULL 仅用于拉取镜像，DEPENDENCY 按依赖授权，BLOCKED 禁止引用。")
     private String purpose;
 
     /** 不可变：true 后 data 不可再修改（仅可改标签等 metadata）；一旦为 true 无法改回 false */

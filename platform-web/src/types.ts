@@ -678,13 +678,14 @@ export interface K8sConfigMap {
   creationTime?: string | null
 }
 
-/** Secret（data 为明文，后端已从 base64 解码） */
+/** Secret 列表及详情仅返回元数据，详情可包含键名。 */
 export interface K8sSecret {
   keys?: string[]
   keyCount?: number
   resourceVersion?: string
   removedKeys?: string[]
-  purpose?: 'GENERAL' | 'PULL' | 'TLS' | 'DEPENDENCY' | 'BLOCKED'
+  /** 服务端按凭据归属与用途分类，区分用户自建和平台托管的证书、拉取凭据。 */
+  purpose?: 'GENERAL' | 'REFERENCE' | 'USER_TLS' | 'USER_PULL' | 'PULL' | 'TLS' | 'DEPENDENCY' | 'BLOCKED'
   annotations?: Record<string, string> | null
   name: string
   namespace: string
