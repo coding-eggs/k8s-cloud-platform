@@ -28,6 +28,8 @@
 （`AppEnvResolver`）。
 
 - 环境变量可引用全部字段；凭据字段（`username` / `password`）渲染成 `secretKeyRef`，明文不进快照。
+- **自建 Secret** 在应用所在命名空间选择 Secret 和数据键即可注入环境变量，变量名可以与数据键不同。需要文件时也可以直接挂载。自建 TLS、仓库凭据和自定义类型均可使用。平台托管的镜像拉取凭据仅供拉取，托管的业务证书在容器内仅支持文件挂载。
+- **业务 API Key** 新建时建议选择 `Opaque`。已有 API Key 若误选了 `bootstrap.kubernetes.io/token`，通过归属和键名检查后也可注入或挂载，无须复制密钥或更改现有引用。[集群引导令牌](https://kubernetes.io/docs/reference/access-authn-authz/bootstrap-tokens/)不能用于业务。
 - **配置文件只能引用 `host` / `port` / `address` / `url`**：文件内容会原样进 ConfigMap，凭据请走环境变量。
   保存时校验，渲染时再拦一次。
 - 引用了不存在的 key 会在发布预览里报出来，不能发布。

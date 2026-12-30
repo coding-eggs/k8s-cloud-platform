@@ -1,7 +1,8 @@
 import { effectScope, onScopeDispose, reactive, watch, type EffectScope } from 'vue'
 import { apiCodes } from '../apiCodes.ts'
-import type { storageClassApi } from '@/api'
+import type { secretApi, storageClassApi } from '@/api'
 import type { usePermission } from '@/stores/permission'
+import { canUseSecret } from '../utils/secretUsage.ts'
 
 type Target = Parameters<typeof storageClassApi.options>[0]
 type Permission = Pick<ReturnType<typeof usePermission>, 'ready' | 'permissions' | 'currentTenant' | 'has'>
@@ -12,7 +13,7 @@ interface StorageOptions {
   storageDefault: string
   storageError: string
 }
-type Names = Record<'configMaps' | 'secrets' | 'keySecrets' | 'fileSecrets' | 'pvcs' | 'namespaces', string[]> & StorageOptions
+type Names = Record<'configMaps' | 'secrets' | 'keySecrets' | 'fileSecrets' | 'pullSecrets' | 'pvcs' | 'namespaces', string[]> & StorageOptions
 
 export function canReadOptions(target: Target, perm: Permission): boolean {
   return perm.ready && (!perm.currentTenant || perm.currentTenant.tenantId === target.tenantId)
@@ -62,7 +63,7 @@ export function storageWarning(options: StorageOptions & { loading: boolean }, n
 }
 
 function empty(): Names {
-  return { configMaps: [], secrets: [], keySecrets: [], fileSecrets: [], pvcs: [], storageClasses: [], namespaces: [],
+  return { configMaps: [], secrets: [], keySecrets: [], fileSecrets: [], pullSecrets: [], pvcs: [], storageClasses: [], namespaces: [],
     storageErrors: Object.create(null), storageWarnings: Object.create(null),
     storageDefault: '', storageError: '暂时无法获取存储类状态，请刷新重试' }
 }
@@ -72,16 +73,42 @@ export function createResourceOptions(
   target: () => Target | null,
   perm: Permission,
   load: (target: Target) => Promise<Partial<Names>>,
+  getSecret?: typeof secretApi.get,
 ) {
   const options = reactive({ ...empty(), loading: false })
+  const envSecretKeys = reactive(new Map<string, string[]>())
+  const fileSecretKeys = reactive(new Map<string, string[]>())
   let scope: EffectScope | undefined
   let subscribers = 0
   let generation = 0
 
   function clear() {
     ++generation
+    envSecretKeys.clear()
+    fileSecretKeys.clear()
     Object.assign(options, empty(), { loading: false })
   }
+  /** 依赖 Secret 可能含运维专用键，仍由用户按依赖约定手填。 */
+  function canListEnvKeys(name: string) {
+    return perm.has(apiCodes.secretGet) && options.secrets.includes(name)
+  }
+  /** 在需要选择键时再加载详情。按当前用途复核，切换空间或撤权后丢弃旧请求。 */
+  async function loadSecretKeys(name: string, use: 'env' | 'file') {
+    const ctx = target()
+    if (!ctx || !getSecret || !name || name.startsWith('@copy-') || !canReadOptions(ctx, perm)) return
+    if (!perm.has(apiCodes.secretGet) || (use === 'env' && !canListEnvKeys(name))) return
+    const cache = use === 'env' ? envSecretKeys : fileSecretKeys
+    if (cache.has(name)) return
+    const request = generation
+    try {
+      const item = await getSecret(name, ctx)
+      if (generation === request && perm.has(apiCodes.secretGet) && canUseSecret(item, use)) {
+        cache.set(name, item.keys ?? [])
+      }
+    } catch { /* 详情暂时不可用时仍可手填，下次聚焦时重试。 */ }
+  }
+  const loadEnvSecretKeys = (name: string) => loadSecretKeys(name, 'env')
+  const loadFileSecretKeys = (name: string) => loadSecretKeys(name, 'file')
   async function reload() {
     clear()
     const ctx = target()
@@ -113,6 +140,6 @@ export function createResourceOptions(
       scope = undefined
       clear()
     })
-    return { options, reload }
+    return { options, reload, envSecretKeys, canListEnvKeys, loadEnvSecretKeys, fileSecretKeys, loadFileSecretKeys }
   }
 }

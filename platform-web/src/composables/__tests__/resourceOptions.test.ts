@@ -3,6 +3,7 @@ import test from 'node:test'
 import { effectScope, reactive } from 'vue'
 import { apiCodes } from '../../apiCodes.ts'
 import { createResourceOptions, storageClassOptions, storageProblem, storageWarning } from '../resourceOptionScope.ts'
+import { workloadSecretOptions } from '../../utils/secretUsage.ts'
 import { canListSnapshots, restoreProblem, snapshotGate, snapshotProblem, snapshotStorageWarning } from '../../utils/volumeSnapshot.ts'
 
 test('缺快照 API 时不查列表，已有的快照可在缺少快照类或驱动时继续读取', () => {
@@ -26,6 +27,80 @@ function permission() {
   })
 }
 const flush = () => new Promise<void>(resolve => setImmediate(resolve))
+
+test('工作负载按需加载自建凭据键名，不列出依赖中的专用键，切换空间或撤权清空', async () => {
+  const perm = permission()
+  perm.permissions = [apiCodes.secretList, apiCodes.secretGet]
+  const target = reactive({ ...ctx })
+  const calls: string[] = []
+  let finish!: () => void
+  const use = createResourceOptions(() => ({ ...target }), perm, async () => workloadSecretOptions([
+    { name: 'app', purpose: 'REFERENCE' }, { name: 'config', purpose: 'GENERAL' },
+    { name: 'db', purpose: 'DEPENDENCY' }, { name: 'changed', purpose: 'GENERAL' },
+  ]), async (name, { namespace }) => {
+    calls.push(name)
+    if (name === 'app' && namespace === 'a') await new Promise<void>(resolve => { finish = resolve })
+    return { name, namespace, type: 'Opaque', keys: [namespace + '-' + name],
+      purpose: name === 'changed' ? 'BLOCKED' : name === 'app' ? 'REFERENCE' : 'GENERAL' }
+  })
+  const owner = effectScope()
+  const { envSecretKeys, loadEnvSecretKeys, canListEnvKeys } = owner.run(use)!
+  await flush()
+  assert.equal(canListEnvKeys('db'), false)
+  await loadEnvSecretKeys('db')
+  await loadEnvSecretKeys('unknown')
+  assert.deepEqual(calls, [])
+  const pending = loadEnvSecretKeys('app')
+  target.namespace = 'b'
+  await flush()
+  await loadEnvSecretKeys('app')
+  finish()
+  await pending
+  await loadEnvSecretKeys('config')
+  await loadEnvSecretKeys('changed')
+  assert.deepEqual([...envSecretKeys], [['app', ['b-app']], ['config', ['b-config']]])
+  perm.permissions = [apiCodes.secretList]
+  assert.equal(envSecretKeys.size, 0)
+  await flush()
+  await loadEnvSecretKeys('app')
+  assert.deepEqual(calls, ['app', 'app', 'config', 'changed'])
+  owner.stop()
+})
+
+test('普通卷和投射卷共享键名候选，托管证书只可挂载，切换空间和撤权清空缓存', async () => {
+  const perm = permission()
+  perm.permissions = [apiCodes.secretList, apiCodes.secretGet]
+  const target = reactive({ ...ctx })
+  const calls: string[] = []
+  const use = createResourceOptions(() => ({ ...target }), perm, async () => workloadSecretOptions([
+    { name: 'api-key', purpose: 'REFERENCE' }, { name: 'cert', purpose: 'TLS' },
+  ]), async (name, { namespace }) => {
+    calls.push(name)
+    return { name, namespace, type: 'Opaque', keys: ['key'],
+      purpose: name === 'cert' ? 'TLS' : name === 'api-key' ? 'REFERENCE' : 'BLOCKED' }
+  })
+  const owner = effectScope()
+  const volume = owner.run(use)!
+  const projection = owner.run(use)!
+  await flush()
+  await volume.loadFileSecretKeys('api-key')
+  await projection.loadFileSecretKeys('api-key')
+  await projection.loadFileSecretKeys('cert')
+  await volume.loadEnvSecretKeys('cert')
+  await projection.loadFileSecretKeys('blocked')
+  assert.deepEqual(calls, ['api-key', 'cert', 'blocked'])
+  assert.deepEqual([...volume.fileSecretKeys], [['api-key', ['key']], ['cert', ['key']]])
+  assert.equal(volume.envSecretKeys.size, 0)
+  target.namespace = 'b'
+  assert.equal(volume.fileSecretKeys.size, 0)
+  await flush()
+  await volume.loadFileSecretKeys('cert')
+  perm.permissions = [apiCodes.secretList]
+  assert.equal(projection.fileSecretKeys.size, 0)
+  await projection.loadFileSecretKeys('cert')
+  assert.equal(calls.length, 4)
+  owner.stop()
+})
 
 test('按实际存储类提示，默认类也校验，其他 CSI 不受影响', async () => {
   const options = { loading: false, ...await storageClassOptions(ctx, permission(), {

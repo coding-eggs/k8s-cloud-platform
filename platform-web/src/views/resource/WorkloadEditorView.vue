@@ -4,7 +4,7 @@ import { computed, onBeforeUnmount, onMounted, provide, reactive, ref, watch } f
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { admissionError } from '@/utils/admissionDiagnosis'
-import { workloadApi, calicoApi, namespaceApi, clusterApi, gatewayApi, secretApi } from '@/api'
+import { workloadApi, calicoApi, namespaceApi, clusterApi, gatewayApi } from '@/api'
 import type {
   Affinity,
   ContainerDef,
@@ -74,7 +74,7 @@ watch(() => state.clusterId, refreshNodes)
 
 /** ?name= → 编辑回填；无 name → 创建 */
 const editing = ref<string | null>(route.query.name as string | null)
-const { options: storageOptions } = useResourceOptions()
+const { options: resourceOptions } = useResourceOptions()
 
 // ---------- form state（骨架保证 podTemplate.spec + 非空 containers） ----------
 function defaultForm(): WorkloadDetail {
@@ -544,39 +544,6 @@ function updateImagePullSecret(i: number, name: string): void {
   imagePullSecretsList.value = next
 }
 
-// ---------- 拉取凭据候选：本命名空间里的 dockerconfigjson Secret ----------
-const pullSecretOptions = ref<string[]>([])
-const pullSecretLoading = ref(false)
-
-/**
- * 候选 = 本命名空间里**能当 imagePullSecrets 用**的 Secret（dockerconfigjson / 旧版 dockercfg）。
- * 其它类型（Opaque 等）K8s 不认，列进去只会让人选错。
- *
- * <p>拉取失败只置空数组 —— 下拉开了 allow-create，仍可手输，不因为一个候选接口失败卡住编辑。
- */
-async function loadPullSecretOptions(): Promise<void> {
-  if (!state.clusterId || !state.namespace) {
-    pullSecretOptions.value = []
-    return
-  }
-  pullSecretLoading.value = true
-  try {
-    const list = await secretApi.list({
-      tenantId: state.tenantId!,
-      clusterId: state.clusterId,
-      namespace: state.namespace,
-    })
-    pullSecretOptions.value = (list ?? [])
-      .filter((s) => s.purpose === 'PULL')
-      .map((s) => s.name)
-      .sort()
-  } catch {
-    pullSecretOptions.value = []
-  } finally {
-    pullSecretLoading.value = false
-  }
-}
-
 function removeImagePullSecret(i: number): void {
   const next = [...imagePullSecretsList.value]
   next.splice(i, 1)
@@ -584,7 +551,7 @@ function removeImagePullSecret(i: number): void {
 }
 
 const storageIssue = computed(() => editing.value || form.kind !== 'statefulset' ? '' :
-  form.volumeClaimTemplates?.map(t => storageProblem(storageOptions, t.storageClassName)).find(Boolean) || '')
+  form.volumeClaimTemplates?.map(t => storageProblem(resourceOptions, t.storageClassName)).find(Boolean) || '')
 const volumeClaimTemplates = computed<PvcTemplate[] | undefined>({
   get: () => form.volumeClaimTemplates ?? undefined,
   set: (v) => { form.volumeClaimTemplates = v },
@@ -699,12 +666,7 @@ async function loadDetail(): Promise<void> {
 }
 
 onMounted(() => {
-  // 候选依赖上下文（集群 + 命名空间），必须等 load() 完成；ready 早已为真时 watch 不会触发，
-  // 所以这里也要主动拉一次（两处都调是幂等的：失败置空数组，不报错）
-  void (async () => {
-    await load()
-    await loadPullSecretOptions()
-  })()
+  void load()
   refreshNodes()
   if (editing.value && ready.value) void loadDetail()
   mql.addEventListener('change', onBreakpointChange)
@@ -715,7 +677,6 @@ onBeforeUnmount(() => {
 // 上下文晚于挂载才选齐（未持久化上次选择）时补拉详情
 watch(ready, (r) => {
   if (r && editing.value && detailState.value === 'idle') void loadDetail()
-  if (r) void loadPullSecretOptions()
 })
 
 const formVisible = computed(() => !editing.value || detailState.value === 'loaded')
@@ -958,12 +919,12 @@ const contextDesc = computed(() => {
                             allow-create
                             default-first-option
                             clearable
-                            :loading="pullSecretLoading"
+                            :loading="resourceOptions.loading"
                             placeholder="选本命名空间的 dockerconfigjson Secret，或输入名字"
                             style="width: 360px"
                             @update:model-value="(v: string) => updateImagePullSecret(i, v)"
                           >
-                            <el-option v-for="n in pullSecretOptions" :key="n" :label="n" :value="n" />
+                            <el-option v-for="n in resourceOptions.pullSecrets" :key="n" :label="n" :value="n" />
                           </el-select>
                           <el-button link type="danger" @click="removeImagePullSecret(i)">删除</el-button>
                         </div>

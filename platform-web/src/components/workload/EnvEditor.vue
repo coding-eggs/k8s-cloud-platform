@@ -4,7 +4,7 @@ import { ensureModelList } from './modelList'
 import { useResourceOptions } from '@/composables/useResourceOptions'
 import FieldHelp from './FieldHelp.vue'
 
-const { options } = useResourceOptions()
+const { options, envSecretKeys, canListEnvKeys, loadEnvSecretKeys } = useResourceOptions()
 
 type SourceKey = 'value' | 'configMapKeyRef' | 'secretKeyRef' | 'fieldRef'
 
@@ -74,10 +74,17 @@ function remove(i: number): void {
         <span><FieldHelp tip="默认不可选即：不存在该键值 POD 无法启动。可选即：无论键值是否存在都不影响 POD 启动" /></span><el-switch v-model="v.valueFrom.configMapKeyRef.optional" active-text="可选" > </el-switch>
       </template>
       <template v-else-if="v.valueFrom?.secretKeyRef">
-        <el-select v-model="v.valueFrom.secretKeyRef.name" filterable allow-create default-first-option placeholder="Secret 名称" style="width: 160px">
+        <el-select v-model="v.valueFrom.secretKeyRef.name" filterable allow-create default-first-option placeholder="Secret 名称"
+          style="width: 160px" @change="v.valueFrom.secretKeyRef.key = ''">
           <el-option v-for="n in options.keySecrets" :key="n" :label="n" :value="n" />
         </el-select>
-        <el-input v-model="v.valueFrom.secretKeyRef.key" placeholder="键" style="width: 120px" />
+        <el-select v-if="canListEnvKeys(v.valueFrom.secretKeyRef.name)" :key="v.valueFrom.secretKeyRef.name"
+          v-model="v.valueFrom.secretKeyRef.key" filterable allow-create default-first-option
+          placeholder="选择或输入键" no-data-text="暂无可选键，可手动填写" style="width: 180px"
+          @focus="loadEnvSecretKeys(v.valueFrom.secretKeyRef.name)">
+          <el-option v-for="key in envSecretKeys.get(v.valueFrom.secretKeyRef.name)" :key="key" :value="key" :label="key" />
+        </el-select>
+        <el-input v-else v-model="v.valueFrom.secretKeyRef.key" placeholder="键" style="width: 120px" />
         <span><FieldHelp tip="默认不可选即：不存在该资源 POD 无法启动。可选即：无论该资源是否存在都不影响 POD 启动" /></span><el-switch v-model="v.valueFrom.secretKeyRef.optional" active-text="可选" />
       </template>
       <template v-else-if="v.valueFrom?.fieldRef">

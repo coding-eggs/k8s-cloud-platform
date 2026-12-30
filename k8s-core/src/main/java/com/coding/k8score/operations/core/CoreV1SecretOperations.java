@@ -105,9 +105,11 @@ public class CoreV1SecretOperations implements NamespacedOperations<SecretDTO> {
     }
 
     private void checkMutable(Secret target) {
-        var purpose = classify.apply(target);
-        if ("BLOCKED".equals(purpose) || "DEPENDENCY".equals(purpose)
-                || "platform-registry-pull".equals(target.getMetadata().getName())) {
+        String purpose = classify.apply(target);
+        // 通用表单只维护原有的业务类型，允许 Pod 引用不授予凭据管理权限。
+        boolean editable = "GENERAL".equals(purpose) || SecretDTO.PURPOSE_USER_TLS.equals(purpose)
+                || SecretDTO.PURPOSE_USER_PULL.equals(purpose);
+        if (!editable || "platform-registry-pull".equals(target.getMetadata().getName())) {
             throw denied("该凭据受保护，请通过所属服务维护");
         }
     }

@@ -6,7 +6,7 @@ import StringMapEditor from './StringMapEditor.vue'
 import { ensureModelList } from './modelList'
 import { useResourceOptions } from '@/composables/useResourceOptions'
 
-const { options } = useResourceOptions()
+const { options, fileSecretKeys, loadFileSecretKeys } = useResourceOptions()
 
 /** projected 卷的投影来源列表编辑器（仅回显旧的 SA 令牌投射，用户可以删除或切换来源） */
 const model = defineModel<ProjectedSource[] | null>()
@@ -145,7 +145,10 @@ function removeCtbExpr(s: ProjectedSource, j: number): void {
         </div>
         <div class="ktp-list">
           <div v-for="(it, j) in s.secret.items ?? []" :key="j" class="kv-row ktp-row">
-            <el-input v-model="it.key" placeholder="key" style="width: 120px" />
+            <el-select v-model="it.key" filterable allow-create default-first-option placeholder="选择或输入键"
+                       style="width: 160px" @focus="loadFileSecretKeys(s.secret.name ?? '')">
+              <el-option v-for="key in fileSecretKeys.get(s.secret.name ?? '')" :key="key" :label="key" :value="key" />
+            </el-select>
             <el-input v-model="it.path" placeholder="path" style="width: 140px" />
             <el-input-number v-model="it.mode" :min="0" controls-position="right" placeholder="mode（可选）" style="width: 130px" />
             <el-button link type="danger" @click="removeItem(s, 'secret', j)">删除</el-button>

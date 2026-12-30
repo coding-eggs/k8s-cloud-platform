@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.*;
@@ -44,7 +45,8 @@ class BusinessPodPolicyTest {
     private final PlatformAppDependencyMapper dependencies = mock();
     private final PlatformTenantNamespaceMapper allocations = mock();
     private final AppHostPathAccess hostPaths = mock();
-    private final BusinessCredentials policy = new BusinessCredentials(clients, issuers, mock(CertificateAccess.class), instances, dependencies,
+    private final CertificateAccess certificates = mock();
+    private final BusinessCredentials policy = new BusinessCredentials(clients, issuers, certificates, instances, dependencies,
             new ManagedResourceGuard("platform-system"), allocations, JsonMapper.builder().build(), hostPaths);
     private final AppExecutionContext app = new AppExecutionContext("app", "t", "cluster", "ns", "alloc", "uid");
 
@@ -79,12 +81,12 @@ class BusinessPodPolicyTest {
     @Test void checksContainersInitAndEveryProjection() {
         secret("db", "Opaque");
         secret("tls", "kubernetes.io/tls");
-        secret("registry", "kubernetes.io/dockerconfigjson");
+        secret("platform-registry-pull", "kubernetes.io/dockerconfigjson");
         secret("legacy", "kubernetes.io/service-account-token");
         submit("containers: [{name: app, envFrom: [{secretRef: {name: db}}]}]\nvolumes: [{name: files, secret: {secretName: tls}}]");
-        assertThatThrownBy(() -> submit("initContainers: [{name: init, envFrom: [{secretRef: {name: tls}}]}]"))
+        assertThatThrownBy(() -> submit("initContainers: [{name: init, envFrom: [{secretRef: {name: legacy}}]}]"))
                 .hasMessageContaining("initContainers");
-        assertThatThrownBy(() -> submit("containers: [{name: a}, {name: side, env: [{name: P, valueFrom: {secretKeyRef: {name: registry, key: token}}}]}]"))
+        assertThatThrownBy(() -> submit("containers: [{name: a}, {name: side, env: [{name: P, valueFrom: {secretKeyRef: {name: platform-registry-pull, key: token}}}]}]"))
                 .hasMessageContaining("side");
         assertThatThrownBy(() -> submit("volumes: [{name: v, projected: {sources: [{secret: {name: db}}, {secret: {name: legacy}}]}}]"))
                 .hasMessageContaining("projected");
@@ -93,14 +95,155 @@ class BusinessPodPolicyTest {
         assertThatThrownBy(() -> submit("imagePullSecrets: [{name: db}]")).hasMessageContaining("imagePullSecrets");
     }
 
-    @Test void signingKeysCannotBeUsedAsBusinessTlsOrOpaque() {
+    @Test
+    void existingApiKeyCanBeSelectedAndInjectedButIsRecheckedOnRelease() {
+        Secret source = secret("openai-apikey", "bootstrap.kubernetes.io/token");
+        source.setData(Map.of("api-key", "ZHVtbXk="));
+        String yaml = """
+                apiVersion: apps/v1
+                kind: Deployment
+                metadata: {namespace: ns, name: demo}
+                spec:
+                  template:
+                    spec:
+                      containers:
+                      - name: app
+                        env:
+                        - name: OPENAI_API_KEY
+                          valueFrom: {secretKeyRef: {name: openai-apikey, key: api-key}}
+                """;
+        // 列表、预检、发布和独立工作负载均应允许同一业务键，清单只保留引用。
+        assertThat(policy.namespaceScope("cluster", "t").purpose(source)).isEqualTo("REFERENCE");
+        for (boolean preview : List.of(true, false)) {
+            assertThat(BusinessPodPolicy.manifest(yaml, app, client, policy, preview))
+                    .contains("OPENAI_API_KEY", "secretKeyRef", "openai-apikey", "api-key")
+                    .doesNotContain("ZHVtbXk=");
+        }
+        submit("initContainers: [{name: init, env: [{name: API_KEY, valueFrom: {secretKeyRef: {name: openai-apikey, key: api-key}}}]}]");
+        assertThatThrownBy(() -> BusinessPodPolicy.manifest(yaml.replace("key: api-key", "key: missing"), app, client, policy))
+                .hasMessageContaining("缺少键 missing");
+        // 即使仍有原来的业务键，也不能使用后来混入引导凭据的对象。
+        source.setData(Map.of("api-key", "ZHVtbXk=", "token-secret", "ZHVtbXk="));
+        assertThatThrownBy(() -> BusinessPodPolicy.manifest(yaml, app, client, policy))
+                .hasMessageContaining("OPENAI_API_KEY").hasMessageContaining("Opaque").hasMessageNotContaining("ZHVtbXk=");
+    }
+
+    @Test
+    void userSecretsCanBeInjectedAndMountedInTheSamePod() {
+        // 同一 Secret 可用于单键、整组、普通卷和投射卷。只有仓库凭据可额外用于拉取。
+        Map<String, String> types = Map.of(
+                "Opaque", "GENERAL", "kubernetes.io/basic-auth", "GENERAL", "kubernetes.io/ssh-auth", "GENERAL",
+                "example.com/api-key", "REFERENCE", "bootstrap.kubernetes.io/token", "REFERENCE",
+                "kubernetes.io/tls", "USER_TLS", "kubernetes.io/dockerconfigjson", "USER_PULL",
+                "kubernetes.io/dockercfg", "USER_PULL");
+        String spec = """
+                containers: [{name: app, env: [{name: KEY, valueFrom: {secretKeyRef: {name: own, key: token}}}]}]
+                initContainers: [{name: init, envFrom: [{secretRef: {name: own}}]}]
+                volumes:
+                  - {name: files, secret: {secretName: own}}
+                  - {name: bundled, projected: {sources: [{secret: {name: own}}]}}
+                """;
+        for (Map.Entry<String, String> entry : types.entrySet()) {
+            Secret source = secret("own", entry.getKey());
+            source.setData(Map.of("token", "ZHVtbXk="));
+            assertThat(policy.namespaceScope("cluster", "t").purpose(source)).as(entry.getKey()).isEqualTo(entry.getValue());
+            submit(spec);
+            String withPull = spec + "imagePullSecrets: [{name: own}]";
+            if ("USER_PULL".equals(entry.getValue())) {
+                submit(withPull);
+            } else {
+                assertThatThrownBy(() -> submit(withPull)).hasMessageContaining("imagePullSecrets");
+            }
+        }
+    }
+
+    @Test
+    void protectedTypesAndManagedSecretsCannotBeInjectedOrMounted() {
+        // 未知类型只开放自建对象，凭据归属和系统专用类型始终优先。
+        secret("sa", "kubernetes.io/service-account-token");
+        secret("release", "helm.sh/release.v1");
+        secret("managed", "example.com/custom").getMetadata().setLabels(Map.of("platform.coding/managed", "true"));
+        secret("registry", "kubernetes.io/dockerconfigjson").getMetadata().setLabels(Map.of("platform.coding/managed-by", "registry"));
+        secret("tenant-pull", "kubernetes.io/dockerconfigjson").getMetadata()
+                .setLabels(Map.of(KubernetesClientFactory.MANAGED_BY_LABEL, KubernetesClientFactory.MANAGED_BY_VALUE));
+        secret("platform-registry-pull", "kubernetes.io/dockerconfigjson");
+        for (String name : List.of("sa", "release", "managed", "registry", "tenant-pull", "platform-registry-pull")) {
+            assertThatThrownBy(() -> submit("containers: [{name: app, envFrom: [{secretRef: {name: " + name + "}}]}]"))
+                    .hasMessageContaining("envFrom");
+            assertThatThrownBy(() -> submit("volumes: [{name: v, secret: {secretName: " + name + "}}]"))
+                    .hasMessageContaining("volumes");
+        }
+        submit("imagePullSecrets: [{name: registry}, {name: tenant-pull}, {name: platform-registry-pull}]");
+    }
+
+    @Test
+    void issuedCertificatesRemainMountOnlyEvenWithoutPlatformLabels() {
+        // 证书管理器可能只写关联注解，必须核对证书对象，不能误认为用户自建 TLS。
+        KubernetesClient reader = mock();
+        MixedOperation<GenericKubernetesResource, GenericKubernetesResourceList, Resource<GenericKubernetesResource>> resources = mock();
+        NonNamespaceOperation<GenericKubernetesResource, GenericKubernetesResourceList, Resource<GenericKubernetesResource>> scoped = mock();
+        when(certificates.target("cluster", "ns", null))
+                .thenReturn(new CertificateAccess.Scope(reader, "cluster", "ns", "uid", null, null));
+        GenericKubernetesResource certificate = Serialization.unmarshal("""
+                metadata: {name: web, namespace: ns}
+                spec: {secretName: web-tls, isCA: false}
+                """, GenericKubernetesResource.class);
+        GenericKubernetesResourceList listed = new GenericKubernetesResourceList();
+        listed.setItems(List.of(certificate));
+        when(reader.genericKubernetesResources(CertificateManagement.CERT)).thenReturn(resources);
+        when(resources.inNamespace("ns")).thenReturn(scoped);
+        when(scoped.list()).thenReturn(listed);
+        Secret source = secret("web-tls", "kubernetes.io/tls");
+        source.getMetadata().setAnnotations(Map.of("cert-manager.io/certificate-name", "web"));
+        for (String owner : List.of("", "cert-manager")) {
+            if (!owner.isEmpty()) {
+                source.getMetadata().setLabels(Map.of("platform.coding/managed-by", owner));
+            }
+            assertThat(policy.scope("cluster", null).purpose(source)).isEqualTo("TLS");
+            submit("volumes: [{name: cert, secret: {secretName: web-tls}}]");
+            assertThatThrownBy(() -> submit("containers: [{name: app, envFrom: [{secretRef: {name: web-tls}}]}]"))
+                    .hasMessageContaining("envFrom");
+        }
+        source.getMetadata().setAnnotations(Map.of("cert-manager.io/certificate-name", "other"));
+        assertThat(policy.scope("cluster", null).purpose(source)).isEqualTo("BLOCKED");
+    }
+
+    @Test
+    void bootstrapTokensAndManagedObjectsNeverBecomeBusinessKeys() {
+        String type = "bootstrap.kubernetes.io/token";
+        BusinessCredentials.Scope scope = policy.namespaceScope("cluster", "t");
+        Secret source = secret("business-key", type);
+        for (String key : List.of("token-id", "token-secret", "usage-bootstrap-authentication",
+                "usage-bootstrap-signing", "auth-extra-groups")) {
+            source.setData(Map.of(key, "ZHVtbXk=", "business", "ZHVtbXk="));
+            assertThat(scope.purpose(source)).isEqualTo("BLOCKED");
+        }
+        source.setData(Map.of("business", "ZHVtbXk="));
+        assertThat(scope.purpose(new SecretBuilder(source).editMetadata().withNamespace("kube-system")
+                .endMetadata().build())).isEqualTo("BLOCKED");
+        assertThat(scope.purpose(new SecretBuilder(source).editMetadata().withName("bootstrap-token-abcdef")
+                .endMetadata().build())).isEqualTo("BLOCKED");
+        source.getMetadata().setLabels(Map.of("platform.coding/managed-by", "app-dependency-secret"));
+        assertThat(scope.purpose(source)).isEqualTo("BLOCKED");
+        source.getMetadata().setLabels(Map.of("platform.coding/app", "other"));
+        assertThat(policy.scope("cluster", app).purpose(source)).isEqualTo("BLOCKED");
+        source.getMetadata().setLabels(Map.of());
+        source.getMetadata().setOwnerReferences(List.of(new OwnerReferenceBuilder().withKind("Job").build()));
+        assertThat(scope.purpose(source)).isEqualTo("BLOCKED");
+    }
+
+    @Test void signingKeysCannotBeUsedAsBusinessCredentials() {
         when(clients.getAdminClient("cluster")).thenReturn(client);
-        when(issuers.signingKeys(client, "ns")).thenReturn(Set.of("sign", "sign2"));
+        when(issuers.signingKeys(client, "ns")).thenReturn(Set.of("sign", "sign2", "sign3"));
         secret("sign", "kubernetes.io/tls");
         secret("sign2", "Opaque");
-        for (String name : List.of("sign", "sign2"))
+        Secret legacy = secret("sign3", "bootstrap.kubernetes.io/token");
+        legacy.setData(Map.of("api-key", "ZHVtbXk="));
+        assertThat(policy.namespaceScope("cluster", "t").purpose(legacy)).isEqualTo("BLOCKED");
+        for (String name : List.of("sign", "sign2")) {
             assertThatThrownBy(() -> submit("volumes: [{name: v, secret: {secretName: " + name + "}}]"))
                     .isInstanceOf(CloudPlatformException.class);
+        }
     }
 
     @Test void replaySecuresEveryTemplateWithoutLosingOtherFields() {

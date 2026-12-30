@@ -8,12 +8,11 @@ import StringMapEditor from './StringMapEditor.vue'
 import FieldHelp from "@/components/workload/FieldHelp.vue";
 import { ensureModelList } from './modelList'
 import { useResourceOptions } from '@/composables/useResourceOptions'
-import { apiCodes } from '@/apiCodes'
 import { usePermission } from '@/stores/permission'
-import { configMapApi, secretApi } from '@/api'
+import { configMapApi } from '@/api'
 import { useResourceContext } from '@/stores/context'
 
-const { options } = useResourceOptions()
+const { options, fileSecretKeys, loadFileSecretKeys } = useResourceOptions()
 const perm = usePermission()
 const { state } = useResourceContext()
 
@@ -70,10 +69,8 @@ function setGiLimit(v: VolumeDef, n: number | string | null | undefined): void {
   v.emptyDir.sizeLimit = (s === '' || Number.isNaN(Number(s))) ? null : Number(s) * 2 ** 30
 }
 
-/** items.key 下拉：按「命名空间/资源名」缓存各 ConfigMap / Secret 的 key 列表，惰性拉取。
- *  拉取失败置空数组（下拉仍 allow-create 可手填，不破坏已有配置回显） */
+/** ConfigMap 键按空间和资源名缓存，Secret 键由普通卷和投射卷共用的资源选项维护。 */
 const cmKeyCache = reactive<Record<string, string[]>>({})
-const secKeyCache = reactive<Record<string, string[]>>({})
 
 function ctx3(): { tenantId: string; clusterId: string; namespace: string } {
   return { tenantId: state.tenantId!, clusterId: state.clusterId!, namespace: state.namespace! }
@@ -90,32 +87,17 @@ async function loadCmKeys(name: string): Promise<void> {
     cmKeyCache[k] = Object.keys({ ...(cm.data ?? {}), ...(cm.binaryData ?? {}) })
   } catch { cmKeyCache[k] = [] }
 }
-async function loadSecKeys(name: string): Promise<void> {
-  if (!name || name.startsWith('@copy-') || !state.namespace) return
-  const k = resourceKey(name)
-  if (secKeyCache[k] !== undefined) return
-  try {
-    if (!perm.has(apiCodes.secretGet)) return
-    const s = await secretApi.get(name, ctx3())
-    secKeyCache[k] = s.keys ?? []
-  } catch { secKeyCache[k] = [] }
-}
 /** 模板取 key 选项（命名空间未就绪或尚未拉取 → 空数组，下拉仍可手填） */
 function cmKeyOptions(name?: string): string[] {
   if (!name) return []
   return cmKeyCache[resourceKey(name)] ?? []
 }
-function secKeyOptions(name?: string): string[] {
-  if (!name) return []
-  return secKeyCache[resourceKey(name)] ?? []
-}
-/** 回填 / 上下文变化时，为已选中的 configMap/secret 预取 key */
+/** 回填或上下文变化时，为已选中的 ConfigMap 预取键名。 */
 function preloadKeys(v: VolumeDef): void {
   if (v.configMap?.name) void loadCmKeys(v.configMap.name)
-  if (v.secret?.secretName) void loadSecKeys(v.secret.secretName)
 }
 watch(model, (vols) => { for (const v of vols ?? []) preloadKeys(v) }, { immediate: true })
-// 上下文（命名空间）就绪 / 切换后，为已选中的 configMap/secret 补拉 key（挂载时可能尚未就绪）
+// 挂载组件时命名空间可能尚未就绪。
 watch(
   () => [state.tenantId, state.clusterId, state.namespace],
   () => { for (const v of model.value ?? []) preloadKeys(v) },
@@ -265,15 +247,16 @@ function removeItem(v: VolumeDef, t: ItemSourceType, j: number): void {
         <div class="vol-fields">
           <div class="vol-field">
             <span class="vol-label">Secret <FieldHelp :tip="T_SECRET_NAME" /></span>
-            <el-select v-model="v.secret.secretName" filterable allow-create default-first-option placeholder="Secret 名称" style="width: 200px" @change="(n: string) => loadSecKeys(n)">
+            <el-select v-model="v.secret.secretName" filterable allow-create default-first-option placeholder="Secret 名称" style="width: 200px">
               <el-option v-for="n in options.fileSecrets" :key="n" :label="n" :value="n" />
             </el-select>
           </div>
         </div>
         <div class="ktp-list">
           <div v-for="(it, j) in v.secret.items ?? []" :key="j" class="kv-row ktp-row">
-            <el-select v-model="it.key" filterable allow-create default-first-option placeholder="key" style="width: 140px">
-              <el-option v-for="k in secKeyOptions(v.secret.secretName)" :key="k" :label="k" :value="k" />
+            <el-select v-model="it.key" filterable allow-create default-first-option placeholder="选择或输入键"
+                       style="width: 160px" @focus="loadFileSecretKeys(v.secret.secretName)">
+              <el-option v-for="k in fileSecretKeys.get(v.secret.secretName)" :key="k" :label="k" :value="k" />
             </el-select>
             <el-input v-model="it.path" placeholder="path" style="width: 140px" />
             <el-input-number v-model="it.mode" :min="0" controls-position="right" placeholder="mode（可选）" style="width: 130px" />

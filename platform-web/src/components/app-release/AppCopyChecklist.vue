@@ -5,6 +5,7 @@ import { applicationApi, configMapApi, pvcApi, secretApi, storageClassApi } from
 import { apiCodes } from '@/apiCodes'
 import { usePermission } from '@/stores/permission'
 import { canReadOptions, storageClassOptions } from '@/composables/resourceOptionScope'
+import { canUseSecret, copySecretUse } from '@/utils/secretUsage'
 import type { AppCopyItem, AppCopyStatus, ApplicationView } from '@/types'
 import { errMsg } from './releaseUtil'
 import { copyChecklistRows, isCopyDependency } from './applicationCopy'
@@ -73,9 +74,8 @@ async function openBinding(item: AppCopyItem) {
       error.value = storage.storageError || (!names.length ? '目标集群没有可选存储类' : '')
     }
     if ((item.kind === 'SECRET' || item.kind === 'IMAGE_PULL_SECRET') && perm.has(apiCodes.secretList)) {
-      names = (await secretApi.list(ctx)).filter(s => item.kind === 'SECRET'
-        ? s.purpose === 'GENERAL' || s.purpose === 'TLS'
-        : s.purpose === 'PULL').map(s => s.name)
+      const use = copySecretUse(item)
+      names = (await secretApi.list(ctx)).filter(s => canUseSecret(s, use)).map(s => s.name)
     }
     if (generation === request) options.value = names.sort()
   } catch (e) {
