@@ -200,7 +200,8 @@ public class AppTargetGuard {
         }
         HelmResult preview = manifests.preview(client, manifest, ctx.namespace());
         if (!preview.ok()) {
-            throw deny("租户身份发布预检失败：" + preview.output());
+            // 拒绝原因会作为业务消息进入预检结果，不能透传集群返回的资源原文。
+            throw deny(preview.failureMessage("租户身份发布预检失败"));
         }
     }
 

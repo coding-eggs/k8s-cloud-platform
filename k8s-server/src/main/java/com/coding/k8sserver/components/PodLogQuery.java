@@ -6,10 +6,12 @@ import io.fabric8.kubernetes.api.model.Status;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.dsl.BytesLimitTerminateTimeTailPrettyLoggable;
+import io.fabric8.kubernetes.client.dsl.Loggable;
 import io.fabric8.kubernetes.client.dsl.TimeTailPrettyLoggable;
 import org.springframework.util.StringUtils;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.Objects;
 
@@ -62,14 +64,19 @@ public final class PodLogQuery {
     public static void stream(TimeTailPrettyLoggable loggable, String sinceTime, Integer tailLines,
                               Integer sinceSeconds, OutputStream out) throws IOException {
         try {
+            Loggable selected;
             if (StringUtils.hasText(sinceTime)) {
-                loggable.sinceTime(sinceTime).withPrettyOutput().getLogInputStream().transferTo(out);
+                selected = loggable.sinceTime(sinceTime).withPrettyOutput();
             } else if (tailLines != null) {
-                loggable.tailingLines(tailLines).withPrettyOutput().getLogInputStream().transferTo(out);
+                selected = loggable.tailingLines(tailLines).withPrettyOutput();
             } else if (sinceSeconds != null) {
-                loggable.sinceSeconds(sinceSeconds).withPrettyOutput().getLogInputStream().transferTo(out);
+                selected = loggable.sinceSeconds(sinceSeconds).withPrettyOutput();
             } else {
-                loggable.withPrettyOutput().getLogInputStream().transferTo(out);
+                selected = loggable.withPrettyOutput();
+            }
+            // 客户端断开时也关闭本次打开的集群日志流，响应输出流由 Web 容器管理。
+            try (InputStream source = selected.getLogInputStream()) {
+                source.transferTo(out);
             }
         } catch (KubernetesClientException e) {
             // 保持日志接口的业务码，异常原文不进入响应或诊断日志。

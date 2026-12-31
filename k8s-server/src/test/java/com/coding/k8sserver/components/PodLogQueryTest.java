@@ -18,6 +18,9 @@ import org.junit.jupiter.params.provider.CsvSource;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -25,6 +28,9 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -90,6 +96,45 @@ class PodLogQueryTest {
 
         assertThat(PodLogQuery.withPrevious(loggable, false)).isSameAs(loggable);
         verify(loggable, never()).terminated();
+    }
+
+    /** 四个查询分支均由查询方释放上游输入流，响应输出流的关闭权留给 Web 容器。 */
+    @ParameterizedTest
+    @CsvSource({"cursor,20,60", ",20,60", ",,60", ",,"})
+    void closesSourceAfterCopy(String since, Integer lines, Integer seconds) throws IOException {
+        TimeTailPrettyLoggable query = mock(TimeTailPrettyLoggable.class, RETURNS_DEEP_STUBS);
+        InputStream source = spy(new ByteArrayInputStream(new byte[]{42}));
+        ByteArrayOutputStream out = spy(new ByteArrayOutputStream());
+        when(query.sinceTime("cursor").withPrettyOutput().getLogInputStream()).thenReturn(source);
+        when(query.tailingLines(20).withPrettyOutput().getLogInputStream()).thenReturn(source);
+        when(query.sinceSeconds(60).withPrettyOutput().getLogInputStream()).thenReturn(source);
+        when(query.withPrettyOutput().getLogInputStream()).thenReturn(source);
+
+        PodLogQuery.stream(query, since, lines, seconds, out);
+
+        assertThat(out.toByteArray()).containsExactly(42);
+        verify(source).close();
+        verify(out, never()).close();
+    }
+
+    /** 客户端断开后仍须回收上游，关闭失败不能覆盖原来的写失败。 */
+    @Test
+    void disconnectKeepsWriteFailureAndClosesSource() throws IOException {
+        TimeTailPrettyLoggable query = mock(TimeTailPrettyLoggable.class, RETURNS_DEEP_STUBS);
+        InputStream source = spy(new ByteArrayInputStream(new byte[]{42}));
+        when(query.withPrettyOutput().getLogInputStream()).thenReturn(source);
+        IOException disconnected = new IOException("disconnected");
+        IOException closing = new IOException("closing");
+        doThrow(closing).when(source).close();
+        OutputStream out = new OutputStream() {
+            @Override
+            public void write(int value) throws IOException {
+                throw disconnected;
+            }
+        };
+        assertThatThrownBy(() -> PodLogQuery.stream(query, null, null, null, out))
+                .isSameAs(disconnected).hasSuppressedException(closing);
+        verify(source).close();
     }
 
     @Test

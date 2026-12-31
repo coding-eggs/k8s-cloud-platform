@@ -51,7 +51,7 @@
 | `POST /buckets/stats` | read | 批量查桶用量（对象数/字节数）。S3 没有桶大小 API → 列举求和，单桶 5000 对象上限，到顶 `truncated=true`（页面显示「≥」） |
 | `POST /buckets/quota` | manage | 改桶的**容量**上限（`null` = 不限）；**先写 S3 成功再更新台账**，避免页面显示一个没生效的上限 |
 | `POST /buckets/anonymous` | manage | 开/关桶的**匿名读**：往 S3 的 `anonymous` 身份里加/删 `Read:<桶>`，然后滚动网关。只给读、不给列目录；只影响该桶 |
-| `POST /buckets/create` | manage | 桶名 = `t-<租户短码>-<name>`；先校验配额再建 S3 桶；可带 `quotaBytes`（容量上限）——建桶后立刻写进 SeaweedFS，写失败会回滚刚建的空桶 |
+| `POST /buckets/create` | manage | 桶名为 `t-<租户短码>-<name>`。先校验桶数，可传 `quotaBytes` 设置容量上限。[失败时按条件补偿](#建桶失败处理) |
 | `POST /buckets/delete` | manage | 非空桶由 S3 拒绝；成功后排队的凭据一并吊销并软删台账 |
 | `POST /quota/get` · `/quota/set` | read · manage | 租户的**桶数**配额（不是容量）；容量上限是每桶一条 |
 | `POST /credentials/list` | read | 只返回 accessKey |
@@ -66,6 +66,16 @@
 
 对应 k8s-server：`/object-storage/**`（UPSTREAM 边界，桶归属校验在 platform-api）、
 `/object-storage/config/ensure`（组件安装前确保配置 Secret）。
+
+### 建桶失败处理
+
+同一集群和物理桶名前缀下的建桶请求通过[分布式锁](distributed-lock.md#对象存储建桶)串行执行。平台先检查重名和租户桶数，再建桶、按需写入容量上限，最后登记台账。
+
+- 只有执行面明确返回本次新建，平台才通过桶列表记录远端创建时间。取不到时间仍可正常登记，但本次不自动删桶。
+- 台账插入抛错或影响行数不等于 1 时，按集群和物理桶名回读活动记录。记录 ID 和租户均与本次一致时，按已提交返回成功。
+- 设置容量或登记失败时，只有仍持锁、存储地址和创建时间未变、没有活动台账，才尝试删除本次新建的桶。复核不通过时保留桶。清理结果不明时按提示核对远端桶、配额和台账，避免直接重试。
+
+创建时间只能辅助识别同名重建。平台锁无法约束外部直接操作 S3，时间相同的替换以及最后一次核对与删除之间的替换仍可能无法识别。
 
 ## 5. 页面
 

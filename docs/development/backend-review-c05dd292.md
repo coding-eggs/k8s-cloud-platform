@@ -4,7 +4,7 @@
 
 **当前进度**　01–06、08–10 已整改，07 按启动初始化例外保留，11–14 继续暂缓表结构调整。[R01 专项清单](backend-review-r01.md)已处理 R01-01 至 R01-29，其中 [R01-05 与 R01-27 合并为中间件重构专项](backend-review-middleware.md)。[两项 GPU 场景测试](backend-review-r01.md#测试场景)保留原结构，[27 项独立风险](backend-review-r01.md#独立风险)已修复。R02、R03 保留现状，[R04 空 catch](#r04-空-catch-复核)、[R05 审计异常](#r05-审计异常)和 [R06 流水线清理事务](#r06-流水线清理事务)已复核并整改，R07–R09 保留基线统计，[R10 客户端列表查询](#r10-客户端列表查询)已整改。[R11 至 R17](#r11-至-r17-生产代码复审) 已登记，[R11 业务异常消息](backend-review-r11.md)、[R12 异常日志脱敏](backend-review-r12.md)、[R13 客户端删除事务](#r13-oauth-客户端删除事务)、[R14 参数绑定错误提示](#r14-参数绑定错误提示)和 [R15 虚拟线程并发限制](#r15-虚拟线程并发限制)已整改，[R16 后端生产注释](#r16-复杂调用与嵌套调用注释)已复核并补充，R16-F01 至 R16-F04 已单独修复，[R17 集群组件卸载](backend-review-r17.md)已完成 R17-01 至 R17-06，其中 [R17-06](backend-review-r17.md#r17-06-其他组件逐项评估) 分五项接入条件卸载。编号固定，结论和复测结果记入对应讨论清单。优先级表示建议讨论顺序，与手册条款等级分开。不同项可能命中同一位置，不汇总为违规总数。
 
-**本轮进度**　[R18](#r18-新开命名空间的执行期限)、[R19](#r19-响应和业务记录中的技术异常)、[R20-01](#r20-01-轮询中断与空口令)、[R20-02](#r20-02-未完成操作恢复与凭据一致性)、[R21-01](#r21-01-六层嵌套)、[R21-02](#r21-02-五层嵌套)、[R21-03](#r21-03-四层嵌套)、[R21-04](#r21-04-三层嵌套)、[R21-05](#r21-05-组件状态合成)、[R21-F01](#r21-f01-calico-ipam-地址统计)、[R21-F02](#r21-f02-jws-签名与验签的密钥检查)、[R22](#r22-公开方法的参数说明) 和 [R22-F01](#r22-f01-节点驱逐布尔参数顺序) 已完成。R17 的[真实集群验收](backend-review-r17.md#真实集群验收待办)仍待执行，代码复审后单独安排。
+**本轮进度**　[R18](#r18-新开命名空间的执行期限)、[R19](#r19-响应和业务记录中的技术异常)、[R20-01](#r20-01-轮询中断与空口令)、[R20-02](#r20-02-未完成操作恢复与凭据一致性)、[R21-01](#r21-01-六层嵌套)、[R21-02](#r21-02-五层嵌套)、[R21-03](#r21-03-四层嵌套)、[R21-04](#r21-04-三层嵌套)、[R21-05](#r21-05-组件状态合成)、[R21-F01](#r21-f01-calico-ipam-地址统计)、[R21-F02](#r21-f02-jws-签名与验签的密钥检查)、[R22](#r22-公开方法的参数说明) 和 [R22-F01](#r22-f01-节点驱逐布尔参数顺序) 已完成。[R23、R24、R27、R28](#后端复审收尾) 已处理，本次后端复审结束。R17 的[真实集群验收](backend-review-r17.md#真实集群验收待办)仍待执行，代码复审后单独安排。
 
 ## 01–02 请求异常与响应安全
 
@@ -338,7 +338,7 @@ JDK 21 语法树按直接传入 `getMessage()` 的日志调用计数，包含跨
 |---|---|
 | 失败原因落库后可被查询 | [命名空间申请](../../platform-api/src/main/java/com/coding/platformapi/services/NamespaceRequestService.java#L617)、[命名空间分配](../../platform-api/src/main/java/com/coding/platformapi/services/NamespaceAllocationService.java#L433) |
 | 返回操作结果或预检问题 | [告警自检](../../platform-api/src/main/java/com/coding/platformapi/services/AlertService.java#L333)、[应用晋级](../../platform-api/src/main/java/com/coding/platformapi/services/AppPromotionService.java#L278)、[节点驱逐预检](../../k8s-core/src/main/java/com/coding/k8score/operations/core/DrainImpact.java#L130)、[节点驱逐](../../k8s-core/src/main/java/com/coding/k8score/operations/core/CoreV1NodeOperations.java#L318) |
-| 返回实时状态、诊断或日志读取失败原因 | [中间件详情](../../k8s-server/src/main/java/com/coding/k8sserver/middleware/MiddlewareInstanceDetails.java#L97)、[Elasticsearch 健康诊断](../../k8s-server/src/main/java/com/coding/k8sserver/middleware/ElasticsearchMiddlewareAdapter.java#L529)、[Pod 日志读取](../../k8s-server/src/main/java/com/coding/k8sserver/components/PodLogQuery.java#L81) |
+| 返回实时状态、诊断或日志读取失败原因 | [中间件详情](../../k8s-server/src/main/java/com/coding/k8sserver/middleware/MiddlewareInstanceDetails.java#L97)、[Elasticsearch 健康诊断](../../k8s-server/src/main/java/com/coding/k8sserver/middleware/ElasticsearchMiddlewareAdapter.java#L529)、[Pod 日志读取](../../k8s-server/src/main/java/com/coding/k8sserver/components/PodLogQuery.java#L88) |
 
 **处理范围**
 
@@ -550,6 +550,21 @@ R20 完成后用 JDK 21 语法树复核 7 个后端模块的 1,529 个生产 Jav
 **回归验证**　[执行面 HTTP 测试](../../k8s-server/src/test/java/com/coding/k8sserver/controllers/cluster/NodeDrainControllerTest.java#L47)使用 MockMvc 和本地模拟 Kubernetes API，覆盖四种开关组合、缺省值、显式空值、预览无写入、跳过条件、普通限流、驱逐和删除的身份前置条件，以及集群校验失败时不访问节点。先在原实现运行 11 个新增用例和 10 个已有用例，重构后按相同业务断言复测，21 项全部通过。
 
 在临时副本中互换两个请求字段的映射后，4 个只启用一项的用例均按预期失败，覆盖另一项为 `false` 或 `null` 的情况。正常映射下 11 个新增用例全部通过。根目录执行 `mvn -o -fae test`，7 个模块共 6,444 项通过，失败、错误、跳过均为 0。未在真实集群执行驱逐。
+
+## 后端复审收尾
+
+本轮只处理 R23、R24、R27、R28。先补回归测试，R24、R27、R28 均在原实现复现后修复。数据库结构 11–14 和 R17 真实集群验收仍按原安排单独处理。
+
+| 编号 | 原实现的可观察结果 | 处理和边界 |
+|---|---|---|
+| R23 | 租户发布预检和中间件 Operator 安装失败时，命令输出可能随异常返回 | [发布预检](../../k8s-server/src/main/java/com/coding/k8sserver/app/AppTargetGuard.java#L204)和[Operator 安装](../../k8s-server/src/main/java/com/coding/k8sserver/middleware/MiddlewareOperatorInstaller.java#L122)统一使用 `HelmResult.failureMessage`。保留原业务码、阶段和平台生成的提示，普通失败只补充正数退出码。更新了原来要求返回原文的测试 |
+| R24 | 同一实例并发登记或改密会覆盖其他账号，清理最后一个账号可能误删新登记的凭据 | [共享 Secret 写入](../../k8s-server/src/main/java/com/coding/k8sserver/middleware/UsersSecret.java#L123)首次只创建，更新和删除带资源版本。仅遇到 409 时重读合并，含首次最多 3 次。已有资源 UID 变化、正在删除或目标口令、角色变化时停止。保留其他账号及元数据，不重放产品操作，Kafka 仍自行登记 |
+| R27 | 两个请求可同时占用最后一个建桶名额，失败补偿可能删掉另一请求已登记的桶，登记失败也可能遗留新桶 | [建桶入口](../../platform-api/src/main/java/com/coding/platformapi/services/ObjectStorageService.java#L104)按集群和物理桶名前缀串行处理。[登记异常](../../platform-api/src/main/java/com/coding/platformapi/services/ObjectStorageService.java#L222)时回读本次记录，已提交则返回成功。仅在确认本次新建、地址和创建时间未变、无活动台账且仍持锁时尝试[补偿](object-storage.md#建桶失败处理) |
+| R28 | 读取结束或客户端断开时，执行面未主动关闭集群日志输入流 | [日志转发](../../k8s-server/src/main/java/com/coding/k8sserver/components/PodLogQuery.java#L64)在退出时关闭输入流，响应流仍由容器管理。保留四种查询方式的优先级和 previous 语义，写出与关闭同时失败时保留写出异常 |
+
+**回归验证**　新增 36 项用例，覆盖 R23 的 4 项、R24 的 10 项、R27 的 17 项及 R28 的 5 项。首轮在原实现运行的 138 项中，27 项断言失败、2 项报错。修复并补充边界用例后，根目录执行 `mvn -o -fae test`，7 个模块共 6,480 项全部通过，失败、错误、跳过均为 0。
+
+**并发验证**　用两个独立的 Redisson 客户端连接本地同一 Redis，配合 H2、生产 Mapper XML 和模拟 S3，分别运行 20 轮最后一个名额争用和 20 轮补偿期间同名重试，全部通过。这 40 轮独立于 Maven 用例。未连接真实 Kubernetes 或 SeaweedFS。
 
 ## 覆盖范围和回归结果
 

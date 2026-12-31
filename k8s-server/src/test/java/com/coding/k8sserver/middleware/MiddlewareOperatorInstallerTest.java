@@ -1,5 +1,7 @@
 package com.coding.k8sserver.middleware;
 
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.middleware.MiddlewareOperatorResources;
 import com.coding.common.models.middleware.MiddlewareOperatorStatusDTO;
 import com.coding.k8score.factory.KubernetesClientFactory;
@@ -69,6 +71,25 @@ class MiddlewareOperatorInstallerTest {
         }
         assertThat(partial).doesNotExist();
         Mockito.verifyNoInteractions(helm);
+    }
+
+    /** 即使输出很短，也只返回可信的处理结果或退出码，不透出 Helm 输出。 */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @ExtendWith(OutputCaptureExtension.class)
+    void failedInstallExposesOnlyApprovedHints(boolean recovered, @TempDir Path chart, CapturedOutput output) {
+        when(charts.chartDir(eq("middleware"), eq("redis"), any())).thenReturn(chart);
+        when(clients.adminKubeconfig("c1")).thenReturn("kc");
+        when(helm.apply(eq("kc"), eq(chart), any(), any(), any(), any(HelmRunner.InstallOptions.class)))
+                .thenReturn(new HelmResult(false, 1, "private-operator-output", recovered ? "已恢复上一版本" : null));
+
+        assertThatThrownBy(() -> installer.installHelm("c1", "redis"))
+                .isInstanceOfSatisfying(CloudPlatformException.class, error -> {
+                    assertThat(error.getCode()).isEqualTo(EnumResponseType.ERROR.getCode());
+                    assertThat(error.getMsg()).isEqualTo(recovered ? "Operator 安装失败：已恢复上一版本"
+                            : "Operator 安装失败（退出码 1）");
+                });
+        assertThat(output.getAll()).doesNotContain("private-operator-output");
     }
 
     @Test
@@ -361,15 +382,16 @@ class MiddlewareOperatorInstallerTest {
     }
 
     @Test
-    void failedHelmSurfacesTheOutput() throws Exception {
-        Path chart = Files.createTempDirectory("chart");
+    void failedHelmReportsTheStageAndExitCode(@TempDir Path chart) {
         when(charts.chartDir(any(), any(), any())).thenReturn(chart);
         when(clients.adminKubeconfig("c1")).thenReturn("kc");
         when(helm.apply(any(), any(), any(), any(), any(), any(HelmRunner.InstallOptions.class)))
                 .thenReturn(new HelmResult(false, 1, "Error: chart requires kubeVersion"));
 
         assertThatThrownBy(() -> installer.install("c1", "redis"))
-                .hasMessageContaining("chart requires kubeVersion");
+                .isInstanceOf(CloudPlatformException.class)
+                .hasMessage("Operator 安装失败（退出码 1）")
+                .hasMessageNotContaining("chart requires kubeVersion");
     }
 
     // ---------- 镜像来源（2026-10-28） ----------

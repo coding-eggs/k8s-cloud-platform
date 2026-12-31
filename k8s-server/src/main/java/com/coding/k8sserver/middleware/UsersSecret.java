@@ -1,13 +1,20 @@
 package com.coding.k8sserver.middleware;
 
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.api.model.SecretBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientException;
+import org.springframework.util.StringUtils;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
+import java.util.function.UnaryOperator;
 
 /**
  * 平台建的账号存在哪：Secret {@code <实例名>-users}。
@@ -19,6 +26,7 @@ import java.util.Map;
  * "平台建的账号 = 这个 Secret 里有 key"的识别规则会把内置账号也算进去。
  */
 final class UsersSecret {
+    private static final int MAX_ATTEMPTS = 3;
 
     /** 角色键前缀：口令读取要跳过它们 */
     static final String ROLE_PREFIX = "role.";
@@ -93,49 +101,90 @@ final class UsersSecret {
         return client.secrets().inNamespace(namespace).withName(name(instanceName)).get();
     }
 
-    /** 写入/覆盖一个账号（口令 + 角色），保留其它账号。 */
+    /** 首个账号只允许新建，其他请求已先登记时须用它们写入的版本合并。 */
     static void put(KubernetesClient client, String namespace, String instanceName,
                     String username, String password, String role) {
-        Secret current = read(client, namespace, instanceName);
-        // 在刚读到的凭据数据上合并当前账号的口令和角色，再整体写回实例 Secret。
-        write(client, namespace, instanceName,
-                merge(current == null ? Map.of() : current.getData(), username, password, role));
+        Secret original = read(client, namespace, instanceName);
+        mutate(client, namespace, instanceName, original, username, data -> merge(data, username, password, role));
     }
 
-    /** 只更新口令（角色不动）。 */
-    static void putPassword(KubernetesClient client, String namespace, String instanceName,
+    /** 沿用确认过平台登记的快照，避免检查后再次读取时把已经移除的账号补回去。 */
+    static void putPassword(KubernetesClient client, String namespace, String instanceName, Secret original,
                             String username, String password) {
-        Secret current = read(client, namespace, instanceName);
-        // 仅替换指定账号的口令字段，保留原角色和其他账号的数据。
-        write(client, namespace, instanceName,
-                mergePassword(current == null ? Map.of() : current.getData(), username, password));
+        mutate(client, namespace, instanceName, original, username, data -> mergePassword(data, username, password));
     }
 
-    /** 未找到 Secret 时直接返回，移除账号后没有剩余条目时删除整个 Secret。 */
-    static void remove(KubernetesClient client, String namespace, String instanceName, String username) {
-        Secret secret = read(client, namespace, instanceName);
-        if (secret == null) {
-            return;
-        }
-        Map<String, String> left = without(secret.getData(), username);
-        if (left.isEmpty()) {
-            client.secrets().inNamespace(namespace).withName(name(instanceName)).delete();
-            return;
-        }
-        write(client, namespace, instanceName, left);
+    /** 从删除产品账号前的登记版本开始清理。并发新增其他账号时不能直接删除整个 Secret。 */
+    static void remove(KubernetesClient client, String namespace, String instanceName, Secret original, String username) {
+        mutate(client, namespace, instanceName, original, username, data -> without(data, username));
     }
 
-    private static void write(KubernetesClient client, String namespace, String instanceName,
+    /** 仅重试凭据的版本冲突，不重复调用中间件。其他账号的并发写入由新快照带回。 */
+    private static void mutate(KubernetesClient client, String namespace, String instanceName, Secret original,
+                               String username, UnaryOperator<Map<String, String>> change) {
+        Secret current = original;
+        for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+            // 同名替换、正在删除或目标账号已变化时，原请求不能继续写入。
+            checkSnapshot(original, current, username);
+            Map<String, String> updated = change.apply(data(current));
+            try {
+                write(client, namespace, instanceName, current, updated);
+                return;
+            } catch (KubernetesClientException failure) {
+                // 只有明确的冲突可重新合并，连接中断等结果不明时不重复提交。
+                current = rereadAfterConflict(client, namespace, instanceName, attempt, failure);
+            }
+        }
+    }
+
+    private static Secret rereadAfterConflict(KubernetesClient client, String namespace, String instanceName,
+                                              int attempt, KubernetesClientException failure) {
+        if (failure.getCode() != 409) {
+            // 保留原调用方对权限拒绝、连接失败和结果不明的分类。
+            throw failure;
+        }
+        if (attempt >= MAX_ATTEMPTS) {
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR, "平台凭据同步未确认，请核对账号状态", failure);
+        }
+        return read(client, namespace, instanceName);
+    }
+
+    private static Map<String, String> data(Secret secret) {
+        return secret == null || secret.getData() == null ? Map.of() : secret.getData();
+    }
+
+    /** 更新依赖版本，重试还须确认资源 UID、目标口令和角色仍与首次读取一致。 */
+    private static void checkSnapshot(Secret original, Secret current, String username) {
+        if (current == null && original == null) {
+            return;
+        }
+        if (current == null || current.getMetadata() == null || current.getMetadata().getDeletionTimestamp() != null
+                || !StringUtils.hasText(current.getMetadata().getResourceVersion())
+                || !StringUtils.hasText(current.getMetadata().getUid())
+                || (original != null && !current.getMetadata().getUid().equals(original.getMetadata().getUid()))
+                || !Objects.equals(data(current).get(username), data(original).get(username))
+                || !Objects.equals(data(current).get(ROLE_PREFIX + username), data(original).get(ROLE_PREFIX + username))) {
+            throw new CloudPlatformException(EnumResponseType.ERROR, "平台凭据或账号已变化，请核对后再操作");
+        }
+    }
+
+    private static void write(KubernetesClient client, String namespace, String instanceName, Secret current,
                               Map<String, String> data) {
-        Secret secret = new SecretBuilder()
-                .withNewMetadata()
-                .withName(name(instanceName))
-                .withNamespace(namespace)
-                .addToLabels("platform.coding/managed-by", "middleware")
-                .endMetadata()
-                .withData(data)
-                .build();
-        client.secrets().inNamespace(namespace).resource(secret).createOrReplace();
+        if (current == null) {
+            Secret created = new SecretBuilder().withNewMetadata().withName(name(instanceName))
+                    .withNamespace(namespace).addToLabels("platform.coding/managed-by", "middleware")
+                    .endMetadata().withData(data).build();
+            client.secrets().inNamespace(namespace).resource(created).create();
+            return;
+        }
+        if (data.isEmpty()) {
+            // 删除最后一项也必须带版本条件，防止误删读取后刚登记的其他账号。
+            client.secrets().inNamespace(namespace).resource(current).lockResourceVersion().delete();
+            return;
+        }
+        // 以集群返回的资源为底稿，保留标签、标注和其他账号的登记信息。
+        Secret next = new SecretBuilder(current).withData(data).build();
+        client.secrets().inNamespace(namespace).resource(next).lockResourceVersion().update();
     }
 
     private static String encode(String plain) {

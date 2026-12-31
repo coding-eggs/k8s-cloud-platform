@@ -118,8 +118,8 @@ public class MiddlewareOperatorInstaller {
                     new HelmRunner.InstallOptions(false, false,
                             Map.of("platform.coding/managed-by", "middleware-operator")));
             if (!r.ok()) {
-                throw new CloudPlatformException(EnumResponseType.ERROR,
-                        "Operator 安装失败：" + tail(r.output()));
+                // Helm 输出可能包含清单和内部地址，只返回平台确认的处理结果或退出码。
+                throw new CloudPlatformException(EnumResponseType.ERROR, r.failureMessage("Operator 安装失败"));
             }
         } finally {
             HelmValuesFile.delete(values);
@@ -405,14 +405,6 @@ public class MiddlewareOperatorInstaller {
         }
         workloads.add(new Workload(kind, name));
         return true;
-    }
-
-    private static String tail(String output) {
-        if (output == null) {
-            return "";
-        }
-        String s = output.strip();
-        return s.length() <= 800 ? s : s.substring(s.length() - 800);
     }
 
     /**

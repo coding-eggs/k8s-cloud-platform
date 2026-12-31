@@ -35,9 +35,9 @@
 
 | 位置 | 基线行为 | 整改结果 |
 |---|---|---|
-| [ObjectStorageService:158](../../platform-api/src/main/java/com/coding/platformapi/services/ObjectStorageService.java#L158) | 建桶后设置容量上限失败，补偿删桶抛错后仍提示“已回滚本次建桶”。失败分支未执行后续台账插入 | 仅清理有明确新建回执且复核通过的桶。未确认清理时提示核对桶和配额状态，保留失败码，不写入成功台账 |
+| [ObjectStorageService:215](../../platform-api/src/main/java/com/coding/platformapi/services/ObjectStorageService.java#L215) | 建桶后设置容量上限失败，补偿删桶抛错后仍提示“已回滚本次建桶”。失败分支未执行后续台账插入 | 仅清理有明确新建回执且复核通过的桶。未确认清理时提示核对桶和配额状态，保留失败码，不写入成功台账 |
 | [InstallSecrets:48](../../k8s-server/src/main/java/com/coding/k8sserver/components/install/InstallSecrets.java#L48)、[OtelLifecycle:121](../../k8s-server/src/main/java/com/coding/k8sserver/components/install/OtelLifecycle.java#L121) | 凭据已写入，后续工作负载或 Collector 滚动更新抛错。[逐个更新消费方](../../k8s-server/src/main/java/com/coding/k8sserver/components/SecretConsumers.java#L105)可能只完成一部分 | 说明 Secret 已更新、滚动更新未完成，请核对消费方。省略底层异常，不断言所有 Pod 都使用旧值 |
-| [MiddlewareUserService:72](../../k8s-server/src/main/java/com/coding/k8sserver/middleware/MiddlewareUserService.java#L72)、[MiddlewareUserService:96](../../k8s-server/src/main/java/com/coding/k8sserver/middleware/MiddlewareUserService.java#L96) | 创建账号或修改口令已执行，随后同步 Secret 失败 | 保留“账号已创建”或“口令已生效”，提示核对凭据同步状态。省略原异常，不重复创建、不回滚已完成的账号操作 |
+| [MiddlewareUserService:77](../../k8s-server/src/main/java/com/coding/k8sserver/middleware/MiddlewareUserService.java#L77)、[MiddlewareUserService:111](../../k8s-server/src/main/java/com/coding/k8sserver/middleware/MiddlewareUserService.java#L111) | 创建账号或修改口令已执行，随后同步 Secret 失败 | 保留“账号已创建”或“口令已生效”，提示核对凭据同步状态。省略原异常，不重复创建、不回滚已完成的账号操作 |
 | [ClusterService:144](../../platform-api/src/main/java/com/coding/platformapi/services/ClusterService.java#L144) | 已插入集群记录，开通失败时先写 `ERROR`。已知业务异常原样抛出，其余异常拼入提示 | 保留 `ERROR` 状态和已知业务异常。其他故障提示集群已登记、开通失败，核对状态后重新开通 |
 
 ### 命令与数据库
@@ -87,17 +87,17 @@
 
 这些分支单独核对，不计入上表的 45 处。
 
-- **改密后的凭据核对**　[用户改密](../../k8s-server/src/main/java/com/coding/k8sserver/middleware/MiddlewareUserService.java#L86)成功后，[读取账号 Secret](../../k8s-server/src/main/java/com/coding/k8sserver/middleware/UsersSecret.java#L92)与后续更新一起处理。任一步骤失败均提示口令已生效、凭据同步状态待确认。内置账号按原逻辑不新增平台账号条目。
+- **改密后的凭据核对**　[用户改密](../../k8s-server/src/main/java/com/coding/k8sserver/middleware/MiddlewareUserService.java#L96)成功后，[读取账号 Secret](../../k8s-server/src/main/java/com/coding/k8sserver/middleware/UsersSecret.java#L100)与后续更新一起处理。任一步骤失败均提示口令已生效、凭据同步状态待确认。内置账号按原逻辑不新增平台账号条目。
 - **上游拒绝和错误体**　[Elasticsearch](../../k8s-server/src/main/java/com/coding/k8sserver/middleware/ElasticsearchRest.java#L176)、[Milvus 改密](../../k8s-server/src/main/java/com/coding/k8sserver/middleware/MilvusPasswordClient.java#L90)、[Milvus 请求](../../k8s-server/src/main/java/com/coding/k8sserver/middleware/MilvusRest.java#L76)、[RabbitMQ](../../k8s-server/src/main/java/com/coding/k8sserver/middleware/RabbitmqUserAdapter.java#L242)、[Tempo](../../platform-api/src/main/java/com/coding/platformapi/trace/TempoTraceClient.java#L309)、[Prometheus](../../platform-api/src/main/java/com/coding/platformapi/metrics/PromDiscoveryClient.java#L52) 和 [Thanos](../../platform-api/src/main/java/com/coding/platformapi/metrics/ThanosQueryClient.java#L173) 仅保留可确认的操作、状态、产品错误码或查询位置，省略地址、响应片段及查询表达式。
 - **执行面和存储**　[Kubernetes 拒绝](../../k8s-core/src/main/java/com/coding/k8score/util/KubernetesRejection.java#L23)仅用原始消息判断拒绝类型。明确的 RBAC 拒绝仍返回专用业务码，保留配额、准入策略和端口冲突等不同原因。[S3 错误转换](../../k8s-server/src/main/java/com/coding/k8sserver/services/SeaweedS3Service.java#L514)只映射已知错误码，例如桶非空、对象不存在或访问被拒。
 - **命令和同步结果**　[拉取 Chart](../../k8s-server/src/main/java/com/coding/k8sserver/chart/ChartFetcher.java#L84)和[写入应用清单](../../k8s-server/src/main/java/com/coding/k8sserver/app/AppApplyService.java#L120)的失败提示不包含原始执行输出。Helm 仍在内部使用命令结果判断恢复和回滚。[Harbor 机器人探测](../../platform-api/src/main/java/com/coding/platformapi/registry/HarborAdminClient.java#L263)失败时[同步结果与项目记录](../../platform-api/src/main/java/com/coding/platformapi/services/HarborRegistryService.java#L454)不保存原始响应。API 已移除对执行面错误的[响应预览](../../platform-api/src/main/java/com/coding/platformapi/k8s/K8sServerGateway.java#L252)，解析失败仅记录状态、已读字节数及安全诊断。相关生产日志已在 [R12](backend-review-r12.md) 单独复核。
 
 ## 单独讨论的业务风险
 
-1. **建桶补偿误删已有桶，已复现并修复。** 旧逻辑下，台账无记录且配额写入失败时，幂等成功也会触发删桶。[执行面建桶](../../k8s-server/src/main/java/com/coding/k8sserver/services/SeaweedS3Service.java#L169)现在仅在 `makeBucket` 明确成功时返回 `true`。已有桶及并发同名冲突仍按幂等成功返回 `false`。[客户端](../../platform-api/src/main/java/com/coding/platformapi/k8s/K8sObjectStorageClient.java#L95)只接受 JSON 布尔值 `true` 作为新建依据，旧响应空值、字符串和数字均不触发补偿。[API 建桶入口](../../platform-api/src/main/java/com/coding/platformapi/services/ObjectStorageService.java#L122)只在有新建回执、地址未变、台账无活动记录时调用[删除入口](../../k8s-server/src/main/java/com/coding/k8sserver/services/SeaweedS3Service.java#L191)。删除成功或已不存在才提示完成回滚，无法确认时提示先核对桶和配额，不重复下发。
+1. **建桶补偿误删已有桶，已复现并修复。** 旧逻辑下，台账无记录且配额写入失败时，幂等成功也会触发删桶。[执行面建桶](../../k8s-server/src/main/java/com/coding/k8sserver/services/SeaweedS3Service.java#L173)现在仅在 `makeBucket` 明确成功时返回 `true`。已有桶及并发同名冲突仍按幂等成功返回 `false`。[客户端](../../platform-api/src/main/java/com/coding/platformapi/k8s/K8sObjectStorageClient.java#L99)只接受 JSON 布尔值 `true` 作为新建依据，旧响应空值、字符串和数字均不触发补偿。[API 建桶入口](../../platform-api/src/main/java/com/coding/platformapi/services/ObjectStorageService.java#L151)只在有新建回执、持锁、地址及创建时间未变、台账无活动记录时调用[删除入口](../../k8s-server/src/main/java/com/coding/k8sserver/services/SeaweedS3Service.java#L195)。删除成功或已不存在才提示完成回滚，无法确认时提示先核对桶和配额，不重复下发。
 2. **释放命名锁覆盖业务失败，已复现并修复。** 回调和释放同时失败时保留原业务异常及业务码，单独记录释放异常的安全诊断。回调已完成后释放或关闭连接失败时，提示核对同步结果。[命名锁](../../platform-api/src/main/java/com/coding/platformapi/services/MysqlIngressNamespaceLock.java#L58)沿用同一连接、原锁名和 30 秒等待时间，[分配事务](../../platform-api/src/main/java/com/coding/platformapi/services/IngressListenerSync.java#L73)仍在原回调中执行。未新增业务重试。
 
-**部署边界**　内部[建桶接口](../../k8s-server/src/main/java/com/coding/k8sserver/controllers/cluster/ObjectStorageController.java#L155) `/object-storage/buckets/create` 的成功响应 `data` 从空值变为布尔值，平台对外建桶结果不变。新 API 读取旧执行面空回执时跳过自动清理，可能需要人工核对。旧 API 不检查回执，升级时建议先更新 API。存储操作和平台台账没有跨系统原子性，最后一次核对与删除之间的外部同名替换仍需单独防范。
+**部署边界**　内部[建桶接口](../../k8s-server/src/main/java/com/coding/k8sserver/controllers/cluster/ObjectStorageController.java#L155) `/object-storage/buckets/create` 的成功响应 `data` 从空值变为布尔值，平台对外建桶结果不变。新 API 读取旧执行面空回执时跳过自动清理，可能需要人工核对。旧 API 不检查回执，升级时建议先更新 API。[R27](backend-review-c05dd292.md#后端复审收尾) 补充平台建桶串行和创建时间复核。存储操作和平台台账没有跨系统原子性，最后一次核对与删除之间的外部同名替换仍需单独防范。
 
 ## 回归与验证
 

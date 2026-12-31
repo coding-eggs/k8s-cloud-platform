@@ -5,6 +5,9 @@ import com.coding.common.exception.FailureDiagnostics;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.lock.DistributedLockException;
+import com.coding.common.lock.DistributedLockExecutor;
+import com.coding.common.lock.DistributedLockExecutor.HeldLock;
 import com.coding.common.models.objectstorage.ObjectBucketDTO;
 import com.coding.common.models.objectstorage.ObjectBucketStatDTO;
 import com.coding.common.models.objectstorage.ObjectCredentialDTO;
@@ -38,6 +41,7 @@ import org.springframework.stereotype.Service;
 
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
@@ -77,6 +81,7 @@ public class ObjectStorageService {
     private final ClusterService clusterService;
     /** 默认上限 / 下载上限（见 application.yaml 的 platform.object-storage） */
     private final ObjectStorageProperties properties;
+    private final DistributedLockExecutor locks;
 
     // ==================== 桶 ====================
 
@@ -89,7 +94,13 @@ public class ObjectStorageService {
         return rows.stream().map(b -> toView(b, credentials.selectActiveByBucket(b.getId()).size())).toList();
     }
 
-    /** 创建指定范围内的存储桶。 */
+    /**
+     * 在同一集群的租户额度锁内完成建桶、配额设置和登记。
+     *
+     * @param req 集群、归属租户、逻辑桶名及可选的容量上限
+     * @param operator 发起建桶的操作人
+     * @return 已确认登记的存储桶
+     */
     public ObjectStorageBucketView createBucket(ObjectStorageCreateBucket req, String operator) {
         requireCluster(req.getClusterId());
         if (isBlank(req.getTenantId())) {
@@ -101,6 +112,23 @@ public class ObjectStorageService {
                     "桶名只能用 3~30 位小写字母/数字/连字符，且以字母或数字开头结尾");
         }
         String bucket = bucketName(req.getTenantId(), name);
+        // 物理桶名前缀固定长度。同租户共享额度，同集群内前缀相同的桶也不会并行接管。
+        String lockKey = "object-bucket:" + req.getClusterId() + ":" + bucketName(req.getTenantId(), "");
+        try (HeldLock ignored = locks.acquire(lockKey, Duration.ofSeconds(30))) {
+            // 取得锁后重读重名和额度，直到登记或补偿结束才放行下一次申请。
+            return createUnderLock(req, operator, name, bucket, lockKey);
+        } catch (DistributedLockException failure) {
+            String message = switch (failure.reason()) {
+                case BUSY -> "当前租户正在建桶，请稍后重试";
+                case INTERRUPTED -> "等待建桶时被中断";
+                case LOST -> "建桶锁已失效，请核对存储桶和台账";
+            };
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR, message, failure);
+        }
+    }
+
+    private ObjectStorageBucketView createUnderLock(ObjectStorageCreateBucket req, String operator, String name,
+                                                     String bucket, String lockKey) {
         if (buckets.selectActiveByBucket(req.getClusterId(), bucket) != null) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "桶已存在：" + bucket);
         }
@@ -118,11 +146,15 @@ public class ObjectStorageService {
 
         String clusterId = req.getClusterId();
         String creationEndpoint = endpoint(clusterId);
+        requireBucketLock(lockKey);
         // 幂等成功可能只是复用了现有桶，只有本次新建的桶才允许在配额失败时清理。
         boolean created = s3.createBucket(clusterId, creationEndpoint, bucket);
+        // 复用旧桶或缺少明确的新建回执时，不获取自动删除所需的创建时间。
+        String createdAt = created ? creationTime(clusterId, creationEndpoint, bucket) : null;
+        BucketCreation creation = new BucketCreation(clusterId, creationEndpoint, bucket, createdAt, lockKey);
         if (req.getQuotaBytes() != null) {
             // 确认同一存储地址上的配额写入成功，再登记平台台账。
-            setInitialQuota(req, creationEndpoint, bucket, created);
+            setInitialQuota(creation, req.getQuotaBytes());
         }
 
         PlatformObjectBucket row = new PlatformObjectBucket();
@@ -137,43 +169,108 @@ public class ObjectStorageService {
         row.setUpdatedAt(new Date());
         row.setQuotaBytes(req.getQuotaBytes());
         row.setAnonymousRead(false);
-        buckets.insert(row);
+        // 登记失败先核查是否已提交，再决定能否回收本次新建的桶。
+        registerBucket(row, creation);
         log.info("对象存储：租户 {} 在集群 {} 建桶 {}（操作者 {}）",
                 req.getTenantId(), req.getClusterId(), bucket, operator);
         return toView(row, 0);
     }
 
-    /** 延续每次写入前的存储可用性检查，并避免向切换后的同名桶写入配额。 */
-    private void setInitialQuota(ObjectStorageCreateBucket req, String creationEndpoint, String bucket, boolean created) {
-        String clusterId = req.getClusterId();
+    /**
+     * 单次建桶所用的地址和补偿依据，不跨请求共享。
+     *
+     * @param clusterId 目标集群
+     * @param endpoint 本次建桶使用的存储地址
+     * @param bucket 带租户前缀的物理桶名
+     * @param createdAt 仅本次明确新建且读到创建时间时有值，缺失时不自动删桶
+     * @param lockKey 本次建桶需持有的额度锁
+     */
+    private record BucketCreation(String clusterId, String endpoint, String bucket, String createdAt, String lockKey) {
+    }
+
+    /** S3 创建回执只能证明当时新建成功。额外记录远端时间用于识别同名重建，无法读取时仍允许正常登记。 */
+    private String creationTime(String clusterId, String endpoint, String bucket) {
         try {
-            if (creationEndpoint.equals(endpoint(clusterId))) {
-                s3.setBucketQuota(clusterId, creationEndpoint, bucket, req.getQuotaBytes());
+            return s3.listBuckets(clusterId, endpoint).stream()
+                    .filter(item -> bucket.equals(item.getName()))
+                    .map(ObjectBucketDTO::getCreationDate)
+                    .filter(date -> !isBlank(date)).findFirst().orElse(null);
+        } catch (RuntimeException failure) {
+            log.warn("无法确认新建桶的创建时间，停用本次自动补偿", FailureDiagnostics.diagnostic(failure));
+            return null;
+        }
+    }
+
+    /** 容量写入沿用建桶使用的地址，切换后不得对另一存储系统中的同名桶写入或补偿。 */
+    private void setInitialQuota(BucketCreation creation, long quotaBytes) {
+        try {
+            if (creation.endpoint().equals(endpoint(creation.clusterId()))) {
+                // 等待存储可用性检查时可能丢锁，下发前须再次核对。
+                requireBucketLock(creation.lockKey());
+                s3.setBucketQuota(creation.clusterId(), creation.endpoint(), creation.bucket(), quotaBytes);
                 return;
             }
         } catch (RuntimeException failure) {
-            // 清理失败或无法确认归属时，不能提示已回滚或引导用户直接重试。
-            boolean removed = created && rollbackNewBucket(clusterId, creationEndpoint, bucket);
+            boolean removed = rollbackNewBucket(creation);
             String message = removed ? "容量上限设置失败，已回滚本次建桶" : "容量上限设置失败，请先核对存储桶和配额状态";
             throw FailureDiagnostics.technical(EnumResponseType.ERROR, message, failure);
         }
-        // 地址已切换时不再尝试清理，避免在另一个存储系统中操作同名桶。
         throw new CloudPlatformException(EnumResponseType.ERROR, "对象存储地址已变化，请核对存储桶和配额状态");
     }
 
-    /** 仅对仍指向同一地址、尚未登记的桶尝试一次删除。清理故障不能覆盖配额故障。 */
-    private boolean rollbackNewBucket(String clusterId, String creationEndpoint, String bucket) {
+    /** 可能是提交后丢失回执。只认本次生成的记录 ID，其他请求的登记不得视为成功或作为删除依据。 */
+    private void registerBucket(PlatformObjectBucket row, BucketCreation creation) {
+        requireBucketLock(creation.lockKey());
         try {
-            // 重新核对存储可用性、地址和台账，避免误删其他请求已接管的同名桶。
-            if (!creationEndpoint.equals(endpoint(clusterId))
-                    || buckets.selectActiveByBucket(clusterId, bucket) != null) {
+            if (buckets.insert(row) != 1) {
+                throw new IllegalStateException("未确认存储桶登记行数");
+            }
+        } catch (RuntimeException failure) {
+            PlatformObjectBucket active;
+            try {
+                active = buckets.selectActiveByBucket(row.getClusterId(), row.getBucket());
+            } catch (RuntimeException lookup) {
+                log.warn("建桶后无法回读台账，已保留远端桶", FailureDiagnostics.diagnostic(lookup));
+                throw FailureDiagnostics.technical(EnumResponseType.ERROR, "存储桶登记未确认，请核对存储桶和台账", failure);
+            }
+            if (active != null && row.getId().equals(active.getId()) && row.getTenantId().equals(active.getTenantId())) {
+                log.warn("存储桶登记回执异常，已核对本次记录", FailureDiagnostics.diagnostic(failure));
+                return;
+            }
+            // 只有确实没有活动登记时才尝试补偿，已被其他请求接管的桶不能动。
+            boolean removed = active == null && rollbackNewBucket(creation);
+            String message = removed ? "存储桶登记失败，已回滚本次建桶" : "存储桶登记未确认，请核对存储桶和台账";
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR, message, failure);
+        }
+    }
+
+    /** 地址、远端创建时间、平台登记及持锁状态均通过复核后，才允许补偿本次新建的桶。 */
+    private boolean rollbackNewBucket(BucketCreation creation) {
+        try {
+            if (creation.createdAt() == null || !creation.endpoint().equals(endpoint(creation.clusterId()))) {
                 return false;
             }
-            s3.deleteBucket(clusterId, creationEndpoint, bucket);
+            // 平台外的同名替换不受额度锁约束。看不到原创建时间时保留远端桶。
+            String current = creationTime(creation.clusterId(), creation.endpoint(), creation.bucket());
+            if (!creation.createdAt().equals(current)
+                    || buckets.selectActiveByBucket(creation.clusterId(), creation.bucket()) != null) {
+                return false;
+            }
+            requireBucketLock(creation.lockKey());
+            s3.deleteBucket(creation.clusterId(), creation.endpoint(), creation.bucket());
             return true;
         } catch (RuntimeException cleanup) {
-            log.warn("新建桶配额失败后清理未确认，需人工核对", FailureDiagnostics.diagnostic(cleanup));
+            log.warn("建桶失败后清理未确认，需人工核对", FailureDiagnostics.diagnostic(cleanup));
             return false;
+        }
+    }
+
+    /** 续期异常或锁已转移时中止旧请求，不能再提交新的写入。 */
+    private void requireBucketLock(String key) {
+        try {
+            locks.requireOwnership(key);
+        } catch (RuntimeException failure) {
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR, "建桶锁状态未确认，请核对存储桶和台账", failure);
         }
     }
 

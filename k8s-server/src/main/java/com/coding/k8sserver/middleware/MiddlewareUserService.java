@@ -10,6 +10,7 @@ import com.coding.common.models.middleware.MiddlewareUserListRequestDTO;
 import com.coding.common.models.middleware.MiddlewareUserPasswordRequestDTO;
 import com.coding.common.models.middleware.MiddlewareUserRules;
 import com.coding.common.models.middleware.MiddlewareUserView;
+import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import org.springframework.stereotype.Service;
 
@@ -100,10 +101,10 @@ public class MiddlewareUserService {
         String password = effective == null || effective.isBlank() ? req.getNewPassword() : effective;
         try {
             // 读取和更新都在改密生效之后。内置账号的 Secret 由适配器维护，不新增平台账号条目。
-            Map<String, String> accounts = UsersSecret.passwords(
-                    UsersSecret.read(client, req.getNamespace(), req.getName()));
-            if (accounts.containsKey(req.getUsername())) {
-                UsersSecret.putPassword(client, req.getNamespace(), req.getName(), req.getUsername(), password);
+            Secret registered = UsersSecret.read(client, req.getNamespace(), req.getName());
+            if (UsersSecret.passwords(registered).containsKey(req.getUsername())) {
+                // 在识别平台账号的同一份快照上同步口令，避免覆盖并发变更。
+                UsersSecret.putPassword(client, req.getNamespace(), req.getName(), registered, req.getUsername(), password);
             }
         } catch (RuntimeException e) {
             throw FailureDiagnostics.technical(EnumResponseType.ERROR,
@@ -127,8 +128,8 @@ public class MiddlewareUserService {
         requireDeletable(code);
         KubernetesClient client = clients.namespaced(req.getTenantId(), req.getClusterId(), req.getNamespace());
         // 只删平台建的账号：不在 -users 里的（内置账号、别人手工建的）平台不接管
-        if (!UsersSecret.passwords(UsersSecret.read(client, req.getNamespace(), req.getName()))
-                .containsKey(req.getUsername())) {
+        Secret registered = UsersSecret.read(client, req.getNamespace(), req.getName());
+        if (!UsersSecret.passwords(registered).containsKey(req.getUsername())) {
             throw new CloudPlatformException(EnumResponseType.ERROR,
                     "账号 " + req.getUsername() + " 不是平台创建的，平台不接管（内置账号只能改口令）");
         }
@@ -138,7 +139,7 @@ public class MiddlewareUserService {
             return;
         }
         // 产品侧删除成功后，只清理当前账号在共用 Secret 中的记录。
-        UsersSecret.remove(client, req.getNamespace(), req.getName(), req.getUsername());
+        UsersSecret.remove(client, req.getNamespace(), req.getName(), registered, req.getUsername());
     }
 
     // ---------- 分派与规则 ----------

@@ -30,6 +30,12 @@ Harbor 使用 `harbor-project:<clusterId>:<project>`。现有 Redis 键与此前
 
 [中断检查](../../platform-api/src/main/java/com/coding/platformapi/notify/AlertDeliveryRecovery.java)在启动时及之后每分钟执行，针对超过五分钟的待发记录立即尝试取得同一把锁。锁被占用时跳过，成功后按主键、原状态和截止时间更新为 `UNKNOWN`。该状态保留去重键，运维可核对邮件是否已收到，平台不会自动补发。
 
+## 对象存储建桶
+
+[建桶入口](../../platform-api/src/main/java/com/coding/platformapi/services/ObjectStorageService.java#L104)使用 `object-bucket:<clusterId>:t-<8 位租户短码>-`，最多等待 30 秒取得锁。管理员建桶、Milvus 和 OTel 自动建桶共用该入口。相同集群和前缀下，重名与桶数检查、远端创建、可选容量设置、台账登记和失败补偿都在同一把锁内完成。不同租户短码碰撞时也会串行，配额仍按完整租户 ID 查询。
+
+每次写入前核对持锁状态。各 API 实例须使用相同的 Redis 和逻辑库。锁的范围仅限经过该入口的请求，远端和数据库之间的失败处理见[建桶失败处理](object-storage.md#建桶失败处理)。
+
 ## 复验
 
 在装有 Redis 服务端的环境，从仓库根目录运行以下命令，可验证公共执行器和 Harbor 双客户端并发场景。Windows 可另传 `"-Dredis.test.executable=本机 redis-server.exe 的完整路径"`。用例启动独立的本机 Redis。

@@ -4,6 +4,8 @@ import com.coding.common.audit.AuditAspect;
 import com.coding.common.audit.AuditRecorder;
 import com.coding.common.audit.AuditTargetResolver;
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.lock.DistributedLockExecutor;
+import com.coding.common.models.objectstorage.ObjectBucketDTO;
 import com.coding.common.models.objectstorage.ObjectCredentialDTO;
 import com.coding.common.models.objectstorage.ObjectListResultDTO;
 import com.coding.common.security.AuthContext;
@@ -46,6 +48,7 @@ import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.io.InputStream;
+import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
 
@@ -73,20 +76,26 @@ class ObjectStorageServiceTest {
     private ClusterComponentService components;
     private ClusterService clusters;
     private ObjectStorageProperties properties;
+    private DistributedLockExecutor locks;
     private ObjectStorageService service;
 
     @BeforeEach
     void setUp() {
         buckets = mock(PlatformObjectBucketMapper.class);
+        when(buckets.insert(any())).thenReturn(1);
         credentials = mock(PlatformObjectCredentialMapper.class);
         quotas = mock(PlatformObjectQuotaMapper.class);
         s3 = mock(K8sObjectStorageClient.class);
+        when(s3.listBuckets(anyString(), anyString())).thenReturn(List.of(
+                new ObjectBucketDTO(ObjectStorageService.bucketName("t_acme", "logs"), "2026-01-01T00:00Z")));
         components = mock(ClusterComponentService.class);
         clusters = mock(ClusterService.class);
         // 默认：集群没单独配地址 → 按组件安装位置推导（集群内 DNS）
         when(clusters.objectStorageUrl("c1")).thenReturn(null);
         properties = new ObjectStorageProperties();
-        service = new ObjectStorageService(buckets, credentials, quotas, s3, components, clusters, properties);
+        locks = mock(DistributedLockExecutor.class);
+        when(locks.acquire(anyString(), any(Duration.class))).thenReturn(() -> { });
+        service = new ObjectStorageService(buckets, credentials, quotas, s3, components, clusters, properties, locks);
     }
 
     /** 远端已签发但无法交付时，只撤销刚创建的身份，不删除原桶或其他凭据。 */
@@ -368,7 +377,7 @@ class ObjectStorageServiceTest {
         doThrow(new IllegalStateException("private-quota")).when(gateway).exchange(
                 eq(HttpMethod.POST), eq("/object-storage/buckets/quota"), isNull(), any(), any());
         ObjectStorageService storage = new ObjectStorageService(buckets, credentials, quotas,
-                new K8sObjectStorageClient(gateway), components, clusters, properties);
+                new K8sObjectStorageClient(gateway), components, clusters, properties, locks);
 
         CloudPlatformException failure = assertThrows(CloudPlatformException.class,
                 () -> storage.createBucket(quotaRequest(), "admin"));
@@ -408,6 +417,112 @@ class ObjectStorageServiceTest {
         verify(s3, never()).deleteBucket(any(), any(), any());
         verify(s3, never()).setBucketQuota(any(), any(), any(), any());
         verify(buckets, never()).insert(any());
+    }
+
+    /** 台账失败时，核对写入是否已提交。未知结果、其他请求接管或复用旧桶时禁止删桶。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"zero", "failed", "lost", "other", "unknown", "reused"})
+    void bucketInsertFailureReconcilesBeforeCompensation(String phase) {
+        when(s3.createBucket(anyString(), anyString(), anyString())).thenReturn(!"reused".equals(phase));
+        when(buckets.insert(any())).thenAnswer(call -> {
+            PlatformObjectBucket inserted = call.getArgument(0);
+            if ("zero".equals(phase)) {
+                return 0;
+            }
+            switch (phase) {
+                case "lost" -> Mockito.doReturn(inserted).when(buckets).selectActiveByBucket(anyString(), anyString());
+                case "other" -> Mockito.doReturn(row("other", "t_acme", inserted.getBucket()))
+                        .when(buckets).selectActiveByBucket(anyString(), anyString());
+                case "unknown" -> doThrow(new IllegalStateException("private-read")).when(buckets)
+                        .selectActiveByBucket(anyString(), anyString());
+                default -> { }
+            }
+            throw new IllegalStateException("private-insert");
+        });
+
+        ObjectStorageCreateBucket request = new ObjectStorageCreateBucket("c1", "t_acme", "logs", null, null);
+        if ("lost".equals(phase)) {
+            ObjectStorageBucketView result = service.createBucket(request, "admin");
+            assertThat(result.getBucket()).isEqualTo(ObjectStorageService.bucketName("t_acme", "logs"));
+        } else {
+            assertThatThrownBy(() -> service.createBucket(request, "admin"))
+                    .isInstanceOf(CloudPlatformException.class).hasMessageContaining("登记").hasMessageNotContaining("private-");
+        }
+        boolean rollback = "failed".equals(phase) || "zero".equals(phase);
+        verify(s3, Mockito.times(rollback ? 1 : 0)).deleteBucket(eq("c1"), anyString(),
+                eq(ObjectStorageService.bucketName("t_acme", "logs")));
+        verify(buckets).insert(any());
+    }
+
+    /** 旧桶删除后又出现同名桶或者无法核对远端时，不能仅凭原建桶回执删除。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"changed", "missing", "undated", "unreadable"})
+    void compensationStopsWhenCreationCannotBeConfirmed(String phase) {
+        String bucket = ObjectStorageService.bucketName("t_acme", "logs");
+        when(s3.createBucket(anyString(), anyString(), anyString())).thenReturn(true);
+        Mockito.doAnswer(call -> {
+            switch (phase) {
+                case "unreadable" -> doThrow(new IllegalStateException("private-list")).when(s3)
+                        .listBuckets(anyString(), anyString());
+                case "missing" -> Mockito.doReturn(List.of()).when(s3).listBuckets(anyString(), anyString());
+                default -> Mockito.doReturn(List.of(new ObjectBucketDTO(bucket,
+                        "changed".equals(phase) ? "2026-01-02T00:00Z" : null))).when(s3).listBuckets(anyString(), anyString());
+            }
+            throw new IllegalStateException("private-quota");
+        }).when(s3).setBucketQuota(anyString(), anyString(), anyString(), anyLong());
+
+        assertThatThrownBy(() -> service.createBucket(quotaRequest(), "admin"))
+                .hasMessageContaining("核对").hasMessageNotContaining("已回滚").hasMessageNotContaining("private-");
+        verify(s3, never()).deleteBucket(any(), any(), any());
+        verify(buckets, never()).insert(any());
+    }
+
+    /** 锁失效后，旧请求不能再触发远程写入、登记或补偿删除。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"before", "after", "cleanup"})
+    void ownershipIsRequiredForEveryWrite(String phase) {
+        if ("before".equals(phase)) {
+            doThrow(new IllegalStateException("private-lost")).when(locks).requireOwnership(anyString());
+        } else if ("after".equals(phase)) {
+            when(s3.createBucket(anyString(), anyString(), anyString())).thenAnswer(call -> {
+                doThrow(new IllegalStateException("private-lost")).when(locks).requireOwnership(anyString());
+                return true;
+            });
+        } else {
+            when(s3.createBucket(anyString(), anyString(), anyString())).thenReturn(true);
+            Mockito.doAnswer(call -> {
+                doThrow(new IllegalStateException("private-lost")).when(locks).requireOwnership(anyString());
+                throw new IllegalStateException("private-quota");
+            }).when(s3).setBucketQuota(anyString(), anyString(), anyString(), anyLong());
+        }
+        assertThatThrownBy(() -> service.createBucket(quotaRequest(), "admin"))
+                .isInstanceOf(CloudPlatformException.class).hasMessageNotContaining("private-").hasMessageNotContaining("已回滚");
+        verify(s3, Mockito.times("before".equals(phase) ? 0 : 1)).createBucket(any(), any(), any());
+        verify(s3, Mockito.times("cleanup".equals(phase) ? 1 : 0)).setBucketQuota(any(), any(), any(), anyLong());
+        verify(s3, never()).deleteBucket(any(), any(), any());
+        verify(buckets, never()).insert(any());
+    }
+
+    /** 无法获取初始创建时间只禁用补偿，成功的配额设置和平台登记仍应继续。 */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @ExtendWith(OutputCaptureExtension.class)
+    void unreadableInitialCreationTimeOnlyDisablesRemoval(boolean quotaFailed, CapturedOutput output) {
+        when(s3.createBucket(anyString(), anyString(), anyString())).thenReturn(true);
+        doThrow(new IllegalStateException("private-bucket-list")).when(s3).listBuckets(anyString(), anyString());
+        if (quotaFailed) {
+            doThrow(new IllegalStateException("private-quota")).when(s3).setBucketQuota(any(), any(), any(), anyLong());
+            assertThatThrownBy(() -> service.createBucket(quotaRequest(), "admin"))
+                    .hasMessageContaining("核对").hasMessageNotContaining("已回滚");
+            verify(buckets, never()).insert(any());
+        } else {
+            ObjectStorageBucketView result = service.createBucket(quotaRequest(), "admin");
+            assertThat(result.getQuotaBytes()).isEqualTo(1024L);
+            verify(buckets).insert(any());
+        }
+        verify(s3).setBucketQuota(any(), any(), any(), eq(1024L));
+        verify(s3, never()).deleteBucket(any(), any(), any());
+        assertThat(output.getAll()).doesNotContain("private-bucket-list", "private-quota");
     }
 
     private ObjectStorageCreateBucket quotaRequest() {

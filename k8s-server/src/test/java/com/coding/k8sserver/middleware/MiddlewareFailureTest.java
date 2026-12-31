@@ -97,7 +97,7 @@ class MiddlewareFailureTest {
         Secret current = new SecretBuilder().build();
         secrets.when(() -> UsersSecret.read(client, "demo", "orders")).thenReturn(current);
         secrets.when(() -> UsersSecret.passwords(current)).thenReturn(Map.of("alice", "old"));
-        secrets.when(() -> UsersSecret.putPassword(client, "demo", "orders", "alice", "private-fixture"))
+        secrets.when(() -> UsersSecret.putPassword(client, "demo", "orders", current, "alice", "private-fixture"))
                 .thenThrow(failure);
     }
 

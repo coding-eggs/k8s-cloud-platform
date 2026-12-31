@@ -1,5 +1,7 @@
 package com.coding.k8sserver.app;
 
+import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
 import com.coding.common.models.app.AppExecutionContext;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.mapper.system.PlatformApplicationMapper;
@@ -19,6 +21,8 @@ import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
 import io.fabric8.kubernetes.client.dsl.Resource;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import java.util.List;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -74,6 +78,26 @@ class AppTargetGuardTest {
                 .hasMessageContaining("非授权");
         assertThatThrownBy(() -> AppTargetGuard.validate(ctx,"demo","other/v1","Deployment","d")).hasMessageContaining("非授权");
         verifyNoInteractions(clients);
+    }
+
+    /** 应用预览和提交共用的 dry-run 失败必须保留拒绝码，不能把集群原文拼入业务消息。 */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void dryRunErrorHidesClusterOutput(boolean previewOnly) {
+        ManifestApplier manifests = mock(ManifestApplier.class);
+        AppTargetGuard targets = new AppTargetGuard(apps, allocations, resources, clients, access, manifests);
+        KubernetesClient client = mock(KubernetesClient.class, RETURNS_DEEP_STUBS);
+        String manifest = "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: config, namespace: demo, labels: {platform.coding/app: app}}";
+        when(client.resource(any(GenericKubernetesResource.class)).get()).thenReturn(null);
+        when(resources.selectByApp("app")).thenReturn(List.of(row(1, null)));
+        when(manifests.preview(client, manifest, "demo")).thenReturn(new HelmResult(false, 1, "private-dry-run"));
+
+        assertThatThrownBy(() -> targets.preflight(client, ctx, manifest, previewOnly))
+                .isInstanceOfSatisfying(CloudPlatformException.class, error -> {
+                    assertThat(error.getCode()).isEqualTo(EnumResponseType.NAMESPACE_NOT_ACCESSIBLE.getCode());
+                    assertThat(error.getMsg()).isEqualTo("租户身份发布预检失败（退出码 1）");
+                });
+        verify(manifests).preview(client, manifest, "demo");
     }
 
     @Test void previewAllowsNewObjectsWithoutWritingRowsButNeverAdoptsUnknownOnes() {
