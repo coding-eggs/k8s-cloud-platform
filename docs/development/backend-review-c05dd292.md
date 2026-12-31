@@ -90,6 +90,12 @@
 3. [业务记录时间](../../platform-data/src/main/resources/db/migration/V2026_12_31_2__business_record_times.sql)。迁移先加可空列，再设置新写入的默认值。历史时间不明时保留 NULL。租户命名空间的 `create_time` 仍用于[告警可见性判断](../../platform-data/src/main/resources/mapper/k8s/PlatformAlertEventMapper.xml#L34)和排序。
 4. [清理旧 GPU 表](../../platform-data/src/main/resources/db/migration/V2026_12_31_3__retire_legacy_gpu_tables.sql)。确认所有旧准入和预占服务已停用，备份并验证这四张表可恢复。按顺序移除 `platform_gpu_pod_claim`、`platform_gpu_quota_scope`、`platform_gpu_quota_policy` 和 `platform_gpu_admission_member`，不关闭外键检查。
 
+### 旧 GPU 准入权限和路由清理
+
+2026-12-31 在测试管理集群通过平台权限页逐行软删除 `POST /cluster/gpu-quotas/enable-admission` 和 `POST /cluster/gpu-quotas/disable-admission`。同一权限组由 139 条变为 137 条，保留配额查询和配置接口。API 两次重载，网关两次收到权限刷新通知。其他旧库可使用[旧 GPU 准入权限清理脚本](../../platform-data/src/main/resources/db/migration/V2026_12_31_4__retire_gpu_admission_permissions.sql)，已通过页面清理的库无需重复执行。
+
+现场另有一条旧准入 HTTPRoute，已无对应监听器和准入 Webhook。核对旧实现的归属标记、集群标识摘要、请求方法、匹配规则和目标服务，备份后按 UID 和资源版本删除。共享入口及其他路由未变。该操作只针对本次核实的对象，不随数据库迁移执行。
+
 ### 验收与回退
 
 - 对照新装基线共 51 张表、618 列、51 个主键、44 个二级唯一索引、51 个普通索引、0 个物理外键。检查原列值、长发布说明、扩容冲突整批回滚和时间默认值。允许历史增量升级的列顺序不同。

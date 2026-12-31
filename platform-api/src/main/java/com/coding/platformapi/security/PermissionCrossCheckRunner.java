@@ -11,7 +11,6 @@ import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
@@ -43,10 +42,9 @@ public class PermissionCrossCheckRunner implements SmartInitializingSingleton {
     /** 在单例初始化后核对已注册端点与权限声明。 */
     @Override
     public void afterSingletonsInstantiated() {
-        List<Endpoint> eps = new ArrayList<>(MvcEndpoints.live(requestMappingHandlerMapping));
-        // WebSocket handlers do not appear in RequestMappingHandlerMapping.
+        // 合并 MVC 和终端握手路径后核对覆盖范围，终端仍须逐条精确匹配指定权限码。
+        List<Endpoint> eps = MvcEndpoints.withPodTerminals(MvcEndpoints.live(requestMappingHandlerMapping));
         for (PodTerminalRoute entry : PodTerminalRoute.values()) {
-            eps.add(new Endpoint("GET", entry.path()));
             if (!registry.requiredCodes(PlatformServices.API, "GET", entry.path())
                     .orElse(Set.of()).equals(Set.of(entry.permission()))) {
                 throw new IllegalStateException("终端权限配置错误，请核对权限迁移脚本 " + entry.path());
@@ -58,8 +56,7 @@ public class PermissionCrossCheckRunner implements SmartInitializingSingleton {
             log.error(msg);
             throw new IllegalStateException(msg);
         }
-        // §5.3 反向核账：规则匹配不到任何真实端点 = 幽灵行。只 WARN（v1 有意保留三条
-        // "计划端点"行：/tenant/update、/user/update、/role/update，其 warn 即"未交付"标记）。
+        // 未匹配任何端点的权限行仅告警，不阻止服务启动。
         List<PermissionRegistry.Rule> ghosts = PermissionCrossCheck.ghostRules(PlatformServices.API, eps, registry);
         if (!ghosts.isEmpty()) {
             log.warn("[RBAC] 以下权限行匹配不到任何已注册 endpoint（幽灵行，不影响启动；"

@@ -1,6 +1,7 @@
 package com.coding.platformapi.security;
 
 import com.coding.common.components.permission.PermissionCrossCheck.Endpoint;
+import com.coding.common.components.permission.PodTerminalRoute;
 import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
@@ -37,5 +38,14 @@ public final class MvcEndpoints {
             }
         }
         return eps;
+    }
+
+    /** WebSocket 握手不会注册为 MVC 映射。启动核对和刷新时的未匹配告警都要计入这两类终端。 */
+    static List<Endpoint> withPodTerminals(List<Endpoint> mvc) {
+        List<Endpoint> all = new ArrayList<>(mvc);
+        for (PodTerminalRoute route : PodTerminalRoute.values()) {
+            all.add(new Endpoint("GET", route.path()));
+        }
+        return all;
     }
 }

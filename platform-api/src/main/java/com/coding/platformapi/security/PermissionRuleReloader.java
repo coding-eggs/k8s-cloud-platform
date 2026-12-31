@@ -45,8 +45,9 @@ public class PermissionRuleReloader {
         if (registry.rules().equals(candidate.rules())) {
             return;
         }
-        // 匹配不到端点的行只告警，保留计划中尚未上线的规则。
-        int ghosts = PermissionCrossCheck.ghostRules(PlatformServices.API, endpoints, candidate).size();
+        // 仅在反查未匹配规则时补入终端握手路径，与启动告警口径一致，保留原有 MVC 覆盖校验。
+        int ghosts = PermissionCrossCheck.ghostRules(
+                PlatformServices.API, MvcEndpoints.withPodTerminals(endpoints), candidate).size();
         if (ghosts > 0) {
             log.warn("[RBAC] 有 {} 条 API 权限规则未匹配到已注册端点", ghosts);
         }

@@ -2,6 +2,7 @@ package com.coding.platformapi.security;
 
 import com.coding.common.components.permission.PermissionRegistry;
 import com.coding.common.components.permission.PlatformServices;
+import com.coding.common.components.permission.PodTerminalRoute;
 import com.coding.data.mapper.auth.PlatformPermissionMapper;
 import com.coding.data.models.auth.PlatformPermission;
 import org.junit.jupiter.api.AfterEach;
@@ -28,6 +29,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -114,6 +116,30 @@ class PermissionRuleSyncTest {
 
     private void send(String message) {
         assertThat(messages.tryEmitNext(new ChannelMessage<>(CHANNEL, message))).isEqualTo(Sinks.EmitResult.OK);
+    }
+
+    /** 清理旧准入规则后，租户和集群终端不应继续触发未匹配告警，真正的废弃路径仍需提示。 */
+    @Test
+    void reloadCountsRetiredApiButNotWebSocketTerminals(CapturedOutput output) {
+        start(messages.asFlux());
+        List<PlatformPermission> active = new ArrayList<>(List.of(rule("tenant:new")));
+        for (PodTerminalRoute route : PodTerminalRoute.values()) {
+            PlatformPermission terminal = rule(route.permission());
+            terminal.setAction("GET");
+            terminal.setResource(route.path());
+            active.add(terminal);
+        }
+        when(mapper.selectAllActive()).thenReturn(active);
+        PermissionRuleReloader reloader = context.getBean(PermissionRuleReloader.class);
+        reloader.reload();
+        assertThat(codes()).containsExactly("tenant:new");
+        assertThat(output.getAll()).doesNotContain("条 API 权限规则未匹配到已注册端点");
+
+        PlatformPermission retired = rule("platform:cluster:manage");
+        retired.setResource("/cluster/gpu-quotas/enable-admission");
+        active.add(retired);
+        reloader.reload();
+        assertThat(output.getAll()).contains("有 1 条 API 权限规则未匹配到已注册端点");
     }
 
     /** 丢失广播时，未通过端点校验或查询失败均保留旧表，下次成功只安装本服务的 API 行。 */
