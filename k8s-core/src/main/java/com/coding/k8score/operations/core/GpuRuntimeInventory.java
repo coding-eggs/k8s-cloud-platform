@@ -34,6 +34,7 @@ public final class GpuRuntimeInventory {
      *
      * @param client 访问目标集群的客户端
      * @param clusterId 目标集群标识
+     * @param listed 已读取的节点清单，传 {@code null} 时跳过逐节点证据收集
      */
     public static GpuOperatorPreflightDTO observe(KubernetesClient client, String clusterId, List<NodeDTO> listed) {
         GpuOperatorPreflightDTO result = new GpuOperatorPreflightDTO();
@@ -61,17 +62,19 @@ public final class GpuRuntimeInventory {
         result.setReleaseOwnership(releaseOwnership(clusterId, revisions));
         // 将 Helm 发布归属与实际工作负载交叉核对，同名外部对象优先视作冲突。
         collectWorkloads(result, deployments, daemonSets, pods);
-        if (listed != null) {
-            // 结合本批节点、Pod 和 DaemonSet 补充逐节点证据，未提供节点时跳过。
-            GpuNodeEvidence.collectNodes(result, listed, pods, daemonSets);
+        if (listed == null) {
+            return;
         }
-        if (listed != null && pods != null) {
-            // 节点和 Pod 清单都可用时才统计已申请量，读取异常不能当成零占用。
-            Map<String, Map<String, Long>> allocated = GpuScheduling.allocated(pods);
-            for (NodeDTO node : listed) {
-                if (node.getGpu() != null) {
-                    node.getGpu().accountRequests(allocated.getOrDefault(node.getName(), Map.of()));
-                }
+        // 结合本批节点、Pod 和 DaemonSet 补充逐节点证据，未提供节点时跳过。
+        GpuNodeEvidence.collectNodes(result, listed, pods, daemonSets);
+        if (pods == null) {
+            return;
+        }
+        // 节点和 Pod 清单都可用时才统计已申请量，读取异常不能当成零占用。
+        Map<String, Map<String, Long>> allocated = GpuScheduling.allocated(pods);
+        for (NodeDTO node : listed) {
+            if (node.getGpu() != null) {
+                node.getGpu().accountRequests(allocated.getOrDefault(node.getName(), Map.of()));
             }
         }
     }
@@ -153,21 +156,15 @@ public final class GpuRuntimeInventory {
             Optional<Container> controller = containers.stream().filter(c -> imageIs(c, "gpu-operator")).findFirst();
             if (controller.isPresent() || (NS.equals(md.getNamespace()) && NS.equals(md.getName()))
                     || NS.equals(md.getLabels().get("app.kubernetes.io/name")) && NS.equals(md.getName())) {
-                String owner = workloadOwnership(md, release);
                 // 同名控制器缺少预期的 Operator 镜像时视为外部对象。
-                if (controller.isEmpty()) {
-                    owner = "EXTERNAL";
-                }
+                String detected = workloadOwnership(md, release);
+                String owner = controller.isEmpty() ? "EXTERNAL" : detected;
                 result.getControllers().add(controller(deployment, controller.map(Container::getImage).orElse(null), owner));
                 operator = ownership(operator, owner);
             }
             if (isNfd(containers, md)) {
-                result.getNfdWorkloads().add("Deployment " + key(md));
-                String owner = workloadOwnership(md, release);
-                if ("PLATFORM".equals(owner)) {
-                    result.setBundledNfdPresent(true);
-                }
-                nfd = ownership(nfd, owner);
+                // 合并两类工作负载的发现结果，平台内置 NFD 与外部 NFD 可同时存在。
+                nfd = recordNfd(result, "Deployment", md, release, nfd);
             }
             if (isDraDriver(containers) && !managedDra(md,release)) {
                 result.getStandalonePlugins().add("Deployment " + key(md));
@@ -179,23 +176,20 @@ public final class GpuRuntimeInventory {
             ObjectMeta md = ds.getMetadata();
             List<Container> containers = containers(ds.getSpec() == null ? null : ds.getSpec().getTemplate());
             if (isNfd(containers, md)) {
-                result.getNfdWorkloads().add("DaemonSet " + key(md));
-                String owner = workloadOwnership(md, release);
-                if ("PLATFORM".equals(owner)) {
-                    result.setBundledNfdPresent(true);
-                }
-                nfd = ownership(nfd, owner);
+                // 合并两类工作负载的发现结果，平台内置 NFD 与外部 NFD 可同时存在。
+                nfd = recordNfd(result, "DaemonSet", md, release, nfd);
             }
             if (containers.stream().anyMatch(c -> imageIs(c,"k8s-device-plugin") || imageIs(c,"k8s-device-plugin-ubi9"))) {
                 result.setAllocationConflict(true);
             }
-            if (isDraDriver(containers)) {
-                if (md.getUid() != null) {
-                    knownPluginControllers.add(key(md) + "/" + md.getUid());
-                }
-                if (!managedDra(md, release) && !managedWslDra(md, release)) {
-                    result.getStandalonePlugins().add("DaemonSet " + key(md));
-                }
+            if (!isDraDriver(containers)) {
+                continue;
+            }
+            if (md.getUid() != null) {
+                knownPluginControllers.add(key(md) + "/" + md.getUid());
+            }
+            if (!managedDra(md, release) && !managedWslDra(md, release)) {
+                result.getStandalonePlugins().add("DaemonSet " + key(md));
             }
         }
         for (Pod pod : orEmpty(pods)) {
@@ -220,6 +214,17 @@ public final class GpuRuntimeInventory {
         }
         result.setPluginState(!result.getStandalonePlugins().isEmpty() ? "EXTERNAL"
                 : deployments == null || daemonSets == null || pods == null ? "UNKNOWN" : "ABSENT");
+    }
+
+    /** 记录本次发现的 NFD 和平台内置标记，返回与此前工作负载合并后的归属。 */
+    private static String recordNfd(GpuOperatorPreflightDTO result, String kind, ObjectMeta md,
+                                    String release, String previous) {
+        result.getNfdWorkloads().add(kind + " " + key(md));
+        String owner = workloadOwnership(md, release);
+        if ("PLATFORM".equals(owner)) {
+            result.setBundledNfdPresent(true);
+        }
+        return ownership(previous, owner);
     }
 
     private static Controller controller(Deployment dep, String image, String owner) {

@@ -24,46 +24,57 @@ public final class AppScheduling {
             return null;
         }
         Map<String, Object> out = new LinkedHashMap<>();
-        if (compact.get("nodeAffinity") instanceof Map<?, ?> na) {
-            Map<String, Object> node = new LinkedHashMap<>();
-            if (na.get("required") instanceof Map<?, ?> required) {
-                List<Map<String, Object>> terms = new ArrayList<>();
-                for (Object o : asList(required.get("nodeSelectorTerms"))) {
-                    if (o instanceof Map<?, ?> term) {
-                        Map<String, Object> k8s = nodeTerm(term);
-                        if (!k8s.isEmpty()) {
-                            terms.add(k8s);
-                        }
-                    }
-                }
-                if (!terms.isEmpty()) {
-                    node.put("requiredDuringSchedulingIgnoredDuringExecution", Map.of("nodeSelectorTerms", terms));
-                }
-            }
-            if (na.get("preferred") instanceof List<?> preferred) {
-                List<Map<String, Object>> terms = new ArrayList<>();
-                for (Object o : preferred) {
-                    if (o instanceof Map<?, ?> p && p.get("preference") instanceof Map<?, ?> preference) {
-                        Map<String, Object> k8s = nodeTerm(preference);
-                        if (!k8s.isEmpty()) {
-                            Map<String, Object> term = new LinkedHashMap<>();
-                            term.put("weight", p.get("weight") instanceof Number w ? w.intValue() : 1);
-                            term.put("preference", k8s);
-                            terms.add(term);
-                        }
-                    }
-                }
-                if (!terms.isEmpty()) {
-                    node.put("preferredDuringSchedulingIgnoredDuringExecution", terms);
-                }
-            }
-            if (!node.isEmpty()) {
-                out.put("nodeAffinity", node);
-            }
-        }
+        // 节点规则分别转换必选条件和带权重的偏好，忽略没有匹配条件的项。
+        nodeTerms(compact.get("nodeAffinity"), out);
+        // 两种 Pod 规则共用相同的转换方式，分别写回亲和与反亲和字段。
         podTerms(compact.get("podAffinity"), out, "podAffinity");
         podTerms(compact.get("podAntiAffinity"), out, "podAntiAffinity");
         return out.isEmpty() ? null : out;
+    }
+
+    /** 节点必选条件按原顺序保留有效项，偏好中未提供数字权重时沿用默认值 1。 */
+    private static void nodeTerms(Object raw, Map<String, Object> out) {
+        if (!(raw instanceof Map<?, ?> affinity)) {
+            return;
+        }
+        Map<String, Object> node = new LinkedHashMap<>();
+        List<?> selectors = affinity.get("required") instanceof Map<?, ?> required
+                ? asList(required.get("nodeSelectorTerms")) : List.of();
+        List<Map<String, Object>> requiredTerms = new ArrayList<>();
+        for (Object selector : selectors) {
+            if (!(selector instanceof Map<?, ?> term)) {
+                continue;
+            }
+            // 空条件会改变多个必选条件之间的匹配结果。
+            Map<String, Object> converted = nodeTerm(term);
+            if (!converted.isEmpty()) {
+                requiredTerms.add(converted);
+            }
+        }
+        if (!requiredTerms.isEmpty()) {
+            node.put("requiredDuringSchedulingIgnoredDuringExecution", Map.of("nodeSelectorTerms", requiredTerms));
+        }
+
+        List<Map<String, Object>> preferredTerms = new ArrayList<>();
+        for (Object item : asList(affinity.get("preferred"))) {
+            if (!(item instanceof Map<?, ?> entry) || !(entry.get("preference") instanceof Map<?, ?> preference)) {
+                continue;
+            }
+            Map<String, Object> converted = nodeTerm(preference);
+            if (converted.isEmpty()) {
+                continue;
+            }
+            Map<String, Object> term = new LinkedHashMap<>();
+            term.put("weight", entry.get("weight") instanceof Number w ? w.intValue() : 1);
+            term.put("preference", converted);
+            preferredTerms.add(term);
+        }
+        if (!preferredTerms.isEmpty()) {
+            node.put("preferredDuringSchedulingIgnoredDuringExecution", preferredTerms);
+        }
+        if (!node.isEmpty()) {
+            out.put("nodeAffinity", node);
+        }
     }
 
     /** 整理 Pod 亲和性匹配条件。 */
@@ -72,34 +83,34 @@ public final class AppScheduling {
             return;
         }
         Map<String, Object> k8s = new LinkedHashMap<>();
-        if (m.get("required") instanceof List<?> required) {
-            List<Map<String, Object>> terms = new ArrayList<>();
-            for (Object o : required) {
-                Map<String, Object> term = o instanceof Map<?, ?> t ? podTerm(t) : null;
-                if (term != null) {
-                    terms.add(term);
-                }
-            }
-            if (!terms.isEmpty()) {
-                k8s.put("requiredDuringSchedulingIgnoredDuringExecution", terms);
+        List<Map<String, Object>> required = new ArrayList<>();
+        for (Object value : asList(m.get("required"))) {
+            // 缺少 topologyKey 的条件不能参与调度。
+            Map<String, Object> term = value instanceof Map<?, ?> item ? podTerm(item) : null;
+            if (term != null) {
+                required.add(term);
             }
         }
-        if (m.get("preferred") instanceof List<?> preferred) {
-            List<Map<String, Object>> terms = new ArrayList<>();
-            for (Object o : preferred) {
-                if (o instanceof Map<?, ?> p && p.get("podAffinityTerm") instanceof Map<?, ?> t) {
-                    Map<String, Object> term = podTerm(t);
-                    if (term != null) {
-                        Map<String, Object> row = new LinkedHashMap<>();
-                        row.put("weight", p.get("weight") instanceof Number w ? w.intValue() : 1);
-                        row.put("podAffinityTerm", term);
-                        terms.add(row);
-                    }
-                }
+        if (!required.isEmpty()) {
+            k8s.put("requiredDuringSchedulingIgnoredDuringExecution", required);
+        }
+
+        List<Map<String, Object>> preferred = new ArrayList<>();
+        for (Object value : asList(m.get("preferred"))) {
+            if (!(value instanceof Map<?, ?> item) || !(item.get("podAffinityTerm") instanceof Map<?, ?> rawTerm)) {
+                continue;
             }
-            if (!terms.isEmpty()) {
-                k8s.put("preferredDuringSchedulingIgnoredDuringExecution", terms);
+            Map<String, Object> term = podTerm(rawTerm);
+            if (term == null) {
+                continue;
             }
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("weight", item.get("weight") instanceof Number weight ? weight.intValue() : 1);
+            row.put("podAffinityTerm", term);
+            preferred.add(row);
+        }
+        if (!preferred.isEmpty()) {
+            k8s.put("preferredDuringSchedulingIgnoredDuringExecution", preferred);
         }
         if (!k8s.isEmpty()) {
             out.put(key, k8s);

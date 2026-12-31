@@ -74,6 +74,7 @@ public class NacosChartInstaller {
      *
      * @param clusterId 目标集群标识
      * @param namespace 资源所属的命名空间
+     * @param release 该 Nacos 实例的 Helm 发布名称
      */
     public void delete(String clusterId, String namespace, String release) {
         // 按集群、命名空间和发布名卸载，输出包含 not found 时允许重复删除。

@@ -2,13 +2,17 @@ package com.coding.k8sserver.middleware;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.middleware.MiddlewareCreateRequestDTO;
 import com.coding.common.models.middleware.MiddlewareScaleRequestDTO;
 import com.coding.k8score.operations.ServerSideApply;
+import com.coding.k8score.util.KubernetesRejection;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -27,6 +31,7 @@ import java.util.Map;
  * <p><b>凭据</b>：ECK 默认开启安全，生成 `elastic` 用户密码到 {@code <name>-es-elastic-user} Secret，
  * 平台不写口令 Secret。版本必须落在 ECK 3.5 支持的范围内，否则 ECK 会拒绝而不是降级。
  */
+@Slf4j
 @Component
 public class ElasticsearchMiddlewareAdapter implements MiddlewareAdapter {
 
@@ -520,11 +525,23 @@ public class ElasticsearchMiddlewareAdapter implements MiddlewareAdapter {
             detail = ElasticsearchRest.redSummary(client, namespace, name, live);
         } catch (RuntimeException e) {
             // ES 连不上/超时：仍然是 red，只是说不出细节 —— 别把整条状态判成「读失败」
-            String why = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-            return "Operator 报告健康状况为 red（读取分片明细失败：" + why + "）";
+            log.warn("Elasticsearch 分片明细读取失败", FailureDiagnostics.diagnostic(e));
+            return "Operator 报告健康状况为 red，暂时无法读取分片明细" + shardFailureHint(e);
         }
         return detail == null ? "Operator 报告健康状况为 red"
                 : "Operator 报告健康状况为 red：" + detail;
+    }
+
+    /** 区分集群拒绝和 ES 拒绝，只展示受控的状态信息，避免回传凭据路径及响应体。 */
+    private static String shardFailureHint(RuntimeException failure) {
+        if (failure instanceof KubernetesClientException rejection) {
+            return "，" + KubernetesRejection.from(rejection).message();
+        }
+        if (failure instanceof CloudPlatformException business && business.getMsg() != null
+                && business.getMsg().matches("Elasticsearch 拒绝了请求（HTTP [1-5][0-9]{2}）")) {
+            return "，" + business.getMsg();
+        }
+        return "";
     }
 
     /**

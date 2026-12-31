@@ -77,6 +77,8 @@ public class PipelineRunWatchManager {
      *
      * @param clusterId 目标集群标识
      * @param namespace 资源所属的命名空间
+     * @param runName 登记到活动监听表的 PipelineRun 名称
+     * @param startedAt 计算运行超时的起始时刻，未提供时不参与该项超时筛选
      */
     public void recordOpened(String clusterId, String namespace, String runName, Instant startedAt) {
         active.put(key(clusterId, namespace, runName),
@@ -88,6 +90,7 @@ public class PipelineRunWatchManager {
      *
      * @param clusterId 目标集群标识
      * @param namespace 资源所属的命名空间
+     * @param runName 要从活动记录和监听表中移除的 PipelineRun 名称
      */
     public void recordClosed(String clusterId, String namespace, String runName) {
         String k = key(clusterId, namespace, runName);

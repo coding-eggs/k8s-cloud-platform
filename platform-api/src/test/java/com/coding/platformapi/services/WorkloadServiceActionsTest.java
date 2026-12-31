@@ -3,6 +3,8 @@ package com.coding.platformapi.services;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.k8s.dto.WorkloadDTO;
 import com.coding.common.models.k8s.dto.PvcTemplateDTO;
+import com.coding.common.models.k8s.dto.ServiceDTO;
+import com.coding.common.models.k8s.dto.ServicePortDTO;
 import com.coding.common.models.k8s.dto.StorageClassProvisionerDTO;
 import com.coding.common.models.k8s.dto.WorkloadRevisionDTO;
 import com.coding.platformapi.k8s.K8sClient;
@@ -13,6 +15,7 @@ import com.coding.platformapi.services.validation.WorkloadValidator;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -134,5 +137,36 @@ class WorkloadServiceActionsTest {
         assertThat(svc.revisions("web", "t1", "c1", "team-a", "statefulset", "web-uid"))
                 .extracting(WorkloadRevisionDTO::getRevision)
                 .containsExactly(2L);
+    }
+
+    /** 详情按完整选择器匹配，丢弃没有服务端口的条目，允许尚未分配 NodePort。 */
+    @Test
+    void detailKeepsValidServicePortsInOrder() {
+        WorkloadDTO query = new WorkloadDTO();
+        WorkloadDTO workload = new WorkloadDTO();
+        workload.setSelector(Map.of("app", "api", "tier", "backend"));
+        ServicePortDTO http = new ServicePortDTO();
+        http.setPort(80);
+        ServicePortDTO tls = new ServicePortDTO();
+        tls.setPort(443);
+        tls.setNodePort(31443);
+        ServiceDTO matching = new ServiceDTO();
+        matching.setName("web");
+        matching.setSelector(Map.of("app", "api"));
+        matching.setPorts(List.of(new ServicePortDTO(), http, tls));
+        ServiceDTO other = new ServiceDTO();
+        other.setSelector(Map.of("app", "api", "tier", "frontend"));
+        other.setPorts(List.of(http));
+        ServiceDTO empty = new ServiceDTO();
+        empty.setSelector(Map.of("app", "api"));
+        empty.setPorts(List.of(new ServicePortDTO()));
+        when(k8s.get(query)).thenReturn(workload);
+        when(k8s.list(any(ServiceDTO.class))).thenReturn(List.of(other, empty, matching));
+
+        assertThat(svc.get(query).getExposedServices()).singleElement().satisfies(service -> {
+            assertThat(service.getName()).isEqualTo("web");
+            assertThat(service.getPorts()).extracting(WorkloadDTO.ExposedPort::getPort).containsExactly(80, 443);
+            assertThat(service.getPorts()).extracting(WorkloadDTO.ExposedPort::getNodePort).containsExactly(null, 31443);
+        });
     }
 }

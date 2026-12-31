@@ -714,13 +714,11 @@ public class ClusterService {
         Map<String, Observation> patch = new LinkedHashMap<>();
         try {
             ClusterEnvironment env = adminClient.environment(id);
-            if (env != null) {
-                if (StringUtils.hasText(env.serverVersion())) {
-                    patch.put("version", new Observation(env.serverVersion(), sampledAt));
-                }
-                if (StringUtils.hasText(env.containerRuntime())) {
-                    patch.put("containerRuntime", new Observation(env.containerRuntime(), sampledAt));
-                }
+            if (env != null && StringUtils.hasText(env.serverVersion())) {
+                patch.put("version", new Observation(env.serverVersion(), sampledAt));
+            }
+            if (env != null && StringUtils.hasText(env.containerRuntime())) {
+                patch.put("containerRuntime", new Observation(env.containerRuntime(), sampledAt));
             }
         } catch (RuntimeException unavailable) {
             log.warn("集群 {} 无法探测版本和运行时，保留上次结果", id, FailureDiagnostics.diagnostic(unavailable));

@@ -9,10 +9,12 @@ import io.fabric8.kubernetes.api.model.ProjectedVolumeSourceBuilder;
 import io.fabric8.kubernetes.api.model.SecretEnvSourceBuilder;
 import io.fabric8.kubernetes.api.model.SecretProjectionBuilder;
 import io.fabric8.kubernetes.api.model.SecretVolumeSourceBuilder;
+import io.fabric8.kubernetes.api.model.Volume;
 import io.fabric8.kubernetes.api.model.VolumeBuilder;
 import io.fabric8.kubernetes.api.model.VolumeProjectionBuilder;
 import org.junit.jupiter.api.Test;
 
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -133,5 +135,30 @@ class SecretConsumersTest {
                 Map.of(SecretConsumers.CONFIG_HASH_ANNOTATION, SECRET + ":older"), expected)).isTrue();
         assertThat(SecretConsumers.needsAlign(
                 Map.of(SecretConsumers.CONFIG_HASH_ANNOTATION, expected), expected)).isFalse();
+    }
+
+    /** 一个卷或投射来源为空时继续检查后续来源，配置映射同名也不能算作 Secret。 */
+    @Test
+    void skipsMissingVolumesAndProjectionsWithoutLosingLaterReferences() {
+        Volume projected = new VolumeBuilder().withNewProjected().endProjected().build();
+        projected.getProjected().setSources(Arrays.asList(null,
+                new VolumeProjectionBuilder().withNewConfigMap().withName(SECRET).endConfigMap().build(),
+                new VolumeProjectionBuilder().withNewSecret().withName("other").endSecret().build()));
+        PodSpec spec = new PodSpec();
+        spec.setVolumes(Arrays.asList(null, new VolumeBuilder().build(), projected));
+
+        assertThat(SecretConsumers.podSpecUsesSecret(spec, SECRET)).isFalse();
+        assertThat(SecretConsumers.podSpecUsesSecret(spec, "other")).isTrue();
+    }
+
+    /** 卷未命中时仍需检查初始化容器中的环境变量。 */
+    @Test
+    void fallsThroughToInitContainerWhenVolumeDoesNotMatch() {
+        PodSpec spec = new PodSpecBuilder()
+                .addNewVolume().withNewSecret().withSecretName("other").endSecret().endVolume()
+                .addNewInitContainer().addNewEnvFrom().withNewSecretRef().withName(SECRET)
+                .endSecretRef().endEnvFrom().endInitContainer().build();
+
+        assertThat(SecretConsumers.podSpecUsesSecret(spec, SECRET)).isTrue();
     }
 }

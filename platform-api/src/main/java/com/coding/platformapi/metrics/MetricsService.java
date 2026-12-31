@@ -455,16 +455,8 @@ public class MetricsService implements AutoCloseable {
             for (Map.Entry<String, List<String>> entry : namespacesByCluster.entrySet()) {
                 Set<String> wanted = entry.getValue() == null ? Set.of() : new HashSet<>(entry.getValue());
                 String sql = String.format(query.sql(), clusterName(entry.getKey()));
-                for (PromResult<NamespaceLabels> r : client.queryRange(sql, start, end, STEP, NamespaceLabels.class)) {
-                    String ns = (r.getMetric() != null && StringUtils.hasText(r.getMetric().getNamespace()))
-                            ? r.getMetric().getNamespace() : "unknown";
-                    if (!wanted.contains(ns)) {
-                        continue;   // 不属于本集群下本租户的序列（别的同名 ns 即使同集群返回也滤掉）
-                    }
-                    for (MetricPoint p : pointsOf(r)) {
-                        sums.merge(p.getTs(), p.getValue(), Double::sum);
-                    }
-                }
+                // 每个集群只累加本租户在该集群获配的命名空间，同名空间不能跨集群复用。
+                addTenantPoints(client.queryRange(sql, start, end, STEP, NamespaceLabels.class), wanted, sums);
                 clusters++;
             }
         }
@@ -481,6 +473,20 @@ public class MetricsService implements AutoCloseable {
         });
         s.setPoints(points);
         return s;
+    }
+
+    /** 先按本集群的分配过滤，再把不同序列中同一时间戳的观测相加。 */
+    private void addTenantPoints(List<PromResult<NamespaceLabels>> rows, Set<String> wanted, Map<Long, Double> sums) {
+        for (PromResult<NamespaceLabels> r : rows) {
+            String ns = (r.getMetric() != null && StringUtils.hasText(r.getMetric().getNamespace()))
+                    ? r.getMetric().getNamespace() : "unknown";
+            if (!wanted.contains(ns)) {
+                continue;
+            }
+            for (MetricPoint p : pointsOf(r)) {
+                sums.merge(p.getTs(), p.getValue(), Double::sum);
+            }
+        }
     }
 
     /** 集群网络 IO（字节/秒，RX/TX）。与命名空间级同形，只是去掉了 namespace 过滤（netns 在 pod 级）。 */
@@ -1038,22 +1044,23 @@ public class MetricsService implements AutoCloseable {
         MetricSeries s = new MetricSeries();
         s.setLegend(legend);
         List<MetricPoint> points = new ArrayList<>();
-        if (rows != null && !rows.isEmpty() && rows.get(0).getValues() != null) {
-            for (List<String> sample : rows.get(0).getValues()) {
-                if (sample == null || sample.size() < 2) {
-                    continue;
-                }
-                double v = parseDouble(sample.get(1));
-                if (Double.isNaN(v) || Double.isInfinite(v)) {
-                    continue; // 无数据点（+Inf / NaN）跳过
-                }
-                MetricPoint p = new MetricPoint();
-                p.setTs((long) parseDouble(sample.get(0)));
-                p.setValue(v);
-                points.add(p);
-            }
-        }
         s.setPoints(points);
+        if (rows == null || rows.isEmpty() || rows.get(0).getValues() == null) {
+            return s;
+        }
+        for (List<String> sample : rows.get(0).getValues()) {
+            if (sample == null || sample.size() < 2) {
+                continue;
+            }
+            double v = parseDouble(sample.get(1));
+            if (Double.isNaN(v) || Double.isInfinite(v)) {
+                continue; // 无数据点（+Inf / NaN）跳过
+            }
+            MetricPoint p = new MetricPoint();
+            p.setTs((long) parseDouble(sample.get(0)));
+            p.setValue(v);
+            points.add(p);
+        }
         return s;
     }
 

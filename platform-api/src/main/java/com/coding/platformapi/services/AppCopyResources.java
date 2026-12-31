@@ -23,16 +23,8 @@ final class AppCopyResources {
     static List<Field> fields(Map<String, Object> desired) {
         List<Field> result = new ArrayList<>();
         field(result, desired, "storageClass", "storageClass", "STORAGE_CLASS");
-        if (desired.get("imagePullSecrets") instanceof List<?> list) {
-            @SuppressWarnings("unchecked") List<Object> names = (List<Object>) list;
-            for (int i = 0; i < names.size(); i++) {
-                if (names.get(i) instanceof String value && !value.isBlank()) {
-                    int index = i;
-                    result.add(new Field("imagePullSecrets[" + i + "]", "IMAGE_PULL_SECRET", value,
-                            name -> names.set(index, name)));
-                }
-            }
-        }
+        // 保留原列表中的实际位置，便于复制后逐项替换同名凭据。
+        imagePullSecretFields(result, desired.get("imagePullSecrets"));
         for (Map<String, Object> env : rows(desired.get("env"))) {
             if ("SECRET".equals(env.get("kind"))) {
                 field(result, env, "secretName", "env[" + env.get("name") + "].secretName", "SECRET");
@@ -48,26 +40,40 @@ final class AppCopyResources {
                 case "persistentVolumeClaim" -> field(result, source, "claimName", path + ".claimName", "PVC");
                 case "csi" -> field(result, map(source.get("nodePublishSecretRef")), "name",
                         path + ".nodePublishSecretRef.name", "SECRET");
-                // 同一个投射卷可有多个来源，字段路径保留来源下标以区分各处引用。
-                case "projected" -> {
-                    List<Map<String, Object>> sources = rows(source.get("sources"));
-                    for (int i = 0; i < sources.size(); i++) {
-                        for (String kind : List.of("secret", "configMap", "clusterTrustBundle")) {
-                            String resource = switch (kind) {
-                                case "secret" -> "SECRET";
-                                case "configMap" -> "CONFIG_MAP";
-                                default -> "CLUSTER_TRUST_BUNDLE";
-                            };
-                            // 从对应投射来源提取引用名，保留来源序号和类型以便绑定时精确回写。
-                            field(result, map(sources.get(i).get(kind)), "name",
-                                    path + ".sources[" + i + "]." + kind + ".name", resource);
-                        }
-                    }
-                }
+                // 投射卷按来源原序号区分引用，跳过无效来源时也不改变后续路径。
+                case "projected" -> projectedFields(result, rows(source.get("sources")), path);
                 default -> { }
             }
         }
         return result;
+    }
+
+    /** 引用替换直接写回当前草稿中的镜像拉取凭据列表。 */
+    private static void imagePullSecretFields(List<Field> result, Object raw) {
+        if (!(raw instanceof List<?> list)) {
+            return;
+        }
+        @SuppressWarnings("unchecked")
+        List<Object> names = (List<Object>) list;
+        for (int i = 0; i < names.size(); i++) {
+            if (names.get(i) instanceof String value && !value.isBlank()) {
+                int index = i;
+                result.add(new Field("imagePullSecrets[" + i + "]", "IMAGE_PULL_SECRET", value,
+                        name -> names.set(index, name)));
+            }
+        }
+    }
+
+    /** 每个投射来源按原顺序分别收集三种需要重新绑定的引用。 */
+    private static void projectedFields(List<Field> result, List<Map<String, Object>> sources, String path) {
+        for (int i = 0; i < sources.size(); i++) {
+            Map<String, Object> source = sources.get(i);
+            String prefix = path + ".sources[" + i + "].";
+            field(result, map(source.get("secret")), "name", prefix + "secret.name", "SECRET");
+            field(result, map(source.get("configMap")), "name", prefix + "configMap.name", "CONFIG_MAP");
+            field(result, map(source.get("clusterTrustBundle")), "name", prefix + "clusterTrustBundle.name",
+                    "CLUSTER_TRUST_BUNDLE");
+        }
     }
 
     private static void field(List<Field> result, Map<String, Object> parent, String key, String path, String kind) {

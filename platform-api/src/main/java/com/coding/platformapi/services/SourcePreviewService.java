@@ -221,13 +221,11 @@ public class SourcePreviewService {
     }
 
     /**
-     * 触发前预览：逐个 git 节点解析「分支/标签 → 实际 commit」，**不下载对象**。
+     * 逐个解析 Git 节点的提交，不下载提交对象。需要文件变更时使用带差异开关的重载。
      *
-     * <p>打开触发框走这一档：只 ls-remote（一行一个 ref）。提交标题与文件清单要浅取整棵树，
-     * 不该在打开对话框时付这个代价 —— 用户点「查看变更」才走 {@link #preview(String, String, String, boolean)}。
-     *
-     * @param pipelineId 找基线用（最近一次成功运行的 source_json）；可为 null（新流水线）
-     * @param canvasJson **裁剪后**的画布（只含本次真要跑的节点）
+     * @param pipelineId 用于查找近期成功运行基线的流水线标识，新流水线可传 {@code null}
+     * @param canvasJson 已裁剪到本次运行范围的画布 JSON
+     * @param callerTenantId 当前调用者的租户标识，用于核对 Git 连接的可见范围
      */
     public List<PipelineSourceRefDTO> preview(String pipelineId, String canvasJson, String callerTenantId) {
         return resolve(pipelineId, canvasJson, callerTenantId, Map.of(), false);
@@ -247,10 +245,11 @@ public class SourcePreviewService {
     /**
      * 解析每个 git 节点的源码信息。
      *
-     * @param pins        本次运行**钉住**的提交（节点 id → 完整 sha）。非空时该节点不再 ls-remote，
-     *                    直接按这个 sha 记录 —— 用户看到的就是这次真正构建的那个。
-     * @param withDiff    是否浅取提交对象（标题/作者/父提交）并算变更清单。**只有用户点「查看变更」才要**：
-     *                    触发是运行的关键路径，为一个展示用的标题去下载整棵树不值得。
+     * @param pipelineId 用于查找近期成功运行基线的流水线标识，新流水线可传 {@code null}
+     * @param canvasJson 已裁剪到本次运行范围的画布 JSON
+     * @param callerTenantId 当前调用者的租户标识，用于核对 Git 连接的可见范围
+     * @param pins 按节点标识指定的完整提交 SHA，已指定的节点直接使用该提交
+     * @param withDiff 是否额外读取提交信息并计算文件变更清单
      */
     public List<PipelineSourceRefDTO> resolve(String pipelineId, String canvasJson,
                                               String callerTenantId, Map<String, String> pins,
@@ -346,13 +345,10 @@ public class SourcePreviewService {
     }
 
     /**
-     * 一次历史运行的变更清单：按落库的 {@code sha/baseSha} 现算。
+     * 使用历史运行记录中的提交及基线重新计算文件变更，访问仓库时仍校验当前凭据。
      *
-     * <p>为什么不落库清单：一次格式化能改几千个文件，体积不可控；而 sha 是廉价的、
-     * 且永远够用来重算。代价是凭据/仓库当时可用 —— 都不可用时如实回原因。
-     *
-     * @param target 从运行行的 {@code source_json} + {@code canvas_json} 拼出来（见
-     *               {@code PipelineRunService#diff}）
+     * @param target 由该次运行保存的源码记录和画布组成的查询目标
+     * @param callerTenantId 当前调用者的租户标识，用于核对 Git 连接的可见范围
      */
     public PipelineSourceRefDTO diff(DiffTarget target, String callerTenantId) {
         CredentialsProvider cred;
@@ -790,43 +786,43 @@ public class SourcePreviewService {
                 // 改名要认成 R 而不是「一堆 A + 一堆 D」—— 否则界面会把一次 mv 读成两份代码
                 df.setDetectRenames(true);
 
-                List<DiffEntry> entries = df.scan(a, b);
-                List<PipelineFileChangeDTO> files = new ArrayList<>();
-                int adds = 0;
-                int dels = 0;
-                for (DiffEntry entry : entries) {
-                    String status = statusOf(entry);
-                    // 删除的文件没有新路径（JGit 给的是 /dev/null），改名要带上原路径
-                    String path = "D".equals(status) ? entry.getOldPath() : entry.getNewPath();
-                    String oldPath = ("R".equals(status) || "C".equals(status))
-                            ? entry.getOldPath() : null;
-
-                    FileHeader fh = df.toFileHeader(entry);
-                    boolean binary = fh.getPatchType() == FileHeader.PatchType.BINARY;
-                    int add = 0;
-                    int del = 0;
-                    if (!binary) {
-                        for (Edit edit : fh.toEditList()) {
-                            switch (edit.getType()) {
-                                case INSERT -> add += edit.getLengthB();
-                                case DELETE -> del += edit.getLengthA();
-                                case REPLACE -> {
-                                    add += edit.getLengthB();
-                                    del += edit.getLengthA();
-                                }
-                                default -> { /* EMPTY：没有可数的行 */ }
-                            }
-                        }
-                    }
-                    adds += add;
-                    dels += del;
-                    // 行数统计照常累加（要的是总数），只是列表不再追加
-                    if (files.size() < maxFiles) {
-                        files.add(new PipelineFileChangeDTO(path, status, oldPath, add, del, binary));
-                    }
-                }
-                return new DiffResult(files, entries.size(), adds, dels, entries.size() > maxFiles);
+                // 在读取器关闭前统计所有文件，展示上限只约束返回的文件列表。
+                return summarizeDiff(df, df.scan(a, b), maxFiles);
             }
+        }
+
+        /** 汇总变更文件和增删行数，二进制文件只计入文件数。 */
+        private static DiffResult summarizeDiff(DiffFormatter df, List<DiffEntry> entries, int maxFiles)
+                throws IOException {
+            List<PipelineFileChangeDTO> files = new ArrayList<>();
+            int adds = 0;
+            int dels = 0;
+            for (DiffEntry entry : entries) {
+                String status = statusOf(entry);
+                // 删除的文件没有新路径（JGit 给的是 /dev/null），改名要带上原路径
+                String path = "D".equals(status) ? entry.getOldPath() : entry.getNewPath();
+                String oldPath = ("R".equals(status) || "C".equals(status))
+                        ? entry.getOldPath() : null;
+
+                // 二进制文件不生成文本编辑列表，保留其路径和变更类型。
+                FileHeader header = df.toFileHeader(entry);
+                boolean binary = header.getPatchType() == FileHeader.PatchType.BINARY;
+                List<Edit> edits = binary ? List.of() : header.toEditList();
+                int add = 0;
+                int del = 0;
+                // JGit 的 A 是旧行区间，B 是新行区间。纯增或纯删时另一侧长度为零。
+                for (Edit edit : edits) {
+                    add += edit.getLengthB();
+                    del += edit.getLengthA();
+                }
+                adds += add;
+                dels += del;
+                // 行数统计照常累加（要的是总数），只是列表不再追加
+                if (files.size() < maxFiles) {
+                    files.add(new PipelineFileChangeDTO(path, status, oldPath, add, del, binary));
+                }
+            }
+            return new DiffResult(files, entries.size(), adds, dels, entries.size() > maxFiles);
         }
 
         /**

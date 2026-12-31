@@ -121,12 +121,13 @@ public class KubernetesClientFactory {
         int available = 0;
         int unavailable = 0;
         for (K8sCluster cluster : clusters) {
-            if (Integer.valueOf(1).equals(cluster.getEnabled())) {
-                if (probeCluster(cluster)) {
-                    available++;
-                } else {
-                    unavailable++;
-                }
+            if (!Integer.valueOf(1).equals(cluster.getEnabled())) {
+                continue;
+            }
+            if (probeCluster(cluster)) {
+                available++;
+            } else {
+                unavailable++;
             }
         }
         log.info("集群探活完成：{} 个可用，{} 个不可用", available, unavailable);
@@ -379,64 +380,71 @@ public class KubernetesClientFactory {
         for (PlatformTenantNamespace allocation : allocations) {
             String namespace = allocation.getNamespace();
             try {
-                // 初始列表只提供候选空间，按租户、集群和空间重新确认分配状态及身份。
-                PlatformTenantNamespace active =
-                        tenantNamespaceMapper.selectByTenantClusterNs(tenant.getId(), clusterId, namespace);
-                if (!sameActiveAllocation(allocation, active, allocation.getNamespaceUid())) {
-                    log.debug("空间分配已失效或身份信息不完整，跳过授权补建 cluster={} namespace={}", clusterId, namespace);
-                    continue;
-                }
-                Namespace ns = adminClient.namespaces().withName(namespace).get();
-                // 补建授权前重新比对当前分配和集群中的 UID，同名重建的命名空间不能沿用原授权。
-                if (ns == null || ns.getMetadata().getDeletionTimestamp() != null
-                        || !sameActiveAllocation(allocation, active, ns.getMetadata().getUid())) {
-                    log.warn("空间已变更，跳过授权补建 cluster={} namespace={}", clusterId, namespace);
-                    continue;
-                }
-                // 使用当前分配指定的角色模板确定预期的 ClusterRole，模板不可用时跳过。
-                PlatformRbacTemplate template = templateMapper.selectByPrimaryKey(active.getRoleTemplateId());
-                if (template == null || !StringUtils.hasText(template.getName())) {
-                    log.warn("角色模板不可用，跳过授权补建 cluster={} namespace={}", clusterId, namespace);
-                    continue;
-                }
-                RoleBinding existing = adminClient.rbac().roleBindings().inNamespace(namespace).withName(rbName).get();
-                if (existing != null) {
-                    // 核对同名绑定的角色及唯一主体，发现不匹配时仅告警，保留现有绑定。
-                    if (!matchesBinding(existing, rbName, K8sNaming.templateClusterRole(template.getName()))) {
-                        log.warn("同名 RoleBinding 主体或角色不符，保留原绑定 cluster={} namespace={}", clusterId, namespace);
-                    }
-                    continue;
-                }
-                // 创建前再次查询分配，核对分配 ID、角色模板及先前读到的空间 UID，任一变化都跳过。
-                if (!sameActiveAllocation(allocation, tenantNamespaceMapper.selectByTenantClusterNs(
-                        tenant.getId(), clusterId, namespace), ns.getMetadata().getUid())) {
-                    continue;
-                }
-                RoleBinding roleBinding = new RoleBindingBuilder()
-                        .withNewMetadata()
-                            .withName(rbName)
-                            .withNamespace(namespace)
-                        .endMetadata()
-                        .withNewRoleRef()
-                            .withApiGroup("rbac.authorization.k8s.io")
-                            .withKind("ClusterRole")
-                            .withName(K8sNaming.templateClusterRole(template.getName()))
-                        .endRoleRef()
-                        .addNewSubject()
-                            .withApiGroup("")
-                            .withKind("ServiceAccount")
-                            .withName(rbName)
-                            .withNamespace(SystemConstant.SYSTEM_NAMESPACE)
-                        .endSubject()
-                        .build();
-                // 只尝试新建缺失的绑定，失败时记录当前空间并继续检查其余分配。
-                adminClient.rbac().roleBindings().resource(roleBinding).create();
-                log.info("集群 {} 命名空间 {} 补建租户 RoleBinding {}", clusterId, namespace, rbName);
+                // 每个空间单独复核并尝试补建，单次失败不影响后续分配。
+                ensureRoleBinding(adminClient, clusterId, tenant, allocation, namespace, rbName);
             } catch (Exception e) {
                 log.warn("集群 {} 命名空间 {} 补建租户 RoleBinding {} 失败",
                         clusterId, namespace, rbName, FailureDiagnostics.diagnostic(e));
             }
         }
+    }
+
+    /** 仅为仍匹配当前租户、分配及空间 UID 的目标创建缺失的授权。 */
+    private void ensureRoleBinding(KubernetesClient adminClient, String clusterId, PlatformTenant tenant,
+                                   PlatformTenantNamespace allocation, String namespace, String rbName) {
+        // 初始列表只提供候选空间，按租户、集群和空间重新确认分配状态及身份。
+        PlatformTenantNamespace active =
+                tenantNamespaceMapper.selectByTenantClusterNs(tenant.getId(), clusterId, namespace);
+        if (!sameActiveAllocation(allocation, active, allocation.getNamespaceUid())) {
+            log.debug("空间分配已失效或身份信息不完整，跳过授权补建 cluster={} namespace={}", clusterId, namespace);
+            return;
+        }
+        Namespace ns = adminClient.namespaces().withName(namespace).get();
+        // 补建授权前重新比对当前分配和集群中的 UID，同名重建的命名空间不能沿用原授权。
+        if (ns == null || ns.getMetadata().getDeletionTimestamp() != null
+                || !sameActiveAllocation(allocation, active, ns.getMetadata().getUid())) {
+            log.warn("空间已变更，跳过授权补建 cluster={} namespace={}", clusterId, namespace);
+            return;
+        }
+        // 使用当前分配指定的角色模板确定预期的 ClusterRole，模板不可用时跳过。
+        PlatformRbacTemplate template = templateMapper.selectByPrimaryKey(active.getRoleTemplateId());
+        if (template == null || !StringUtils.hasText(template.getName())) {
+            log.warn("角色模板不可用，跳过授权补建 cluster={} namespace={}", clusterId, namespace);
+            return;
+        }
+        RoleBinding existing = adminClient.rbac().roleBindings().inNamespace(namespace).withName(rbName).get();
+        if (existing != null) {
+            // 核对同名绑定的角色及唯一主体，发现不匹配时仅告警，保留现有绑定。
+            if (!matchesBinding(existing, rbName, K8sNaming.templateClusterRole(template.getName()))) {
+                log.warn("同名 RoleBinding 主体或角色不符，保留原绑定 cluster={} namespace={}", clusterId, namespace);
+            }
+            return;
+        }
+        // 创建前再次查询分配，核对分配 ID、角色模板及先前读到的空间 UID，任一变化都跳过。
+        if (!sameActiveAllocation(allocation, tenantNamespaceMapper.selectByTenantClusterNs(
+                tenant.getId(), clusterId, namespace), ns.getMetadata().getUid())) {
+            return;
+        }
+        RoleBinding roleBinding = new RoleBindingBuilder()
+                .withNewMetadata()
+                    .withName(rbName)
+                    .withNamespace(namespace)
+                .endMetadata()
+                .withNewRoleRef()
+                    .withApiGroup("rbac.authorization.k8s.io")
+                    .withKind("ClusterRole")
+                    .withName(K8sNaming.templateClusterRole(template.getName()))
+                .endRoleRef()
+                .addNewSubject()
+                    .withApiGroup("")
+                    .withKind("ServiceAccount")
+                    .withName(rbName)
+                    .withNamespace(SystemConstant.SYSTEM_NAMESPACE)
+                .endSubject()
+                .build();
+        // 只尝试新建缺失的绑定，失败时记录当前空间并继续检查其余分配。
+        adminClient.rbac().roleBindings().resource(roleBinding).create();
+        log.info("集群 {} 命名空间 {} 补建租户 RoleBinding {}", clusterId, namespace, rbName);
     }
 
 
@@ -475,13 +483,14 @@ public class KubernetesClientFactory {
      */
     public void clearCache(String clusterId, String tenantId) {
         ClusterClients clients = clientsByCluster.get(clusterId);
-        if (clients != null) {
-            synchronized (clients) {
-                clients.tokenExpiry.remove(tenantId);
-                KubernetesClient client = clients.tenants.remove(tenantId);
-                if (client != null) {
-                    closeClient(client);
-                }
+        if (clients == null) {
+            return;
+        }
+        synchronized (clients) {
+            clients.tokenExpiry.remove(tenantId);
+            KubernetesClient client = clients.tenants.remove(tenantId);
+            if (client != null) {
+                closeClient(client);
             }
         }
     }

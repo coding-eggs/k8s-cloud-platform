@@ -114,14 +114,14 @@ public class K8sNodeClient {
 
     /**
      * 节点上某 Pod 的日志（流式透传，不整体缓冲）：
-     * GET /nodes/{name}/pods/{namespace}/{podName}/logs?clusterId[&container][&sinceTime|tailLines|sinceSeconds]
+     * GET /nodes/{name}/pods/{namespace}/{podName}/logs?clusterId[&container][&previous][&sinceTime|tailLines|sinceSeconds]
      */
     public void streamPodLogs(String name, String namespace, String podName, String clusterId,
                               String container, Integer sinceSeconds, String sinceTime, Integer tailLines,
-                              OutputStream out) {
+                              boolean previous, OutputStream out) {
         Map<String, String> params = new LinkedHashMap<>();
         params.put("clusterId", clusterId);
-        StreamQueryParams.putLogOptions(params, container, sinceSeconds, sinceTime, tailLines);
+        StreamQueryParams.putLogOptions(params, container, sinceSeconds, sinceTime, tailLines, previous);
         gateway.streamGet("/nodes/" + name + "/pods/" + namespace + "/" + podName + "/logs", params, out);
     }
 

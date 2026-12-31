@@ -172,4 +172,21 @@ class DraDetailsTest {
             assertThat(node.getGpu()).isNull();
         }
     }
+
+    /** 同一代的两张切片均可见，同名设备只贡献一次容量和一条详情。 */
+    @Test
+    void duplicateDevicesAcrossSlicesCountOncePerGeneration() throws Exception {
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            Map<String, Object> first = slice("gpu", 2, 2);
+            Map<String, Object> second = Map.of("metadata", Map.of("name", "other-slice"), "spec", first.get("spec"));
+            api.get(SLICES, Map.of("items", List.of(first, second)));
+            NodeDTO node = new NodeDTO();
+            node.setName("gpu");
+            DraInventory.populateDetail(api.client, node);
+            assertThat(node.getResourceSlices().items()).hasSize(2);
+            assertThat(node.getResourceSlices().items().getFirst().devices()).hasSize(1);
+            assertThat(node.getResourceSlices().items().getLast().devices()).isEmpty();
+            assertThat(node.getGpu().getResources().get(KEY).getCapacity()).isOne();
+        }
+    }
 }

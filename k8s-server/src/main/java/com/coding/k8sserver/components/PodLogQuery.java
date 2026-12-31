@@ -1,7 +1,7 @@
 package com.coding.k8sserver.components;
 
-import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import io.fabric8.kubernetes.api.model.Status;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
@@ -11,6 +11,7 @@ import org.springframework.util.StringUtils;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.util.Objects;
 
 /**
  * 两处 Pod 日志端点（命名空间域 / 集群域）共用的一小块：把「取哪一份日志」拼成 fabric8 的查询链。
@@ -55,20 +56,8 @@ public final class PodLogQuery {
     }
 
     /**
-     * 把这份日志**流式**写出去。
-     *
-     * <p>四个分支的优先级：{@code sinceTime}（增量）&gt; {@code tailLines}（首屏回看）&gt;
-     * {@code sinceSeconds}（旧的时间窗，保留兼容）&gt; 全量。都不给就是全量。
-     *
-     * <p>⚠️ 这里为什么必须 catch（2026-10-16 整体评审发现，真栽过）：
-     * 从 lambda 里抛出的**非** {@link CloudPlatformException} 会被
-     * {@code GlobalExceptionHandler.handleOtherError} 接住 —— 它返回
-     * {@code new ResponseData<>(5000, null)}，于是 msg 走 {@code getMsgByCode(5000)}
-     * 变成通用文案（「服务端异常」），<b>而且 HTTP 200</b>。
-     * 后果很具体：用户点「上一次」想看"这个容器为什么死的"，看到的是"服务端异常"；
-     * 聚合视图里那行「暂时取不到日志（原因）」的原因也变成同一句通用文案。
-     * 翻成 {@link CloudPlatformException} 之后走 {@code handleMovieException}，
-     * <b>msg 原样回给前端</b> —— 于是 `previous terminated container "app" not found` 这种原话到得了用户眼前。
+     * 按 sinceTime、tailLines、sinceSeconds、全量的优先级直接写出日志。
+     * 打开日志流时集群拒绝请求，仍通过业务异常返回原因，避免将错误信息写入容器日志。
      */
     public static void stream(TimeTailPrettyLoggable loggable, String sinceTime, Integer tailLines,
                               Integer sinceSeconds, OutputStream out) throws IOException {
@@ -83,17 +72,30 @@ public final class PodLogQuery {
                 loggable.withPrettyOutput().getLogInputStream().transferTo(out);
             }
         } catch (KubernetesClientException e) {
-            throw new CloudPlatformException(EnumResponseType.ERROR, k8sMessage(e));
+            // 保持日志接口的业务码，异常原文不进入响应或诊断日志。
+            throw FailureDiagnostics.technical(EnumResponseType.ERROR, k8sMessage(e), e);
         }
     }
 
-    /**
-     * k8s 的**原话**优先（如 {@code previous terminated container "app" not found}）；
-     * 拿不到 Status 才退回异常自己的 message —— 别返回 null，那会让前端显示空字符串。
-     */
-    private static String k8sMessage(KubernetesClientException e) {
-        Status status = e.getStatus();
-        String m = status == null ? null : status.getMessage();
-        return m != null && !m.isBlank() ? m : e.getMessage();
+    /** 只用集群原文识别有明确含义的原因，客户端只接收固定提示。 */
+    private static String k8sMessage(KubernetesClientException failure) {
+        Status status = failure.getStatus();
+        String detail = status == null ? null : status.getMessage();
+        if (!StringUtils.hasText(detail)) {
+            detail = Objects.toString(failure.getMessage(), "");
+        }
+        if (failure.getCode() == 403) {
+            return "无权限读取 Pod 日志";
+        }
+        if (detail.contains("previous terminated container") && detail.contains("not found")) {
+            return "该容器没有上一次运行日志";
+        }
+        if (detail.contains("is waiting to start")) {
+            return "容器尚未启动，暂时无法读取日志";
+        }
+        if (failure.getCode() == 404) {
+            return "Pod 或对应日志不存在，请刷新后重试";
+        }
+        return "Pod 日志读取失败，请稍后重试";
     }
 }

@@ -379,4 +379,31 @@ class SourcePreviewServiceTest {
             });
         }
     }
+
+    /** 二进制文件占用展示名额但不计行数，列表截断之后的文本替换仍要计入总数。 */
+    @Test
+    void binaryFileAndTruncatedTextReplacementKeepSeparateCounts() throws Exception {
+        Path repo = Files.createTempDirectory("src-preview-binary-");
+        try (Git git = openRepo(repo)) {
+            writeAndCommit(git, "first", f -> f.write("z.txt", "one\ntwo\nthree\n"));
+            writeAndCommit(git, "second", f -> {
+                Files.write(f.dir().resolve("a.bin"), new byte[]{0, 1, 2, 3});
+                f.write("z.txt", "new\n");
+            });
+            String canvas = """
+                    {"nodes":[{"id":"git-1","type":"git","config":{"repo":"%s"}}],"edges":[]}"""
+                    .formatted(repo.toUri());
+
+            PipelineSourceRefDTO preview = newService(1).preview(null, canvas, "t1", true).getFirst();
+
+            assertThat(preview.warning()).isNull();
+            assertThat(preview.fileCount()).isEqualTo(2);
+            assertThat(preview.truncated()).isTrue();
+            assertThat(preview.files()).containsExactly(new PipelineFileChangeDTO("a.bin", "A", null, 0, 0, true));
+            assertThat(preview.additions()).isOne();
+            assertThat(preview.deletions()).isEqualTo(3);
+        } finally {
+            deleteQuietly(repo);
+        }
+    }
 }

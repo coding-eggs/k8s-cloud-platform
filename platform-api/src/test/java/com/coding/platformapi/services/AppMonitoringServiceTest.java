@@ -146,4 +146,30 @@ class AppMonitoringServiceTest {
         PlatformAppDependency d =
                 new PlatformAppDependency(); d.setDepKey(key); d.setType(type); d.setInstanceId(id); return d;
     }
+
+    /** 整次指标查询共用异常边界，坏样本之前的完整序列保留，当前和后续序列不回填。 */
+    @Test
+    void malformedPointKeepsEarlierSeriesAndStopsOnlyThatQuery() {
+        PlatformAppRelease live = new PlatformAppRelease();
+        live.setSnapshotJson("{\"services\":{\"api\":{}}}");
+        app.setLiveReleaseNo(2);
+        when(releases.selectByNo("a", 2)).thenReturn(live);
+        when(perms.has("tenant:workload:get")).thenReturn(true);
+        PromResult<AppMonitoringService.Labels> first = new PromResult<>();
+        first.setMetric(new AppMonitoringService.Labels(null, "first"));
+        first.setValues(List.of(List.of("10", "1")));
+        PromResult<AppMonitoringService.Labels> broken = new PromResult<>();
+        broken.setMetric(new AppMonitoringService.Labels(null, "broken"));
+        broken.setValues(List.of(List.of("11", "2"), List.of("12", "bad")));
+        PromResult<AppMonitoringService.Labels> last = new PromResult<>();
+        last.setMetric(new AppMonitoringService.Labels(null, "last"));
+        last.setValues(List.of(List.of("13", "3")));
+        when(thanos.monitor(anyString(), anyLong(), anyLong(), anyInt(), anyBoolean(), eq(AppMonitoringService.Labels.class)))
+                .thenReturn(List.of(first, broken, last)).thenReturn(List.of());
+
+        AppMonitoringService.View view = service.monitor("a", "t", 6);
+
+        assertThat(view.data().get("@app")).containsOnlyKeys("first");
+        assertThat(view.issues()).anyMatch(issue -> issue.endsWith("查询失败"));
+    }
 }

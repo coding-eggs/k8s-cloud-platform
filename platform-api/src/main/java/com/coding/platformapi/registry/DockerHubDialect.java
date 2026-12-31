@@ -198,7 +198,8 @@ public class DockerHubDialect implements RegistryDialect {
     /**
      * 构造标签列表请求地址。
      *
-     * @param namespace 资源所属的命名空间
+     * @param namespace Docker Hub 的用户或组织名称
+     * @param repo 命名空间下的 Docker Hub 仓库名
      */
     public static String tagsUrl(String namespace, String repo) {
         return API + "/repositories/" + enc(namespace) + "/" + enc(repo)

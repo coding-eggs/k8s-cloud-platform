@@ -88,12 +88,12 @@ public class WorkloadProbeController implements AccessBoundaryAware {
         List<WorkloadProbeTargetDTO> targets = request.getTargets() == null ? List.of() : request.getTargets();
         for (WorkloadProbeTargetDTO t : targets) {
             // CRD 是集群级资源：走 CRD 清单，不走命名空间清单（两者是不同的边界维度）
-            if ("crd".equals(t.getKind())) {
-                if (!probeCrds.contains(t.getName())) {
-                    throw new CloudPlatformException(EnumResponseType.ERROR,
-                            "CRD " + t.getName() + " 不在允许探测的清单内");
-                }
-            } else if (!probeNamespaces.contains(t.getNamespace())) {
+            boolean crd = "crd".equals(t.getKind());
+            if (crd && !probeCrds.contains(t.getName())) {
+                throw new CloudPlatformException(EnumResponseType.ERROR,
+                        "CRD " + t.getName() + " 不在允许探测的清单内");
+            }
+            if (!crd && !probeNamespaces.contains(t.getNamespace())) {
                 throw new CloudPlatformException(EnumResponseType.ERROR,
                         "命名空间 " + t.getNamespace() + " 不在允许探测的清单内");
             }

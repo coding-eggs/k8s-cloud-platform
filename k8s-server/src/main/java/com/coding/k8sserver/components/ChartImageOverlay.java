@@ -72,25 +72,32 @@ public final class ChartImageOverlay {
         if (Files.isDirectory(subcharts)) {
             Map<String, String> keys = dependencyKeys(chartDir);
             try (DirectoryStream<Path> dirs = Files.newDirectoryStream(subcharts, Files::isDirectory)) {
-                for (Path sub : dirs) {
-                    String name = chartName(sub);
-                    String key = keys.getOrDefault(name, sub.getFileName().toString());
-                    // 递归处理子 Chart，覆盖仅在子 Chart 默认配置中声明的镜像。
-                    Map<String, Object> subOverlay = of(sub, host, project);
-                    if (subOverlay.isEmpty()) {
-                        continue;
-                    }
-                    Object existing = out.get(key);
-                    // 父级已经配置了该依赖时，合并两层配置以保留未被改写的字段。
-                    out.put(key, existing instanceof Map<?, ?> e
-                            ? merge(castMap(e), subOverlay) : subOverlay);
-                }
+                // 在目录流关闭前按依赖别名合并，模板中固定的镜像仍在最后处理。
+                mergeSubcharts(dirs, keys, host, project, out);
             }
         }
 
         // 镜像只写在模板里的那几份 chart（tekton / seaweedfs），表在 ChartImagePins
         mergeInto(out, ChartImagePins.overlay(chartDir, host, project));
         return out;
+    }
+
+    /** 先处理子 Chart，再合并父级已声明的同名配置，跳过没有镜像改写的依赖。 */
+    private static void mergeSubcharts(DirectoryStream<Path> dirs, Map<String, String> keys, String host,
+                                       String project, Map<String, Object> out) throws IOException {
+        for (Path sub : dirs) {
+            String name = chartName(sub);
+            String key = keys.getOrDefault(name, sub.getFileName().toString());
+            // 递归处理子 Chart，覆盖仅在子 Chart 默认配置中声明的镜像。
+            Map<String, Object> subOverlay = of(sub, host, project);
+            if (subOverlay.isEmpty()) {
+                continue;
+            }
+            Object existing = out.get(key);
+            // 父级已经配置了该依赖时，合并两层配置以保留未被改写的字段。
+            out.put(key, existing instanceof Map<?, ?> e
+                    ? merge(castMap(e), subOverlay) : subOverlay);
+        }
     }
 
     /** 单个目录自己的 values.yaml → overlay */
@@ -137,12 +144,13 @@ public final class ChartImageOverlay {
         Map<String, Object> chart = YAML.readValue(Files.readString(chartYaml),
                 new TypeReference<Map<String, Object>>() { });
         Map<String, String> keys = new LinkedHashMap<>();
-        if (chart.get("dependencies") instanceof List<?> deps) {
-            for (Object dep : deps) {
-                if (dep instanceof Map<?, ?> d && d.get("name") instanceof String name) {
-                    Object alias = d.get("alias");
-                    keys.put(name, alias instanceof String a && !a.isBlank() ? a : name);
-                }
+        if (!(chart.get("dependencies") instanceof List<?> deps)) {
+            return keys;
+        }
+        for (Object dep : deps) {
+            if (dep instanceof Map<?, ?> d && d.get("name") instanceof String name) {
+                Object alias = d.get("alias");
+                keys.put(name, alias instanceof String a && !a.isBlank() ? a : name);
             }
         }
         return keys;

@@ -103,7 +103,8 @@ public class CertificateIssuers {
      * @param client 访问目标集群的客户端
      * @param clusterId 目标集群标识
      * @param namespace 资源所属的命名空间
-     * @param name 目标名称
+     * @param kind 签发方类型，区分命名空间内的 Issuer 和集群级 ClusterIssuer
+     * @param name 要检查就绪状态的签发方名称
      */
     public Issuer requireReady(KubernetesClient client, String clusterId, String namespace, String kind, String name) {
         CertificateRules.namespace(namespace);
@@ -383,9 +384,10 @@ public class CertificateIssuers {
     }
 
     /**
-     * 获取签发方使用的密钥信息。
+     * 收集签发方和 CA 证书使用的签名 Secret 名称。
      *
      * @param client 访问目标集群的客户端
+     * @param ns 签名 Secret 所在的命名空间，传入集群资源命名空间时还会检查 ClusterIssuer
      */
     public Set<String> signingKeys(KubernetesClient client, String ns) {
         CertificateRules.namespace(ns);

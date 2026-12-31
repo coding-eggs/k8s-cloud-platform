@@ -15,7 +15,8 @@ public final class NamespaceProtection {
     /**
      * 判断命名空间是否在保护范围内。
      *
-     * @param name 目标名称
+     * @param name 待判断的命名空间名称，空白或缺失时也按受保护处理
+     * @param additional 内置保护规则之外需要额外保护的命名空间名称集合，可为空
      */
     public static boolean protectedSpace(String name, Collection<String> additional) {
         return name == null || name.isBlank() || name.startsWith("kube-") || SYSTEM.contains(name)

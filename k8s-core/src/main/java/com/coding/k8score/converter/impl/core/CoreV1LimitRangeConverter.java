@@ -51,15 +51,8 @@ public class CoreV1LimitRangeConverter implements CommonConverter<LimitRange, Li
      */
     @Override
     public LimitRange convert(LimitRangeDTO dto) {
-        List<LimitRangeItem> items = new ArrayList<>();
-        if (dto.getLimits() != null) {
-            for (LimitRangeItemDTO item : dto.getLimits()) {
-                if (!StringUtils.hasText(item.getType())) {
-                    continue;   // 跳过 type 空白项
-                }
-                items.add(toItem(item, null));
-            }
-        }
+        // 创建时没有旧配置，按表单顺序生成有效的限制项。
+        List<LimitRangeItem> items = toItems(dto.getLimits(), Map.of());
         return new LimitRangeBuilder()
                 .withNewMetadata().withName(dto.getName()).withNamespace(dto.getNamespace()).endMetadata()
                 .withNewSpec().withLimits(items).endSpec()
@@ -120,17 +113,8 @@ public class CoreV1LimitRangeConverter implements CommonConverter<LimitRange, Li
             }
         }
 
-        List<LimitRangeItem> merged = new ArrayList<>();
-        List<LimitRangeItemDTO> dtoLimits = dto.getLimits();
-        if (dtoLimits != null) {
-            for (LimitRangeItemDTO item : dtoLimits) {
-                if (!StringUtils.hasText(item.getType())) {
-                    continue;   // 跳过 type 空白项
-                }
-                // 命中 live 同 type → 以其为底做字段级覆写/删除；否则全新构建（新增建模类型）
-                merged.add(toItem(item, liveByType.get(item.getType())));
-            }
-        }
+        // 同类型的旧配置作为合并基础，保留表单未建模的字段。
+        List<LimitRangeItem> merged = toItems(dto.getLimits(), liveByType);
         // 追加 live 的未建模类型（按 live 顺序）；live 有而 DTO 未发射的建模类型由此被「删除」（不追加）
         for (LimitRangeItem item : liveItems) {
             if (!MODELED_TYPES.contains(item.getType())) {
@@ -142,6 +126,20 @@ public class CoreV1LimitRangeConverter implements CommonConverter<LimitRange, Li
                 .withNewMetadata().withName(dto.getName()).withNamespace(dto.getNamespace()).endMetadata()
                 .withNewSpec().withLimits(merged).endSpec()
                 .build();
+    }
+
+    /** 创建和更新均跳过空白类型，更新时调用方还需追加未建模类型。 */
+    private List<LimitRangeItem> toItems(List<LimitRangeItemDTO> limits, Map<String, LimitRangeItem> liveByType) {
+        List<LimitRangeItem> items = new ArrayList<>();
+        if (limits == null) {
+            return items;
+        }
+        for (LimitRangeItemDTO item : limits) {
+            if (StringUtils.hasText(item.getType())) {
+                items.add(toItem(item, liveByType.get(item.getType())));
+            }
+        }
+        return items;
     }
 
     // ---------- item ⇄ DTO ----------

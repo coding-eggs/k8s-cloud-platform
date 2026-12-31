@@ -5,18 +5,19 @@ import org.springframework.util.StringUtils;
 import java.util.Map;
 
 /**
- * 流式日志端点的 query 参数组装（Pod 详情与节点视角共用）：container 空判 +
- * {@code sinceTime > tailLines > sinceSeconds} 三选一规则。
- * <p>
- * 规则放这里而不是 controller：它是"请求参数 → k8s-server wire 形态"的映射，属传输层；
- * controller 只负责把 {@code HttpServletResponse} 的输出流传进来。
+ * Pod 详情和节点视图共用的日志查询参数。容器及实例选择独立于时间窗口，
+ * 回看范围按 {@code sinceTime > tailLines > sinceSeconds} 的顺序取第一个有效值。
  */
 final class StreamQueryParams {
 
     private StreamQueryParams() {}
 
     static void putLogOptions(Map<String, String> params, String container,
-                              Integer sinceSeconds, String sinceTime, Integer tailLines) {
+                              Integer sinceSeconds, String sinceTime, Integer tailLines, boolean previous) {
+        // 只为上一次实例附加参数，当前实例保持原有查询和游标优先级。
+        if (previous) {
+            params.put("previous", "true");
+        }
         if (StringUtils.hasText(container)) {
             params.put("container", container);
         }

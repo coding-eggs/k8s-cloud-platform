@@ -35,7 +35,9 @@ public class TokenExtrasService {
     /**
      * 解析令牌中使用的租户信息。
      *
-     * @param tenantId 租户标识
+     * @param username 用于查询租户成员关系及平台角色的登录名
+     * @param tenantId 请求切换到的租户标识，缺失或为空白时不解析租户
+     * @return 优先返回成员身份，其次核对平台角色和租户状态，无法进入目标租户时返回 {@code null}
      */
     @Nullable
     public UserTenantInfo resolveTenant(String username, String tenantId) {

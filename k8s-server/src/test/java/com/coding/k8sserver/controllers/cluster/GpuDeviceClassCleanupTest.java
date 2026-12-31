@@ -155,4 +155,17 @@ class GpuDeviceClassCleanupTest {
             assertThat(body.at("/preconditions/resourceVersion").asText()).isEqualTo("123");
         }
     }
+
+    /** 连续两页返回同一个游标时必须终止扫描并阻止删除。 */
+    @Test
+    void repeatingPageTokenPreventsDeletion() throws Exception {
+        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+            fixture(api);
+            api.get(QUOTAS, Map.of("metadata", Map.of("continue", "repeat"), "items", List.of()));
+            assertThat(GpuDeviceClassCleanup.check(api.client, ID).errors())
+                    .anyMatch(message -> message.contains("返回的数据不完整"));
+            assertThatThrownBy(() -> GpuDeviceClassCleanup.delete(api.client, COMMAND));
+            assertThat(api.written("DELETE", CLASS)).isNull();
+        }
+    }
 }

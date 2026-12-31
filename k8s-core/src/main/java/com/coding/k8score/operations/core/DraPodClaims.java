@@ -59,18 +59,24 @@ final class DraPodClaims {
             }
             ArrayList<DraView.Request> uses = new ArrayList<Request>();
             for (Container container : containers) {
-                if (container.getResources() == null) {
-                    continue;
-                }
-                for (ResourceClaim use : container.getResources().getClaims()) {
-                    if (Objects.equals(use.getName(), ref.getName())) {
-                        uses.add(new Request(container.getName(), ref.getName(), use.getRequest(), null));
-                    }
-                }
+                // 普通容器和初始化容器共用同一份引用名，保留各自的请求名称。
+                appendClaimUses(container, ref, uses);
             }
             result.add(resolve(client, pod, claimName, uses, ref.getResourceClaimName() == null));
         }
         return result;
+    }
+
+    /** 收集当前容器中指向这一 Pod 资源声明的全部请求。 */
+    private static void appendClaimUses(Container container, PodResourceClaim ref, List<Request> uses) {
+        if (container.getResources() == null) {
+            return;
+        }
+        for (ResourceClaim use : container.getResources().getClaims()) {
+            if (Objects.equals(use.getName(), ref.getName())) {
+                uses.add(new Request(container.getName(), ref.getName(), use.getRequest(), null));
+            }
+        }
     }
 
     /**
@@ -139,11 +145,12 @@ final class DraPodClaims {
 
     private static List<Map<?, ?>> entries(Object value) {
         List<Map<?, ?>> result = new ArrayList<>();
-        if (value instanceof List<?> list) {
-            for (Object item : list) {
-                if (item instanceof Map<?, ?> map) {
-                    result.add(map);
-                }
+        if (!(value instanceof List<?> list)) {
+            return result;
+        }
+        for (Object item : list) {
+            if (item instanceof Map<?, ?> map) {
+                result.add(map);
             }
         }
         return result;

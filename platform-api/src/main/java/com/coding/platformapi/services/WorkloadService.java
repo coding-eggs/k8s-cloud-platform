@@ -227,17 +227,8 @@ public class WorkloadService {
             if (!selectorMatches(s.getSelector(), w.getSelector())) {
                 continue;
             }
-            List<WorkloadDTO.ExposedPort> ports = new ArrayList<>();
-            if (s.getPorts() != null) {
-                for (ServicePortDTO p : s.getPorts()) {
-                    if (p.getPort() != null ) {
-                        WorkloadDTO.ExposedPort ep = new WorkloadDTO.ExposedPort();
-                        ep.setPort(p.getPort());
-                        ep.setNodePort(p.getNodePort());
-                        ports.add(ep);
-                    }
-                }
-            }
+            // 端口列表只保留声明了服务端口的项，未分配 NodePort 时仍可展示。
+            List<WorkloadDTO.ExposedPort> ports = exposedPorts(s);
             if (ports.isEmpty()) {
                 continue;
             }
@@ -248,6 +239,24 @@ public class WorkloadService {
             out.add(es);
         }
         return out;
+    }
+
+    /** 按 Service 声明的顺序返回服务端口及对应的 NodePort。 */
+    private static List<WorkloadDTO.ExposedPort> exposedPorts(ServiceDTO service) {
+        List<WorkloadDTO.ExposedPort> ports = new ArrayList<>();
+        if (service.getPorts() == null) {
+            return ports;
+        }
+        for (ServicePortDTO port : service.getPorts()) {
+            if (port.getPort() == null) {
+                continue;
+            }
+            WorkloadDTO.ExposedPort exposed = new WorkloadDTO.ExposedPort();
+            exposed.setPort(port.getPort());
+            exposed.setNodePort(port.getNodePort());
+            ports.add(exposed);
+        }
+        return ports;
     }
 
     /** required ⊆ actual（每个 k=v 都相等）；空 required 视为不匹配 */

@@ -26,8 +26,9 @@ public class CertificateReferences {
     /**
      * 查询资源对证书的引用。
      *
-     * @param reader 访问目标集群的客户端
-     * @param name 目标名称
+     * @param scope 限定证书查询命名空间和资源归属的访问上下文
+     * @param reader 按调用者权限查找引用目标 Secret 的资源所用的客户端
+     * @param name 待查询引用关系的 Certificate 名称
      */
     public List<Usage> usages(Scope scope, KubernetesClient reader, String name) {
         CertificateRules.name(name);
@@ -44,7 +45,8 @@ public class CertificateReferences {
     /**
      * 列出可供挂载的证书选项。
      *
-     * @param reader 访问目标集群的客户端
+     * @param scope 限定证书查询命名空间和资源归属的访问上下文
+     * @param reader 按调用者权限读取同一命名空间 TLS Secret 的客户端
      */
     public List<Mountable> options(Scope scope, KubernetesClient reader) {
         // 控制器读取 Certificate，Secret 必须在调用方自身可读的同一命名空间内。

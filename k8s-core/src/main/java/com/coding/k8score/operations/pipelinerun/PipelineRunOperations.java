@@ -938,13 +938,12 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
     }
 
     /**
-     * 盯住一次运行，**终结时回调一次**，然后返回这条 watch（调用方负责关）。
+     * 按名称监听指定的 PipelineRun，事件显示运行已结束时通知调用方。
      *
-     * <p>⚠️ 按需 watch 的全部形态就在这里：只在有运行在跑时开一条，
-     * 用 {@code fieldSelector} 只收这一个对象的事件（一条连接按住整个命名空间的事件是浪费）。
-     * 运行结束 → 回调 → 调用方关掉它 → **空闲时零连接**（spec §4.1）。
-     *
-     * @param onTerminal 终结时调用**一次**（重复事件由调用方按台账去重）
+     * @param namespace 被监听的 PipelineRun 所在命名空间
+     * @param runName 用于按资源名称筛选监听事件的 PipelineRun 名称
+     * @param onTerminal 收到非运行态事件时执行的回调，重复事件可能触发多次
+     * @return 已建立的监听，由调用方负责关闭
      */
     public Watch watchUntilTerminal(String namespace, String runName, Runnable onTerminal) {
         return client.resources(PipelineRun.class).inNamespace(namespace)
@@ -974,16 +973,15 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
     }
 
     /**
-     * 一次终结的运行的**完整快照**：状态 + 每个节点的状态与日志。**抓完就能删对象了。**
+     * 读取运行状态、实际清单、步骤结果及日志，供执行面归档。
      *
-     * <p>⚠️ 它由 k8s-server 调（watch 是它开的，收到终结事件时集群对象、TaskRun、Pod 都还在）。
-     * 快照**不出进程**：k8s-server 自己把它写进平台库（{@code PipelineArchiveService}，
-     * 它本来就有 platform-data 与事务）—— 见那个类的 javadoc：这条改定让「免认证入站端点 +
-     * 共享密钥 + ack/待补/重投」整条消失，入站攻击面归零。
+     * <p>超时检查也可能读取到运行中的快照。调用方在归档持久化成功后再清理集群资源。
      *
-     * @param maxLogBytes 单步日志上限。**交给 API 侧截**（{@code limitBytes}）而不是全读进来再切 ——
-     *                    一次构建的日志可以是几百 MB。代价是「有没有被截断」只能靠长度推断
-     * @return 对象已经不在时返回 null（重投 / 他方已删）
+     * @param clusterId 写入运行快照的来源集群标识
+     * @param namespace 运行及其任务 Pod 所在的命名空间
+     * @param runName 要读取并核对平台管理标记的 PipelineRun 名称
+     * @param maxLogBytes 每个容器日志请求的字节上限，步骤是否截断按各容器返回的字符串长度估算
+     * @return 当前运行快照，集群中的运行对象已不存在时返回 {@code null}
      */
     public PipelineRunSnapshotDTO snapshot(String clusterId, String namespace, String runName, int maxLogBytes) {
         PipelineRun pr = fetch(namespace, runName);
@@ -1194,20 +1192,21 @@ public class PipelineRunOperations implements NamespacedOperations<PipelineRunDT
         String image = null;
         String digest = null;
         PipelineGitCommit gitCommit = null;
-        if ("SUCCEEDED".equals(status) && st != null && st.getResults() != null) {
-            for (TaskRunResult result : st.getResults()) {
-                if (result == null || result.getValue() == null) {
-                    continue;
-                }
-                if (PipelineGitCommit.RESULT_NAME.equals(result.getName())) {
-                    gitCommit = PipelineGitCommit.fromResult(result.getValue().getStringVal());
-                }
-                if ("image-ref".equals(result.getName())) {
-                    image = result.getValue().getStringVal();
-                }
-                if ("image-digest".equals(result.getName())) {
-                    digest = result.getValue().getStringVal();
-                }
+        // 只有成功步骤允许输出制品和 Git 提交，其他步骤仍保留容器列表和状态。
+        List<TaskRunResult> results = "SUCCEEDED".equals(status) && st != null && st.getResults() != null
+                ? st.getResults() : List.of();
+        for (TaskRunResult result : results) {
+            if (result == null || result.getValue() == null) {
+                continue;
+            }
+            if (PipelineGitCommit.RESULT_NAME.equals(result.getName())) {
+                gitCommit = PipelineGitCommit.fromResult(result.getValue().getStringVal());
+            }
+            if ("image-ref".equals(result.getName())) {
+                image = result.getValue().getStringVal();
+            }
+            if ("image-digest".equals(result.getName())) {
+                digest = result.getValue().getStringVal();
             }
         }
         return new PipelineStepRefDTO(nodeName, status, podName, containers, messageOf(st),

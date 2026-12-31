@@ -63,6 +63,8 @@ public class AppFeatureGate {
      * 检查启用应用功能所需的前置条件。
      *
      * @param clusterId 目标集群标识
+     * @param before 变更前的服务配置，作为判断功能是否新启用的基准
+     * @param after 变更后的服务配置，用于检查新增功能和存储类需求
      */
     public void assertCanEnable(String clusterId, Map<String, Object> before, Map<String, Object> after) {
         if (newVolume(before, after)) {

@@ -48,6 +48,7 @@ public final class GpuDeviceClassCleanup {
      * 检查设备类的清理条件。
      *
      * @param client 访问目标集群的客户端
+     * @param id 待核对归属及引用关系的 GPU 规格标识，同时用作 DeviceClass 名称
      */
     public static Check check(KubernetesClient client, String id) {
         return new GpuDeviceClassCleanup(client, id).inspect();
@@ -57,6 +58,7 @@ public final class GpuDeviceClassCleanup {
      * 执行设备类清理。
      *
      * @param client 访问目标集群的客户端
+     * @param command 包含规格标识及上次检查取得的 UID 和资源版本，删除前须再次核对
      */
     public static void delete(KubernetesClient client, Delete command) {
         if (blank(command.uid()) || blank(command.resourceVersion())) {
@@ -121,25 +123,32 @@ public final class GpuDeviceClassCleanup {
                 String url = path + "?limit=250" + (token.isEmpty() ? "" :
                         "&continue=" + URLEncoder.encode(token, StandardCharsets.UTF_8));
                 JsonNode page = Serialization.jsonMapper().readTree(client.raw(url));
-                if (page == null || !page.path("items").isArray()) {
-                    throw new IllegalArgumentException();
-                }
-                for (JsonNode item : page.path("items")) {
-                    if (item.at("/metadata/name").asText("").isBlank()) {
-                        throw new IllegalArgumentException();
-                    }
-                    visitor.accept(item);
-                }
-                token = page.at("/metadata/continue").asText("");
-                if (!seen.add(token)) {
-                    throw new IllegalArgumentException();
-                }
+                // 检查每个对象后才推进分页，重复游标和缺失身份均视为依赖检查不完整。
+                token = visitPage(page, visitor, seen);
             } while (!token.isEmpty());
         } catch (KubernetesClientException e) {
             errors.add(kind + (e.getCode() == 403 ? " 缺少跨命名空间读取权限" : " 查询失败，请检查集群连接和 API 支持情况"));
         } catch (IOException | RuntimeException e) {
             errors.add(kind + " 返回的数据不完整，无法确认是否有依赖");
         }
+    }
+
+    /** 按返回顺序检查本页依赖，保留已访问的结果，遇到不完整对象时立即中止。 */
+    private static String visitPage(JsonNode page, Consumer<JsonNode> visitor, Set<String> seen) {
+        if (page == null || !page.path("items").isArray()) {
+            throw new IllegalArgumentException();
+        }
+        for (JsonNode item : page.path("items")) {
+            if (item.at("/metadata/name").asText("").isBlank()) {
+                throw new IllegalArgumentException();
+            }
+            visitor.accept(item);
+        }
+        String token = page.at("/metadata/continue").asText("");
+        if (!seen.add(token)) {
+            throw new IllegalArgumentException();
+        }
+        return token;
     }
 
     private void add(String kind, JsonNode item, String node, String reason) {

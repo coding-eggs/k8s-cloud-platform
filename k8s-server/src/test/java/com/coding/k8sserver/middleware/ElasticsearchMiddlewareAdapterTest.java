@@ -3,12 +3,16 @@ package com.coding.k8sserver.middleware;
 import com.coding.common.models.middleware.MiddlewareCreateRequestDTO;
 import com.coding.common.models.middleware.MiddlewareScaleRequestDTO;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
+import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientException;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /** 验证 Elasticsearch 实例配置到中间件资源定义的映射。 */
 class ElasticsearchMiddlewareAdapterTest {
@@ -461,6 +465,15 @@ class ElasticsearchMiddlewareAdapterTest {
         }
         // CR 上根本没有 status（刚创建）也不问
         assertThat(adapter.dataProblem(null, "demo", "mw-es-x", new GenericKubernetesResource())).isNull();
+    }
+
+    /** 诊断读取凭据失败时仍保留 red，不把凭据请求原文拼入实例状态。 */
+    @Test
+    void redStatusSurvivesSecretReadFailureWithoutLeakingDiagnostics() {
+        KubernetesClient client = mock(KubernetesClient.class);
+        when(client.secrets()).thenThrow(new KubernetesClientException("https://internal/secret-marker", 403, null));
+        assertThat(adapter.dataProblem(client, "demo", "mw-es-x", liveWithHealth("red")))
+                .contains("red", "分片", "403").doesNotContain("secret-marker", "internal");
     }
 
     private static GenericKubernetesResource liveWithHealth(String health) {

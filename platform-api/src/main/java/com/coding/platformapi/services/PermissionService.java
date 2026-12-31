@@ -200,19 +200,22 @@ public class PermissionService {
     private static List<PlatformPermission> withCandidate(List<PlatformPermission> current,
                                                           String replaceId, PlatformPermission newRow) {
         List<PlatformPermission> candidate = new ArrayList<>(current);
-        if (replaceId != null) {
-            for (int i = 0; i < candidate.size(); i++) {
-                if (candidate.get(i).getId().equals(replaceId)) {
-                    if (newRow == null) {
-                        candidate.remove(i); // delete：移除目标行
-                    }
-                    else {
-                        candidate.set(i, newRow); // update：替换目标行
-                    }
-                }
+        if (replaceId == null) {
+            if (newRow != null) {
+                candidate.add(newRow);
             }
-        } else if (newRow != null) {
-            candidate.add(newRow);
+            return candidate;
+        }
+        // 只在副本上按原顺序模拟修改或删除，供写入前的覆盖检查使用。
+        for (int i = 0; i < candidate.size(); i++) {
+            if (!candidate.get(i).getId().equals(replaceId)) {
+                continue;
+            }
+            if (newRow == null) {
+                candidate.remove(i);
+            } else {
+                candidate.set(i, newRow);
+            }
         }
         return candidate;
     }

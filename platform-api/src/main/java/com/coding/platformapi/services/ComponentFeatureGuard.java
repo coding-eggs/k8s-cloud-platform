@@ -39,14 +39,14 @@ public class ComponentFeatureGuard {
     private final ClusterComponentService componentService;
 
     /**
-     * 新值相对旧值是不是在「开启」ambient（工作负载 / Service / 命名空间三处共用）。
+     * 比较标签变更，判断是否新启用 ambient 或改用具体的 Waypoint。
      *
-     * <p>开启 = {@code istio.io/dataplane-mode} 变成 {@code ambient}，或 {@code istio.io/use-waypoint}
-     * 换成一个<b>具体的</b> waypoint 名。移除标签、设成 {@code none}（显式退出 / 不使用）、原值不变都不算 ——
-     * 这些在没装 Istio 的集群上写下去也无害，且是「关掉残留配置」的唯一途径。
+     * <p>移除标签、显式退出和保持原值均不触发对应的开启检查。
      *
-     * @param newMode     null = 本次不动（视同不开启）
-     * @param newWaypoint null = 本次不动
+     * @param newMode 拟设置的数据面模式，空值不视为开启
+     * @param oldMode 变更前的数据面模式，用于判断是否首次切换到 ambient
+     * @param newWaypoint 拟设置的 Waypoint 标签值，空白或 {@code none} 不视为开启
+     * @param oldWaypoint 变更前的 Waypoint 标签值，用于识别新增或更换的 Waypoint
      */
     public static boolean opensAmbient(String newMode, String oldMode, String newWaypoint, String oldWaypoint) {
         boolean mode = "ambient".equals(trim(newMode)) && !"ambient".equals(trim(oldMode));
@@ -60,8 +60,11 @@ public class ComponentFeatureGuard {
     }
 
     /**
-     * @param feature 功能码（稳定 id，见 {@code ClusterComponentCatalog}）
-     * @param action  人读的动作名，拼进报错（如「开启链路追踪」）
+     * 核对集群是否具备指定功能，不可用时说明受阻的操作及原因。
+     *
+     * @param clusterId 查询功能可用状态的目标集群标识
+     * @param feature 查询集群组件状态所用的功能编码
+     * @param action 功能不可用时向用户提示的受阻操作
      */
     public void require(String clusterId, String feature, String action) {
         ComponentFlagDTO flag = componentService.flags(clusterId).get(feature);

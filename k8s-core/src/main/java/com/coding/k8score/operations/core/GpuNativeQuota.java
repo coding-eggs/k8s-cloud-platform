@@ -58,6 +58,7 @@ public final class GpuNativeQuota {
      * 读取命名空间原生 GPU 配额。
      *
      * @param client 访问目标集群的客户端
+     * @param ns 要读取平台 GPU 配额的命名空间名称
      */
     public static ResourceQuota read(KubernetesClient client,String ns) {
         return client.resourceQuotas().inNamespace(ns).withName(NAME).get();
@@ -67,6 +68,9 @@ public final class GpuNativeQuota {
      * 将 GPU 配额变更应用到命名空间。
      *
      * @param client 访问目标集群的客户端
+     * @param ns 目标命名空间名称
+     * @param uid 该命名空间的预期 UID，用于防止操作同名重建的空间
+     * @param hard GPU 请求配额键到非负数量上限的映射
      */
     public static ResourceQuota apply(KubernetesClient client, String ns, String uid, Map<String,Long> hard) {
         checkNamespace(client,ns,uid);
@@ -78,6 +82,10 @@ public final class GpuNativeQuota {
      * 将 GPU 配额变更应用到命名空间。
      *
      * @param client 访问目标集群的客户端
+     * @param ns 目标命名空间名称
+     * @param uid 该命名空间的预期 UID，用于防止操作同名重建的空间
+     * @param hard GPU 请求配额键到非负数量上限的映射
+     * @param live 此前读取的配额对象，更新时沿用其资源版本，传 {@code null} 时尝试创建
      */
     public static ResourceQuota apply(KubernetesClient client, String ns, String uid, Map<String,Long> hard, ResourceQuota live) {
         checkNamespace(client,ns,uid);
@@ -137,6 +145,9 @@ public final class GpuNativeQuota {
      * 核对命名空间的实际配额是否已按期望生效。
      *
      * @param client 访问目标集群的客户端
+     * @param ns 目标命名空间名称
+     * @param uid 该命名空间的预期 UID，用于防止操作同名重建的空间
+     * @param hard GPU 请求配额键到非负数量上限的映射
      */
     public static boolean effective(KubernetesClient client,String ns,String uid,Map<String,Long> hard) {
         checkNamespace(client,ns,uid);

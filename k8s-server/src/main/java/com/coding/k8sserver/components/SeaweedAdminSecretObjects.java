@@ -50,7 +50,9 @@ public final class SeaweedAdminSecretObjects {
      * 构造 SeaweedFS 管理凭据资源。
      *
      * @param namespace 资源所属的命名空间
-     * @param name 目标名称
+     * @param name 将要创建的 Secret 名称
+     * @param username SeaweedFS 管理台登录用户名
+     * @param password SeaweedFS 管理台登录口令
      */
     public static Secret build(String namespace, String name, String username, String password) {
         return new SecretBuilder()

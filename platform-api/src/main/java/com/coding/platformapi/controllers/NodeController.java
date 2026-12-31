@@ -310,20 +310,23 @@ public class NodeController {
      * @param sinceSeconds 相对当前时间回溯的秒数
      * @param sinceTime 日志起始时间
      * @param tailLines 读取的尾部日志行数
+     * @param previous 为 true 时读取上一次已终止的容器实例
      * @param response 用于写入响应的 HTTP 对象
      * @throws IOException 读写过程中发生 I/O 错误
      */
     @GetMapping(value = "/{name}/pods/{namespace}/{podName}/logs", produces = MediaType.TEXT_PLAIN_VALUE)
-    @Operation(summary = "节点上某 Pod 的日志（增量轮询 sinceTime；初始化回看 tailLines/sinceSeconds）")
+    @Operation(summary = "节点上某 Pod 的日志（增量轮询 sinceTime，初始化回看 tailLines/sinceSeconds，previous=true 取上一次实例）")
     public void podLogs(@PathVariable String name, @PathVariable String namespace, @PathVariable String podName,
                         @RequestParam String clusterId,
                         @RequestParam(required = false) String container,
                         @RequestParam(required = false) Integer sinceSeconds,
                         @RequestParam(required = false) String sinceTime,
                         @RequestParam(required = false) Integer tailLines,
+                        @RequestParam(required = false) Boolean previous,
                         HttpServletResponse response) throws IOException {
+        // 保留节点和命名空间范围，只有显式选择上一次时才读取终止实例。
         nodeService.streamPodLogs(name, namespace, podName, clusterId,
-                container, sinceSeconds, sinceTime, tailLines, response.getOutputStream());
+                container, sinceSeconds, sinceTime, tailLines, Boolean.TRUE.equals(previous), response.getOutputStream());
     }
 
     /**

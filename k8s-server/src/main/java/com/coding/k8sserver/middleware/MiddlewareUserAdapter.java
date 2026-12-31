@@ -22,6 +22,15 @@ public interface MiddlewareUserAdapter {
     String code();
 
     /**
+     * 指示账号操作是否已由适配器同步平台凭据。
+     *
+     * @return 需要将操作进度与平台凭据一起提交时返回 true，其他产品由公共服务登记
+     */
+    default boolean managesUsersSecret() {
+        return false;
+    }
+
+    /**
      * 列出中间件实例的账号。
      *
      * @param client 访问目标集群的 Kubernetes 客户端

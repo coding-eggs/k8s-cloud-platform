@@ -172,11 +172,11 @@ public final class IngressListenerSetObjects {
             setFailure = null;
         }
         Map<String, Map<String, Object>> statusByName = new LinkedHashMap<>();
-        if (status.get("listeners") instanceof List<?> ls) {
-            for (Object o : ls) {
-                if (o instanceof Map<?, ?> m) {
-                    statusByName.put(String.valueOf(m.get("name")), (Map<String, Object>) m);
-                }
+        // 状态按名称关联，同名条目沿用最后一次上报。
+        List<?> reported = status.get("listeners") instanceof List<?> entries ? entries : List.of();
+        for (Object o : reported) {
+            if (o instanceof Map<?, ?> m) {
+                statusByName.put(String.valueOf(m.get("name")), (Map<String, Object>) m);
             }
         }
         if (!(r.getAdditionalProperties().get("spec") instanceof Map<?, ?> spec)
@@ -195,14 +195,15 @@ public final class IngressListenerSetObjects {
             l.setName(String.valueOf(m.get("name")));
             l.setPort(m.get("port") instanceof Number n ? n.intValue() : null);
             l.setProtocol(m.get("protocol") == null ? null : String.valueOf(m.get("protocol")));
-            if ("HTTPS".equals(l.getProtocol())) {
+            boolean https = "HTTPS".equals(l.getProtocol());
+            if (https) {
                 l.setHostname(m.get("hostname") instanceof String host ? host : null);
-                // 只有网关、主机名、TLS 终止方式和证书引用均匹配，才认作当前配置的监听器。
-                if (platformGateway && settings.hostname().equals(l.getHostname())
-                        && m.get("tls") instanceof Map<?, ?> tls && "Terminate".equals(tls.get("mode"))
-                        && certificateRefs(settings).equals(tls.get("certificateRefs"))) {
-                    l.setTlsSecret(settings.secretName());
-                }
+            }
+            // 只有网关、主机名、TLS 终止方式和证书引用均匹配，才认作当前配置的监听器。
+            if (https && platformGateway && settings.hostname().equals(l.getHostname())
+                    && m.get("tls") instanceof Map<?, ?> tls && "Terminate".equals(tls.get("mode"))
+                    && certificateRefs(settings).equals(tls.get("certificateRefs"))) {
+                l.setTlsSecret(settings.secretName());
             }
             Map<String, Object> st = statusByName.getOrDefault(l.getName(), Map.of());
             // 监听器自身的失败原因优先，缺少自身失败原因时才采用集合级结果。

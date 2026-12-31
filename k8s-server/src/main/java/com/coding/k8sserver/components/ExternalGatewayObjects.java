@@ -51,8 +51,10 @@ public final class ExternalGatewayObjects {
     /**
      * 组装外部网关所需的资源。
      *
-     * @param namespace 资源所属的命名空间
-     * @param name 目标名称
+     * @param namespace Gateway 所在的命名空间
+     * @param name Gateway 资源名称
+     * @param serviceName 网关关联的 Service 名称
+     * @param listeners 要写入 Gateway 的监听器配置
      */
     public static GenericKubernetesResource build(String namespace, String name, String serviceName,
                                                   List<GatewayListenerDTO> listeners) {
@@ -238,8 +240,13 @@ public final class ExternalGatewayObjects {
     }
 
     /**
-     * @param allowedListenerLabels 非空时写 {@code spec.allowedListeners}：只放行带这些标签的命名空间挂 ListenerSet
-     *                              （应用端口池）；空 = 不写（Gateway API 默认不接受任何 ListenerSet）
+     * 根据已转换的监听器规格构造外部 Gateway。
+     *
+     * @param namespace Gateway 所在的命名空间
+     * @param name Gateway 资源名称
+     * @param serviceName 用于拼装网关集群内主机名的 Service 名称
+     * @param specs 已转换为 Gateway 规范的监听器列表
+     * @param allowedListenerLabels 允许挂接 ListenerSet 的命名空间必须匹配的标签，未指定时省略 {@code spec.allowedListeners}
      */
     public static GenericKubernetesResource buildWithSpecs(String namespace, String name,
                                                            String serviceName,

@@ -91,4 +91,17 @@ class GpuSchedulingTest {
         assertThat(used).containsExactlyEntriesOf(Map.of("one",Map.of(KEY,1L)));
         assertThat(inspect(used).candidates()).isOne();
     }
+
+    /** 同时不满足多个条件时只统计最先触发的原因。 */
+    @Test
+    void explicitBindingTakesPriorityOverReadinessAndCordon() {
+        desired.getSpec().setNodeName("one");
+        one.setStatus("False");
+        one.setUnschedulable(true);
+        two.setStatus("False");
+        GpuSchedulingPreview result = inspect(Map.of());
+        assertThat(result.matched()).isZero();
+        assertThat(result.candidates()).isZero();
+        assertThat(result.excluded()).isEqualTo(Map.of("非指定节点", 2, "节点未就绪", 1));
+    }
 }

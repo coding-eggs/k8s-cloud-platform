@@ -2,6 +2,7 @@ package com.coding.k8sserver.services;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.objectstorage.ObjectBucketRequestDTO;
+import com.coding.common.models.objectstorage.ObjectBucketStatDTO;
 import com.coding.common.models.system.ResponseData;
 import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8sserver.components.ResourceAccessResolver;
@@ -19,10 +20,13 @@ import io.fabric8.kubernetes.client.dsl.NonNamespaceOperation;
 import io.fabric8.kubernetes.client.dsl.Resource;
 import io.fabric8.kubernetes.client.dsl.RollableScalableResource;
 import io.minio.BucketExistsArgs;
+import io.minio.ListObjectsArgs;
 import io.minio.MakeBucketArgs;
 import io.minio.MinioClient;
+import io.minio.Result;
 import io.minio.errors.ErrorResponseException;
 import io.minio.messages.ErrorResponse;
+import io.minio.messages.Item;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -35,6 +39,8 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.Collections;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -144,5 +150,22 @@ class SeaweedBucketReceiptTest {
         ErrorResponseException failure = mock(ErrorResponseException.class);
         when(failure.errorResponse()).thenReturn(reason);
         return failure;
+    }
+
+    /** 达到计数上限仍需检查是否有下一项，刚好达到上限的桶不标记为截断。 */
+    @Test
+    void bucketStatsDistinguishExactLimitAndOverflow() {
+        Item item = mock(Item.class);
+        when(item.size()).thenReturn(2L);
+        Result<Item> entry = new Result<>(item);
+        int limit = SeaweedS3Service.STATS_MAX_OBJECTS;
+        when(s3.listObjects(any(ListObjectsArgs.class)))
+                .thenReturn(Collections.nCopies(limit, entry))
+                .thenReturn(Collections.nCopies(limit + 1, entry));
+        SeaweedS3Service storage = new SeaweedS3Service(clients, properties);
+
+        assertThat(storage.bucketStats("c", "http://s3.invalid", List.of("first", "second")))
+                .containsExactly(new ObjectBucketStatDTO("first", 2L * limit, limit, false),
+                        new ObjectBucketStatDTO("second", 2L * limit, limit, true));
     }
 }

@@ -58,7 +58,10 @@ public class AppDependencySecretRequestDTO {
     /**
      * 确定依赖凭据名称。
      *
-     * @param name 目标名称
+     * @param code 用于选择凭据命名规则的中间件产品编码
+     * @param name 用于生成凭据 Secret 名称的中间件实例名
+     * @param milvusAuth 仅对 Milvus 生效，为真时选择认证凭据，否则选择存储凭据
+     * @return 按产品规则生成的 Secret 名称，未定义命名规则时返回 {@code null}
      */
     public static String credentialName(String code, String name, boolean milvusAuth) {
         return switch (code) {
@@ -73,9 +76,11 @@ public class AppDependencySecretRequestDTO {
     }
 
     /**
-     * 构造镜像凭据使用的 Secret 名称。
+     * 生成跨命名空间依赖凭据在应用命名空间中的副本 Secret 名称。
      *
      * @param appId 应用标识
+     * @param depKey 应用内的依赖键，用于区分不同依赖的副本
+     * @param sourceName 来源 Secret 名称，拼接后超长时改用该名称的短摘要
      */
     public static String mirrorSecretName(String appId, String depKey, String sourceName) {
         String app = appId == null || appId.isBlank()

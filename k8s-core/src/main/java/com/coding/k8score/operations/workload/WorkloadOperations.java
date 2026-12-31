@@ -102,6 +102,14 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
         return new WorkloadOperations(client, converter, guard, validateScheduling, validateUpdate);
     }
 
+    /** 完整表单会重建模板，行内改镜像和回滚直接使用各自的模板。 */
+    private <T extends HasMetadata> T checkedFormUpdate(WorkloadDTO form, HasMetadata existing, T updated) {
+        // 比对本次读取的线上模板，只保留未被修改且无法解析的固定 IP 注解。
+        converter.preserveUnparsedIpAddrs(form.getPodTemplate(), templateOf(existing), templateOf(updated));
+        // 用恢复注解后的最终对象执行 Pod、调度和更新校验。
+        return checkedUpdate(existing, updated);
+    }
+
     private <T extends HasMetadata> T checkedUpdate(HasMetadata existing, T updated) {
         // 对实际准备写入的模板执行 Pod 和调度检查，行内修改与回滚也会经过这里。
         enforceTemplate(updated);
@@ -296,7 +304,9 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
                     updated.getSpec().setSelector(existingSelector);
                 }
                 // 新旧 Deployment 一并交给更新校验，最终返回集群实际写入的对象。
-                return converter.revert(client.apps().deployments().inNamespace(namespace).resource(checkedUpdate(existing, updated)).fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply());
+                return converter.revert(client.apps().deployments().inNamespace(namespace)
+                        .resource(checkedFormUpdate(workload, existing, updated))
+                        .fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply());
             }
             case WorkloadConverter.KIND_STATEFULSET -> {
                 StatefulSet existing = client.apps().statefulSets().inNamespace(namespace).withName(name).get();
@@ -316,7 +326,9 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
                     updated.getSpec().setServiceName(existing.getSpec().getServiceName());
                 }
                 // 使用保留原选择器和服务名后的 StatefulSet 执行模板与更新检查。
-                return converter.revert(client.apps().statefulSets().inNamespace(namespace).resource(checkedUpdate(existing, updated)).fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply());
+                return converter.revert(client.apps().statefulSets().inNamespace(namespace)
+                        .resource(checkedFormUpdate(workload, existing, updated))
+                        .fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply());
             }
             default -> {
                 DaemonSet existing = client.apps().daemonSets().inNamespace(namespace).withName(name).get();
@@ -332,7 +344,9 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
                     updated.getSpec().setSelector(existingSelector);
                 }
                 // 对沿用线上选择器的 DaemonSet 执行更新检查，提交后再转换为平台视图。
-                return converter.revert(client.apps().daemonSets().inNamespace(namespace).resource(checkedUpdate(existing, updated)).fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply());
+                return converter.revert(client.apps().daemonSets().inNamespace(namespace)
+                        .resource(checkedFormUpdate(workload, existing, updated))
+                        .fieldManager(ServerSideApply.FIELD_MANAGER).forceConflicts().serverSideApply());
             }
         }
     }
@@ -410,10 +424,12 @@ public class WorkloadOperations implements NamespacedOperations<WorkloadDTO> {
     static final String CHANGE_CAUSE_ANNOTATION = "kubernetes.io/change-cause";
 
     /**
-     * 改一个容器的镜像（列表页「镜像」列的行内编辑）。只改该容器的 {@code image}，同一容器的其它字段
-     * 与其余容器原样保留 —— 直接发版：改的是 pod template，控制器会滚一次新版本。
+     * 更新工作负载 Pod 模板中一个普通容器的镜像，提交前执行工作负载的更新校验。
      *
-     * @param containerName 容器名（不含 initContainers：那个走编辑器）
+     * @param namespace 工作负载所在的命名空间
+     * @param name 待更新的工作负载名称
+     * @param containerName 要替换镜像的普通容器名称，不匹配初始化容器
+     * @param image 写入目标容器的镜像引用
      * @throws CloudPlatformException 工作负载不存在，或没有该名字的容器
      */
     public WorkloadDTO updateImage(String namespace, String name, String containerName, String image) {

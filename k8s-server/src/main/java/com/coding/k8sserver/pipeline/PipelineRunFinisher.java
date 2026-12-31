@@ -45,10 +45,13 @@ public class PipelineRunFinisher {
     }
 
     /**
-     * 归档一条终结了的运行。
+     * 归档运行快照，运行对象已消失时登记丢失，持久化成功后再尝试清理资源。
      *
+     * @param clusterId 运行所在的集群标识
+     * @param namespace 运行及其工作区所在的命名空间
+     * @param runName 用于抓取快照、归档和清理资源的 PipelineRun 名称
      * @param timedOut 超时检查发起的终结。抓快照时仍在运行才记 TIMEOUT，已有 Tekton 终态则保留。
-     * @return true = 全部做完（可以从台账里摘掉了）；false = 中途失败，**对象没删**，等重试
+     * @return 归档或丢失登记完成后返回 {@code true}，不保证全部资源清理成功。快照或持久化失败时返回 {@code false} 等待重试
      */
     public boolean finish(String clusterId, String namespace, String runName, boolean timedOut) {
         PipelineRunSnapshotDTO snapshot;

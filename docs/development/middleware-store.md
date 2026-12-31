@@ -233,6 +233,9 @@
 | MySQL HAProxy Pod 起不来 | 配额要求每个容器都写 requests/limits，而 Operator 追加的 `haproxy-init` / `mysql-monit` 侧车没有资源字段 —— **配了 `limits.*` 配额的命名空间还需要一个 LimitRange** 给未声明资源的容器兜底（真集群验证实锤） |
 | MySQL 一直 Degraded | 组复制成员数不足或 PVC 不可调度；看 CR 的 `status` 与 Pod 事件 |
 | Kafka 起不来 | 检查 NodePool 是否有 `strimzi.io/node-pools: enabled` 注解（平台已自动加） |
+| Kafka 新增账号时等待中断或超时 | 刷新用户列表。若尚未登记，在原实例用同一用户名重试「新增用户」。平台会核对未完成的操作，已下发的用户只补登记实际口令。已登记的账号不会重复返回口令。 |
+| Kafka 改口令时等待中断或超时 | 在原账号重试「改口令」。旧用户删除期间仍保留改密入口。已重建的用户只同步凭据，不再次删除。恢复前平台保存的旧口令可能已经失效。 |
+| Kafka 提示账号归属或操作记录不匹配 | 停止重试，核对原实例、KafkaUser、同名 Secret 和平台登记的归属。不要通过修改标注接管账号。无操作记录的历史遗留资源需人工核实，详见 [R20-02](backend-review-c05dd292.md#r20-02-未完成操作恢复与凭据一致性)。 |
 | ES 拒绝创建 | `version` 不在 ECK 支持范围；换一个受支持的版本 |
 | Nacos 一直 Pending | 存储未配（`persistence.enabled=false` 时用 emptyDir）或镜像拉不到 |
 | Nacos 第二个实例安装失败 | chart 的 Service/ConfigMap 名固定为 `nacos-cs`，同一命名空间只允许一个实例 |

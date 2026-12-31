@@ -37,8 +37,11 @@ public final class ValueTemplate {
     }
 
     /**
-     * @param preserveUnknown 未知占位符是否原样保留。只有 Tempo 这类把凭证占位符留给运行时
-     *                        {@code -config.expand-env} 展开的 release 才使用；已知占位符为空仍报错。
+     * 递归展开 Helm 配置中的占位符。
+     *
+     * @param value 待展开的配置值，递归处理映射和列表中的字符串
+     * @param context 占位符名称到替换值的映射，空白替换值会导致校验失败
+     * @param preserveUnknown 是否保留未取得替换值的占位符，供 Tempo 等组件在运行时展开。已配置的空白字符串仍会报错
      */
     public static Object resolve(Object value, Map<String, String> context, boolean preserveUnknown) {
         if (value instanceof Map<?, ?> map) {
@@ -65,12 +68,12 @@ public final class ValueTemplate {
         while (matcher.find()) {
             String key = matcher.group(1);
             String replacement = context.get(key);
+            if (replacement == null && preserveUnknown) {
+                // 留给运行时展开（如 Tempo 的 ${MINIO_ACCESS_KEY}）。
+                matcher.appendReplacement(out, Matcher.quoteReplacement(matcher.group()));
+                continue;
+            }
             if (replacement == null) {
-                if (preserveUnknown) {
-                    // 留给运行时展开（如 Tempo 的 ${MINIO_ACCESS_KEY}）
-                    matcher.appendReplacement(out, Matcher.quoteReplacement(matcher.group()));
-                    continue;
-                }
                 throw new CloudPlatformException(EnumResponseType.ERROR,
                         "values 引用了未配置的占位符：" + key);
             }

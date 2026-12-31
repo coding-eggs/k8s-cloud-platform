@@ -35,6 +35,7 @@ public class CertificateUsageService {
      *
      * @param client 访问目标集群的客户端
      * @param namespace 资源所属的命名空间
+     * @param secretNames 待查找引用的证书 Secret 名称集合，为空时返回空列表
      */
     public List<Usage> find(KubernetesClient client, String namespace, Set<String> secretNames) {
         CertificateRules.namespace(namespace);
@@ -128,20 +129,26 @@ public class CertificateUsageService {
             String node = app == null ? null : labels.get(NODE);
             for (Container container : Stream.concat(spec.getContainers().stream(), spec.getInitContainers().stream()).toList()) {
                 for (VolumeMount mount : container.getVolumeMounts()) {
-                    Volume volume = volumes.get(mount.getName());
-                    if (volume == null || mount.getMountPath() == null) {
-                        continue;
-                    }
-                    for (String secret : mountedSecrets(volume, mount.getSubPath())) {
-                        if (!secrets.contains(secret)) {
-                            continue;
-                        }
-                        rows.add(new Usage(secret, workload.getKind(), workload.getMetadata().getName(), app, node,
-                                container.getName(), mount.getMountPath(),
-                                mount.getSubPath() != null && !mount.getSubPath().isBlank()
-                                        || mount.getSubPathExpr() != null && !mount.getSubPathExpr().isBlank()));
-                    }
+                    // 只登记实际挂载的引用，按 subPath 收窄同一投射卷中的证书来源。
+                    collectMount(workload, container, mount, volumes.get(mount.getName()), app, node);
                 }
+            }
+        }
+
+        /** 只返回请求范围内的证书，保留工作负载、容器和挂载路径的对应关系。 */
+        private void collectMount(HasMetadata workload, Container container, VolumeMount mount, Volume volume,
+                                  String app, String node) {
+            if (volume == null || mount.getMountPath() == null) {
+                return;
+            }
+            for (String secret : mountedSecrets(volume, mount.getSubPath())) {
+                if (!secrets.contains(secret)) {
+                    continue;
+                }
+                rows.add(new Usage(secret, workload.getKind(), workload.getMetadata().getName(), app, node,
+                        container.getName(), mount.getMountPath(),
+                        mount.getSubPath() != null && !mount.getSubPath().isBlank()
+                                || mount.getSubPathExpr() != null && !mount.getSubPathExpr().isBlank()));
             }
         }
     }
@@ -155,19 +162,20 @@ public class CertificateUsageService {
         if (volume.getSecret() != null && volume.getSecret().getSecretName() != null) {
             result.add(volume.getSecret().getSecretName());
         }
-        if (volume.getProjected() != null) {
-            for (VolumeProjection projection : volume.getProjected().getSources()) {
-                SecretProjection secret = projection.getSecret();
-                if (secret == null || secret.getName() == null) {
-                    continue;
-                }
-                if (subPath != null && !subPath.isBlank() && !secret.getItems().isEmpty()
-                        && secret.getItems().stream().noneMatch(item -> subPath.equals(item.getPath())
-                            || item.getPath().startsWith(subPath + "/"))) {
-                    continue;
-                }
-                result.add(secret.getName());
+        if (volume.getProjected() == null) {
+            return result;
+        }
+        for (VolumeProjection projection : volume.getProjected().getSources()) {
+            SecretProjection secret = projection.getSecret();
+            if (secret == null || secret.getName() == null) {
+                continue;
             }
+            if (subPath != null && !subPath.isBlank() && !secret.getItems().isEmpty()
+                    && secret.getItems().stream().noneMatch(item -> subPath.equals(item.getPath())
+                        || item.getPath().startsWith(subPath + "/"))) {
+                continue;
+            }
+            result.add(secret.getName());
         }
         return result;
     }

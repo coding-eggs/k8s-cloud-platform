@@ -1,11 +1,13 @@
 package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.models.app.AppProblemDTO;
 import com.coding.common.models.app.AppRenderResultDTO;
 import com.coding.data.mapper.system.*;
 import com.coding.data.models.system.*;
 import com.coding.platformapi.app.AppSnapshot;
 import com.coding.platformapi.k8s.K8sAppClient;
+import com.coding.platformapi.k8s.K8sServerUnauthorizedException;
 import com.coding.platformapi.models.AppPromotionRequest;
 import org.junit.jupiter.api.*;
 import org.mockito.ArgumentCaptor;
@@ -142,6 +144,53 @@ class AppPromotionServiceTest {
         verify(dependencyService, times(2)).notReady(List.of());
     }
 
+    /** 渲染异常仍阻断预览和提交，两条路径都不能透出异常中的内部地址。 */
+    @Test void renderFailureRemainsBlockingWithoutExposingTechnicalDetails() {
+        when(k8s.render(any())).thenThrow(new IllegalStateException("https://internal/secret-marker"));
+        AppPromotionService.Preview preview = service.preview(request(null), "tenant");
+        assertThat(preview.problems()).singleElement().asString().contains("预检").doesNotContain("secret-marker");
+        assertThatThrownBy(() -> service.create(request(preview.previewToken()), "tenant", "alice"))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("预检")
+                .hasMessageNotContaining("secret-marker");
+        verify(executions, never()).insert(any());
+    }
+
+    /** 预检不能因远端异常被包装为业务异常，就把不受控的技术文案写入预览。 */
+    @Test void previewKeepsPermissionReasonWithoutRemoteExceptionText() {
+        when(k8s.render(any())).thenThrow(new CloudPlatformException(403, "secret-marker"));
+        AppPromotionService.Preview preview = service.preview(request(null), "tenant");
+        assertThat(preview.problems()).singleElement().asString().contains("权限").doesNotContain("secret-marker");
+        assertThatThrownBy(() -> service.create(request(preview.previewToken()), "tenant", "alice"))
+                .isInstanceOfSatisfying(CloudPlatformException.class, error -> {
+                    assertThat(error.getCode()).isEqualTo(403);
+                    assertThat(error.getMsg()).contains("权限").doesNotContain("secret-marker");
+                });
+        verify(executions, never()).insert(any());
+    }
+
+    /** HTTP 401 的专有类型和业务码不能被预检转换为普通预检失败。 */
+    @Test void remoteAuthFailureKeepsItsTypeAndCodeOnSubmission() {
+        when(k8s.render(any())).thenThrow(new K8sServerUnauthorizedException(4003, "secret-marker"));
+        AppPromotionService.Preview preview = service.preview(request(null), "tenant");
+        assertThat(preview.problems()).singleElement().asString().contains("认证").doesNotContain("secret-marker");
+        assertThatThrownBy(() -> service.create(request(preview.previewToken()), "tenant", "alice"))
+                .isInstanceOfSatisfying(K8sServerUnauthorizedException.class, error -> {
+                    assertThat(error.getCode()).isEqualTo(4003);
+                    assertThat(error.getMsg()).contains("认证").doesNotContain("secret-marker");
+                });
+        verify(executions, never()).insert(any());
+    }
+
+    /** 已有发布是需要操作者处理的业务阻塞，仍需在预览给出原因。 */
+    @Test void activeReleaseStillExplainsWhyPromotionIsBlocked() {
+        PlatformAppExecution running = new PlatformAppExecution();
+        running.setStatus("RUNNING");
+        when(executions.selectActiveByApp("prod")).thenReturn(running);
+        assertThat(service.preview(request(null), "tenant").problems())
+                .anySatisfy(problem -> assertThat(problem).contains("进行中的发布"));
+        verify(k8s, never()).render(any());
+    }
+
     @Test void conflictAfterPromotionPreviewPreservesNodePortCode() {
         AppPromotionService.Preview preview = service.preview(request(null), "tenant");
         when(pipeline.validate(eq(target), any())).thenThrow(new CloudPlatformException(10054, "端口已预留"));
@@ -212,5 +261,69 @@ class AppPromotionServiceTest {
         assertThatThrownBy(() -> service.create(request(preview.previewToken()), "tenant", "alice"))
                 .hasMessageContaining("渲染不可用");
         verify(executions, never()).insert(any());
+    }
+
+    /** 目标已发布的外部连接有草稿变更时沿用线上值，同时报告消失的引用和后续校验结果。 */
+    @Test void preflightCollectsProblemsAndWarningsInCheckOrderBeforeSkippingRender() {
+        PlatformAppDependency saved = new PlatformAppDependency();
+        saved.setDepKey("db");
+        saved.setType("EXTERNAL");
+        saved.setExternalJson("{\"host\":\"live\"}");
+        PlatformAppDependency changed = new PlatformAppDependency();
+        changed.setDepKey("db");
+        changed.setType("EXTERNAL");
+        changed.setExternalJson("{\"host\":\"draft\"}");
+        PlatformAppDependency missing = new PlatformAppDependency();
+        missing.setDepKey("cache");
+        missing.setType("MIDDLEWARE");
+        missing.setInstanceId("redis");
+        Map<String, Object> live = AppReleaseServiceTest.svc("old", "DB", "${db.host}", "URL", "${cache.url}");
+        releases.selectByNo("prod", 11).setSnapshotJson(
+                new AppSnapshot(Map.of("api", live), List.of(saved, missing)).toJson());
+        when(deps.selectByApp("prod")).thenReturn(List.of(changed));
+        when(gate.release(any(), any(), any(), any()))
+                .thenReturn(new AppFeatureGate.Report(List.of("能力受限"), List.of("能力告警")));
+        when(dependencyService.notReady(any())).thenReturn(List.of("实例未就绪"));
+        when(dependencyService.degraded(any())).thenReturn(List.of("实例降级"));
+        when(pipeline.problems(eq(target), any())).thenReturn(List.of("配置问题"));
+
+        AppPromotionService.Preview preview = service.preview(request(null), "tenant");
+
+        assertThat(preview.problems()).containsExactly("目标依赖 cache 已删除或换绑，请先发布目标配置",
+                "能力受限", "实例未就绪", "配置问题");
+        assertThat(preview.warnings()).startsWith("目标依赖 db 有未发布的连接配置，本次沿用目标线上连接",
+                "能力告警", "实例降级");
+        verify(pipeline, never()).validate(any(), any());
+        verify(k8s, never()).render(any());
+    }
+
+    /** 计划已有问题时仍检查并发发布，不调用组件、依赖和试渲染。 */
+    @Test void invalidPlanStillChecksActiveReleaseAndStopsBeforeTargetChecks() {
+        source.setSnapshotJson(new AppSnapshot(Map.of("api", AppReleaseServiceTest.svc("old")), List.of()).toJson());
+
+        assertThat(service.preview(request(null), "tenant").problems()).isNotEmpty();
+
+        verify(executions).selectActiveByApp("prod");
+        verify(gate, never()).release(any(), any(), any(), any());
+        verify(dependencyService, never()).notReady(any());
+        verify(pipeline, never()).problems(any(), any());
+        verify(k8s, never()).render(any());
+    }
+
+    /** 只有 ERROR 阻断晋级，其他级别按返回顺序附加到告警。 */
+    @Test void renderSeparatesBlockingErrorsFromOtherSeverities() {
+        AppProblemDTO warning = new AppProblemDTO();
+        warning.setSeverity("WARNING");
+        warning.setMessage("渲染提示");
+        AppProblemDTO unspecified = new AppProblemDTO();
+        unspecified.setMessage("未指定级别");
+        AppRenderResultDTO result = new AppRenderResultDTO();
+        result.setProblems(List.of(warning, AppProblemDTO.error("api", "渲染错误"), unspecified));
+        when(k8s.render(any())).thenReturn(result);
+
+        AppPromotionService.Preview preview = service.preview(request(null), "tenant");
+
+        assertThat(preview.problems()).containsExactly("渲染错误");
+        assertThat(preview.warnings()).endsWith("渲染提示", "未指定级别");
     }
 }

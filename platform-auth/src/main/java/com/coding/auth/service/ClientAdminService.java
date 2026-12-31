@@ -145,7 +145,13 @@ public class ClientAdminService {
                 .build());
     }
 
-    /** @param which client | jws | jwe */
+    /**
+     * 按客户端现有的认证或令牌配置重置指定类别的密钥。
+     *
+     * @param id 注册客户端记录的内部标识，对应 {@code RegisteredClient.getId()}
+     * @param which 密钥类别，{@code client} 为客户端口令，{@code jws} 为 HMAC 签名密钥，{@code jwe} 为对称加密密钥
+     * @return 仅包含本次新生成密钥的凭据对象
+     */
     public ClientSecrets resetSecret(String id, String which) {
         RegisteredClient existing = load(id);
         ClientSettings cs = existing.getClientSettings();

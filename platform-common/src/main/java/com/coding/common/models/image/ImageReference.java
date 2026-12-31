@@ -83,14 +83,10 @@ public record ImageReference(String registry, String repository, String tagOrDig
     }
 
     /**
-     * 改写成本平台 Harbor 里的地址：{@code <harborHost>[/<project>]/<上游主机>/<仓库路径><tag|digest>}。
+     * 将镜像引用改写至指定 Harbor，保留上游仓库路径和标签或摘要。目标主机为空或已是当前仓库时返回原引用。
      *
-     * <p>默认 {@code project} 为空 —— Harbor 的复制规则只能把镜像放进「项目/源仓库」，
-     * 没法在中间插一段上游主机名，所以**一个上游一个项目**（项目名就是上游主机，如 {@code quay.io}），
-     * 路径正好是 {@code harbor.ackcp.cloud/quay.io/opstree/redis}。
-     * 填了 {@code project} 就退化成 {@code <harbor>/<project>/<上游主机>/<仓库>}（这种布局只能手工搬）。
-     *
-     * @param harborHost 形如 {@code harbor.ackcp.cloud}（**不带 scheme**：镜像引用里没有 scheme）
+     * @param harborHost 目标 Harbor 主机地址，不包含协议前缀
+     * @param project 可选的 Harbor 项目名，留空时直接以上游仓库主机名作为首段路径
      */
     public String mirror(String harborHost, String project) {
         if (harborHost == null || harborHost.isBlank() || registry.equalsIgnoreCase(harborHost)) {

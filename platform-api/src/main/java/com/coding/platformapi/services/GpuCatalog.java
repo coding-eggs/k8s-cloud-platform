@@ -81,34 +81,24 @@ public record GpuCatalog(
     static GpuCatalog from(List<NodeDTO> nodes, Map<String, GpuDeviceClass.Summary> classes,
                            Map<String, NodePodStatDTO> stats, boolean classesKnown) {
         Map<String, List<Binding>> bindings = new HashMap<>();
-        if (stats != null) {
-            for (NodePodStatDTO stat : stats.values()) {
-                if (stat.getDeviceContainers() == null) {
-                    continue;
-                }
-                stat.getDeviceContainers().forEach((key, refs) -> {
-                    for (String ref : refs) {
-                        String[] parts = ref.split("/", 3);
-                        if (parts.length == 3) {
-                            bindings.computeIfAbsent(key, ignored -> new ArrayList<>())
-                                    .add(new Binding(stat.getNodeName(), parts[0], parts[1], parts[2]));
-                        }
-                    }
-                });
+        // 缺少统计时下方仍返回未知绑定，只有已取得快照才区分空列表和实际绑定。
+        for (NodePodStatDTO stat : stats == null ? List.<NodePodStatDTO>of() : stats.values()) {
+            if (stat.getDeviceContainers() == null) {
+                continue;
             }
-            bindings.values().forEach(rows -> rows.sort(Comparator.comparing(Binding::namespace)
-                    .thenComparing(Binding::pod).thenComparing(Binding::container)));
+            stat.getDeviceContainers().forEach((key, refs) -> appendBindings(stat, key, refs, bindings));
         }
+        bindings.values().forEach(rows -> rows.sort(Comparator.comparing(Binding::namespace)
+                .thenComparing(Binding::pod).thenComparing(Binding::container)));
         Map<String,List<NodeDTO>> groups = new TreeMap<>();
         for (NodeDTO n : nodes) {
             if (n.getGpu()==null || !GpuCapacity.supportedRuntime(n)) {
                 continue;
             }
-            for (String key : n.getGpu().getResources().keySet()) {
-                if (key.startsWith(GpuNamespaceQuota.RESOURCE_PREFIX)) {
-                    groups.computeIfAbsent(key,k -> new ArrayList<>()).add(n);
-                }
-            }
+            // 只按平台 GPU 扩展资源键归组，不改变节点的供给资格。
+            n.getGpu().getResources().keySet().stream()
+                    .filter(key -> key.startsWith(GpuNamespaceQuota.RESOURCE_PREFIX))
+                    .forEachOrdered(key -> groups.computeIfAbsent(key, ignored -> new ArrayList<>()).add(n));
         }
         List<Spec> specs = new ArrayList<>();
         groups.forEach((key,group) -> {
@@ -149,5 +139,17 @@ public record GpuCatalog(
                     summary, stats == null ? null : bindings.getOrDefault(key, List.of())));
         });
         return new GpuCatalog(nodes, specs, classesKnown);
+    }
+
+    /** 从节点快照读取命名空间、Pod 和容器三段引用，忽略不完整的绑定。 */
+    private static void appendBindings(NodePodStatDTO stat, String key, Set<String> refs,
+                                       Map<String, List<Binding>> bindings) {
+        for (String ref : refs) {
+            String[] parts = ref.split("/", 3);
+            if (parts.length == 3) {
+                bindings.computeIfAbsent(key, ignored -> new ArrayList<>())
+                        .add(new Binding(stat.getNodeName(), parts[0], parts[1], parts[2]));
+            }
+        }
     }
 }

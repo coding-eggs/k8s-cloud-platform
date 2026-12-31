@@ -121,6 +121,7 @@ public class AppServiceConfigService {
     /**
      * 为应用新增服务配置。
      *
+     * @param req 所属应用、待新增的服务键及服务配置
      * @param tenantId 租户标识
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -182,6 +183,7 @@ public class AppServiceConfigService {
     /**
      * 修改已有服务的期望配置。
      *
+     * @param req 所属应用、目标服务键及修改后的期望配置
      * @param tenantId 租户标识
      */
     @Transactional

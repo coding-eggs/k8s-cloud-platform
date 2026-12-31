@@ -210,61 +210,69 @@ public class PrometheusRuleService {
                         "组「" + g.getName() + "」里没有规则。");
             }
             for (PrometheusRuleDTO.Rule r : g.getRules()) {
-                boolean hasAlert = StringUtils.hasText(r.getAlert());
-                boolean hasRecord = StringUtils.hasText(r.getRecord());
-                if (hasRecord && AllocationMetrics.reserved(r.getRecord().trim())) {
-                    throw new CloudPlatformException(EnumResponseType.PROMETHEUS_RULE_INVALID,
-                            "该指标名称已用于平台监控，请为记录规则指定其他名称");
-                }
-                if (hasAlert == hasRecord) {
-                    throw new CloudPlatformException(EnumResponseType.PROMETHEUS_RULE_INVALID,
-                            "组「" + g.getName() + "」里有一条规则 alert 与 record "
-                                    + (hasAlert ? "同时给了 —— 只能给一个。" : "都没给 —— 必须给一个。"));
-                }
-                if (!StringUtils.hasText(r.getExpr())) {
-                    throw new CloudPlatformException(EnumResponseType.PROMETHEUS_RULE_INVALID,
-                            "组「" + g.getName() + "」里的规则「"
-                                    + (hasAlert ? r.getAlert() : r.getRecord()) + "」没有表达式（expr）。");
-                }
-                String ruleLabel = "组「" + g.getName() + "」里规则「"
-                        + (hasAlert ? r.getAlert() : r.getRecord()) + "」";
-                checkDuration(ruleLabel + " 的 for", r.getFor_());
-                checkDuration(ruleLabel + " 的 keep_firing_for", r.getKeepFiringFor());
-                if (hasAlert) {
-                    // 以平台的为准：先复制用户那份，再覆写 namespace（不动其它标签）
-                    Map<String, String> labels = r.getLabels() != null
-                            ? new LinkedHashMap<>(r.getLabels()) : new LinkedHashMap<>();
-                    labels.put("namespace", body.getNamespace());
-                    // 严重度：编辑页的下拉是**平台侧字段**，这里拼成 Prometheus 生态约定的 labels.severity。
-                    // 下拉被清空 = 删掉这个标签（不能留着旧值，否则用户以为改了、实际没改）。
-                    applyReserved(labels, "severity", r.getSeverity(), ruleLabel);
-                    // 通知方式：选了才写。没选**不能写空串** —— 空值会变成一个无意义的
-                    // platform_notify="" 标签，投递端还得区分「没写」与「写了空」。
-                    if (StringUtils.hasText(body.getNotifyChannel())) {
-                        labels.put("platform_notify", body.getNotifyChannel());
-                    }
-                    r.setLabels(labels);
-
-                    // 这条告警属于哪个 CR —— 投递引擎按它找通知绑定。
-                    // 为什么写 annotation 而不是 label：label 值上限 63 字符，而 CR 名可达 253
-                    // （长名字的规则会直接保存失败）；annotation 没有这个限制。
-                    // 为什么不用集群反查：投递跑在 @Async 线程上，**没有请求上下文就没有
-                    // Authorization**，k8s-server 会回 401（2026-10-20 真跑验到）。
-                    Map<String, String> ann = r.getAnnotations() != null
-                            ? new LinkedHashMap<>(r.getAnnotations()) : new LinkedHashMap<>();
-                    if (StringUtils.hasText(body.getName())) {
-                        ann.put("platform_rule", body.getName());
-                    }
-                    // 摘要 / 详情 / 排障链接同理：编辑页的专用输入框是平台侧字段。
-                    applyReserved(ann, "summary", r.getSummary(), ruleLabel);
-                    // 详情由专用字段维护，清空时同时移除旧的 description 注解。
-                    applyReserved(ann, "description", r.getDescription(), ruleLabel);
-                    // 处置链接单独写入 runbook_url，未填写时清除同名保留键。
-                    applyReserved(ann, "runbook_url", r.getRunbookUrl(), ruleLabel);
-                    r.setAnnotations(ann);
-                }
+                // 按组内顺序逐条校验，只有告警规则写入平台标签和通知注解。
+                validateAndStampRule(body, g, r);
             }
         }
+    }
+
+    /** 先检查指标名、表达式和时间字段。记录规则校验通过后保留原标签与注解。 */
+    private static void validateAndStampRule(PrometheusRuleDTO body, PrometheusRuleDTO.Group g,
+                                             PrometheusRuleDTO.Rule r) {
+        boolean hasAlert = StringUtils.hasText(r.getAlert());
+        boolean hasRecord = StringUtils.hasText(r.getRecord());
+        if (hasRecord && AllocationMetrics.reserved(r.getRecord().trim())) {
+            throw new CloudPlatformException(EnumResponseType.PROMETHEUS_RULE_INVALID,
+                    "该指标名称已用于平台监控，请为记录规则指定其他名称");
+        }
+        if (hasAlert == hasRecord) {
+            throw new CloudPlatformException(EnumResponseType.PROMETHEUS_RULE_INVALID,
+                    "组「" + g.getName() + "」里有一条规则 alert 与 record "
+                            + (hasAlert ? "同时给了 —— 只能给一个。" : "都没给 —— 必须给一个。"));
+        }
+        if (!StringUtils.hasText(r.getExpr())) {
+            throw new CloudPlatformException(EnumResponseType.PROMETHEUS_RULE_INVALID,
+                    "组「" + g.getName() + "」里的规则「"
+                            + (hasAlert ? r.getAlert() : r.getRecord()) + "」没有表达式（expr）。");
+        }
+        String ruleLabel = "组「" + g.getName() + "」里规则「"
+                + (hasAlert ? r.getAlert() : r.getRecord()) + "」";
+        checkDuration(ruleLabel + " 的 for", r.getFor_());
+        checkDuration(ruleLabel + " 的 keep_firing_for", r.getKeepFiringFor());
+        if (!hasAlert) {
+            return;
+        }
+        // 以平台的为准：先复制用户那份，再覆写 namespace（不动其它标签）
+        Map<String, String> labels = r.getLabels() != null
+                ? new LinkedHashMap<>(r.getLabels()) : new LinkedHashMap<>();
+        labels.put("namespace", body.getNamespace());
+        // 严重度：编辑页的下拉是**平台侧字段**，这里拼成 Prometheus 生态约定的 labels.severity。
+        // 下拉被清空 = 删掉这个标签（不能留着旧值，否则用户以为改了、实际没改）。
+        applyReserved(labels, "severity", r.getSeverity(), ruleLabel);
+        // 通知方式：选了才写。没选**不能写空串** —— 空值会变成一个无意义的
+        // platform_notify="" 标签，投递端还得区分「没写」与「写了空」。
+        if (StringUtils.hasText(body.getNotifyChannel())) {
+            labels.put("platform_notify", body.getNotifyChannel());
+        }
+        r.setLabels(labels);
+
+        // 这条告警属于哪个 CR —— 投递引擎按它找通知绑定。
+        // 为什么写 annotation 而不是 label：label 值上限 63 字符，而 CR 名可达 253
+        // （长名字的规则会直接保存失败）；annotation 没有这个限制。
+        // 为什么不用集群反查：投递跑在 @Async 线程上，**没有请求上下文就没有
+        // Authorization**，k8s-server 会回 401（2026-10-20 真跑验到）。
+        Map<String, String> ann = r.getAnnotations() != null
+                ? new LinkedHashMap<>(r.getAnnotations()) : new LinkedHashMap<>();
+        if (StringUtils.hasText(body.getName())) {
+            ann.put("platform_rule", body.getName());
+        }
+        // 摘要 / 详情 / 排障链接同理：编辑页的专用输入框是平台侧字段。
+        applyReserved(ann, "summary", r.getSummary(), ruleLabel);
+        // 详情由专用字段维护，清空时同时移除旧的 description 注解。
+        applyReserved(ann, "description", r.getDescription(), ruleLabel);
+        // 处置链接单独写入 runbook_url，未填写时清除同名保留键。
+        applyReserved(ann, "runbook_url", r.getRunbookUrl(), ruleLabel);
+        r.setAnnotations(ann);
     }
 
     /**
@@ -303,19 +311,25 @@ public class PrometheusRuleService {
                 continue;
             }
             for (PrometheusRuleDTO.Rule r : g.getRules()) {
-                if (r.getLabels() != null && StringUtils.hasText(r.getLabels().get("severity"))) {
-                    r.setSeverity(r.getLabels().get("severity"));
-                }
-                if (r.getAnnotations() != null && StringUtils.hasText(r.getAnnotations().get("summary"))) {
-                    r.setSummary(r.getAnnotations().get("summary"));
-                }
-                if (r.getAnnotations() != null && StringUtils.hasText(r.getAnnotations().get("description"))) {
-                    r.setDescription(r.getAnnotations().get("description"));
-                }
-                if (r.getAnnotations() != null && StringUtils.hasText(r.getAnnotations().get("runbook_url"))) {
-                    r.setRunbookUrl(r.getAnnotations().get("runbook_url"));
-                }
+                // 将已有标签和注解回填到编辑表单，仅覆盖有值的字段。
+                readRuleFields(r);
             }
+        }
+    }
+
+    /** 严重程度取自标签，摘要、详情和处置链接取自注解。 */
+    private static void readRuleFields(PrometheusRuleDTO.Rule r) {
+        if (r.getLabels() != null && StringUtils.hasText(r.getLabels().get("severity"))) {
+            r.setSeverity(r.getLabels().get("severity"));
+        }
+        if (r.getAnnotations() != null && StringUtils.hasText(r.getAnnotations().get("summary"))) {
+            r.setSummary(r.getAnnotations().get("summary"));
+        }
+        if (r.getAnnotations() != null && StringUtils.hasText(r.getAnnotations().get("description"))) {
+            r.setDescription(r.getAnnotations().get("description"));
+        }
+        if (r.getAnnotations() != null && StringUtils.hasText(r.getAnnotations().get("runbook_url"))) {
+            r.setRunbookUrl(r.getAnnotations().get("runbook_url"));
         }
     }
 

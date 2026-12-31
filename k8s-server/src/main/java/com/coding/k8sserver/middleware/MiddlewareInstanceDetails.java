@@ -1,7 +1,9 @@
 package com.coding.k8sserver.middleware;
 
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.middleware.MiddlewareDetailRequestDTO;
 import com.coding.common.models.middleware.MiddlewareInstanceLiveDTO;
+import com.coding.k8score.util.KubernetesRejection;
 import io.fabric8.kubernetes.api.model.Event;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.fabric8.kubernetes.api.model.ObjectMeta;
@@ -12,7 +14,9 @@ import io.fabric8.kubernetes.api.model.Quantity;
 import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.api.model.Service;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.utils.Serialization;
+import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -21,6 +25,7 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /** 汇总实例关联的资源，保留各区块独立的读取失败提示。 */
+@Slf4j
 final class MiddlewareInstanceDetails {
     private MiddlewareInstanceDetails() {
     }
@@ -87,8 +92,17 @@ final class MiddlewareInstanceDetails {
         try {
             read.run();
         } catch (RuntimeException e) {
-            warnings.add(label + "读取失败：" + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
+            // 单个区块不可读时给出提示，保留其他区块及已成功读取的空列表。
+            log.warn("中间件实例详情读取失败，资源类型={}", label, FailureDiagnostics.diagnostic(e));
+            warnings.add(label + "读取失败，" + readFailure(e));
         }
+    }
+
+    private static String readFailure(RuntimeException failure) {
+        if (!(failure instanceof KubernetesClientException rejection)) {
+            return "请稍后重试";
+        }
+        return rejection.getCode() == 403 ? "请检查访问权限（HTTP 403）" : KubernetesRejection.from(rejection).message();
     }
 
     /**

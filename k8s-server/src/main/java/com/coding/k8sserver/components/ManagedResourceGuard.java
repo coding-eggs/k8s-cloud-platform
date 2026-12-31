@@ -90,45 +90,42 @@ public class ManagedResourceGuard {
         }
 
         // 2) Helm 归属
-        if (annotations != null) {
-            String release = stringOf(annotations.get(RELEASE_ANNOTATION));
-            if (release != null) {
-                if (release.startsWith(MIDDLEWARE_PREFIX)) {
-                    return MIDDLEWARE;
-                }
-                if (release.startsWith(COMPONENT_PREFIX)) {
-                    return COMPONENT;
-                }
-                String relNs = stringOf(annotations.get(RELEASE_NS_ANNOTATION));
-                if (relNs != null && platformNamespaces.contains(relNs)) {
-                    return COMPONENT;
-                }
+        String release = annotations == null ? null : stringOf(annotations.get(RELEASE_ANNOTATION));
+        if (release != null) {
+            if (release.startsWith(MIDDLEWARE_PREFIX)) {
+                return MIDDLEWARE;
+            }
+            if (release.startsWith(COMPONENT_PREFIX)) {
+                return COMPONENT;
+            }
+            String relNs = stringOf(annotations.get(RELEASE_NS_ANNOTATION));
+            if (relNs != null && platformNamespaces.contains(relNs)) {
+                return COMPONENT;
             }
         }
 
         // 3) 属主链（PVC/Pod 等派生对象）
-        if (ownerReferences != null) {
-            for (OwnerReferenceDTO owner : ownerReferences) {
-                String name = owner == null ? null : owner.getName();
-                if (name == null) {
-                    continue;
-                }
-                if (name.startsWith(MIDDLEWARE_PREFIX)) {
-                    return MIDDLEWARE;
-                }
-                if (name.startsWith(COMPONENT_PREFIX)) {
-                    return COMPONENT;
-                }
+        for (OwnerReferenceDTO owner : ownerReferences == null ? List.<OwnerReferenceDTO>of() : ownerReferences) {
+            String name = owner == null ? null : owner.getName();
+            if (name == null) {
+                continue;
+            }
+            if (name.startsWith(MIDDLEWARE_PREFIX)) {
+                return MIDDLEWARE;
+            }
+            if (name.startsWith(COMPONENT_PREFIX)) {
+                return COMPONENT;
             }
         }
 
         // 4) Operator 给子资源打的实例名标签
-        if (labels != null) {
-            for (String key : INSTANCE_LABEL_KEYS) {
-                String value = labels.get(key);
-                if (value != null && value.startsWith(MIDDLEWARE_PREFIX)) {
-                    return MIDDLEWARE;
-                }
+        if (labels == null) {
+            return null;
+        }
+        for (String key : INSTANCE_LABEL_KEYS) {
+            String value = labels.get(key);
+            if (value != null && value.startsWith(MIDDLEWARE_PREFIX)) {
+                return MIDDLEWARE;
             }
         }
         return null;

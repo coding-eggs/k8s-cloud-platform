@@ -1,17 +1,27 @@
 package com.coding.k8sserver.components;
 
 import com.coding.common.exception.CloudPlatformException;
+import com.coding.common.exception.EnumResponseType;
+import com.sun.net.httpserver.HttpServer;
 import io.fabric8.kubernetes.api.model.Status;
+import io.fabric8.kubernetes.client.Config;
+import io.fabric8.kubernetes.client.ConfigBuilder;
+import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientBuilder;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.dsl.BytesLimitTerminateTimeTailPrettyLoggable;
 import io.fabric8.kubernetes.client.dsl.Loggable;
 import io.fabric8.kubernetes.client.dsl.TimeTailPrettyLoggable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
-import java.io.OutputStream;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -22,6 +32,41 @@ import static org.mockito.Mockito.when;
 
 /** 验证历史容器日志查询参数的转换。 */
 class PodLogQueryTest {
+
+    /** 通过本机 HTTP 服务核对 Fabric8 实际发送的实例选择、时间戳和回看行数。 */
+    @Test
+    void fabric8QueriesTheSelectedContainerInstanceAndStreamsItsBytes() throws Exception {
+        List<String> queries = new CopyOnWriteArrayList<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/v1/namespaces/shop/pods/api/log", exchange -> {
+            try (exchange) {
+                String query = exchange.getRequestURI().getQuery();
+                queries.add(query);
+                String body = query.contains("previous=true") ? "previous\n" : "current\n";
+                byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "text/plain");
+                exchange.sendResponseHeaders(200, bytes.length);
+                exchange.getResponseBody().write(bytes);
+            }
+        });
+        server.start();
+        Config config = new ConfigBuilder().withMasterUrl("http://127.0.0.1:" + server.getAddress().getPort()).build();
+        try (KubernetesClient client = new KubernetesClientBuilder().withConfig(config).build()) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            for (boolean previous : List.of(false, true)) {
+                TimeTailPrettyLoggable selected = PodLogQuery.withPrevious(
+                        PodLogQuery.open(client, "shop", "api", "web"), previous);
+                PodLogQuery.stream(selected, null, 20, null, out);
+            }
+            assertThat(queries).hasSize(2).allSatisfy(query ->
+                    assertThat(query).contains("timestamps=true", "tailLines=20", "container=web"));
+            assertThat(queries.getFirst()).doesNotContain("previous=true");
+            assertThat(queries.getLast()).contains("previous=true");
+            assertThat(out.toString(StandardCharsets.UTF_8)).isEqualTo("current\nprevious\n");
+        } finally {
+            server.stop(0);
+        }
+    }
 
     @Test
     void previousMapsToTerminatedOnTheFabric8Chain() {
@@ -61,36 +106,31 @@ class PodLogQueryTest {
         assertThat(out.toString(StandardCharsets.UTF_8)).isEqualTo("hi\n");
     }
 
-    @Test
-    void aKubeletRejectionSurfacesItsOwnMessageInsteadOfAGenericOne() {
-        // ⭐ 2026-10-16 整体评审发现：lambda 里抛出的**非** CloudPlatformException 会被
-        //    GlobalExceptionHandler.handleOtherError 接住 —— 它返回 new ResponseData<>(5000, null)，
-        //    于是 msg 走 getMsgByCode(5000) = 通用文案（「服务端异常」），**而且 HTTP 200**。
-        //    后果很具体：用户点「上一次」想看"为什么死的"，看到的是"服务端异常"。
-        //    翻成 CloudPlatformException 之后走 handleMovieException，msg **原样**回给前端。
+    /** 上一次实例缺失仍能识别，状态原文、容器名和无 Status 时的连接异常均不能回传。 */
+    @ParameterizedTest
+    @CsvSource({
+            "400, previous terminated container secret-marker in pod demo not found, 上一次",
+            "400, container secret-marker is waiting to start, 尚未启动",
+            "403, secret-marker, 权限",
+            "404, pods secret-marker not found, 不存在",
+            "500, https://internal/secret-marker, 日志",
+            "0, , 日志"
+    })
+    void translatesOnlyKnownReasonsAndNeverWritesErrorsIntoLogText(int code, String reason, String hint) {
         TimeTailPrettyLoggable loggable = mock(TimeTailPrettyLoggable.class);
         Loggable pretty = mock(Loggable.class);
         Status status = new Status();
-        status.setMessage("previous terminated container \"app\" not found");
+        status.setMessage(reason);
         when(loggable.withPrettyOutput()).thenReturn(pretty);
-        when(pretty.getLogInputStream())
-                .thenThrow(new KubernetesClientException("Bad Request", 400, status));
+        when(pretty.getLogInputStream()).thenThrow(new KubernetesClientException(
+                "GET https://internal/secret-marker", code, reason == null ? null : status));
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
 
-        assertThatThrownBy(() -> PodLogQuery.stream(loggable, null, null, null, OutputStream.nullOutputStream()))
-                .isInstanceOf(CloudPlatformException.class)
-                .hasMessageContaining("previous terminated container");
-    }
-
-    @Test
-    void aRejectionWithoutAStatusFallsBackToTheExceptionMessage() {
-        // k8s 没给 Status 时别把 msg 变成 null（那会让前端显示空字符串）
-        TimeTailPrettyLoggable loggable = mock(TimeTailPrettyLoggable.class);
-        Loggable pretty = mock(Loggable.class);
-        when(loggable.withPrettyOutput()).thenReturn(pretty);
-        when(pretty.getLogInputStream()).thenThrow(new KubernetesClientException("连接被拒"));
-
-        assertThatThrownBy(() -> PodLogQuery.stream(loggable, null, null, null, OutputStream.nullOutputStream()))
-                .isInstanceOf(CloudPlatformException.class)
-                .hasMessageContaining("连接被拒");
+        assertThatThrownBy(() -> PodLogQuery.stream(loggable, null, null, null, out))
+                .isInstanceOfSatisfying(CloudPlatformException.class, error -> {
+                    assertThat(error.getCode()).isEqualTo(EnumResponseType.ERROR.getCode());
+                    assertThat(error.getMsg()).contains(hint).doesNotContain("secret-marker", "internal");
+                });
+        assertThat(out.size()).isZero();
     }
 }

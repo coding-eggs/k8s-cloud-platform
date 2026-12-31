@@ -68,24 +68,30 @@ public class CertificateManagement {
         // 租户只能看到归属当前范围的证书，平台视图保留该空间的全部证书。
         List<GenericKubernetesResource> rows = list(s).stream().filter(c -> !s.tenant() || owned(s, c)).toList();
         // 只在服务端检查托管 Secret 的键，不把证书、私钥或整个 Secret 交给接口调用方。
-        HashMap<String, Set<String>> keys = new HashMap<String,Set<String>>();
-        if (rows.stream().anyMatch(c -> owned(s, c))) {
-            for (Secret secret : s.client().secrets().inNamespace(s.ns()).withLabel(MANAGER, "cert-manager").list().getItems()) {
-                if (!"kubernetes.io/tls".equals(secret.getType()) || secret.getMetadata().getDeletionTimestamp() != null
-                        || secret.getData() == null) {
-                    continue;
-                }
-                HashSet<String> present = new HashSet<String>();
-                secret.getData().forEach((k, v) -> { if (v != null && !v.isBlank()) {
-                    present.add(k);
-                } });
-                keys.put(secret.getMetadata().getName(), present);
-            }
-        }
+        Map<String, Set<String>> keys = rows.stream().anyMatch(c -> owned(s, c)) ? managedTlsKeys(s) : new HashMap<>();
         List<ManagedTlsCertificate.Status> results = rows.stream().map(c -> status(s, c, keys.getOrDefault(c.get("spec","secretName"), Set.of())))
                 .sorted(Comparator.comparing(Status::name)).toList();
         return new View(choices, results, grant, s.tenant() ? null : issuers.clusterResourceNamespace(),
                 s.tenant() ? null : catalog.clusterCa(), s.tenant() ? null : catalog.localCaBlockedReason());
+    }
+
+    /** 只收集当前空间内未删除的托管 TLS Secret 的非空键名。 */
+    private static Map<String, Set<String>> managedTlsKeys(Scope s) {
+        Map<String, Set<String>> keys = new HashMap<>();
+        for (Secret secret : s.client().secrets().inNamespace(s.ns()).withLabel(MANAGER, "cert-manager").list().getItems()) {
+            if (!"kubernetes.io/tls".equals(secret.getType()) || secret.getMetadata().getDeletionTimestamp() != null
+                    || secret.getData() == null) {
+                continue;
+            }
+            Set<String> present = new HashSet<>();
+            secret.getData().forEach((key, value) -> {
+                if (value != null && !value.isBlank()) {
+                    present.add(key);
+                }
+            });
+            keys.put(secret.getMetadata().getName(), present);
+        }
+        return keys;
     }
 
     static List<GenericKubernetesResource> list(Scope s) {

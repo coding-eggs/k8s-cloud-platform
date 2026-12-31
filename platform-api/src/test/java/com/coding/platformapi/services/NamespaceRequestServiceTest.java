@@ -22,6 +22,7 @@ import java.math.BigDecimal;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.Mockito.*;
 
 /** 验证命名空间申请中设备配额快照的保留。 */
@@ -32,6 +33,18 @@ class NamespaceRequestServiceTest {
     private final NamespaceService namespaces = mock(NamespaceService.class);
     private final NamespaceRequestService service = new NamespaceRequestService(auth, null, allocations,
             null, namespaces, k8s, null, null);
+
+    /** 截止时间前一毫秒仍然有效，到达截止时间立即过期。 */
+    @Test
+    void requestExpiresAtTheExactDeadline() {
+        NamespaceRequest request = new NamespaceRequest();
+        long deadline = 1_800_000_000_000L;
+        request.setExpiresAt(deadline);
+        assertThatCode(() -> NamespaceRequestService.requireBeforeDeadline(request, deadline - 1))
+                .doesNotThrowAnyException();
+        assertThatThrownBy(() -> NamespaceRequestService.requireBeforeDeadline(request, deadline))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("申请截止时间已过");
+    }
 
     @Test void gpuRequestRetainsServerSnapshotAndUsesAbsoluteTargets() {
         GpuRequestOptions view = new GpuRequestOptions("uid", 2, "EFFECTIVE", List.of(

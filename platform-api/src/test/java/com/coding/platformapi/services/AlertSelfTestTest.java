@@ -20,6 +20,8 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
 import java.io.ByteArrayOutputStream;
+import java.net.ConnectException;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -47,6 +49,30 @@ class AlertSelfTestTest {
     private PlatformTenantNamespaceMapper allocs;
     private MockRestServiceServer server;
     private AlertService svc;
+
+    /** 传输异常维持失败结果，响应和诊断日志都不带回环地址、令牌或远端原文。 */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void transportFailuresKeepDiagnosticCategoryOnly(CapturedOutput output) {
+        server.expect(requestTo(startsWith("http://127.0.0.1"))).andRespond(request -> {
+            throw new SocketTimeoutException("secret-marker");
+        });
+        server.expect(requestTo(startsWith("http://127.0.0.1"))).andRespond(request -> {
+            throw new ConnectException("secret-marker");
+        });
+        AlertService.SelfTestResult timeout = svc.selfTest("c1");
+        AlertService.SelfTestResult refused = svc.selfTest("c1");
+        assertThat(timeout.error()).contains("超时");
+        assertThat(refused.error()).contains("连接");
+        for (AlertService.SelfTestResult result : List.of(timeout, refused)) {
+            assertThat(result.status()).isEqualTo(-1);
+            assertThat(result.rowCount()).isZero();
+            assertThat(result.ids()).isEmpty();
+            assertThat(result.error()).doesNotContain("secret-marker", "127.0.0.1", "s3cret");
+        }
+        server.verify();
+        assertThat(output.getAll()).contains("自检").doesNotContain("secret-marker", "127.0.0.1", "s3cret");
+    }
 
     @BeforeEach
     void setUp() {

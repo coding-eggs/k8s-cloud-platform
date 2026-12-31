@@ -328,9 +328,10 @@ public class CalicoService {
     // ==================== IPAM 派生查询（降级 + TTL 缓存） ====================
 
     /**
-     * 池 IPAM 汇总。
+     * 汇总指定地址池的 IPAM 用量。
      *
      * @param clusterId 目标集群标识
+     * @param poolName 要汇总地址用量的 Calico 地址池名称
      */
     public PoolIpamSummaryDTO ipamSummary(String clusterId, String poolName) {
         requireApi(clusterId, CalicoApi.IPAM, "查询 Calico IPAM");
@@ -342,6 +343,8 @@ public class CalicoService {
      * 已物化块表（可选按池 / 关键字过滤）。
      *
      * @param clusterId 目标集群标识
+     * @param poolName 可选的地址池名称，用于限定地址块范围
+     * @param search 可选的节点名称或地址块 CIDR 关键字
      */
     public List<IpamBlockStatDTO> ipamBlocks(String clusterId, String poolName, String search) {
         requireApi(clusterId, CalicoApi.IPAM, "查询 Calico IPAM");
@@ -350,9 +353,10 @@ public class CalicoService {
     }
 
     /**
-     * 点查某 IP/块是否空闲。
+     * 检查单个地址或整个网段是否既未被分配也未被保留。
      *
      * @param clusterId 目标集群标识
+     * @param cidrOrIp 要查询的单个 IP 地址或 CIDR 网段
      */
     public Boolean ipamIsFree(String clusterId, String cidrOrIp) {
         requireApi(clusterId, CalicoApi.IPAM, "查询 Calico IPAM");
@@ -361,9 +365,12 @@ public class CalicoService {
     }
 
     /**
-     * 下一批空闲块 CIDR（分页）。
+     * 按地址池顺序分页查询未认领的块，块内仍可能包含保留地址。
      *
      * @param clusterId 目标集群标识
+     * @param poolName 待查询的地址池名称
+     * @param offset 从头跳过的未认领块数量
+     * @param limit 本页最多返回的未认领块数量
      */
     public List<String> ipamNextFreeBlocks(String clusterId, String poolName, int offset, int limit) {
         requireApi(clusterId, CalicoApi.IPAM, "查询 Calico IPAM");
@@ -373,9 +380,10 @@ public class CalicoService {
     }
 
     /**
-     * 单块 per-IP（未物化合成全 free）。
+     * 列出块内可分配地址的状态。未物化的块仍按保留区间区分保留和空闲地址。
      *
      * @param clusterId 目标集群标识
+     * @param cidr 要逐个展开可分配地址的块 CIDR
      */
     public List<IpamIpDetailDTO> ipamBlockIps(String clusterId, String cidr) {
         requireApi(clusterId, CalicoApi.IPAM, "查询 Calico IPAM");
@@ -410,20 +418,22 @@ public class CalicoService {
     }
 
     /**
-     * 读取指定的网络策略。
+     * 读取指定的 Calico 全局网络策略或主机端点。
      *
+     * @param type 要操作的 Calico 资源类型，区分全局网络策略和主机端点
      * @param clusterId 目标集群标识
-     * @param name 目标名称
+     * @param name 目标资源名称
      */
     public CalicoPolicyResourceDTO getPolicy(CalicoPolicyKind type, String clusterId, String name) {
         return k8s.getPolicy(type, clusterId, name);
     }
 
     /**
-     * 导出网络策略清单。
+     * 导出 Calico 全局网络策略或主机端点的 YAML 清单。
      *
+     * @param type 要操作的 Calico 资源类型，区分全局网络策略和主机端点
      * @param clusterId 目标集群标识
-     * @param name 目标名称
+     * @param name 目标资源名称
      */
     public String policyYaml(CalicoPolicyKind type, String clusterId, String name) {
         return k8s.policyYaml(type, clusterId, name);
@@ -442,10 +452,11 @@ public class CalicoService {
     }
 
     /**
-     * 删除网络策略。
+     * 按资源版本删除 Calico 全局网络策略或主机端点。
      *
+     * @param type 要操作的 Calico 资源类型，区分全局网络策略和主机端点
      * @param clusterId 目标集群标识
-     * @param name 目标名称
+     * @param name 目标资源名称
      * @param resourceVersion 资源版本
      */
     public void deletePolicy(CalicoPolicyKind type, String clusterId, String name, String resourceVersion) {

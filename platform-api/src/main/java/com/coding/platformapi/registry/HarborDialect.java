@@ -211,28 +211,34 @@ public class HarborDialect implements RegistryDialect {
     public static List<Pushed> parsePushed(String json) {
         try {
             HarborArtifact[] arr = JSON.readValue(json, HarborArtifact[].class);
-            List<Pushed> out = new ArrayList<>();
-            for (HarborArtifact a : arr) {
-                if (a.tags == null || a.tags.length == 0 || a.push_time == null) {
-                    continue;
-                }
-                Instant at;
-                try {
-                    at = Instant.parse(a.push_time);
-                } catch (DateTimeParseException e) {
-                    continue;
-                }
-                List<String> names = Arrays.stream(a.tags).map(t -> t.name)
-                        .filter(Objects::nonNull).toList();
-                if (!names.isEmpty()) {
-                    out.add(new Pushed(names, at, a.digest));
-                }
-            }
-            return out;
+            // 单条推送时间无效时跳过该制品，响应结构损坏仍按整批失败处理。
+            return collectPushed(arr);
         } catch (Exception e) {
             log.warn("解析 Harbor artifacts 响应失败，按空处理，异常类型={}", e.getClass().getSimpleName());
             return List.of();
         }
+    }
+
+    /** 按 Harbor 返回顺序保留带标签且推送时间可解析的制品。 */
+    private static List<Pushed> collectPushed(HarborArtifact[] arr) {
+        List<Pushed> out = new ArrayList<>();
+        for (HarborArtifact a : arr) {
+            if (a.tags == null || a.tags.length == 0 || a.push_time == null) {
+                continue;
+            }
+            Instant at;
+            try {
+                at = Instant.parse(a.push_time);
+            } catch (DateTimeParseException e) {
+                continue;
+            }
+            List<String> names = Arrays.stream(a.tags).map(t -> t.name)
+                    .filter(Objects::nonNull).toList();
+            if (!names.isEmpty()) {
+                out.add(new Pushed(names, at, a.digest));
+            }
+        }
+        return out;
     }
 
     /**
@@ -253,8 +259,11 @@ public class HarborDialect implements RegistryDialect {
     }
 
     /**
-     * @param pageFull 取回的这一页是满的：线上 tag 找不到时它多半比这一页里所有 artifact 都旧，
-     *                 此时直接提示最新那个；页没满而找不到 = 线上 tag 确已被删，仍不提示。
+     * 按推送时间比较当前页制品与线上版本，选择可提示的更新标签。
+     *
+     * @param artifacts 当前页可用于比较的制品及其推送时间、标签和摘要
+     * @param liveTag 线上标签引用，含 {@code @} 时按摘要定位制品
+     * @param pageFull 本页是否已满。找不到线上版本时，仅在满页的情况下仍尝试提示本页最新制品
      */
     public static String newerTagOf(List<Pushed> artifacts, String liveTag, boolean pageFull) {
         // 引用中带 @ 时按摘要定位线上制品，避免同名标签被重新推送后误判线上版本。
@@ -514,7 +523,13 @@ public class HarborDialect implements RegistryDialect {
         return mapProjects(c, names, null);
     }
 
-    /** @param badge 归属标记（项目级 robot 自己那个项目是「租户」）；null = 不打标 */
+    /**
+     * 按项目名称生成 Harbor 仓库浏览列表。
+     *
+     * @param c 调用方传入的仓库连接，当前映射只使用项目名称和标记
+     * @param names 当前连接可浏览的项目名称列表
+     * @param badge 附加到每个项目的归属标记，传 {@code null} 时不显示标记
+     */
     public static BrowseResult mapProjects(CredentialRef c, List<String> names, String badge) {
         List<BrowseResult.Node> nodes = names.stream()
                 .map(n -> new BrowseResult.Node(n, true, null, List.of(), badge))

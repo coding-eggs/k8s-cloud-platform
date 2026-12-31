@@ -133,41 +133,46 @@ public class WorkloadConverter {
             }
         }
         dto.setKind(kind);
-        if (template != null && template.getSpec() != null) {
-            // images[] 摘要（list 用）
-            if (template.getSpec().getContainers() != null) {
-                dto.setImages(template.getSpec().getContainers().stream().map(Container::getImage).toList());
-            }
-            PodTemplateDTO pt = new PodTemplateDTO();
-            if (template.getMetadata() != null) {
-                pt.setLabels(template.getMetadata().getLabels());
-                // DTO annotations 为 Map<String,Object>，fabric8 为 Map<String,String>（泛型不变性），拷贝适配
-                if (template.getMetadata().getAnnotations() != null && !template.getMetadata().getAnnotations().isEmpty()) {
-                    pt.setAnnotations(new HashMap<>(template.getMetadata().getAnnotations()));
-                }
-            }
-            // Calico 固定 IP：ipAddrs 注解提为专用字段，不再留在 annotations map（否则清空 staticIps 后重存会残留旧值）
-            if (template.getMetadata() != null && template.getMetadata().getAnnotations() != null) {
-                String raw = template.getMetadata().getAnnotations().get(ANNOTATION_IP_ADDRS);
-                if (raw != null && !raw.isBlank()) {
-                    List<String> ips = parseIpAddrs(raw);
-                    if (ips != null) {
-                        pt.setStaticIps(ips);
-                        Map<String, Object> ann = pt.getAnnotations();
-                        if (ann != null) {
-                            ann.remove(ANNOTATION_IP_ADDRS);
-                            if (ann.isEmpty()) {
-                                pt.setAnnotations(null);
-                            }
-                        }
-                    }
-                    // 解析失败：保留原注解、staticIps 留空（降级不阻断编辑）
-                }
-            }
-            pt.setSpec(fromPodSpec(template.getSpec()));
-            dto.setPodTemplate(pt);
+        if (template == null || template.getSpec() == null) {
+            return dto;
         }
+        // 列表摘要只展示普通容器的镜像，初始化容器仍在完整 Pod 规格中返回。
+        PodSpec spec = template.getSpec();
+        if (spec.getContainers() != null) {
+            dto.setImages(spec.getContainers().stream().map(Container::getImage).toList());
+        }
+        PodTemplateDTO pt = new PodTemplateDTO();
+        ObjectMeta templateMeta = template.getMetadata();
+        if (templateMeta != null) {
+            pt.setLabels(templateMeta.getLabels());
+            // 只修改模板注解的副本，避免影响集群返回的原对象。
+            if (templateMeta.getAnnotations() != null && !templateMeta.getAnnotations().isEmpty()) {
+                pt.setAnnotations(new HashMap<>(templateMeta.getAnnotations()));
+            }
+        }
+        // 可识别的地址移入专用字段，无法解析的值留在原注解中。
+        extractStaticIps(pt);
+        // 保留完整 Pod 规格，供详情展示和表单编辑使用。
+        pt.setSpec(fromPodSpec(spec));
+        dto.setPodTemplate(pt);
         return dto;
+    }
+
+    /** 解析成功才移除原始键，防止清空固定 IP 后又从普通注解恢复。 */
+    private void extractStaticIps(PodTemplateDTO template) {
+        Map<String, Object> annotations = template.getAnnotations();
+        if (annotations == null || !(annotations.get(ANNOTATION_IP_ADDRS) instanceof String raw) || raw.isBlank()) {
+            return;
+        }
+        List<String> addresses = parseIpAddrs(raw);
+        if (addresses == null) {
+            return;
+        }
+        template.setStaticIps(addresses);
+        annotations.remove(ANNOTATION_IP_ADDRS);
+        if (annotations.isEmpty()) {
+            template.setAnnotations(null);
+        }
     }
 
     private OwnerReferenceDTO fromOwnerReference(OwnerReference o) {
@@ -862,7 +867,7 @@ public class WorkloadConverter {
         if (pt.getLabels() != null) {
             tplLabels.putAll(pt.getLabels());
         }
-        // Calico 固定 IP → ipAddrs 注解（JSON 数组 1:1）；空则主动移除旧值，保证「清空」生效
+        // 固定 IP 由专用字段生成。完整更新时另行核对无法解析的线上原值。
         Map<String, String> tplAnn = withIpAddrs(toAnnotations(pt.getAnnotations()), pt.getStaticIps());
         return new PodTemplateSpecBuilder()
                 .withNewMetadata()
@@ -892,6 +897,35 @@ public class WorkloadConverter {
             ann.remove(ANNOTATION_IP_ADDRS);
         }
         return ann.isEmpty() ? null : ann;
+    }
+
+    /**
+     * 完整更新时，仅保留表单原样带回且仍与线上一致的未解析注解。
+     *
+     * @param form 用户提交的 Pod 模板，显式传入地址列表（含空列表）时以专用字段为准
+     * @param live 本次更新前读取的线上模板
+     * @param updated 转换完成、即将校验并提交的模板
+     */
+    public void preserveUnparsedIpAddrs(PodTemplateDTO form, PodTemplateSpec live, PodTemplateSpec updated) {
+        if (form == null || form.getStaticIps() != null || form.getAnnotations() == null
+                || !(form.getAnnotations().get(ANNOTATION_IP_ADDRS) instanceof String raw)) {
+            return;
+        }
+        // 普通注解不能新增或修改固定 IP，也不能把旧表单中的值覆盖回已经变化的模板。
+        if (live == null || live.getMetadata() == null || live.getMetadata().getAnnotations() == null
+                || !raw.equals(live.getMetadata().getAnnotations().get(ANNOTATION_IP_ADDRS))) {
+            return;
+        }
+        // 可解析的地址已经由 staticIps 管理，专用字段清空后不能从普通注解恢复。
+        if (!raw.isBlank() && parseIpAddrs(raw) != null) {
+            return;
+        }
+        Map<String, String> annotations = updated.getMetadata().getAnnotations();
+        if (annotations == null) {
+            annotations = new LinkedHashMap<>();
+            updated.getMetadata().setAnnotations(annotations);
+        }
+        annotations.put(ANNOTATION_IP_ADDRS, raw);
     }
 
     /** ipAddrs 注解 JSON 数组 → List<String>；格式非法返回 null（调用方保留原注解） */
@@ -1776,16 +1810,17 @@ public class WorkloadConverter {
                                                Function<T, String> type, Function<T, String> status,
                                                Function<T, String> reason, Function<T, String> message) {
         List<String> lines = new ArrayList<>();
-        if (conds != null) {
-            for (T c : conds) {
-                String conditionType = type.apply(c);
-                if ("True".equals(status.apply(c)) && !NEGATIVE_WHEN_TRUE.contains(conditionType)) {
-                    continue;
-                }
-                String line = condLine(conditionType, reason.apply(c), message.apply(c));
-                if (line != null) {
-                    lines.add(line);
-                }
+        if (conds == null) {
+            return null;
+        }
+        for (T c : conds) {
+            String conditionType = type.apply(c);
+            if ("True".equals(status.apply(c)) && !NEGATIVE_WHEN_TRUE.contains(conditionType)) {
+                continue;
+            }
+            String line = condLine(conditionType, reason.apply(c), message.apply(c));
+            if (line != null) {
+                lines.add(line);
             }
         }
         return lines.isEmpty() ? null : String.join("\n", lines);

@@ -197,6 +197,7 @@ public class MiddlewareService {
      *
      * @param clusterId 目标集群标识
      * @param tenantId 租户标识
+     * @param includeResources 是否为依赖 Operator 的产品附带 Operator 资源信息
      */
     public List<MiddlewareCatalogItemDTO> catalog(String clusterId, String tenantId, boolean includeResources) {
         requireCluster(clusterId);
@@ -314,6 +315,7 @@ public class MiddlewareService {
      * 安装/升级 Operator（管理员）。
      *
      * @param clusterId 目标集群标识
+     * @param code 要安装或升级 Operator 的中间件产品编码
      */
     public MiddlewareOperatorStatusDTO installOperator(String clusterId, String code) {
         catalog.require(code);
@@ -355,6 +357,7 @@ public class MiddlewareService {
      * 实例列表（租户按归属收窄）。
      *
      * @param clusterId 目标集群标识
+     * @param code 按中间件产品编码筛选，传 {@code null} 时不限产品
      * @param tenantId 租户标识
      * @param namespace 资源所属的命名空间
      */
@@ -489,6 +492,7 @@ public class MiddlewareService {
     /**
      * 实例详情。
      *
+     * @param instanceId 在当前访问范围内查找的中间件实例标识
      * @param tenantId 租户标识
      */
     public PlatformMiddlewareInstance get(String instanceId, String tenantId) {

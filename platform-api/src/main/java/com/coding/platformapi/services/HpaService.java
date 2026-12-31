@@ -196,12 +196,12 @@ public class HpaService {
             if (er == null || !ref.getName().equals(er.getName())) {
                 continue;
             }
-            if (ref.getKind() == null ? er.getKind() == null : ref.getKind().equalsIgnoreCase(er.getKind())) {
-                if (excludeName == null || !excludeName.equals(existing.getName())) {
-                    throw new CloudPlatformException(EnumResponseType.HPA_TARGET_ALREADY_BOUND,
-                            "工作负载「" + ref.getKind() + "/" + ref.getName() + "」已绑定 HPA「" + existing.getName()
-                                    + "」，一个工作负载只能绑定一个 HPA");
-                }
+            // 只排除正在更新的 HPA 自身，目标类型沿用忽略大小写的比较。
+            boolean sameKind = ref.getKind() == null ? er.getKind() == null : ref.getKind().equalsIgnoreCase(er.getKind());
+            if (sameKind && (excludeName == null || !excludeName.equals(existing.getName()))) {
+                throw new CloudPlatformException(EnumResponseType.HPA_TARGET_ALREADY_BOUND,
+                        "工作负载「" + ref.getKind() + "/" + ref.getName() + "」已绑定 HPA「" + existing.getName()
+                                + "」，一个工作负载只能绑定一个 HPA");
             }
         }
     }

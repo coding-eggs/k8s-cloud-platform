@@ -368,4 +368,31 @@ class AlertServiceTest {
         verify(mapper, Mockito.times(n)).query(c.capture());
         return c.getAllValues().get(n - 1);
     }
+
+    /** 当前认领人重试不重复写入，其他用户不能覆盖已有认领。 */
+    @Test
+    void existingClaimIsIdempotentOnlyForItsOwner() {
+        asTenant("t1");
+        TokenUserInfo actor = auth.current();
+        when(actor.getUsername()).thenReturn("owner");
+        when(mapper.lockEvent(10L, "t1")).thenReturn(new PlatformAlertEvent());
+        List<PlatformAlertEventMapper.HandlingEntry> entries = List.of(
+                new PlatformAlertEventMapper.HandlingEntry("someone", "NOTE", "note", null),
+                new PlatformAlertEventMapper.HandlingEntry("owner", "CLAIM", null, null));
+        when(mapper.handling(10L)).thenReturn(entries);
+        assertThat(svc.handling(10L, "CLAIM", null)).isSameAs(entries);
+        when(actor.getUsername()).thenReturn("other");
+        assertThatThrownBy(() -> svc.handling(10L, "CLAIM", null)).hasMessageContaining("已由 owner 认领");
+        verify(mapper, never()).addHandling(Mockito.anyLong(), any(), any(), any());
+    }
+
+    /** 带空租户的身份不能退回平台范围，即使平台视图判断返回真。 */
+    @Test
+    void blankTenantDoesNotAcquirePlatformLock() {
+        asTenant(" ");
+        when(auth.isPlatformSide()).thenReturn(true);
+        assertThatThrownBy(() -> svc.handling(10L, null, null)).isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("请先选择");
+        verify(mapper, never()).lockEvent(Mockito.anyLong(), any());
+    }
 }

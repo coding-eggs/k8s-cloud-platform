@@ -389,17 +389,15 @@ public class GrpcRouteConverter {
                 method.setMethod(GatewaySpecUtil.asStr(mm.get("method")));
                 match.setMethod(method);
             }
-            if (m.get("headers") instanceof List) {
-                List<GrpcRouteDTO.HeaderMatch> headers = new ArrayList<>();
-                for (Map<String, Object> hm : GatewaySpecUtil.listOf(m.get("headers"))) {
-                    GrpcRouteDTO.HeaderMatch h = new GrpcRouteDTO.HeaderMatch();
-                    h.setType(GatewaySpecUtil.asStr(hm.get("type")));
-                    h.setName(GatewaySpecUtil.asStr(hm.get("name")));
-                    h.setValue(GatewaySpecUtil.asStr(hm.get("value")));
-                    headers.add(h);
-                }
-                match.setHeaders(headers.isEmpty() ? null : headers);
+            List<GrpcRouteDTO.HeaderMatch> headers = new ArrayList<>();
+            for (Map<String, Object> hm : GatewaySpecUtil.listOf(m.get("headers"))) {
+                GrpcRouteDTO.HeaderMatch h = new GrpcRouteDTO.HeaderMatch();
+                h.setType(GatewaySpecUtil.asStr(hm.get("type")));
+                h.setName(GatewaySpecUtil.asStr(hm.get("name")));
+                h.setValue(GatewaySpecUtil.asStr(hm.get("value")));
+                headers.add(h);
             }
+            match.setHeaders(headers.isEmpty() ? null : headers);
             out.add(match);
         }
         return out.isEmpty() ? null : out;

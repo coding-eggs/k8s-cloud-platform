@@ -2,6 +2,7 @@ package com.coding.k8score.operations.core;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.k8s.dto.NodeAddressDTO;
 import com.coding.common.models.k8s.dto.NodeDrainPreviewDTO;
 import com.coding.common.models.k8s.dto.GpuDeviceClass;
@@ -12,6 +13,7 @@ import com.coding.common.models.k8s.dto.NodePodStatDTO;
 import com.coding.common.models.k8s.dto.NodeTaintDTO;
 import com.coding.k8score.converter.CommonConverter;
 import com.coding.k8score.converter.impl.core.NodeAddresses;
+import com.coding.k8score.util.KubernetesRejection;
 import com.coding.k8score.util.QuantityUtil;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.api.model.DeleteOptionsBuilder;
@@ -35,10 +37,12 @@ import io.fabric8.kubernetes.api.model.policy.v1.Eviction;
 import io.fabric8.kubernetes.api.model.policy.v1.EvictionBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.utils.Serialization;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.util.StringUtils;
 
 import java.math.RoundingMode;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -52,8 +56,10 @@ import java.util.stream.Collectors;
  * core/v1 Node 操作（集群级）。节点无平台侧 create/delete；提供 cordon/uncordon、drain、标签+Taint 编辑、
  * 按节点 Pod 聚合、节点事件。所有 K8s 语义都收在这里，k8s-server 只做边界透传。
  */
+@Slf4j
 public class CoreV1NodeOperations {
 
+    private static final String MISSING_POD_IDENTITY = "缺少 Pod 身份或版本，请刷新";
     private final KubernetesClient client;
     private final CommonConverter<Node, NodeDTO> converter;
 
@@ -262,10 +268,13 @@ public class CoreV1NodeOperations {
     /**
      * 预览节点驱逐影响。
      *
-     * @param name 目标名称
+     * @param name 要预览驱逐影响的节点名称
+     * @param options 本次预览允许的驱逐选项，空集合表示跳过含 emptyDir 的 Pod 且遵守中断预算
+     * @return 按工作负载汇总的预期操作及影响，预览不会驱逐或删除 Pod
      */
-    public NodeDrainPreviewDTO preview(String name, boolean deleteEmptyDir, boolean force) {
-        return new DrainImpact(client).preview(nodePods(name), deleteEmptyDir, force);
+    public NodeDrainPreviewDTO preview(String name, EnumSet<DrainOption> options) {
+        // 先校验节点并取得当前 Pod，再按本次选项估算跳过条件和预算影响。
+        return new DrainImpact(client).preview(nodePods(name), options);
     }
 
     private List<Pod> nodePods(String name) {
@@ -284,33 +293,53 @@ public class CoreV1NodeOperations {
     /**
      * 按照请求中的驱逐条件处理节点上的 Pod。
      *
-     * @param name 目标名称
+     * @param name 要执行驱逐的节点名称
+     * @param options 本次执行允许的驱逐选项，允许处理 emptyDir 与允许预算阻断后删除相互独立
+     * @return 逐个 Pod 汇总的驱逐、跳过及失败结果
      */
-    public NodeDrainResultDTO drain(String name, boolean force, boolean deleteEmptyDir) {
+    public NodeDrainResultDTO drain(String name, EnumSet<DrainOption> options) {
         NodeDrainResultDTO result = new NodeDrainResultDTO();
         for (Pod pod : nodePods(name)) {
             ObjectMeta md = pod.getMetadata();
             String key = md.getNamespace() + "/" + md.getName();
-            String skip = DrainImpact.skipReason(pod, deleteEmptyDir);
+            // 与预览共用跳过规则，强制选项不能绕过这些限制。
+            String skip = DrainImpact.skipReason(pod, options);
             if (skip != null) {
                 result.getSkipped().add(key + ": " + skip);
                 continue;
             }
             try {
                 // 即使启用强制驱逐，也只在确认受中断预算阻止时才尝试带 UID 和版本的删除。
-                evict(pod, force);
+                evict(pod, options);
                 result.getEvicted().add(key);
             } catch (RuntimeException ex) {
-                result.getErrors().add(key + ": " + ex.getMessage());
+                // 仅记录当前 Pod 的失败原因，继续驱逐其他符合条件的 Pod。
+                log.warn("节点驱逐未完成，Pod={}", key, FailureDiagnostics.diagnostic(ex));
+                result.getErrors().add(key + ": " + evictionFailure(ex));
             }
         }
         return result;
     }
 
-    void evict(Pod pod, boolean force) {
+    /** 只有集群明确返回中断预算原因时才提示 PDB，普通 429 保留限流状态码。 */
+    private static String evictionFailure(RuntimeException failure) {
+        if (!(failure instanceof KubernetesClientException rejection)) {
+            return MISSING_POD_IDENTITY.equals(failure.getMessage())
+                    ? MISSING_POD_IDENTITY : "驱逐未完成，请核对 Pod 状态";
+        }
+        if (budgetRejection(rejection)) {
+            return "受到 Pod 中断预算限制";
+        }
+        if (rejection.getCode() == 409) {
+            return "Pod 驱逐冲突（HTTP 409），请刷新后核对身份和版本";
+        }
+        return KubernetesRejection.from(rejection).message();
+    }
+
+    void evict(Pod pod, EnumSet<DrainOption> drainOptions) {
         ObjectMeta md = pod.getMetadata();
         if (!StringUtils.hasText(md.getUid()) || !StringUtils.hasText(md.getResourceVersion())) {
-            throw new IllegalStateException("缺少 Pod 身份或版本，请刷新");
+            throw new IllegalStateException(MISSING_POD_IDENTITY);
         }
         String path = "/api/v1/namespaces/" + md.getNamespace() + "/pods/" + md.getName();
         DeleteOptions options = new DeleteOptionsBuilder().withNewPreconditions()
@@ -321,7 +350,7 @@ public class CoreV1NodeOperations {
             // PodResource.evict() 将所有 HTTP 429 压成 false，无法区分 PDB 和 API 限流。
             client.raw(path + "/eviction", "POST", eviction);
         } catch (KubernetesClientException ex) {
-            if (!force || !budgetRejection(ex)) {
+            if (!drainOptions.contains(DrainOption.FORCE_ON_PDB) || !budgetRejection(ex)) {
                 throw ex;
             }
             client.raw(path, "DELETE", options);
@@ -331,7 +360,8 @@ public class CoreV1NodeOperations {
     static boolean budgetRejection(KubernetesClientException ex) {
         Status status = ex.getStatus();
         return ex.getCode() == 429 && status != null && status.getDetails() != null
-                && status.getDetails().getCauses().stream().anyMatch(c -> "DisruptionBudget".equals(c.getReason()));
+                && status.getDetails().getCauses() != null && status.getDetails().getCauses().stream()
+                .anyMatch(c -> c != null && "DisruptionBudget".equals(c.getReason()));
     }
 
 
@@ -357,70 +387,74 @@ public class CoreV1NodeOperations {
 
     /** 包内可见，便于单测：按 nodeName 聚合 count + cpu/mem requests（不依赖 client）。 */
     List<NodePodStatDTO> aggregate(List<Pod> pods) {
-        // [count, cpuMilli, memBytes, cpuLimitMilli, memLimitBytes, running, pending, succeeded]
-        Map<String, Map<String, Set<String>>> bindings = new LinkedHashMap<>();
-        Map<String, Map<String, Long>> devices = new LinkedHashMap<>();
-        Map<String, long[]> byNode = new ConcurrentHashMap<>();
+        Map<String, NodePodStatDTO> byNode = new ConcurrentHashMap<>();
         for (Pod pod : pods) {
             if (pod.getSpec() == null || !StringUtils.hasText(pod.getSpec().getNodeName())) {
                 continue;
             }
             String nodeName = pod.getSpec().getNodeName();
-            long[] acc = byNode.computeIfAbsent(nodeName, k -> new long[8]);
-            acc[0]++;
+            NodePodStatDTO stat = byNode.computeIfAbsent(nodeName, ignored -> new NodePodStatDTO());
+            stat.setPodCount(stat.getPodCount() + 1);
             String reason = ClusterAggregationOperations.abnormalReason(pod);
             String phase = pod.getStatus() == null ? null : pod.getStatus().getPhase();
+            // 终态 Pod 仍参与数量和容器资源统计，但不再占用 GPU。
             if (!"Succeeded".equals(phase) && !"Failed".equals(phase)) {
-                Map<String, Long> requests = GpuPodInventory.requests(pod);
-                if (!requests.isEmpty()) {
-                    GpuPodInventory.bindings(pod,
-                            bindings.computeIfAbsent(nodeName, ignored -> new LinkedHashMap<>()));
-                }
-                Map<String, Long> totals = devices.computeIfAbsent(nodeName, ignored -> new LinkedHashMap<>());
-                requests.forEach((key, count) -> totals.merge(key, count, Long::sum));
+                addGpuRequests(stat, pod);
             }
             if ("Pending".equals(reason)) {
-                acc[6]++;
+                stat.setPodPending(stat.getPodPending() + 1);
             } else if (reason == null && "Running".equals(phase)) {
-                acc[5]++;
+                stat.setPodRunning(stat.getPodRunning() + 1);
             } else if (reason == null && "Succeeded".equals(phase)) {
-                acc[7]++;
+                stat.setPodSucceeded(stat.getPodSucceeded() + 1);
             }
-            List<Container> containers = pod.getSpec().getContainers();
-            if (containers == null) {
-                continue;
-            }
-            for (Container c : containers) {
-                Map<String, Quantity> req = c.getResources() != null ? c.getResources().getRequests() : null;
-                if (req != null) {
-                    acc[1] += cpuToMilli(req.get("cpu"));
-                    acc[2] += memToBytes(req.get("memory"));
-                }
-                Map<String, Quantity> lim = c.getResources() != null ? c.getResources().getLimits() : null;
-                if (lim != null) {
-                    acc[3] += cpuToMilli(lim.get("cpu"));
-                    acc[4] += memToBytes(lim.get("memory"));
-                }
-            }
+            // CPU 和内存只累加普通容器，GPU 另按有效请求统计。
+            addContainerResources(stat, pod.getSpec().getContainers());
         }
         List<NodePodStatDTO> out = new ArrayList<>();
-        byNode.forEach((node, a) -> {
-            NodePodStatDTO s = new NodePodStatDTO();
-            s.setNodeName(node);
-            s.setDeviceRequests(devices.getOrDefault(node, Map.of()));
-            s.setDeviceContainers(bindings.get(node));
-            s.setPodCount(a[0]);
-            s.setCpuRequestMillicores(a[1]);
-            s.setMemRequestBytes(a[2]);
-            s.setCpuLimitMillicores(a[3]);
-            s.setMemLimitBytes(a[4]);
-            s.setPodRunning(a[5]);
-            s.setPodPending(a[6]);
-            s.setPodSucceeded(a[7]);
-            s.setPodAbnormal(a[0] - a[5] - a[6] - a[7]);
-            out.add(s);
+        byNode.forEach((node, stat) -> {
+            stat.setNodeName(node);
+            if (stat.getDeviceRequests() == null) {
+                stat.setDeviceRequests(Map.of());
+            }
+            stat.setPodAbnormal(stat.getPodCount() - stat.getPodRunning() - stat.getPodPending() - stat.getPodSucceeded());
+            out.add(stat);
         });
         return out;
+    }
+
+    /** 未请求设备时不创建容器绑定表，保留“未观测”与空表的区别。 */
+    private static void addGpuRequests(NodePodStatDTO stat, Pod pod) {
+        Map<String, Long> requests = GpuPodInventory.requests(pod);
+        if (!requests.isEmpty()) {
+            if (stat.getDeviceContainers() == null) {
+                stat.setDeviceContainers(new LinkedHashMap<>());
+            }
+            GpuPodInventory.bindings(pod, stat.getDeviceContainers());
+        }
+        if (stat.getDeviceRequests() == null) {
+            stat.setDeviceRequests(new LinkedHashMap<>());
+        }
+        requests.forEach((key, count) -> stat.getDeviceRequests().merge(key, count, Long::sum));
+    }
+
+    /** 请求和上限独立累计，CPU 统一为毫核，内存统一为字节。 */
+    private void addContainerResources(NodePodStatDTO stat, List<Container> containers) {
+        if (containers == null) {
+            return;
+        }
+        for (Container c : containers) {
+            Map<String, Quantity> req = c.getResources() != null ? c.getResources().getRequests() : null;
+            if (req != null) {
+                stat.setCpuRequestMillicores(stat.getCpuRequestMillicores() + cpuToMilli(req.get("cpu")));
+                stat.setMemRequestBytes(stat.getMemRequestBytes() + memToBytes(req.get("memory")));
+            }
+            Map<String, Quantity> lim = c.getResources() != null ? c.getResources().getLimits() : null;
+            if (lim != null) {
+                stat.setCpuLimitMillicores(stat.getCpuLimitMillicores() + cpuToMilli(lim.get("cpu")));
+                stat.setMemLimitBytes(stat.getMemLimitBytes() + memToBytes(lim.get("memory")));
+            }
+        }
     }
 
     /** "200m"→200；"1"→1000；"0.5"→500。milli 判定看 format（"m"），amount 是纯数字。 */

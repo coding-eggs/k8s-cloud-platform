@@ -153,11 +153,12 @@ public class PodController {
      * @param sinceSeconds 相对当前时间回溯的秒数
      * @param sinceTime 日志起始时间
      * @param tailLines 读取的尾部日志行数
+     * @param previous 为 true 时读取上一次已终止的容器实例
      * @param response 用于写入响应的 HTTP 对象
      * @throws IOException 读写过程中发生 I/O 错误
      */
     @GetMapping(value = "/{name}/logs", produces = MediaType.TEXT_PLAIN_VALUE)
-    @Operation(summary = "获取 Pod 日志（增量轮询 sinceTime；初始化回看 tailLines/sinceSeconds）")
+    @Operation(summary = "获取 Pod 日志（增量轮询 sinceTime，初始化回看 tailLines/sinceSeconds，previous=true 取上一次实例）")
     public void logs(@PathVariable String name,
                      @RequestParam String tenantId,
                      @RequestParam String clusterId,
@@ -166,9 +167,11 @@ public class PodController {
                      @RequestParam(required = false) Integer sinceSeconds,
                      @RequestParam(required = false) String sinceTime,
                      @RequestParam(required = false) Integer tailLines,
+                     @RequestParam(required = false) Boolean previous,
                      HttpServletResponse response) throws IOException {
+        // 未指定 previous 时读取当前实例，日志直接写入原请求的响应流。
         podService.streamLogs(name, tenantId, clusterId, namespace,
-                container, sinceSeconds, sinceTime, tailLines, response.getOutputStream());
+                container, sinceSeconds, sinceTime, tailLines, Boolean.TRUE.equals(previous), response.getOutputStream());
     }
 
     // ===== 监控指标（4 个，委托 MetricsService；clusterName 由 clusterId 查库解析）=====

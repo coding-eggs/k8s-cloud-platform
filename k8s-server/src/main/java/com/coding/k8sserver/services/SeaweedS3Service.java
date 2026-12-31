@@ -155,6 +155,7 @@ public class SeaweedS3Service {
      * 列桶（平台 admin 身份，用于对账）。
      *
      * @param clusterId 目标集群标识
+     * @param endpoint 目标集群的 S3 网关地址
      */
     public List<ObjectBucketDTO> listBuckets(String clusterId, String endpoint) {
         KubernetesClient k8s = clientFactory.getAdminClient(clusterId);
@@ -221,27 +222,30 @@ public class SeaweedS3Service {
         MinioClient minio = client(k8s, endpoint);
         List<ObjectBucketStatDTO> out = new ArrayList<>();
         for (String bucket : buckets) {
-            long bytes = 0;
-            long count = 0;
-            boolean truncated = false;
-            try {
-                Iterator<Result<Item>> it = minio.listObjects(ListObjectsArgs.builder()
-                        .bucket(bucket).recursive(true).maxKeys(1000).build()).iterator();
-                while (it.hasNext()) {
-                    Item item = it.next().get();
-                    bytes += item.size();
-                    count++;
-                    if (count >= STATS_MAX_OBJECTS) {
-                        truncated = it.hasNext();
-                        break;
-                    }
-                }
-            } catch (Exception e) {
-                throw s3Error("统计桶用量(" + bucket + ")", e);
-            }
-            out.add(new ObjectBucketStatDTO(bucket, bytes, count, truncated));
+            // 每个桶独立递归列举，查询失败时沿用当前桶的错误提示。
+            out.add(bucketStat(minio, bucket));
         }
         return out;
+    }
+
+    /** 达到上限后只探测是否还有下一项，刚好等于上限时仍可返回完整结果。 */
+    private static ObjectBucketStatDTO bucketStat(MinioClient minio, String bucket) {
+        long bytes = 0;
+        long count = 0;
+        boolean truncated;
+        try {
+            Iterator<Result<Item>> it = minio.listObjects(ListObjectsArgs.builder()
+                    .bucket(bucket).recursive(true).maxKeys(1000).build()).iterator();
+            while (count < STATS_MAX_OBJECTS && it.hasNext()) {
+                Item item = it.next().get();
+                bytes += item.size();
+                count++;
+            }
+            truncated = count == STATS_MAX_OBJECTS && it.hasNext();
+        } catch (Exception e) {
+            throw s3Error("统计桶用量(" + bucket + ")", e);
+        }
+        return new ObjectBucketStatDTO(bucket, bytes, count, truncated);
     }
 
     // ==================== 桶的匿名读 ====================
@@ -267,12 +271,12 @@ public class SeaweedS3Service {
 
     // ==================== 桶配额（SeaweedFS S3 扩展） ====================
     /**
-     * 设置/清除桶容量上限：{@code PUT /{bucket}?seaweedfs-quota}（SeaweedFS 扩展，SigV4 签名）。
+     * 使用平台管理身份向 SeaweedFS 网关提交桶配额，实际限额由网关执行。
      *
-     * <p>真正的强制执行在网关侧：它每分钟的 bucket-size 循环会把超限桶标成 readOnly
-     * （超限写入 403，删除仍允许），回落以后自动恢复 —— 这里只负责把阈值写进去。
-     *
-     * @param quotaBytes &lt;= 0 表示清除配额
+     * @param clusterId 目标集群标识
+     * @param endpoint 目标集群的 S3 网关地址
+     * @param bucket 存储桶名称
+     * @param quotaBytes 桶容量上限，单位为字节，非正数表示清除配额
      */
     public void setBucketQuota(String clusterId, String endpoint, String bucket, long quotaBytes) {
         KubernetesClient k8s = clientFactory.getAdminClient(clusterId);
@@ -359,9 +363,12 @@ public class SeaweedS3Service {
     }
 
     /**
-     * 对象元数据。
+     * 读取指定桶内对象的元数据。
      *
      * @param clusterId 目标集群标识
+     * @param endpoint 目标集群的 S3 网关地址
+     * @param bucket 存储桶名称
+     * @param key 对象在桶内的完整键名
      */
     public ObjectStatDTO statObject(String clusterId, String endpoint, String bucket, String key) {
         KubernetesClient k8s = clientFactory.getAdminClient(clusterId);

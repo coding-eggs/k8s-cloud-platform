@@ -106,10 +106,11 @@ public final class CalicoPolicyOperations {
     }
 
     /**
-     * 更新 CalicoPolicy 资源。
+     * 核对可编辑性和资源版本后更新 Calico 全局网络策略或主机端点。
      *
-     * @param name 目标名称
-     * @return 更新操作的返回结果
+     * @param name 要更新的资源名称
+     * @param body 待提交的资源配置及读取该资源时取得的版本号
+     * @return 由集群更新结果转换的资源详情
      */
     public CalicoPolicyResourceDTO update(String name, CalicoPolicyResourceDTO body) {
         // 先读线上对象并校验可编辑性和资源版本，后续变更沿用这份对象。

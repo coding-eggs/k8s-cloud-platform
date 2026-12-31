@@ -57,6 +57,8 @@ public class AppTargetGuard {
     /**
      * 检查应用操作所需的目标范围。
      *
+     * @param ctx 包含应用、租户、命名空间 UID 及分配记录的执行上下文
+     * @param cluster 预期的目标集群标识，须与执行上下文一致
      * @param namespace 资源所属的命名空间
      * @param appId 应用标识
      */
@@ -159,6 +161,8 @@ public class AppTargetGuard {
      * 在写入前检查目标资源及归属。
      *
      * @param client 访问目标集群的客户端
+     * @param ctx 用于核对应用归属和目标命名空间的执行上下文
+     * @param manifest 写入前需检查目标范围及现有资源归属的 YAML 清单
      */
     public void preflight(KubernetesClient client, AppExecutionContext ctx, String manifest) {
         preflight(client, ctx, manifest, false);
@@ -204,6 +208,8 @@ public class AppTargetGuard {
      * 收集已应用对象的资源引用。
      *
      * @param client 访问目标集群的客户端
+     * @param ctx 用于核对应用归属和目标命名空间的执行上下文
+     * @param manifest 已提交的资源清单，用于回查线上对象的 UID 和应用归属
      */
     public List<AppObjectRefDTO> appliedRefs(KubernetesClient client, AppExecutionContext ctx, String manifest) {
         return refs(client, ctx, manifest, null);
@@ -239,6 +245,8 @@ public class AppTargetGuard {
      * 按归属检查结果删除应用资源。
      *
      * @param client 访问目标集群的客户端
+     * @param ctx 用于核对应用归属和目标命名空间的执行上下文
+     * @param ref 要与应用资源台账及线上对象核对的资源引用
      */
     public void deleteOwned(KubernetesClient client, AppExecutionContext ctx, AppObjectRefDTO ref) {
         // 先从应用台账取得预期 UID，缺少记录时停止删除，历史记录无 UID 时还要核对管理标签。

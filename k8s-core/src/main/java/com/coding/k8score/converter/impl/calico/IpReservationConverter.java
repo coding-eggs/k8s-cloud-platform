@@ -70,15 +70,16 @@ public class IpReservationConverter {
         }
         Map<String, Object> spec = res.getAdditionalProperties() != null
                 ? (Map<String, Object>) res.getAdditionalProperties().get("spec") : null;
-        if (spec != null && spec.get("reservedCIDRs") instanceof List<?> list) {
-            List<String> cidrs = new ArrayList<>(list.size());
-            for (Object o : list) {
-                if (o != null) {
-                    cidrs.add(String.valueOf(o));
-                }
-            }
-            dto.setReservedCidrs(cidrs);
+        if (spec == null || !(spec.get("reservedCIDRs") instanceof List<?> list)) {
+            return dto;
         }
+        List<String> cidrs = new ArrayList<>(list.size());
+        for (Object o : list) {
+            if (o != null) {
+                cidrs.add(String.valueOf(o));
+            }
+        }
+        dto.setReservedCidrs(cidrs);
         return dto;
     }
 

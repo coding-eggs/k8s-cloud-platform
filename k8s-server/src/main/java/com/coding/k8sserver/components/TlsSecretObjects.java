@@ -24,7 +24,9 @@ public final class TlsSecretObjects {
      * 将证书和私钥组装为 TLS 凭据资源。
      *
      * @param namespace 资源所属的命名空间
-     * @param name 目标名称
+     * @param name 将要创建的 Secret 名称
+     * @param certPem 写入 TLS Secret 的 PEM 格式证书内容
+     * @param keyPem 配套的 PEM 格式私钥内容
      */
     public static Secret build(String namespace, String name, String certPem, String keyPem) {
         String crt = normalize(certPem);

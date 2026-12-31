@@ -36,10 +36,12 @@ public final class BusinessPodPolicy {
     }
 
     /**
-     * 检查业务 Pod 是否符合平台限制。
+     * 校验业务 Pod 的服务账号、凭据引用和挂载限制，并关闭服务账号令牌自动挂载。
      *
+     * @param spec 待检查的 Pod 规格，校验过程中会关闭服务账号令牌自动挂载
      * @param namespace 资源所属的命名空间
      * @param client 访问目标集群的客户端
+     * @param scope 本次操作共享的凭据引用及受限资源权限校验上下文
      */
     public static void enforce(PodSpec spec, String namespace, KubernetesClient client, BusinessCredentials.Scope scope) {
         if (spec == null) {
@@ -71,15 +73,23 @@ public final class BusinessPodPolicy {
             if (volume.getSecret() != null) {
                 scope.require(client, namespace, volume.getSecret().getSecretName(), FILE, field + ".secret");
             }
-            if (volume.getProjected() != null) {
-                for (VolumeProjection source : volume.getProjected().getSources()) {
-                    if (source.getServiceAccountToken() != null) {
-                        throw deny(field + " 普通业务不能投射 ServiceAccount 令牌");
-                    }
-                    if (source.getSecret() != null) {
-                        scope.require(client, namespace, source.getSecret().getName(), FILE, field + ".projected.secret");
-                    }
-                }
+            // 投射卷逐项拒绝令牌并检查其 Secret，与普通卷共用本次校验范围。
+            checkProjectedSources(volume, field, namespace, client, scope);
+        }
+    }
+
+    /** 按投射来源的声明顺序校验，发现不允许的来源立即终止。 */
+    private static void checkProjectedSources(Volume volume, String field, String namespace, KubernetesClient client,
+                                              BusinessCredentials.Scope scope) {
+        if (volume.getProjected() == null) {
+            return;
+        }
+        for (VolumeProjection source : volume.getProjected().getSources()) {
+            if (source.getServiceAccountToken() != null) {
+                throw deny(field + " 普通业务不能投射 ServiceAccount 令牌");
+            }
+            if (source.getSecret() != null) {
+                scope.require(client, namespace, source.getSecret().getName(), FILE, field + ".projected.secret");
             }
         }
     }
@@ -114,12 +124,18 @@ public final class BusinessPodPolicy {
     /**
      * 检查清单中的业务工作负载及其 Pod 配置。
      *
+     * @param yaml 按发布顺序排列的资源清单
+     * @param app 本次发布的应用及目标命名空间
      * @param client 访问目标集群的客户端
+     * @param credentials 本次清单的凭据和受限资源校验入口
+     * @param preview 是否按预览规则核对应用依赖凭据
+     * @return 改写令牌挂载设置后的清单，无须改写时返回原文
      */
     public static String manifest(String yaml, AppExecutionContext app, KubernetesClient client,
                                   BusinessCredentials credentials, boolean preview) {
         List<GenericKubernetesResource> objects = ManifestApplier.parse(yaml);
         boolean changed = false;
+        // 同一份清单内共享凭据和管理员资格检查，正式发布时重新建立校验范围。
         BusinessCredentials.Scope scope = credentials.scope(app.clusterId(), app);
         if (preview) {
             scope.preview();
@@ -129,30 +145,9 @@ public final class BusinessPodPolicy {
                 throw deny("请通过 Secret 管理创建凭据，应用清单只能引用已有凭据");
             }
             if ("Service".equals(obj.getKind())) {
-                Service svc = K8S.convertValue(obj, Service.class);
-                ServiceSpec spec = svc.getSpec();
-                if (spec != null) {
-                    // 清单内的服务和工作负载复用同一次管理员资格检查。
-                    BusinessResourcePolicy.checkExposure(spec.getType(), spec.getExternalIPs(), scope::canManageRestrictedResources);
-                    if ("NodePort".equals(spec.getType())) {
-                        for (ServicePort p : spec.getPorts()) {
-                            if (p.getNodePort() == null) {
-                                throw deny("缺少平台分配的 NodePort，请重新保存服务配置");
-                            }
-                            int port = p.getNodePort();
-                            if (port < BusinessResourcePolicy.NODE_PORT_MIN || port > BusinessResourcePolicy.NODE_PORT_MAX) {
-                                String name = svc.getMetadata().getName();
-                                // 端口超出当前范围时，查询同名 Service，确认本应用是否已经在使用该端口。
-                                Service live = client.services().inNamespace(app.namespace()).withName(name).get();
-                                boolean retained = live != null && live.getMetadata().getLabels() != null
-                                        && app.appId().equals(live.getMetadata().getLabels().get("platform.coding/app"))
-                                        && live.getSpec() != null && "NodePort".equals(live.getSpec().getType())
-                                        && live.getSpec().getPorts().stream().anyMatch(old -> p.getNodePort().equals(old.getNodePort()));
-                                BusinessResourcePolicy.checkNodePort(port, retained);
-                            }
-                        }
-                    }
-                }
+                // 转成 Service 核对暴露权限和历史端口，保留清单中的原始对象。
+                validateService(K8S.convertValue(obj, Service.class), app, client, scope);
+                continue;
             }
             if (!"Deployment".equals(obj.getKind()) && !"StatefulSet".equals(obj.getKind())) {
                 continue;
@@ -174,5 +169,36 @@ public final class BusinessPodPolicy {
         // 仅在修改过模板时重新输出 YAML，无须改动时保留原文。
         return changed ? objects.stream().map(K8S::asYaml)
                 .map(doc -> doc.replaceFirst("^---\\s*", "")).collect(Collectors.joining("\n---\n")) : yaml;
+    }
+
+    /** 先检查服务暴露权限，再逐个核对平台分配的 NodePort。 */
+    private static void validateService(Service service, AppExecutionContext app, KubernetesClient client,
+                                        BusinessCredentials.Scope scope) {
+        ServiceSpec spec = service.getSpec();
+        if (spec == null) {
+            return;
+        }
+        // 非 NodePort 服务也可能使用外部地址，必须先执行统一权限校验。
+        BusinessResourcePolicy.checkExposure(spec.getType(), spec.getExternalIPs(), scope::canManageRestrictedResources);
+        if (!"NodePort".equals(spec.getType())) {
+            return;
+        }
+        for (ServicePort entry : spec.getPorts()) {
+            Integer port = entry.getNodePort();
+            if (port == null) {
+                throw deny("缺少平台分配的 NodePort，请重新保存服务配置");
+            }
+            if (port >= BusinessResourcePolicy.NODE_PORT_MIN && port <= BusinessResourcePolicy.NODE_PORT_MAX) {
+                continue;
+            }
+            // 仅对范围外的端口查询同名服务。本应用仍在使用的历史端口可以保留。
+            String name = service.getMetadata().getName();
+            Service live = client.services().inNamespace(app.namespace()).withName(name).get();
+            boolean retained = live != null && live.getMetadata().getLabels() != null
+                    && app.appId().equals(live.getMetadata().getLabels().get("platform.coding/app"))
+                    && live.getSpec() != null && "NodePort".equals(live.getSpec().getType())
+                    && live.getSpec().getPorts().stream().anyMatch(old -> port.equals(old.getNodePort()));
+            BusinessResourcePolicy.checkNodePort(port, retained);
+        }
     }
 }

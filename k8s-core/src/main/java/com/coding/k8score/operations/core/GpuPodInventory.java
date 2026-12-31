@@ -123,23 +123,29 @@ final class GpuPodInventory {
         Map<String, NodePodStatDTO> byNode = new HashMap<>();
         stats.forEach(stat -> byNode.put(stat.getNodeName(), stat));
         for (Pod pod : pods) {
-            if (component(pod) == null) {
+            String operand = component(pod);
+            if (operand == null) {
                 continue;
             }
             NodePodStatDTO stat = byNode.get(pod.getSpec().getNodeName());
-            for (OwnerReference owner : pod.getMetadata().getOwnerReferences()) {
-                String ds = controllers.get(owner.getUid());
-                if (stat == null || ds == null || !Boolean.TRUE.equals(owner.getController())
-                        || !"DaemonSet".equals(owner.getKind())
-                        || !ds.equals(pod.getMetadata().getNamespace() + "/" + owner.getName())) {
-                    continue;
-                }
-                if (stat.getGpuOperands() == null) {
-                    stat.setGpuOperands(new HashMap<>());
-                }
-                String operand = component(pod);
-                stat.getGpuOperands().put(operand, ds + " → " + pod.getMetadata().getName());
+            // 仅接纳与已发现的驱动 DaemonSet 身份一致的控制器引用。
+            recordOperands(pod, stat, controllers, operand);
+        }
+    }
+
+    /** 核对属主 UID、命名空间和名称后才登记节点上的驱动组件。 */
+    private static void recordOperands(Pod pod, NodePodStatDTO stat, Map<String, String> controllers, String operand) {
+        for (OwnerReference owner : pod.getMetadata().getOwnerReferences()) {
+            String ds = controllers.get(owner.getUid());
+            if (stat == null || ds == null || !Boolean.TRUE.equals(owner.getController())
+                    || !"DaemonSet".equals(owner.getKind())
+                    || !ds.equals(pod.getMetadata().getNamespace() + "/" + owner.getName())) {
+                continue;
             }
+            if (stat.getGpuOperands() == null) {
+                stat.setGpuOperands(new HashMap<>());
+            }
+            stat.getGpuOperands().put(operand, ds + " → " + pod.getMetadata().getName());
         }
     }
 }

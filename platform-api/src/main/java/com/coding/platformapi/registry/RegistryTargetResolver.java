@@ -67,14 +67,11 @@ public final class RegistryTargetResolver {
     }
 
     /**
-     * 挑出该归哪条连接。取 {@code endpoint} 的**最长前缀匹配**；匹配不到返回 {@code null}。
+     * 提取镜像主机并统一 Docker Hub 别名，按边界匹配最长的候选仓库地址。
      *
-     * <p>比较前两边都**归一化**（见 {@link #normalizeEndpoint}）—— 凭据表单的 endpoint 是自由文本、
-     * 无格式校验，而 GIT 档的 placeholder 正是 {@code https://gitlab.example.com}，
-     * 切类型时极易残留 `https://` / 尾斜杠 / 大写。不归一化的话 browse 照常工作、**补全恒空且无声**
-     * （静默降级把它盖掉了），用户看不出任何线索。
-     *
+     * @param imagePrefix 待补全的镜像引用前缀，从中提取仓库主机进行匹配
      * @param candidates 已启用、且 type 属于镜像仓库的连接
+     * @return 匹配到的连接，没有匹配项时返回 {@code null}
      */
     public static CredentialRef match(String imagePrefix, List<CredentialRef> candidates) {
         // 先提取镜像主机并归一化 Docker Hub 别名，再按边界匹配最长的候选地址。

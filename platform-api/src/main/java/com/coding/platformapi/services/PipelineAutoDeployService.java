@@ -243,23 +243,30 @@ public class PipelineAutoDeployService {
     @Scheduled(fixedDelayString = "${platform.pipeline.deploy-delay-ms:3000}")
     void tick() {
         // 以原子标记避免同一实例重复启动扫描，这里只约束当前进程。
-        if (scanning.compareAndSet(false, true)) {
-            Thread.startVirtualThread(() -> {
-                // 扫描异常结束也要复位标记，避免阻塞下一轮调度。
-                try {
-                    for (PlatformPipelineRun run : runs.listPendingDeployments()) {
-                        try {
-                            advance(run);
-                        } catch (RuntimeException e) {
-                            log.warn("同步自动部署状态失败，运行 {}，原因 {}", run.getRunName(), e.getClass().getSimpleName());
-                        }
-                    }
-                } catch (RuntimeException e) {
-                    log.warn("查询待部署流水线失败，原因 {}", e.getClass().getSimpleName());
-                } finally {
-                    scanning.set(false);
+        if (!scanning.compareAndSet(false, true)) {
+            return;
+        }
+        Thread.startVirtualThread(() -> {
+            // 扫描异常结束也要复位标记，避免阻塞下一轮调度。
+            try {
+                for (PlatformPipelineRun run : runs.listPendingDeployments()) {
+                    // 一条记录出错只跳过该次推进，后面的运行仍按原顺序处理。
+                    advanceSafely(run);
                 }
-            });
+            } catch (RuntimeException e) {
+                log.warn("查询待部署流水线失败，原因 {}", e.getClass().getSimpleName());
+            } finally {
+                scanning.set(false);
+            }
+        });
+    }
+
+    /** 隔离单次推进的运行时异常，日志仅记录运行名和异常类型。 */
+    private void advanceSafely(PlatformPipelineRun run) {
+        try {
+            advance(run);
+        } catch (RuntimeException e) {
+            log.warn("同步自动部署状态失败，运行 {}，原因 {}", run.getRunName(), e.getClass().getSimpleName());
         }
     }
 

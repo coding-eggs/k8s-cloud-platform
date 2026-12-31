@@ -82,7 +82,9 @@ public class ManifestApplier {
      * 通过 Server-Side Apply 写入清单中的资源。
      *
      * @param client 访问目标集群的客户端
-     * @param namespace 资源所属的命名空间
+     * @param manifest 要提交给集群的 YAML 资源清单
+     * @param namespace 清单中的对象未指定命名空间时使用的默认命名空间
+     * @param manager 本次 Server-Side Apply 使用的字段管理器名称
      */
     public HelmResult applyServerSide(KubernetesClient client, String manifest, String namespace, String manager) {
         return apply(client, manifest, namespace, false, manager);
@@ -92,7 +94,8 @@ public class ManifestApplier {
      * 在实际写入前预览清单。
      *
      * @param client 访问目标集群的客户端
-     * @param namespace 资源所属的命名空间
+     * @param manifest 提交给 API Server 做试运行校验的 YAML 资源清单
+     * @param namespace 清单中的对象未指定命名空间时使用的默认命名空间
      */
     public HelmResult preview(KubernetesClient client, String manifest, String namespace) {
         return apply(client, manifest, namespace, true, ServerSideApply.FIELD_MANAGER);
@@ -119,8 +122,10 @@ public class ManifestApplier {
      * 读取集群中工作负载当前的副本数。
      *
      * @param client 访问目标集群的客户端
+     * @param apiVersion 工作负载所属的 Kubernetes API 版本
+     * @param kind 要读取副本数的工作负载资源类型
      * @param namespace 资源所属的命名空间
-     * @param name 目标名称
+     * @param name 目标工作负载名称
      */
     public Integer liveReplicas(KubernetesClient client, String apiVersion, String kind, String namespace, String name) {
         GenericKubernetesResource live = client.genericKubernetesResources(apiVersion, kind)
@@ -159,27 +164,36 @@ public class ManifestApplier {
         } catch (RuntimeException e) {
             return new HelmResult(false, -1, "清单解析失败：" + e.getMessage());
         }
-        List<String> applied = new ArrayList<>();
+        int applied = 0;
         List<String> errors = new ArrayList<>();
         try {
             for (GenericKubernetesResource obj : objects) {
-                String id = idOf(obj);
-                try {
-                    Resource<GenericKubernetesResource> res = resource(client, obj, defaultNamespace);
-                    if (dryRun) {
-                        res.dryRun().fieldManager(fieldManager).forceConflicts().serverSideApply();
-                    } else {
-                        res.fieldManager(fieldManager).forceConflicts().serverSideApply();
-                    }
-                    applied.add(id);
-                } catch (RuntimeException e) {
-                    errors.add(id + "：" + message(e, obj));
-                }
+                // 单个资源失败时收集错误并继续，外层仍处理整批异常。
+                applied += applyObject(client, obj, defaultNamespace, dryRun, fieldManager, errors) ? 1 : 0;
             }
         } catch (RuntimeException e) {
             return new HelmResult(false, -1, "连接集群失败：" + message(e));
         }
-        return summary(applied.size() + " 个对象已写入（server-side apply）", errors);
+        return summary(applied + " 个对象已写入（server-side apply）", errors);
+    }
+
+    /** 预览与实际写入共用命名空间选择及字段管理器，只在预览时启用 dryRun。 */
+    private static boolean applyObject(KubernetesClient client, GenericKubernetesResource obj, String namespace,
+                                       boolean dryRun, String fieldManager, List<String> errors) {
+        String id = idOf(obj);
+        try {
+            // 缺少命名空间时才使用调用方提供的默认值。
+            Resource<GenericKubernetesResource> res = resource(client, obj, namespace);
+            if (dryRun) {
+                res.dryRun().fieldManager(fieldManager).forceConflicts().serverSideApply();
+            } else {
+                res.fieldManager(fieldManager).forceConflicts().serverSideApply();
+            }
+            return true;
+        } catch (RuntimeException e) {
+            errors.add(id + "：" + message(e, obj));
+            return false;
+        }
     }
 
     /** 删除清单里列出的对象；不存在的对象不算失败（等价 kubectl delete --ignore-not-found）。 */
@@ -195,6 +209,8 @@ public class ManifestApplier {
      * 按清单定位并删除资源。
      *
      * @param client 访问目标集群的客户端
+     * @param manifest 用于定位待删除对象的 YAML 资源清单
+     * @param defaultNamespace 清单中的对象未指定命名空间时使用的默认命名空间
      */
     public HelmResult deleteManifest(KubernetesClient client, String manifest, String defaultNamespace) {
         List<GenericKubernetesResource> objects;
@@ -207,19 +223,24 @@ public class ManifestApplier {
         int deleted = 0;
         try {
             for (GenericKubernetesResource obj : objects) {
-                try {
-                    // 不存在时 fabric8 返回空列表、不抛 —— 天然就是 ignore-not-found
-                    if (!resource(client, obj, defaultNamespace).delete().isEmpty()) {
-                        deleted++;
-                    }
-                } catch (RuntimeException e) {
-                    errors.add(idOf(obj) + "：" + message(e, obj));
-                }
+                // 已不存在的资源不计入删除数，单项失败不阻断后续清理。
+                deleted += deleteObject(client, obj, defaultNamespace, errors) ? 1 : 0;
             }
         } catch (RuntimeException e) {
             return new HelmResult(false, -1, "连接集群失败：" + message(e));
         }
         return summary(deleted + " 个对象已删除", errors);
+    }
+
+    /** Fabric8 对已不存在的对象返回空列表，仅在调用失败时收集错误。 */
+    private static boolean deleteObject(KubernetesClient client, GenericKubernetesResource obj, String namespace,
+                                        List<String> errors) {
+        try {
+            return !resource(client, obj, namespace).delete().isEmpty();
+        } catch (RuntimeException e) {
+            errors.add(idOf(obj) + "：" + message(e, obj));
+            return false;
+        }
     }
 
     /** 等这些 CRD 都变成 Established（否则紧跟着装的 CR 会报 no matches for kind）。总时长 120s。 */
@@ -261,7 +282,9 @@ public class ManifestApplier {
      * 等待 Job 进入结束状态。
      *
      * @param client 访问目标集群的客户端
+     * @param job 要等待的 Job 名称
      * @param namespace 资源所属的命名空间
+     * @param timeout 等待 Job 出现完成或失败条件的最长时长
      */
     public HelmResult waitJob(KubernetesClient client, String job, String namespace, Duration timeout) {
         try {
@@ -293,10 +316,12 @@ public class ManifestApplier {
     }
 
     /**
-     * 读取 Job 关联的日志。
+     * 查找该 Job 最新创建的 Pod，读取日志末尾的若干行。
      *
      * @param client 访问目标集群的客户端
+     * @param job 用于按 {@code job-name} 标签查找 Pod 的 Job 名称
      * @param namespace 资源所属的命名空间
+     * @return 日志尾部内容，找不到 Pod 或读取失败时返回空字符串
      */
     public String jobLogs(KubernetesClient client, String job, String namespace) {
         try {

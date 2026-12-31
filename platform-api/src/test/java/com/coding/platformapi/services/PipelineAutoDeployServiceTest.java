@@ -38,6 +38,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -332,5 +334,36 @@ class PipelineAutoDeployServiceTest {
         service.advance(run);
         verify(runs).updateDeployment(eq("r"), eq("DEPLOYING"), eq("SUCCEEDED"), contains("4"), eq(42L));
         verify(releases).createAutomatic(any(), any(), any(), any(), any());
+    }
+
+    /** 查询失败仍释放扫描标记。下一轮中单条记录失败也不能阻止后续运行推进。 */
+    @Test
+    void failedScanResetsGuardAndNextBatchIsolatesRunFailures() throws Exception {
+        CompletableFuture<Thread> first = new CompletableFuture<>();
+        CompletableFuture<Thread> next = new CompletableFuture<>();
+        PlatformPipelineRun broken = new PlatformPipelineRun();
+        broken.setRunName("broken");
+        broken.setId("bad");
+        broken.setDeployStatus("WAITING");
+        broken.setStatus("SUCCEEDED");
+        run.setDeployStatus("WAITING");
+        run.setStatus("FAILED");
+        when(runs.selectById("bad")).thenThrow(new IllegalStateException("unavailable"));
+        when(runs.listPendingDeployments()).thenAnswer(invocation -> {
+            first.complete(Thread.currentThread());
+            throw new IllegalStateException("unavailable");
+        }).thenAnswer(invocation -> {
+            next.complete(Thread.currentThread());
+            return List.of(broken, run);
+        });
+
+        service.tick();
+        assertThat(first.get(5, TimeUnit.SECONDS).join(Duration.ofSeconds(5))).isTrue();
+        service.tick();
+        assertThat(next.get(5, TimeUnit.SECONDS).join(Duration.ofSeconds(5))).isTrue();
+
+        verify(runs, times(2)).listPendingDeployments();
+        verify(runs).selectById("bad");
+        verify(runs).updateDeployment(eq("r"), eq("WAITING"), eq("SKIPPED"), anyString(), isNull());
     }
 }

@@ -42,6 +42,7 @@ public class RuleNotifyBinder {
      *
      * @param clusterId 目标集群标识
      * @param namespace 资源所属的命名空间
+     * @param ruleName 与集群、命名空间共同定位通知绑定的告警规则名
      */
     public void unbind(String clusterId, String namespace, String ruleName) {
         mapper.deleteByRule(clusterId, namespace, ruleName);

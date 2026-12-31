@@ -22,6 +22,7 @@ public class AppExecutionLogService {
      * 读取应用执行过程的日志记录。
      *
      * @param appId 应用标识
+     * @param releaseNo 要查询的发布号，未指定时返回空列表
      * @param tenantId 租户标识
      */
     public List<AppExecutionLogView> list(String appId, Integer releaseNo, String tenantId) {

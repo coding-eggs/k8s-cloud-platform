@@ -82,14 +82,14 @@ public class K8sMeshClient {
     }
 
     /**
-     * 路由父引用候选（窄投影）：POST /parent-gateways?clusterId&namespace&targetNamespace[&tenantId]。
+     * 查询路由可引用的父网关，仅返回候选列表需要的字段。
      *
-     * <p>与 {@link #namespaceGateways} 的区别只有一条，但很关键：**这个端点租户可调**。
-     * 白名单（{@code istio-system}）写死在 k8s-server，调用方只能连带读自己的命名空间
-     * （spec §5.1 的四条规范）。
+     * <p>执行面先校验路由所在空间，再判断是否能读取目标空间。租户可查询同一空间、平台网关白名单中的空间及自己有权访问的其他空间。
      *
-     * @param namespace       路由所在命名空间（**边界**：租户必须对它有一条分配行）
-     * @param targetNamespace 父引用指向的命名空间（读取目标）
+     * @param tenantId 路由所属租户标识，管理员代操作时可省略
+     * @param clusterId 路由和候选网关所在的集群标识
+     * @param namespace 路由所在的命名空间，用于核对访问权限
+     * @param targetNamespace 父引用指向的命名空间，留空时使用路由所在的命名空间
      */
     public List<ParentGatewayRefDTO> parentGateways(String tenantId, String clusterId,
                                                     String namespace, String targetNamespace) {

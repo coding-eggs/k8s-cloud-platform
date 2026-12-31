@@ -61,6 +61,7 @@ public class K8sComponentClient {
      * 通过执行面查询组件诊断信息。
      *
      * @param clusterId 目标集群标识
+     * @param targets 本次需要检查的组件及其诊断目标
      */
     public List<ComponentHealth> diagnoseComponents(String clusterId, List<ComponentHealth.Target> targets) {
         return gateway.exchange(HttpMethod.POST, "/components/health", null, new ComponentHealth.Query(clusterId, targets),
@@ -122,8 +123,14 @@ public class K8sComponentClient {
     }
 
     /**
-     * @param merge 平台网关为 true 时仅合入 Harbor HTTPS 监听，为 false 时由 Istio 重放端口表。
-     *              清理必须显式调用 {@link #clearExternalGatewayListeners}。
+     * 将外部网关监听配置提交到执行面。
+     *
+     * @param clusterId 目标集群标识
+     * @param namespace Gateway 所在的命名空间
+     * @param name Gateway 资源名称
+     * @param serviceName 网关关联的 Service 名称
+     * @param listeners 要写入 Gateway 的监听器配置
+     * @param merge 平台网关传 {@code true} 时合入 Harbor HTTPS 监听，传 {@code false} 时重放 Istio 端口表。清理使用 {@link #clearExternalGatewayListeners}
      */
     public boolean ensureExternalGateway(String clusterId, String namespace, String name,
                                          String serviceName, List<GatewayListenerDTO> listeners,

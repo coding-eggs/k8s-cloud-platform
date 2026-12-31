@@ -59,6 +59,7 @@ public class ExpansionUsageService {
      * 按租户访问范围对照扩容申请和实际用量。
      *
      * @param allocationId 命名空间分配记录标识
+     * @param part 用量统计范围，{@code CURRENT} 查询当前快照，{@code HISTORY} 汇总近七天内本次分配期间的用量
      */
     public Comparison tenant(String allocationId, Part part) {
         String tenant = auth.hatTenantId();

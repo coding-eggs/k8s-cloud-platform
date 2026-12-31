@@ -10,9 +10,11 @@ import io.fabric8.kubernetes.api.model.*;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Pod ⇄ PodDTO（只读：列表/查询返回；Pod 不支持平台侧创建/更新）。
@@ -57,88 +59,83 @@ public class CoreV1PodConverter implements CommonConverter<Pod, PodDTO> {
                 dto.setCreationTime(pod.getMetadata().getCreationTimestamp());
             }
         }
-        dto.setNodeName(pod.getSpec().getNodeName());
-        dto.setServiceAccountName(pod.getSpec().getServiceAccountName());
+        PodSpec spec = pod.getSpec();
+        dto.setNodeName(spec.getNodeName());
+        dto.setServiceAccountName(spec.getServiceAccountName());
 
-        Map<String, ContainerStatus> regStatus = new HashMap<>();
-        Map<String, ContainerStatus> initStatus = new HashMap<>();
-        if (pod.getStatus() != null) {
-            if (pod.getStatus().getContainerStatuses() != null) {
-                for (ContainerStatus cs : pod.getStatus().getContainerStatuses()) {
-                    regStatus.put(cs.getName(), cs);
-                }
-            }
-            if (pod.getStatus().getInitContainerStatuses() != null) {
-                for (ContainerStatus cs : pod.getStatus().getInitContainerStatuses()) {
-                    initStatus.put(cs.getName(), cs);
-                }
-            }
-        }
-
+        // 普通容器和初始化容器分开按名称匹配，以规格顺序展示，状态缺失时仍保留定义。
+        PodStatus status = pod.getStatus();
         List<PodContainerDTO> details = new ArrayList<>();
-        if (pod.getSpec() != null) {
-            if (pod.getSpec().getContainers() != null) {
-                dto.setContainers(pod.getSpec().getContainers().stream().map(Container::getName).toList());
-                for (Container c : pod.getSpec().getContainers()) {
-                    details.add(toDetail(c, regStatus.get(c.getName()), false));
-                }
-            }
-            if (pod.getSpec().getInitContainers() != null) {
-                for (Container c : pod.getSpec().getInitContainers()) {
-                    details.add(toDetail(c, initStatus.get(c.getName()), true));
-                }
-            }
+        if (spec.getContainers() != null) {
+            dto.setContainers(spec.getContainers().stream().map(Container::getName).toList());
         }
+        // 列表中的容器名只来自普通容器，详情还需在末尾追加初始化容器。
+        addDetails(details, spec.getContainers(), status == null ? null : status.getContainerStatuses(), false);
+        addDetails(details, spec.getInitContainers(), status == null ? null : status.getInitContainerStatuses(), true);
         dto.setContainerDetails(details);
 
-        if (pod.getStatus() != null) {
-            dto.setPhase(pod.getStatus().getPhase());
-            dto.setPodIp(pod.getStatus().getPodIP());
-            dto.setHostIp(pod.getStatus().getHostIP());
+        if (status != null) {
+            dto.setPhase(status.getPhase());
+            dto.setPodIp(status.getPodIP());
+            dto.setHostIp(status.getHostIP());
             int restarts = 0;
             for (PodContainerDTO d : details) {
                 restarts += (d.getRestartCount() != null ? d.getRestartCount() : 0);
             }
             dto.setRestarts(restarts);
-            dto.setStatusReason(buildStatusReason(pod, details));
+            dto.setStatusReason(buildStatusReason(status.getConditions(), details));
         }
         return dto;
+    }
+
+    /** 同名状态沿用最后一条，缺少状态的容器仅转换规格。 */
+    private void addDetails(List<PodContainerDTO> details, List<Container> containers,
+                            List<ContainerStatus> statuses, boolean init) {
+        if (containers == null) {
+            return;
+        }
+        Map<String, ContainerStatus> byName = new HashMap<>();
+        if (statuses != null) {
+            for (ContainerStatus status : statuses) {
+                byName.put(status.getName(), status);
+            }
+        }
+        for (Container container : containers) {
+            details.add(toDetail(container, byName.get(container.getName()), init));
+        }
     }
 
     /**
      * 汇总 Pod「为什么不成功」：非 True 的 pod 条件（调度/就绪）+ 非 Running 容器的 reason/message。
      * 健康时（条件全 True、容器全 Running）返回 null → 前端不显示悬浮提示。
      */
-    private String buildStatusReason(Pod pod, List<PodContainerDTO> details) {
+    private String buildStatusReason(List<PodCondition> conditions, List<PodContainerDTO> details) {
         List<String> lines = new ArrayList<>();
-        if (pod.getStatus() != null && pod.getStatus().getConditions() != null) {
-            Map<String, String> hasKey = new HashMap<>();
-            for (PodCondition c : pod.getStatus().getConditions()) {
-                if ("True".equals(c.getStatus())) {
-                    continue;
-                }
-                if (hasKey.containsKey(c.getReason() + c.getMessage())) {
-                    continue;
-                }
-                String line = condLine(c.getType(), c.getReason(), c.getMessage());
-                if (line != null) {
-                    lines.add(line);
-                    hasKey.put (c.getReason() + c.getMessage(), line);
-                }
+        // 只有已显示的条件才参与去重，保留相同原因和消息的首条有效条件。
+        Set<String> displayed = new HashSet<>();
+        for (PodCondition c : conditions == null ? List.<PodCondition>of() : conditions) {
+            if ("True".equals(c.getStatus()) || displayed.contains(c.getReason() + c.getMessage())) {
+                continue;
+            }
+            String line = condLine(c.getType(), c.getReason(), c.getMessage());
+            if (line != null) {
+                lines.add(line);
+                displayed.add(c.getReason() + c.getMessage());
             }
         }
         for (PodContainerDTO d : details) {
-            if (!"Running".equals(d.getState())  && !"Completed".equals(d.getReason())) {
-                StringBuilder sb = new StringBuilder();
-                if (hasText(d.getName())) {
-                    sb.append('[').append(d.getName()).append("] ");
-                }
-                sb.append(d.getReason());
-                if (hasText(d.getMessage())) {
-                    sb.append(": ").append(d.getMessage());
-                }
-                lines.add(sb.toString());
+            if ("Running".equals(d.getState()) || "Completed".equals(d.getReason())) {
+                continue;
             }
+            StringBuilder sb = new StringBuilder();
+            if (hasText(d.getName())) {
+                sb.append('[').append(d.getName()).append("] ");
+            }
+            sb.append(d.getReason());
+            if (hasText(d.getMessage())) {
+                sb.append(": ").append(d.getMessage());
+            }
+            lines.add(sb.toString());
         }
         return lines.isEmpty() ? null : String.join("\n", lines);
     }
@@ -207,24 +204,26 @@ public class CoreV1PodConverter implements CommonConverter<Pod, PodDTO> {
         }
 
         d.setInit(init);
-        if (st != null) {
-            d.setReady(st.getReady());
-            d.setRestartCount(st.getRestartCount() != null ? st.getRestartCount() : 0);
-            ContainerState state = st.getState();
-            if (state != null) {
-                if (state.getRunning() != null) {
-                    d.setState("Running");
-                    d.setStartedAt(state.getRunning().getStartedAt());
-                } else if (state.getWaiting() != null) {
-                    d.setState("Waiting");
-                    d.setReason(state.getWaiting().getReason());
-                    d.setMessage(state.getWaiting().getMessage());
-                } else if (state.getTerminated() != null) {
-                    d.setState("Terminated");
-                    d.setReason(state.getTerminated().getReason());
-                    d.setMessage(state.getTerminated().getMessage());
-                }
-            }
+        if (st == null) {
+            return d;
+        }
+        d.setReady(st.getReady());
+        d.setRestartCount(st.getRestartCount() != null ? st.getRestartCount() : 0);
+        ContainerState state = st.getState();
+        if (state == null) {
+            return d;
+        }
+        if (state.getRunning() != null) {
+            d.setState("Running");
+            d.setStartedAt(state.getRunning().getStartedAt());
+        } else if (state.getWaiting() != null) {
+            d.setState("Waiting");
+            d.setReason(state.getWaiting().getReason());
+            d.setMessage(state.getWaiting().getMessage());
+        } else if (state.getTerminated() != null) {
+            d.setState("Terminated");
+            d.setReason(state.getTerminated().getReason());
+            d.setMessage(state.getTerminated().getMessage());
         }
         return d;
     }

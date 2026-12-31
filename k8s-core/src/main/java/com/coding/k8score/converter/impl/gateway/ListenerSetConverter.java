@@ -80,13 +80,11 @@ public class ListenerSetConverter {
             ListenerSetDTO.ListenerStatus s = new ListenerSetDTO.ListenerStatus();
             s.setName(GatewaySpecUtil.asStr(m.get("name")));
             s.setAttachedRoutes(GatewaySpecUtil.asInt(m.get("attachedRoutes")));
-            if (m.get("conditions") instanceof List) {
-                List<ConditionDTO> conds = new ArrayList<>();
-                for (Map<String, Object> cm : GatewaySpecUtil.listOf(m.get("conditions"))) {
-                    conds.add(GatewaySpecUtil.toCondition(cm));
-                }
-                s.setConditions(conds.isEmpty() ? null : conds);
+            List<ConditionDTO> conds = new ArrayList<>();
+            for (Map<String, Object> cm : GatewaySpecUtil.listOf(m.get("conditions"))) {
+                conds.add(GatewaySpecUtil.toCondition(cm));
             }
+            s.setConditions(conds.isEmpty() ? null : conds);
             out.add(s);
         }
         return out.isEmpty() ? null : out;

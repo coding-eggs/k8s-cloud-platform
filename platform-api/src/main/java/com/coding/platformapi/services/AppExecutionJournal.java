@@ -69,6 +69,7 @@ public class AppExecutionJournal {
      * 读取应用执行过程的日志记录。
      *
      * @param appId 应用标识
+     * @param releaseNo 要查询执行日志的应用发布号
      */
     public List<PlatformAppExecutionLog> list(String appId, Integer releaseNo) {
         return logs.selectByRelease(appId, releaseNo);

@@ -25,51 +25,40 @@ class MiddlewareUserOwnershipTest {
 
     @Test
     void kafkaUsesTheServedApiForListingCreatingAndResettingAnAccount() throws IOException {
-        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+        try (KafkaAccountFixture f = new KafkaAccountFixture(false)) {
             KafkaUserAdapter kafka = new KafkaUserAdapter();
-            GenericKubernetesResource user = KafkaUserAdapter.userCr("alice", "orders");
-            String path = KAFKA + "kafkausers/alice";
-            api.get(KAFKA + "kafkas/orders", Map.of("spec", Map.of("kafka",
-                    Map.of("listeners", KafkaMiddlewareAdapter.listeners()))));
-            api.write("PATCH", path, 201, user);
-            api.afterWrite("PATCH", path, () -> {
-                api.get(path, user);
-                api.get(SECRETS + "alice", Map.of("metadata", Map.of("labels", user.getMetadata().getLabels()),
-                        "data", Map.of("password", api.written("DELETE", path) == null ? "YQ==" : "Yg==")));
-            });
-            assertThat(kafka.create(api.client, INSTANCE, "alice", "unused", "client")).isEqualTo("a");
-            assertThat(api.written("PATCH", path)).contains("kafka.strimzi.io/v1").doesNotContain("v1beta2");
-            api.get(KAFKA + "kafkausers", Map.of("items", List.of(user)));
-            api.get(SECRETS + "orders-users", Map.of("data", Map.of("alice", "YQ==")));
-            assertThat(kafka.list(api.client, INSTANCE)).extracting("username").containsExactly("alice");
-            api.write("DELETE", path, 200, OK);
-            api.afterWrite("DELETE", path, () -> {
-                api.absent(path);
-                api.absent(SECRETS + "alice");
-            });
-            assertThat(kafka.changePassword(api.client, INSTANCE, "alice", "unused")).isEqualTo("b");
+            f.onCreate = () -> f.provision(f.deletes.get() == 0 ? "a" : "b");
+            assertThat(kafka.create(f.api.client, INSTANCE, "alice", "unused", "client")).isEqualTo("a");
+            assertThat(f.api.posted(KafkaAccountFixture.USERS)).contains("kafka.strimzi.io/v1")
+                    .doesNotContain("v1beta2");
+            assertThat(kafka.list(f.api.client, INSTANCE)).extracting("username").containsExactly("alice");
+            assertThat(kafka.changePassword(f.api.client, INSTANCE, "alice", "unused")).isEqualTo("b");
+            assertThat(f.creates.get()).isEqualTo(2);
+            assertThat(f.deletes.get()).isOne();
         }
     }
 
     @Test
     void kafkaCannotResetOrRemoveAnotherInstancesUser() throws IOException {
-        try (KubernetesApiFixture api = new KubernetesApiFixture()) {
+        try (KafkaAccountFixture f = new KafkaAccountFixture(true)) {
             KafkaUserAdapter kafka = new KafkaUserAdapter();
-            String path = KAFKA + "kafkausers/alice";
-            api.get(KAFKA + "kafkas/orders", Map.of("spec", Map.of("kafka", Map.of("listeners",
-                    List.of(Map.of("authentication", Map.of("type", "scram-sha-512")))))));
-            api.get(SECRETS + "bob", Map.of("data", Map.of("password", "eA==")));
+            KubernetesApiFixture api = f.api;
+            String path = KafkaAccountFixture.USER;
+            // bob 已有平台登记，carol 只有同名 Secret。两个拒绝分支都不能提前提交创建。
             assertThatThrownBy(() -> kafka.create(api.client, INSTANCE, "bob", "unused", "client"))
+                    .hasMessageContaining("用户已存在");
+            api.get(SECRETS + "carol", Map.of("data", Map.of("password", "eA==")));
+            assertThatThrownBy(() -> kafka.create(api.client, INSTANCE, "carol", "unused", "client"))
                     .hasMessageContaining("同名 Secret");
-            assertThat(api.written("PATCH", KAFKA + "kafkausers/bob")).isNull();
-            api.get(SECRETS + "orders-users", Map.of("data", Map.of("alice", "eA==")));
-            api.get(path, KafkaUserAdapter.userCr("alice", "other"));
+            assertThat(api.written("PATCH", KAFKA + "kafkausers/carol")).isNull();
+            assertThat(api.posted(KafkaAccountFixture.USERS)).isNull();
+            f.setUser(KafkaUserAdapter.userCr("alice", "other"), "old-1");
             assertThatThrownBy(() -> kafka.changePassword(api.client, INSTANCE, "alice", "changed"))
                     .isInstanceOf(CloudPlatformException.class);
             assertThatThrownBy(() -> kafka.drop(api.client, INSTANCE, "alice"))
                     .isInstanceOf(CloudPlatformException.class);
             assertThat(api.written("DELETE", path)).isNull();
-            api.get(path, KafkaUserAdapter.userCr("alice", "orders"));
+            f.setUser(KafkaUserAdapter.userCr("alice", "orders"), "old-1");
             api.write("DELETE", path, 200, OK);
             kafka.drop(api.client, INSTANCE, "alice");
             assertThat(api.written("DELETE", path)).isNotNull();

@@ -51,12 +51,14 @@ public class TraceController {
     }
 
     /**
-     * 某集群下出现过的服务名（Tempo 标签值，供页面下拉）。
+     * 查询当前访问范围内的链路服务名，供页面下拉选择。
      *
      * @param clusterName 集群名称
      * @param namespace 资源所属的命名空间
-     * @param tenantId 租户标识
-     * @return 封装在统一响应中的 String 列表
+     * @param tenantId 请求指定的租户标识，登录身份已限定租户时以身份为准
+     * @param start 查询起点的 Unix 时间戳，单位为秒，缺省时取结束时间前一小时
+     * @param end 查询终点的 Unix 时间戳，单位为秒，缺省时取当前时间
+     * @return 当前查询范围内的服务名列表
      */
     @GetMapping("/services")
     @Operation(summary = "某集群下出现过的服务名（Tempo 标签值，供页面下拉）",

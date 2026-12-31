@@ -105,6 +105,8 @@ public class AppCanaryService {
     /**
      * 开始应用灰度发布。
      *
+     * @param req 目标应用、服务及初始灰度配置
+     * @param operator 发起灰度发布的用户标识
      * @param tenantId 租户标识
      */
     public Long start(AppCanaryRequest req, String operator, String tenantId) {
@@ -150,6 +152,8 @@ public class AppCanaryService {
     /**
      * 调整应用的灰度配置。
      *
+     * @param req 要调整的应用、服务及灰度配置，未提交的调整项沿用当前值
+     * @param operator 本次调整的操作人标识
      * @param tenantId 租户标识
      */
     public Long update(AppCanaryRequest req, String operator, String tenantId) {

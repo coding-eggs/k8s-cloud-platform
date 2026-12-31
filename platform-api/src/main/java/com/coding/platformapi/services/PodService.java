@@ -77,11 +77,12 @@ public class PodService {
         k8s.delete(dto(name, tenantId, clusterId, namespace));
     }
 
-    /**流式日志透传（不整体缓冲）：写入调用方提供的响应输出流 */
+    /** 在原租户和命名空间范围内流式读取日志，previous 仅切换容器实例。 */
     public void streamLogs(String name, String tenantId, String clusterId, String namespace,
                            String container, Integer sinceSeconds, String sinceTime, Integer tailLines,
-                           OutputStream out) {
-        podClient.streamLogs(name, tenantId, clusterId, namespace, container, sinceSeconds, sinceTime, tailLines, out);
+                           boolean previous, OutputStream out) {
+        podClient.streamLogs(name, tenantId, clusterId, namespace,
+                container, sinceSeconds, sinceTime, tailLines, previous, out);
     }
 
     /**查询 DTO：apiPath 内置于 DTO */

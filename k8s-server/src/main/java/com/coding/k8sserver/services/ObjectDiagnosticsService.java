@@ -26,6 +26,7 @@ public class ObjectDiagnosticsService {
      * 查询资源事件与诊断提示。
      *
      * @param client 访问目标集群的客户端
+     * @param query 包含对象类型、命名空间、名称和预期 UID 的查询条件，UID 不匹配时不查询同名替代对象的事件
      */
     public ObjectDiagnostics read(KubernetesClient client, Query query) {
         String ns = query.namespace(), name = query.name();

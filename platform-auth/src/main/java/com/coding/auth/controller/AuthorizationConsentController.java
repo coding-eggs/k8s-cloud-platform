@@ -37,8 +37,11 @@ public class AuthorizationConsentController {
     /**
      * 跳转到 OAuth2 授权确认页面。
      *
-     * @param clientId 客户端标识
-     * @param scope 操作范围
+     * @param principal 当前登录主体，确认页的用户名从该主体取得
+     * @param clientId 授权请求携带的客户端标识 {@code client_id}
+     * @param scope 本次请求的 OAuth2 授权范围，多个值以空格分隔
+     * @param state 原授权请求的状态值，编码后传给确认页
+     * @param userCode 可选的设备授权用户码，非空时传给确认页
      */
     @Operation(summary = "跳转到 OAuth2 授权确认页面")
     @GetMapping(value = "/oauth2/consent")
@@ -63,8 +66,9 @@ public class AuthorizationConsentController {
     /**
      * 查询已授权和待确认的权限范围。
      *
-     * @param clientId 客户端标识
-     * @param scope 操作范围
+     * @param principalName 用于查询该客户端既有授权记录的用户名
+     * @param clientId 授权请求携带的客户端标识 {@code client_id}
+     * @param scope 本次请求的 OAuth2 授权范围，多个值以空格分隔
      */
     @Operation(summary = "查询已授权和待确认的权限范围")
     @GetMapping("/consent/details")

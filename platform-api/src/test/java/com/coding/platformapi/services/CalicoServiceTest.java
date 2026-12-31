@@ -3,6 +3,7 @@ package com.coding.platformapi.services;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.k8s.CalicoPolicyKind;
 import com.coding.common.models.k8s.dto.CalicoPolicyResourceDTO;
+import com.coding.common.models.k8s.dto.IpamBlockStatDTO;
 import com.coding.common.models.k8s.dto.IpoolDTO;
 import com.coding.common.models.k8s.dto.PoolIpamSummaryDTO;
 import com.coding.common.components.cache.RedisJsonCache;
@@ -33,7 +34,7 @@ import static org.mockito.Mockito.when;
 /**
  * CalicoService 删除守卫 + IPAM 降级单测（mock K8sCalicoClient，不触网）。
  * <p>守卫铁律（spec §5.3）：allocated&gt;0 拒删；汇总不可用（null/异常）→ 无法确认占用 → 保守拒删。
- * <p>缓存用**真** {@link RedisJsonCache} + mock 的 Redis 客户端（恒未命中）——本测试关心的是派生逻辑与降级，
+ * <p>缓存用 {@link RedisJsonCache} 和内存模拟的 Redis 客户端，验证派生数据缓存和降级，
  * 缓存语义本身在 RedisJsonCacheTest 里测。
  */
 class CalicoServiceTest {
@@ -172,6 +173,35 @@ class CalicoServiceTest {
         assertThat(svc.ipamSummary("c1", "p").getAllocated()).isEqualTo(3L);
         assertThat(svc.ipamSummary("c1", "p").getAllocated()).isEqualTo(3L);
         verify(k8s, Mockito.times(1)).ipamSummary(anyString(), anyString());
+    }
+
+    /** 页面读到的空池快照仍在缓存时，删除必须回源，以最新的已分配数阻止删除。 */
+    @Test
+    void deleteRechecksLiveAllocationsEvenWhenCachedSummaryIsEmpty() {
+        when(k8s.ipamSummary("c1", "p")).thenReturn(summary(0), summary(2));
+        assertThat(svc.ipamSummary("c1", "p").getAllocated()).isZero();
+        assertThat(svc.ipamSummary("c1", "p").getAllocated()).isZero();
+
+        assertThatThrownBy(() -> svc.deleteIppool("c1", "p"))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("2 个已分配 IP");
+        verify(k8s, Mockito.times(2)).ipamSummary("c1", "p");
+        verify(k8s, never()).deleteIppool(anyString(), anyString());
+    }
+
+    /** 块统计可复用缓存，但 IPAM 能力消失后不能通过缓存继续读取。 */
+    @Test
+    void blockStatsCheckCapabilitiesBeforeUsingTheCache() {
+        IpamBlockStatDTO stat = new IpamBlockStatDTO();
+        stat.setCidr("10.2.0.0/26");
+        stat.setAllocated(2L);
+        stat.setFree(62L);
+        when(k8s.ipamBlocks("c1", "p", "n1")).thenReturn(List.of(stat));
+        assertThat(svc.ipamBlocks("c1", "p", "n1")).containsExactly(stat);
+        assertThat(svc.ipamBlocks("c1", "p", "n1")).containsExactly(stat);
+
+        when(capabilities.groups("c1")).thenReturn(Map.of("projectcalico.org", List.of("v3")));
+        assertThatThrownBy(() -> svc.ipamBlocks("c1", "p", "n1")).hasMessageContaining("crd.projectcalico.org/v1");
+        verify(k8s).ipamBlocks("c1", "p", "n1");
     }
 
     @Test

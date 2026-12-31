@@ -144,18 +144,24 @@ public class BusinessCredentials {
         }
 
         private Map<Key, PlatformMiddlewareInstance> middleware() {
-            if (middleware == null) {
-                middleware = new HashMap<>();
-                for (PlatformMiddlewareInstance row : instances.selectByCluster(cluster, null)) {
-                    for (boolean auth : List.of(false, true)) {
-                        String name = AppDependencySecretRequestDTO.credentialName(row.getCode(), row.getName(), auth);
-                        if (name != null) {
-                            middleware.putIfAbsent(new Key(row.getNamespace(), name), row);
-                        }
-                    }
-                }
+            if (middleware != null) {
+                return middleware;
+            }
+            middleware = new HashMap<>();
+            for (PlatformMiddlewareInstance row : instances.selectByCluster(cluster, null)) {
+                // 同一实例按两种命名规则登记凭据，重名时沿用首条记录。
+                indexCredential(row, false);
+                indexCredential(row, true);
             }
             return middleware;
+        }
+
+        /** 只登记当前产品支持的凭据名，命名空间参与匹配。 */
+        private void indexCredential(PlatformMiddlewareInstance row, boolean auth) {
+            String name = AppDependencySecretRequestDTO.credentialName(row.getCode(), row.getName(), auth);
+            if (name != null) {
+                middleware.putIfAbsent(new Key(row.getNamespace(), name), row);
+            }
         }
 
         private boolean current(PlatformMiddlewareInstance row) {
@@ -201,14 +207,16 @@ public class BusinessCredentials {
                     return;
                 }
                 for (PlatformAppDependency dep : deps) {
-                    if ("MIDDLEWARE".equals(dep.getType()) && row.getId().equals(dep.getInstanceId())) {
-                        String target = key.namespace.equals(app.namespace()) ? key.name
-                                : mirrorSecretName(app.appId(), dep.getDepKey(), key.name);
-                        Set<String> allowed = keys(key, row);
-                        if (!allowed.isEmpty() && current(row)) {
-                            grants.add(new Grant(key.namespace, key.name, target));
-                            connectionKeys.put(new Key(app.namespace(), target), allowed);
-                        }
+                    if (!"MIDDLEWARE".equals(dep.getType()) || !row.getId().equals(dep.getInstanceId())) {
+                        continue;
+                    }
+                    String target = key.namespace.equals(app.namespace()) ? key.name
+                            : mirrorSecretName(app.appId(), dep.getDepKey(), key.name);
+                    // 只授予当前实例仍允许的连接键，跨空间时按副本名称登记。
+                    Set<String> allowed = keys(key, row);
+                    if (!allowed.isEmpty() && current(row)) {
+                        grants.add(new Grant(key.namespace, key.name, target));
+                        connectionKeys.put(new Key(app.namespace(), target), allowed);
                     }
                 }
             });
@@ -343,10 +351,12 @@ public class BusinessCredentials {
         }
 
         /**
-         * 核对来源对象的元数据及删除状态。
+         * 核对依赖凭据的来源、用途、删除状态及目标授权。
          *
-         * @param namespace 资源所属的命名空间
-         * @param name 目标名称
+         * @param source 从来源命名空间读取的依赖凭据 Secret
+         * @param namespace 来源 Secret 所在的命名空间
+         * @param name 授权记录中的来源 Secret 名称
+         * @param target 依赖授权中允许写入的目标 Secret 名称
          */
         public void requireSource(Secret source, String namespace, String name, String target) {
             // 使用来源凭据前核对对象身份和删除状态，避免引用已失效的来源。
@@ -362,7 +372,10 @@ public class BusinessCredentials {
          * 核对业务凭据的使用范围。
          *
          * @param client 访问目标集群的客户端
-         * @param name 目标名称
+         * @param ns 被引用的 Secret 所在命名空间
+         * @param name 被引用的 Secret 名称
+         * @param use 凭据用途，区分文件挂载、环境变量和镜像拉取
+         * @param field 发起引用的配置字段，用于定位校验错误
          */
         public void require(KubernetesClient client, String ns, String name, Use use, String field) {
             require(client, ns, name, use, field, null);
@@ -372,7 +385,11 @@ public class BusinessCredentials {
          * 核对业务凭据的使用范围。
          *
          * @param client 访问目标集群的客户端
-         * @param name 目标名称
+         * @param ns 被引用的 Secret 所在命名空间
+         * @param name 被引用的 Secret 名称
+         * @param use 凭据用途，区分文件挂载、环境变量和镜像拉取
+         * @param field 发起引用的配置字段，用于定位校验错误
+         * @param secretKey 指定引用的 Secret 数据键，传 {@code null} 时按未指定键的方式校验用途
          */
         public void require(KubernetesClient client, String ns, String name, Use use, String field, String secretKey) {
             if (name == null || name.isBlank()) {
@@ -381,23 +398,25 @@ public class BusinessCredentials {
             String purpose = checked.computeIfAbsent(new Key(ns, name), key -> {
                 Secret live = client.secrets().inNamespace(ns).withName(name).get();
                 // 首次发布前，跨空间副本可能尚未创建。只读核实来源，不在预览中创建副本。
+                Grant mirror = null;
                 if (preview && app != null && name.startsWith("mwdep-")) {
-                    Grant mirror = grants().stream().filter(g -> name.equals(g.targetName) && !ns.equals(g.sourceNamespace))
+                    mirror = grants().stream().filter(g -> name.equals(g.targetName) && !ns.equals(g.sourceNamespace))
                             .findFirst().orElse(null);
-                    if (mirror != null) {
-                        if (live != null && !"DEPENDENCY".equals(purpose(live))) {
-                            throw deny(field + " 依赖凭据与已有 Secret 重名：" + name);
-                        }
-                        Secret source = clients.getAdminClient(cluster).secrets().inNamespace(mirror.sourceNamespace)
-                                .withName(mirror.sourceName).get();
-                        if (source == null) {
-                            throw deny(field + " 找不到依赖凭据 " + mirror.sourceName);
-                        }
-                        requireSource(source, mirror.sourceNamespace, mirror.sourceName, name);
-                        available.put(key, mirrorData(source, connectionKeys.get(key),
-                                mirror.sourceNamespace + "/" + mirror.sourceName).keySet());
-                        return "DEPENDENCY";
+                }
+                if (mirror != null) {
+                    if (live != null && !"DEPENDENCY".equals(purpose(live))) {
+                        throw deny(field + " 依赖凭据与已有 Secret 重名：" + name);
                     }
+                    Secret source = clients.getAdminClient(cluster).secrets().inNamespace(mirror.sourceNamespace)
+                            .withName(mirror.sourceName).get();
+                    if (source == null) {
+                        throw deny(field + " 找不到依赖凭据 " + mirror.sourceName);
+                    }
+                    // 来源必须与授权匹配，预览只登记可复制的连接键。
+                    requireSource(source, mirror.sourceNamespace, mirror.sourceName, name);
+                    available.put(key, mirrorData(source, connectionKeys.get(key),
+                            mirror.sourceNamespace + "/" + mirror.sourceName).keySet());
+                    return "DEPENDENCY";
                 }
                 if (live == null || live.getMetadata() == null || live.getMetadata().getDeletionTimestamp() != null) {
                     throw deny(field + " 引用的 Secret 不存在或正在删除，请先创建或重新选择");

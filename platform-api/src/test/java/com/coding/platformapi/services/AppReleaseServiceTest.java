@@ -2587,4 +2587,65 @@ class AppReleaseServiceTest {
         service.create("app1", List.of("@app"), Map.of(), null, "bob", "t1");
         assertThat(AppSnapshot.parse(createdSnapshot()).app()).containsEntry("tracing", true);
     }
+
+    /** 响应中途异常时保留已收集的工作负载和同名 Service，整批降级后不再处理后面的对象。 */
+    @Test
+    void partialStatusFailureKeepsEarlierResultsAndLeavesRemainingWorkloadsUnknown() {
+        live(1, Map.of("api", svc("1"), "worker", svc("1")));
+        releases.selectByNo("app1", 1).setObjectsJson("""
+                [{"kind":"StatefulSet","namespace":"ns","name":"shop-api"},
+                 {"kind":"Service","namespace":"ns","name":"shop-api"},
+                 {"kind":"Deployment","namespace":"ns","name":"shop-worker"}]
+                """);
+        when(services.selectByApp("app1")).thenReturn(List.of(row("api", svc("1"), false), row("worker", svc("1"), false)));
+        AppObjectStatusDTO stateful = new AppObjectStatusDTO();
+        stateful.setKind("StatefulSet");
+        stateful.setName("shop-api");
+        stateful.setState("FAILED");
+        stateful.setPodIssues(List.of("未就绪"));
+        AppObjectStatusDTO port = new AppObjectStatusDTO();
+        port.setKind("Service");
+        port.setName("shop-api");
+        port.setState("READY");
+        port.setNodePort(31001);
+        AppObjectStatusDTO later = new AppObjectStatusDTO();
+        later.setKind("Deployment");
+        later.setName("shop-worker");
+        later.setState("READY");
+        AppStatusResultDTO result = new AppStatusResultDTO();
+        result.setObjects(Arrays.asList(stateful, port, null, later));
+        when(client.status(any())).thenReturn(result);
+
+        List<AppOverviewView.ServiceRow> rows = service.overview("app1", "t1").services();
+
+        assertThat(rows).filteredOn(item -> "api".equals(item.key())).singleElement().satisfies(item -> {
+            assertThat(item.state()).isEqualTo("FAILED");
+            assertThat(item.nodePort()).isEqualTo(31001);
+            assertThat(item.podIssues()).containsExactly("未就绪");
+        });
+        assertThat(rows).filteredOn(item -> "worker".equals(item.key())).singleElement()
+                .satisfies(item -> assertThat(item.state()).isEqualTo("UNKNOWN"));
+        verify(client).status(any());
+    }
+
+    /** 无线上对象时跳过查询，已有对象但执行面没有返回状态时仍显示 UNKNOWN。 */
+    @Test
+    void missingLiveStatusDoesNotInventAPortOrPodIssues() {
+        live(1, Map.of("api", svc("1")));
+        when(services.selectByApp("app1")).thenReturn(List.of(row("api", svc("1"), false)));
+        PlatformAppRelease release = releases.selectByNo("app1", 1);
+        release.setObjectsJson("[]");
+        service.overview("app1", "t1");
+        verify(client, never()).status(any());
+
+        release.setObjectsJson("[{\"kind\":\"Deployment\",\"namespace\":\"ns\",\"name\":\"shop-api\"}]");
+        when(client.status(any())).thenReturn(null, new AppStatusResultDTO());
+        for (int attempt = 0; attempt < 2; attempt++) {
+            AppOverviewView.ServiceRow item = service.overview("app1", "t1").services().getFirst();
+            assertThat(item.state()).isEqualTo("UNKNOWN");
+            assertThat(item.nodePort()).isNull();
+            assertThat(item.podIssues()).isEmpty();
+        }
+        verify(client, times(2)).status(any());
+    }
 }

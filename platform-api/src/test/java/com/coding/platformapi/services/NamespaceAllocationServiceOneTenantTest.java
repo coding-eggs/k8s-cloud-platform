@@ -14,9 +14,12 @@ import com.coding.data.models.auth.PlatformTenant;
 import com.coding.data.models.auth.PlatformTenantNamespace;
 import com.coding.data.models.k8s.K8sCluster;
 import com.coding.data.models.k8s.PlatformRbacTemplate;
+import com.coding.data.models.system.TokenUserInfo;
+import com.coding.data.models.system.UserTenantInfo;
 import com.coding.platformapi.configs.GlobalExceptionHandler;
 import com.coding.platformapi.k8s.K8sLifecycleClient;
 import com.coding.platformapi.models.AllocationCreateRequest;
+import com.coding.platformapi.models.AllocationQueryRequest;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -469,6 +472,40 @@ class NamespaceAllocationServiceOneTenantTest {
     }
 
     /** 同步角色失败时不能创建 SA 或进入授权事务，异常没有消息时沿用原失败文案。 */
+    /** 历史行可通过多种筛选方式返回，展示层不能改写 Mapper 持有的原始对象。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"token", "tenant", "cluster", "all"})
+    void allocationViewsExposeOnlyKnownFailureReasons(String scope) {
+        PlatformTenantNamespace row = new PlatformTenantNamespace();
+        row.setId("a");
+        row.setLifecycle("ALLOCATION_FAILED");
+        row.setLifecycleError("https://internal/secret-marker");
+        AllocationQueryRequest query = new AllocationQueryRequest();
+        switch (scope) {
+            case "token" -> {
+                UserTenantInfo tenant = new UserTenantInfo();
+                tenant.setTenantId("mine");
+                when(authContext.current()).thenReturn(TokenUserInfo.builder().tenantInfo(tenant).build());
+                query.setTenantId("other");
+                when(allocationMapper.listByTenantWithClusterName("mine")).thenReturn(List.of(row));
+            }
+            case "tenant" -> {
+                query.setTenantId("t");
+                when(allocationMapper.listByTenantWithClusterName("t")).thenReturn(List.of(row));
+            }
+            case "cluster" -> {
+                query.setClusterId("c");
+                when(allocationMapper.listByCluster("c")).thenReturn(List.of(row));
+            }
+            default -> when(allocationMapper.listAll()).thenReturn(List.of(row));
+        }
+        PlatformTenantNamespace view = svc.list(query).getFirst();
+        assertThat(view.getId()).isEqualTo("a");
+        assertThat(view.getLifecycleError()).contains("分配").doesNotContain("secret-marker");
+        assertThat(row.getLifecycleError()).isEqualTo("https://internal/secret-marker");
+        verify(allocationMapper, never()).listByTenantWithClusterName("other");
+    }
+
     @Test
     void resourceFailureKeepsTheCauseAndStopsBeforeGrant() {
         existingAllocation("ALLOCATION_FAILED", "uid");

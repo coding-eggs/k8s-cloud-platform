@@ -88,6 +88,7 @@ public class MiddlewareExposeService {
     /**
      * 列出中间件对外访问配置。
      *
+     * @param instanceId 要查看可暴露端点及其配置的中间件实例标识
      * @param tenantId 租户标识
      */
     public MiddlewareExposeView list(String instanceId, String tenantId) {
@@ -136,6 +137,9 @@ public class MiddlewareExposeService {
     /**
      * 更新中间件对外访问配置。
      *
+     * @param instanceId 待调整访问方式的中间件实例标识
+     * @param endpointKey 产品为该实例定义的可暴露端点键
+     * @param mode 目标访问方式，支持 {@code GATEWAY}、{@code NODEPORT} 和 {@code NONE}，传 {@code null} 时关闭暴露
      * @param tenantId 租户标识
      */
     public MiddlewareExposeView update(String instanceId, String endpointKey, String mode, String tenantId) {

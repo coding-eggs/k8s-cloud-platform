@@ -93,16 +93,25 @@ public class CredentialProbeClient {
     }
 
     /**
-     * @param notFoundMessage 该档对 404 的解释（{@code ProbeSpec#notFoundMessage()}）；null = 用通用文案。
-     *                        它来自调用方而不是本层，因为**同一句 404 文案对各档含义不同**。
+     * 按仓库适配器指定的地址探测连接。
+     *
+     * @param url 要访问的镜像仓库探测地址
+     * @param username 仓库用户名，用户名和口令均为空白时按匿名连接判定响应
+     * @param secret 仓库口令或令牌，使用 Basic 认证时与用户名一起编码
+     * @param notFoundMessage 目标仓库返回 404 时的提示，传 {@code null} 使用通用提示
      */
     public ProbeResult probeRegistry(String url, String username, String secret, String notFoundMessage) {
         return probeRegistry(url, username, secret, notFoundMessage, null);
     }
 
     /**
-     * @param authorizationHeader 非空 = **用它**而不是 Basic（Docker Hub 的站点 API 只认 Bearer，
-     *                            而且要先把 token 换出来 —— 见 {@code ProbeSpec#authorizationHeader()}）。
+     * 探测镜像仓库连接，允许适配器指定认证请求头。
+     *
+     * @param url 要访问的镜像仓库探测地址
+     * @param username 仓库用户名，用户名和口令均为空白时按匿名连接判定响应
+     * @param secret 仓库口令或令牌，使用 Basic 认证时与用户名一起编码
+     * @param notFoundMessage 目标仓库返回 404 时的提示，传 {@code null} 使用通用提示
+     * @param authorizationHeader 完整的 Authorization 请求头值，非空白时优先于 Basic 认证
      */
     public ProbeResult probeRegistry(String url, String username, String secret,
                                      String notFoundMessage, String authorizationHeader) {

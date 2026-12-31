@@ -210,8 +210,12 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
     }
 
     /**
-     * @param preview true = 发布预览：网关端口可能还没分配（下线后重新上线，PRECHECK 才重新分配），
-     *                路由用占位 sectionName 渲染，只用于对象差异展示，不会下发
+     * 按发布快照组装正式发布或预览所需的渲染请求。
+     *
+     * @param app 待渲染的应用及其部署位置
+     * @param releaseNo 本次渲染使用的应用发布号
+     * @param snapshot 本次发布的应用配置、服务及保留节点快照
+     * @param preview 是否用于发布预览。预览时尚未分配网关端口的路由可用占位监听器名称展示差异
      */
     public AppRenderRequestDTO buildRequest(PlatformApplication app, int releaseNo, AppSnapshot snapshot,
                                             boolean preview) {
@@ -229,28 +233,8 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
             AppCanary.Spec canary = AppCanary.of(desired);
             // 稳定版沿用服务键，应用级注入参数取合并后的生效配置。
             AppNodeDTO stable = node(app, key, key, desired, snapshot.effective(key), ctx, inject, problems);
-            // 从暴露方式确定网关协议，网关路由由稳定版节点承载。
-            String gateway = AppServiceDesired.gatewayProtocol(desired);
-            if (gateway != null) {
-                // 网关方式：Service 保持 ClusterIP，路由挂到命名空间 ListenerSet 上分到的那个 listener
-                Map<String, Object> params = stable.getParams();
-                params.put("expose", "none");
-                params.remove("nodePort");
-                Map<String, Object> route = new LinkedHashMap<>();
-                // HTTPS 由 Istio 终止 TLS，路由到原有 HTTP 服务。证书只在 ListenerSet 引用。
-                route.put("kind", "TCP".equals(gateway) ? "tcp" : "http");
-                if ("HTTPS".equals(gateway) && desired.get("gatewayPathPrefix") != null) {
-                    route.put("pathPrefix", desired.get("gatewayPathPrefix"));
-                }
-                route.put("parentName", IngressListenerSync.LISTENER_SET);
-                // 依据服务端口分配确定路由绑定的监听名称，预览场景单独处理。
-                route.put("sectionName", sectionName(app, key, gateway, preview));
-                if (canary != null && canary.external()) {
-                    // external=false：网关进来的固定进 stable，网关路由与没灰度时相同（内部灰度设计 §4.3）
-                    route.put("canary", canaryBackend(app, key, canary));
-                }
-                params.put("route", route);
-            }
+            // 网关路由挂在稳定版节点，是否接收外部灰度流量由服务的灰度设置决定。
+            applyGatewayRoute(app, key, desired, stable, canary, preview);
             if (canary != null && AppSettings.isL7(snapshot.app())) {
                 // 内部灰度：挂在 stable Service 上的网格路由，经 waypoint 的集群内调用按同一权重分流（设计 §4.2）。
                 // 只在灰度中 + 线上应用设置为 L7 时给：没灰度的服务清单不变
@@ -303,6 +287,33 @@ public class AppReleasePipeline implements AppReleasePrecheck, AppReleaseRendere
         req.setSpec(spec);
         req.setInjectByNode(inject);
         return req;
+    }
+
+    /** 使用网关时撤销直接暴露的端口，按本次预览或发布选择监听器。 */
+    private void applyGatewayRoute(PlatformApplication app, String key, Map<String, Object> desired,
+                                   AppNodeDTO stable, AppCanary.Spec canary, boolean preview) {
+        String gateway = AppServiceDesired.gatewayProtocol(desired);
+        if (gateway == null) {
+            return;
+        }
+        // 网关方式：Service 保持 ClusterIP，路由挂到命名空间 ListenerSet 上分到的那个 listener
+        Map<String, Object> params = stable.getParams();
+        params.put("expose", "none");
+        params.remove("nodePort");
+        Map<String, Object> route = new LinkedHashMap<>();
+        // HTTPS 由 Istio 终止 TLS，路由到原有 HTTP 服务。证书只在 ListenerSet 引用。
+        route.put("kind", "TCP".equals(gateway) ? "tcp" : "http");
+        if ("HTTPS".equals(gateway) && desired.get("gatewayPathPrefix") != null) {
+            route.put("pathPrefix", desired.get("gatewayPathPrefix"));
+        }
+        route.put("parentName", IngressListenerSync.LISTENER_SET);
+        // 依据服务端口分配确定路由绑定的监听名称，预览场景单独处理。
+        route.put("sectionName", sectionName(app, key, gateway, preview));
+        if (canary != null && canary.external()) {
+            // 仅开启外部灰度时为网关配置灰度后端。
+            route.put("canary", canaryBackend(app, key, canary));
+        }
+        params.put("route", route);
     }
 
     /**

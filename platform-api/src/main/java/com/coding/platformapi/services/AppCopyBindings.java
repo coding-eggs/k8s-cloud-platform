@@ -183,6 +183,7 @@ public class AppCopyBindings {
      * 解除已记录的依赖关联。
      *
      * @param appId 应用标识
+     * @param key 从副本待绑定依赖中移除的依赖键
      */
     @Transactional
     public void forgetDependency(String appId, String key) {

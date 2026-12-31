@@ -36,7 +36,11 @@ public final class GpuRollout {
     /**
      * 核对更新期间新旧副本并存的 GPU 资源需求。
      *
-     * @param name 目标名称
+     * @param name 正在进行滚动更新的工作负载名称
+     * @param row 目标 GPU 规格的剩余配额及集群可分配总量
+     * @param oldCards 旧版本每个副本占用的整卡数
+     * @param cards 新版本单个副本启动所需的整卡数
+     * @param replicas 计算新旧副本并存需求时计入的旧副本数
      */
     public static void checkOverlap(String name, Row row, long oldCards, long cards, int replicas) {
         boolean quotaShort = row.remaining() != null && row.remaining() < cards;

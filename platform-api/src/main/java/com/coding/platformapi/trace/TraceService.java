@@ -53,7 +53,12 @@ public class TraceService {
     /**
      * 读取链路查询可选的服务名称。
      *
+     * @param clusterName 限定查询的集群名称
      * @param namespace 资源所属的命名空间
+     * @param start 查询起点的 Unix 时间戳，单位为秒，缺省时取结束时间前一小时
+     * @param end 查询终点的 Unix 时间戳，单位为秒，缺省时取当前时间
+     * @param requestedTenantId 请求指定的租户标识，仅在登录身份未限定租户时采用
+     * @param forcedTenantId 登录身份限定的租户标识，非空白时优先于请求值
      */
     public List<String> serviceNames(String clusterName, String namespace, Long start, Long end,
                                      String requestedTenantId, String forcedTenantId) {

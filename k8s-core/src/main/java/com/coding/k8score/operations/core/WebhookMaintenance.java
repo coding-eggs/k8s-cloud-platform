@@ -130,19 +130,9 @@ final class WebhookMaintenance {
         try {
             Live live = load(r);
             Hook hook = live.hook();
-            if (r.action() == Action.CLEANUP) {
-                ServiceReference svc = hook.config().getService();
-                if (svc == null || client.services().inNamespace(svc.getNamespace()).withName(svc.getName()).get() != null) {
-                    throw error("仅可清理再次确认 Service 缺失的条目");
-                }
-                if (live.size() == 1) {
-                    List<StatusDetails> result =
-                            client.resource(live.resource()).lockResourceVersion(r.resourceVersion()).delete();
-                    if (result.isEmpty()) {
-                        throw error("配置已不存在，请刷新");
-                    }
-                    return "CLEANUP " + summary(hook) + " -> delete configuration";
-                }
+            // 清理前再次确认 Service 缺失。只有最后一项才删除整份配置。
+            if (r.action() == Action.CLEANUP && deleteIfLastHook(live, r)) {
+                return "CLEANUP " + summary(hook) + " -> delete configuration";
             }
             List<Map<String, Object>> patch = patch(hook, live.index(), r);
             HasMetadata saved =
@@ -161,6 +151,24 @@ final class WebhookMaintenance {
             // API Server 的错误正文可能携带完整回调地址。
             throw error("Webhook 变更失败（状态码 " + e.getCode() + "），请刷新并核对版本、权限和集群能力");
         }
+    }
+
+    /** 仍有其他条目时返回 false，由调用方只移除当前条目。 */
+    private boolean deleteIfLastHook(Live live, Request r) {
+        ServiceReference svc = live.hook().config().getService();
+        if (svc == null || client.services().inNamespace(svc.getNamespace()).withName(svc.getName()).get() != null) {
+            throw error("仅可清理再次确认 Service 缺失的条目");
+        }
+        if (live.size() != 1) {
+            return false;
+        }
+        // 使用请求中的版本锁，防止并发变更后误删配置。
+        List<StatusDetails> result =
+                client.resource(live.resource()).lockResourceVersion(r.resourceVersion()).delete();
+        if (result.isEmpty()) {
+            throw error("配置已不存在，请刷新");
+        }
+        return true;
     }
 
     private static String summary(Hook h) {

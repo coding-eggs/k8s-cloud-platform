@@ -83,6 +83,8 @@ public class ApplicationService {
     /**
      * 创建应用（只建台账，不部署）。
      *
+     * @param req 待登记的应用信息及目标集群、命名空间
+     * @param operator 创建应用的用户标识
      * @param tenantId 租户标识
      */
     public ApplicationView create(ApplicationCreateRequest req, String operator, String tenantId) {

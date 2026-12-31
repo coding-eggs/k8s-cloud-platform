@@ -64,11 +64,13 @@ public class AccountService {
     private final RedisIndexedSessionRepository sessions;
 
     /**
-     * 改密码：验旧密码 → 存新哈希 → 踢掉**其它**会话，当前这台留着。
+     * 验证原密码后保存新密码的编码结果，并清理该用户的其他会话。
      *
-     * @param currentSessionId 当前这台设备的会话 id（不踢它）—— 密码不在 token 里，
-     *                         没有"必须重登"的理由，把人自己踢下线纯属添乱
-     * @return 踢掉了几个会话；{@code reloginRequired} 恒为 false
+     * @param username 要修改密码的账号登录名
+     * @param oldPassword 用于核验当前密码的原密码
+     * @param newPassword 须满足最小长度且与原密码不同的新密码
+     * @param currentSessionId 需要保留的当前会话标识，传 {@code null} 时不豁免任何会话
+     * @return 本次清理的会话数量及重新登录标志，成功时该标志为 {@code false}
      */
     public AccountChangeResult changePassword(String username, String oldPassword, String newPassword,
                                               String currentSessionId) {

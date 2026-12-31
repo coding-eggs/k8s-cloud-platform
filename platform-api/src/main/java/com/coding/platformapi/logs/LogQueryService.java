@@ -58,6 +58,9 @@ public class LogQueryService {
     }
 
     /**
+     * 在生效租户范围内按时间和日志条件检索记录。
+     *
+     * @param req 日志筛选条件及条数上限，时间范围使用毫秒级时间戳
      * @param forcedTenantId 非空 = 强制只看这个租户（租户用户调用时由 controller 注入）
      */
     public List<LogEntryDTO> search(LogQueryRequest req, String forcedTenantId) {

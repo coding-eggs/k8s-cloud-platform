@@ -484,23 +484,19 @@ public class GatewayConverter {
             GatewayDTO.ListenerStatus ls = new GatewayDTO.ListenerStatus();
             ls.setName(GatewaySpecUtil.asStr(m.get("name")));
             ls.setAttachedRoutes(GatewaySpecUtil.asInt(m.get("attachedRoutes")));
-            if (m.get("supportedKinds") instanceof List) {
-                List<GatewayDTO.RouteGroupKind> kinds = new ArrayList<>();
-                for (Map<String, Object> km : GatewaySpecUtil.listOf(m.get("supportedKinds"))) {
-                    GatewayDTO.RouteGroupKind k = new GatewayDTO.RouteGroupKind();
-                    k.setGroup(GatewaySpecUtil.asStr(km.get("group")));
-                    k.setKind(GatewaySpecUtil.asStr(km.get("kind")));
-                    kinds.add(k);
-                }
-                ls.setSupportedKinds(kinds.isEmpty() ? null : kinds);
+            List<GatewayDTO.RouteGroupKind> kinds = new ArrayList<>();
+            for (Map<String, Object> km : GatewaySpecUtil.listOf(m.get("supportedKinds"))) {
+                GatewayDTO.RouteGroupKind k = new GatewayDTO.RouteGroupKind();
+                k.setGroup(GatewaySpecUtil.asStr(km.get("group")));
+                k.setKind(GatewaySpecUtil.asStr(km.get("kind")));
+                kinds.add(k);
             }
-            if (m.get("conditions") instanceof List) {
-                List<ConditionDTO> conds = new ArrayList<>();
-                for (Map<String, Object> cm : GatewaySpecUtil.listOf(m.get("conditions"))) {
-                    conds.add(GatewaySpecUtil.toCondition(cm));
-                }
-                ls.setConditions(conds.isEmpty() ? null : conds);
+            ls.setSupportedKinds(kinds.isEmpty() ? null : kinds);
+            List<ConditionDTO> conds = new ArrayList<>();
+            for (Map<String, Object> cm : GatewaySpecUtil.listOf(m.get("conditions"))) {
+                conds.add(GatewaySpecUtil.toCondition(cm));
             }
+            ls.setConditions(conds.isEmpty() ? null : conds);
             out.add(ls);
         }
         return out.isEmpty() ? null : out;

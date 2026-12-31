@@ -28,7 +28,8 @@ public final class HarborExternalSecretObjects {
      * 构造 Harbor 访问外部数据库使用的凭据资源。
      *
      * @param namespace 资源所属的命名空间
-     * @param name 目标名称
+     * @param name 将要创建的 Secret 名称
+     * @param password 写入 Secret 的外部数据库访问口令
      */
     public static Secret buildDatabase(String namespace, String name, String password) {
         return base(namespace, name)
@@ -40,7 +41,9 @@ public final class HarborExternalSecretObjects {
      * 构造 Harbor 访问外部 Redis 使用的凭据资源。
      *
      * @param namespace 资源所属的命名空间
-     * @param name 目标名称
+     * @param name 将要创建的 Secret 名称
+     * @param username 外部 Redis 的用户名，留空时不写入用户名字段
+     * @param password 写入 Secret 的外部 Redis 访问口令
      */
     public static Secret buildRedis(String namespace, String name, String username, String password) {
         SecretBuilder builder = base(namespace, name)

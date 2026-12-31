@@ -110,12 +110,11 @@ public class RegistryHttpClient {
     }
 
     /**
-     * POST 一个 JSON 体，返回响应体。**不带 Authorization**（凭据在 body 里）——
-     * 只为 Docker Hub 的登录换 token 那一步存在。
+     * 以 JSON 请求体换取 Docker Hub 登录响应，不额外设置 Authorization 请求头。
      *
-     * @param unauthorizedMessage 401/403 时的文案。这一跳的 401 含义很明确（用户名/令牌不对），
-     *                            用通用那句「凭据不通过，或该凭据无权访问此仓库」会把管理员
-     *                            引去查仓库权限
+     * @param url Docker Hub 登录请求地址
+     * @param body 用于换取令牌的登录信息，按 JSON 发送
+     * @param unauthorizedMessage 对端返回 401 或 403 时用于说明登录失败的提示
      */
     public String postJson(String url, Object body, String unauthorizedMessage) {
         try {

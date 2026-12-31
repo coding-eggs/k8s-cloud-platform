@@ -256,47 +256,53 @@ public class HpaV2Converter implements CommonConverter<HorizontalPodAutoscaler, 
         }
         List<HpaMetricSpecDTO> out = new ArrayList<>();
         for (MetricSpec ms : specs) {
-            HpaMetricSpecDTO d = new HpaMetricSpecDTO();
-            d.setType(ms.getType());
-            if (ms.getResource() != null) {
-                HpaResourceMetricDTO r = new HpaResourceMetricDTO();
-                r.setName(ms.getResource().getName());
-                r.setTarget(fromMetricTarget(ms.getResource().getTarget()));
-                d.setResource(r);
-            } else if (ms.getContainerResource() != null) {
-                HpaContainerResourceMetricDTO cr = new HpaContainerResourceMetricDTO();
-                cr.setContainer(ms.getContainerResource().getContainer());
-                cr.setName(ms.getContainerResource().getName());
-                cr.setTarget(fromMetricTarget(ms.getContainerResource().getTarget()));
-                d.setContainerResource(cr);
-            } else if (ms.getPods() != null) {
-                HpaPodsMetricDTO p = new HpaPodsMetricDTO();
-                if (ms.getPods().getMetric() != null) {
-                    p.setMetricName(ms.getPods().getMetric().getName());
-                }
-                p.setTarget(fromMetricTarget(ms.getPods().getTarget()));
-                d.setPods(p);
-            } else if (ms.getObject() != null) {
-                HpaObjectMetricDTO o = new HpaObjectMetricDTO();
-                o.setDescribedObject(fromCrossVersionRef(ms.getObject().getDescribedObject()));
-                if (ms.getObject().getMetric() != null) {
-                    o.setMetricName(ms.getObject().getMetric().getName());
-                    o.setSelector(matchLabelsOf(ms.getObject().getMetric().getSelector()));
-                }
-                o.setTarget(fromMetricTarget(ms.getObject().getTarget()));
-                d.setObject(o);
-            } else if (ms.getExternal() != null) {
-                HpaExternalMetricDTO e = new HpaExternalMetricDTO();
-                if (ms.getExternal().getMetric() != null) {
-                    e.setMetricName(ms.getExternal().getMetric().getName());
-                    e.setMetricSelector(matchLabelsOf(ms.getExternal().getMetric().getSelector()));
-                }
-                e.setTarget(fromMetricTarget(ms.getExternal().getTarget()));
-                d.setExternal(e);
-            }
-            out.add(d);
+            // 每项只选一个来源，保持资源、容器、Pod、对象和外部指标的优先级。
+            out.add(fromMetricSpec(ms));
         }
         return out;
+    }
+
+    /** 指标名或选择器缺失时仍保留来源及目标值。 */
+    private HpaMetricSpecDTO fromMetricSpec(MetricSpec ms) {
+        HpaMetricSpecDTO d = new HpaMetricSpecDTO();
+        d.setType(ms.getType());
+        if (ms.getResource() != null) {
+            HpaResourceMetricDTO r = new HpaResourceMetricDTO();
+            r.setName(ms.getResource().getName());
+            r.setTarget(fromMetricTarget(ms.getResource().getTarget()));
+            d.setResource(r);
+        } else if (ms.getContainerResource() != null) {
+            HpaContainerResourceMetricDTO cr = new HpaContainerResourceMetricDTO();
+            cr.setContainer(ms.getContainerResource().getContainer());
+            cr.setName(ms.getContainerResource().getName());
+            cr.setTarget(fromMetricTarget(ms.getContainerResource().getTarget()));
+            d.setContainerResource(cr);
+        } else if (ms.getPods() != null) {
+            HpaPodsMetricDTO p = new HpaPodsMetricDTO();
+            if (ms.getPods().getMetric() != null) {
+                p.setMetricName(ms.getPods().getMetric().getName());
+            }
+            p.setTarget(fromMetricTarget(ms.getPods().getTarget()));
+            d.setPods(p);
+        } else if (ms.getObject() != null) {
+            HpaObjectMetricDTO o = new HpaObjectMetricDTO();
+            o.setDescribedObject(fromCrossVersionRef(ms.getObject().getDescribedObject()));
+            if (ms.getObject().getMetric() != null) {
+                o.setMetricName(ms.getObject().getMetric().getName());
+                o.setSelector(matchLabelsOf(ms.getObject().getMetric().getSelector()));
+            }
+            o.setTarget(fromMetricTarget(ms.getObject().getTarget()));
+            d.setObject(o);
+        } else if (ms.getExternal() != null) {
+            HpaExternalMetricDTO e = new HpaExternalMetricDTO();
+            if (ms.getExternal().getMetric() != null) {
+                e.setMetricName(ms.getExternal().getMetric().getName());
+                e.setMetricSelector(matchLabelsOf(ms.getExternal().getMetric().getSelector()));
+            }
+            e.setTarget(fromMetricTarget(ms.getExternal().getTarget()));
+            d.setExternal(e);
+        }
+        return d;
     }
 
     private Map<String, String> matchLabelsOf(LabelSelector ls) {

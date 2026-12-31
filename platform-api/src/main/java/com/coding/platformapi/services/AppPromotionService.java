@@ -3,15 +3,19 @@ package com.coding.platformapi.services;
 import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.app.AppProblemDTO;
+import com.coding.common.models.app.AppRenderRequestDTO;
 import com.coding.common.models.app.AppRenderResultDTO;
 import com.coding.data.mapper.system.*;
 import com.coding.data.models.system.*;
 import com.coding.platformapi.app.*;
 import com.coding.platformapi.k8s.K8sAppClient;
 import com.coding.platformapi.k8s.K8sServerGateway;
+import com.coding.platformapi.k8s.K8sServerUnauthorizedException;
 import com.coding.platformapi.models.AppPromotionRequest;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
@@ -21,6 +25,7 @@ import java.util.*;
 import java.util.stream.Collectors;
 
 /** 从源环境快照生成晋级预览和执行计划，核对目标环境的依赖与发布条件。 */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class AppPromotionService {
@@ -100,6 +105,7 @@ public class AppPromotionService {
     /**
      * 同租户可选目标和历史发布镜像。
      *
+     * @param request 用于选择晋级来源的应用标识和成功发布号
      * @param tenantId 租户标识
      */
     public Options options(AppPromotionRequest request, String tenantId) {
@@ -215,6 +221,7 @@ public class AppPromotionService {
     /**
      * 预览目标环境镜像与绑定，校验和试渲染。
      *
+     * @param request 晋级来源、目标应用、服务选择及绑定方案
      * @param tenantId 租户标识
      */
     public Preview preview(AppPromotionRequest request, String tenantId) {
@@ -249,20 +256,9 @@ public class AppPromotionService {
             // 目标应用若已有正在运行的发布，本次晋级不能继续。
             releaseService.requireNoRunningExecution(target.getId());
             if (problems.isEmpty()) {
-                // 只核对晋级后快照实际引用的依赖，检查目标实例是否被删除或换绑。
+                // 只核对下一版实际引用的依赖，未发布的连接变更仍按线上配置处理。
                 List<PlatformAppDependency> referenced = AppReleasePipeline.referencedDependencies(plan.next());
-                Map<String,PlatformAppDependency> current = state.dependencies().stream()
-                        .collect(Collectors.toMap(PlatformAppDependency::getDepKey, d -> d));
-                for (PlatformAppDependency saved : referenced) {
-                    PlatformAppDependency now = current.get(saved.getDepKey());
-                    if (now == null || !Objects.equals(now.getType(), saved.getType())
-                            || !Objects.equals(now.getInstanceId(), saved.getInstanceId())) {
-                        problems.add("目标依赖 " + saved.getDepKey() + " 已删除或换绑，请先发布目标配置");
-                    }
-                    if (changedAddresses.contains(saved.getDepKey())) {
-                        warnings.add("目标依赖 " + saved.getDepKey() + " 有未发布的连接配置，本次沿用目标线上连接");
-                    }
-                }
+                checkTargetBindings(referenced, state.dependencies(), changedAddresses, problems, warnings);
                 // 对比目标上线前后的能力需求，按本次选中的服务区分阻断项和告警。
                 AppFeatureGate.Report report = gate.release(target, state.live(), plan.next(), selected.keys());
                 problems.addAll(report.problems());
@@ -271,37 +267,104 @@ public class AppPromotionService {
                 problems.addAll(dependencies.notReady(referenced));
                 // 降级实例只产生提示，不单独阻断试渲染。
                 warnings.addAll(dependencies.degraded(referenced));
-                // 提交时执行完整发布校验，预览时收集可展示的问题列表。
-                problems.addAll(submitting ? pipeline.validate(target, plan.next()) : pipeline.problems(target, plan.next()));
-                for (String key : selected.keys()) {
-                    AppServiceDesired.warnings(plan.next().services().get(key))
-                            .forEach(w -> warnings.add(key + "：" + w));
-                }
-                if (problems.isEmpty()) {
-                    // 用目标环境的下一发布号试渲染，按返回的严重程度区分错误和告警。
-                    AppRenderResultDTO rendered =
-                            client.render(pipeline.buildRequest(target, state.maxReleaseNo() + 1, plan.next(), true));
-                    if (rendered.getProblems() != null) {
-                        for (AppProblemDTO p : rendered.getProblems()) {
-                            ("ERROR".equals(p.getSeverity()) ? problems : warnings).add(p.getMessage());
-                        }
-                    }
-                }
+                // 继续收集发布校验结果，所有阻断项都为空时才执行试渲染。
+                checkPromotionRelease(selected, state, plan, submitting, problems, warnings);
             }
         } catch (RuntimeException ex) {
             if (submitting && ex instanceof CloudPlatformException denied) {
                 throw denied;
             }
-            problems.add("目标环境预检失败：" + ex.getMessage());
+            // 未能完成校验时仍阻止晋级，避免把技术故障降为可忽略的警告。
+            log.warn("应用晋级目标环境预检失败", FailureDiagnostics.diagnostic(ex));
+            problems.add("目标环境预检失败：" + preflightFailure(ex));
         }
         return new Preview(Objects.requireNonNullElse(target.getLiveReleaseNo(), 0), state.token(), plan.services(),
                 state.dependencies().stream().map(PlatformAppDependency::getDepKey).sorted().toList(), pending, problems, warnings);
     }
 
+    /** 分别报告已删除或换绑的依赖和待发布的连接变更，保持快照中的引用顺序。 */
+    private static void checkTargetBindings(List<PlatformAppDependency> referenced,
+                                            List<PlatformAppDependency> dependencies, Set<String> changedAddresses,
+                                            List<String> problems, List<String> warnings) {
+        Map<String, PlatformAppDependency> current = dependencies.stream()
+                .collect(Collectors.toMap(PlatformAppDependency::getDepKey, d -> d));
+        for (PlatformAppDependency saved : referenced) {
+            PlatformAppDependency now = current.get(saved.getDepKey());
+            if (now == null || !Objects.equals(now.getType(), saved.getType())
+                    || !Objects.equals(now.getInstanceId(), saved.getInstanceId())) {
+                problems.add("目标依赖 " + saved.getDepKey() + " 已删除或换绑，请先发布目标配置");
+            }
+            if (changedAddresses.contains(saved.getDepKey())) {
+                warnings.add("目标依赖 " + saved.getDepKey() + " 有未发布的连接配置，本次沿用目标线上连接");
+            }
+        }
+    }
+
+    /** 预览收集可展示的问题，提交执行完整发布校验，两个入口共用服务告警和试渲染规则。 */
+    private void checkPromotionRelease(Selection selected, State state, AppPromotionPlan plan, boolean submitting,
+                                       List<String> problems, List<String> warnings) {
+        PlatformApplication target = selected.target();
+        // 提交校验抛出的业务异常仍由预检入口按原业务码传递。
+        problems.addAll(submitting ? pipeline.validate(target, plan.next()) : pipeline.problems(target, plan.next()));
+        for (String key : selected.keys()) {
+            // 告警附上选中的服务键，已发现阻断项时也继续收集。
+            AppServiceDesired.warnings(plan.next().services().get(key))
+                    .forEach(w -> warnings.add(key + "：" + w));
+        }
+        if (!problems.isEmpty()) {
+            return;
+        }
+        // 采用目标环境的下一发布号生成试渲染请求。
+        AppRenderRequestDTO request = pipeline.buildRequest(target, state.maxReleaseNo() + 1, plan.next(), true);
+        // 远端异常可能带有响应原文，预览和提交都只使用转换后的提示。
+        AppRenderResultDTO rendered = renderForPreflight(request);
+        if (rendered.getProblems() == null) {
+            return;
+        }
+        for (AppProblemDTO problem : rendered.getProblems()) {
+            ("ERROR".equals(problem.getSeverity()) ? problems : warnings).add(problem.getMessage());
+        }
+    }
+
+    /** 下游返回的异常先按业务码转换，保留 401 专有类型及提交时的异常传播。 */
+    private AppRenderResultDTO renderForPreflight(AppRenderRequestDTO request) {
+        try {
+            return client.render(request);
+        } catch (K8sServerUnauthorizedException failure) {
+            throw new K8sServerUnauthorizedException(failure.getCode(), preflightFailure(failure));
+        } catch (CloudPlatformException failure) {
+            throw new CloudPlatformException(failure.getCode(), preflightFailure(failure),
+                    FailureDiagnostics.diagnostic(failure));
+        }
+    }
+
+    /** 预览保留已知发布冲突和权限提示，渲染服务返回的其他异常不直接拼入问题列表。 */
+    private static String preflightFailure(RuntimeException failure) {
+        if (failure instanceof K8sServerUnauthorizedException) {
+            return "执行面认证失败，请重新登录";
+        }
+        if (failure instanceof CloudPlatformException business) {
+            if (Objects.equals(business.getCode(), EnumResponseType.NODE_PORT_CONFLICT.getCode())) {
+                return EnumResponseType.NODE_PORT_CONFLICT.getMsg();
+            }
+            if (Objects.equals(business.getCode(), EnumResponseType.NON_AUTH_ENTRY_POINT.getCode())) {
+                return "无权限访问目标环境";
+            }
+        }
+        String reason = Objects.toString(failure.getMessage(), "");
+        return switch (reason) {
+            case "该应用已有进行中的发布，请等它结束后再发布", "渲染不可用", "无法读取线上版本清单，请刷新后重新发布",
+                    "发布不含任何服务", "无权访问该命名空间", "调用 k8s-server 失败，请检查执行面服务状态" -> reason;
+            default -> "请检查目标环境状态后重试";
+        };
+    }
+
     /**
      * 创建目标环境发布并返回执行 ID。
      *
+     * @param request 经预览的晋级方案及用于复核的预览令牌
      * @param tenantId 租户标识
+     * @param operator 发起目标环境发布的用户标识
      */
     public Long create(AppPromotionRequest request, String tenantId, String operator) {
         String auth = K8sServerGateway.currentAuthorization();

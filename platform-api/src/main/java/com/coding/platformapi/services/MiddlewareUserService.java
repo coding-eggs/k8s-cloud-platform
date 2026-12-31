@@ -75,6 +75,7 @@ public class MiddlewareUserService {
     /**
      * 列出中间件实例的用户。
      *
+     * @param req 指定要列出账号的中间件实例
      * @param tenantId 租户标识
      */
     public List<MiddlewareUserView> list(MiddlewareUserListRequestDTO req, String tenantId) {
@@ -91,6 +92,7 @@ public class MiddlewareUserService {
     /**
      * 查询实例支持的角色。
      *
+     * @param instanceId 用于确定产品及可选角色的中间件实例标识
      * @param tenantId 租户标识
      */
     public List<String> roles(String instanceId, String tenantId) {
@@ -105,6 +107,7 @@ public class MiddlewareUserService {
     /**
      * 为目标中间件实例创建用户。
      *
+     * @param req 目标实例、用户名、角色和口令，口令为空白时自动生成
      * @param tenantId 租户标识
      */
     public MiddlewareUserCredentialDTO create(MiddlewareUserCreateRequestDTO req, String tenantId) {
@@ -138,6 +141,7 @@ public class MiddlewareUserService {
     /**
      * 变更中间件用户口令。
      *
+     * @param req 目标实例、用户名及新口令，新口令为空白时自动生成
      * @param tenantId 租户标识
      */
     public MiddlewareUserCredentialDTO changePassword(MiddlewareUserPasswordRequestDTO req, String tenantId) {
@@ -170,6 +174,7 @@ public class MiddlewareUserService {
     /**
      * 删除中间件实例中的指定用户。
      *
+     * @param req 待删除账号所在的实例标识及用户名
      * @param tenantId 租户标识
      */
     public void drop(MiddlewareUserDeleteRequestDTO req, String tenantId) {

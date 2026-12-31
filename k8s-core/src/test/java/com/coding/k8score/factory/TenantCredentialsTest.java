@@ -106,4 +106,39 @@ class TenantCredentialsTest {
         a.setLifecycle("ACTIVE");
         return a;
     }
+
+    /** 首个命名空间查询失败仍检查后续分配，创建前读到已撤销的分配时不下发授权。 */
+    @Test
+    void failedLookupDoesNotHideAnotherAllocationRevokedBeforeCreation() {
+        KubernetesClientFactory factory = new KubernetesClientFactory();
+        PlatformTenantNamespaceMapper allocations = mock();
+        PlatformRbacTemplateMapper templates = mock();
+        ReflectionTestUtils.setField(factory, "tenantNamespaceMapper", allocations);
+        ReflectionTestUtils.setField(factory, "templateMapper", templates);
+        PlatformTenant tenant = new PlatformTenant();
+        tenant.setId("t");
+        tenant.setServiceAccount("demo");
+        PlatformTenantNamespace active = allocation("active");
+        when(allocations.listByTenant("t")).thenReturn(List.of(allocation("failed"), active));
+        when(allocations.selectByTenantClusterNs("t", "c", "failed")).thenThrow(new IllegalStateException("read"));
+        when(allocations.selectByTenantClusterNs("t", "c", "active")).thenReturn(active).thenReturn(null);
+        PlatformRbacTemplate template = new PlatformRbacTemplate();
+        template.setName("default");
+        when(templates.selectByPrimaryKey("role")).thenReturn(template);
+        KubernetesClient admin = mock(KubernetesClient.class, RETURNS_DEEP_STUBS);
+        Resource<Namespace> namespace = mock();
+        NonNamespaceOperation<Namespace, NamespaceList, Resource<Namespace>> namespaces = admin.namespaces();
+        doReturn(namespace).when(namespaces).withName("active");
+        when(namespace.get()).thenReturn(new NamespaceBuilder().withNewMetadata().withUid("uid").endMetadata().build());
+        MixedOperation<RoleBinding, RoleBindingList, Resource<RoleBinding>> bindings = admin.rbac().roleBindings();
+        NonNamespaceOperation<RoleBinding, RoleBindingList, Resource<RoleBinding>> scoped = mock();
+        doReturn(scoped).when(bindings).inNamespace("active");
+        Resource<RoleBinding> missing = mock();
+        when(scoped.withName("tn-demo")).thenReturn(missing);
+
+        factory.ensureRoleBindings(admin, "c", tenant);
+
+        verify(allocations, times(2)).selectByTenantClusterNs("t", "c", "active");
+        verify(bindings, never()).resource(any(RoleBinding.class));
+    }
 }

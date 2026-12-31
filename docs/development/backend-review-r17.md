@@ -12,6 +12,7 @@
 | [R17-04](#r17-04-longhorn-接入) | 逐项复核 Longhorn 存储保护、补偿、清理和重装 | 已完成，修复六个直接问题及一个安装补偿问题 |
 | [R17-05](#r17-05-metrics-server-试点) | 验证 metrics-server 的卸载与重装 | 已接入公共流程，检查资源归属和 HPA 依赖 |
 | [R17-06](#r17-06-其他组件逐项评估) | 按业务依赖和集群画像逐项决定是否开放 | 五项已接入公共流程，按画像和实时使用情况限制卸载 |
+| [R17 真实集群验收](#真实集群验收待办) | 在隔离环境验证卸载、资源保留和重装 | 待执行，尚未连接真实集群演练 |
 
 ## R17-01 修复现有操作风险
 
@@ -55,7 +56,7 @@
 
 ### R17-02 验证记录
 
-- 先在旧实现上验证，后端 5 例、前端 2 例未通过新增的能力断言。整改后覆盖[配方隔离](../../platform-api/src/test/java/com/coding/platformapi/components/ComponentRecipeCatalogTest.java#L117)、[状态与缓存](../../platform-api/src/test/java/com/coding/platformapi/services/ClusterComponentServiceTest.java#L1611)、[未声明操作的拒绝](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L4585)、[接口与文档](../../platform-api/src/test/java/com/coding/platformapi/controllers/ClusterComponentEndpointsTest.java#L85)和[操作按钮及表单](../../platform-web/src/components/__tests__/componentInstallForm.test.ts#L68)。
+- 先在旧实现上验证，后端 5 例、前端 2 例未通过新增的能力断言。整改后覆盖[配方隔离](../../platform-api/src/test/java/com/coding/platformapi/components/ComponentRecipeCatalogTest.java#L117)、[状态与缓存](../../platform-api/src/test/java/com/coding/platformapi/services/ClusterComponentServiceTest.java#L1650)、[未声明操作的拒绝](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L4585)、[接口与文档](../../platform-api/src/test/java/com/coding/platformapi/controllers/ClusterComponentEndpointsTest.java#L85)和[操作按钮及表单](../../platform-web/src/components/__tests__/componentInstallForm.test.ts#L68)。
 - 本地调用实际配方和 API 动作校验，23 份配方与 5 种操作共 115 个组合，其中允许 69 个、拒绝 46 个。另验证 23 个缺省输入和 230 个非法输入。可下发的 90 个请求样本（含缺省动作）通过 JSON 往返校验，未新增执行请求字段。以上只验证操作范围与传输，不代表通过权限、归属或资源检查。
 - 根目录执行 `mvn -o -fae test`，七个后端模块共 5,656 项通过，与 536 份 Surefire XML 的用例总数一致。前端执行 `node --experimental-strip-types --test` 覆盖 65 个测试文件，389 项通过。前后端均无失败、错误或跳过。前端类型检查与生产构建通过，Vite 提示部分资源包超过 500 kB。验证使用测试替身和本地渲染，未对真实集群执行安装或卸载。
 
@@ -163,7 +164,7 @@ R17-04 已完成。沿用[公共卸载流程](#r17-03-公共卸载流程)、平�
 
 ### R17-05 验证记录
 
-- 先补[API 回归](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L4680)、[能力刷新](../../platform-api/src/test/java/com/coding/platformapi/services/ClusterComponentServiceTest.java#L989)和[执行面回归](../../k8s-server/src/test/java/com/coding/k8sserver/controllers/cluster/MetricsServerUninstallTest.java)。原实现缺少卸载能力。追加边界测试复现了不完整列表被当作空结果、指标来源残缺、同名 Service 改指向和 Pod 模板不匹配等问题。
+- 先补[API 回归](../../platform-api/src/test/java/com/coding/platformapi/services/ComponentInstallServiceTest.java#L4680)、[能力刷新](../../platform-api/src/test/java/com/coding/platformapi/services/ClusterComponentServiceTest.java#L1028)和[执行面回归](../../k8s-server/src/test/java/com/coding/k8sserver/controllers/cluster/MetricsServerUninstallTest.java)。原实现缺少卸载能力。追加边界测试复现了不完整列表被当作空结果、指标来源残缺、同名 Service 改指向和 Pod 模板不匹配等问题。
 - Helm 离线渲染覆盖 Kubernetes 1.32、1.34、1.35，每个版本分别使用 1 和 3 个副本。6 组均核对了上述 9 个对象及指标服务的选择器、账号和 APIService 目标。
 - 编译本轮工作开始前的配方目录，与新实现逐项比较。23 份配方的 276 个非操作字段一致。对 115 个“画像配方与动作”组合调用实际动作校验，允许 71 个、拒绝 44 个，仅有两种画像下的 metrics-server 新增 `UNINSTALL`。另验证 23 个缺省动作和 230 个非法输入。
 - 在本机串联 API 异步任务、HTTP 和 JSON 传输、执行面及模拟 Kubernetes API，使用 Chart 渲染结果模拟受管对象，33 个卸载场景通过。覆盖两种画像、指标类型、发布变化、检查不完整、提交后新增依赖、明确失败和结果未知。未通过检查时 Helm 调用为零，执行结果不明时没有自动重试。
@@ -234,4 +235,20 @@ R17-04 已完成。沿用[公共卸载流程](#r17-03-公共卸载流程)、平�
 - 对 Kubernetes 1.32、1.34、1.35 分别执行 `helm template`，每个版本分别按安装和 `--is-upgrade` 方式各渲染 21 次，包含全部两阶段发布。两种方式最终清单的资源类型、名称、命名空间以及 CRD 内容一致。用本机 Helm 4.2.0 和隔离的模拟 Kubernetes API 执行 36 次卸载，Helm 发出的 CRD 删除请求均为 0。两组反向验证只从模拟的历史清单中移除保留标记，线上对象保留注解，Helm 仍分别对 Tekton 的 13 项和 OTel 的 4 项 CRD 发出删除请求。此处观察的是 Helm 客户端发出的请求，Operator 终结器另行模拟。
 - 把 12 种表单的最终清单以 Helm 历史格式送入本地测试，串联 API 异步任务、HTTP、执行面和模拟 Kubernetes API。三个版本共 84 个场景通过，覆盖成功、执行前无权读取、连接变化、明确失败和结果未知。权限和连接复核不通过时 Helm 调用为 0，失败或结果未知时不重试。另复测 Longhorn 21 个和 metrics-server 33 个场景。
 - 前端通过 `node --experimental-strip-types --test` 运行 67 个测试文件，423 项通过。类型检查和生产构建通过，Vite 提示部分产物压缩后超过 500 kB。使用 `npm.cmd run type-check` 和 `npm.cmd run build-only`，构建输出写入本轮验证目录。
-- 本地验证未连接真实业务或管理集群，未实测真实 Operator 终结器、GC 和存储后端。上线前在隔离集群按本文逐项演练，特别检查 Tekton 目标命名空间 UID、Operator CRD 保留、OTel 转换 Webhook、Prometheus PVC 及重装。不要用生产集群做旧清单反向验证。
+- 本地验证未连接真实业务或管理集群，未实测真实 Operator 终结器、垃圾回收和存储后端。后续按[真实集群验收待办](#真实集群验收待办)逐项演练。
+
+## 真实集群验收待办
+
+**待执行，代码复审后、上线前安排。** 使用隔离的业务集群和管理集群及专用测试数据。仅在隔离环境验证旧清单、失败补偿和删除行为。两种画像分别验收，保留每个组件的实际结果。
+
+- [ ] **权限与范围**　核对[预检权限](../../platform-data/src/main/resources/db/migration/V2026_12_29_1__component_uninstall_preflight.sql)和管理员身份。按[配方能力](#r17-02-操作类型与配方能力)核对业务集群 7 个、管理集群 5 个可卸载组件。无权限或画像不支持时，确认没有下发卸载。
+- [ ] **公共流程**　按[预检与确认](#预检与确认)验证预检只读、在用阻断、确认后新增引用、版本变化及撤权。对允许卸载的组件，移除测试占用后重新预检，再验证卸载、状态刷新、重装和恢复可用。核对[操作结果](#执行与结果)与现场一致，结果未知时先查现场。
+- [ ] **[Longhorn](#r17-04-longhorn-接入)**　验证卷和快照占用阻断、删除开关补偿、卸载 Job 结束状态、节点标记清理和重装时的非空盘保护。
+- [ ] **[metrics-server](#r17-05-metrics-server-试点)**　验证资源指标 HPA 阻断，卸载后保留业务工作负载和独立指标 HPA，重装后确认节点及 Pod 指标恢复。
+- [ ] **[cert-manager](#r17-06-01-cert-manager)**　验证 OTel 和证书引用阻断，卸载后核对六项 CRD 保留，重装后验证签发。
+- [ ] **[Tekton](#r17-06-02-tekton)**　按[旧发布保护规则](#crd-保护和旧发布)检查缺少保留标记时阻断。有业务实例时拒绝卸载。验证真实终结器和垃圾回收，核对目标命名空间 UID 不变、13 项 Operator CRD 保留，单独记录空业务 CRD 的去留。
+- [ ] **[NFS CSI](#r17-06-03-nfs-csi)**　验证挂载、默认类及其他驱动对共享快照控制器的依赖会阻断卸载。核对三项快照 CRD 和 NFS 服务端文件保留。
+- [ ] **[OTel](#r17-06-04-otel)**　仅在业务集群演练。验证旧清单、注入和采集引用阻断，核对四项 CRD、外部后端和独立凭据保留。检查转换 Webhook 在卸载期间的行为及重装后能否正常转换。
+- [ ] **[Prometheus](#r17-06-05-prometheus)**　仅在业务集群演练。验证外部采集、告警和自动删卷策略阻断，核对监控 CRD、PVC、告警凭据及远端数据保留，重装后检查采集和告警。
+
+完成每项后在此记录日期、集群画像、平台与组件版本、操作记录 ID、预期与实际结果及脱敏证据。失败或未覆盖的场景保留未勾选状态，注明原因和复验结果。

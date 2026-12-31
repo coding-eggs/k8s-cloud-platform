@@ -32,21 +32,27 @@ public class NamespaceAllocationLabels {
         Thread.startVirtualThread(() -> {
             try {
                 for (PlatformTenantNamespace row : allocations.listAllActive()) {
-                    try {
-                        transaction.executeWithoutResult(tx -> {
-                            PlatformTenantNamespace locked = allocations.lock(row.getId());
-                            if (locked != null && "ACTIVE".equals(locked.getLifecycle())) {
-                                ensure(row.getId());
-                            }
-                        });
-                    } catch (Exception e) {
-                        log.warn("未同步空间分配标签，allocation={}", row.getId(), FailureDiagnostics.diagnostic(e));
-                    }
+                    // 每条分配独立提交，单条失败不阻断其他空间的同步。
+                    backfillAllocation(row);
                 }
             } catch (Exception e) {
                 log.warn("无法读取存量空间分配，跳过本次标签同步", FailureDiagnostics.diagnostic(e));
             }
         });
+    }
+
+    /** 在同一事务内加锁并复核生命周期，只给仍生效的分配补标签。 */
+    private void backfillAllocation(PlatformTenantNamespace row) {
+        try {
+            transaction.executeWithoutResult(tx -> {
+                PlatformTenantNamespace locked = allocations.lock(row.getId());
+                if (locked != null && "ACTIVE".equals(locked.getLifecycle())) {
+                    ensure(row.getId());
+                }
+            });
+        } catch (Exception e) {
+            log.warn("未同步空间分配标签，allocation={}", row.getId(), FailureDiagnostics.diagnostic(e));
+        }
     }
 
     /** 核对目标命名空间上的分配标识。 */

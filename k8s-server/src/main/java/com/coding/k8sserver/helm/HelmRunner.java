@@ -113,6 +113,9 @@ public class HelmRunner {
     /**
      * 渲染 Helm 资源清单。
      *
+     * @param kubeconfig 供 Helm 使用的集群连接配置内容
+     * @param chartDir 待渲染的 Chart 目录
+     * @param valuesFile 本次传给 Helm 的 values 文件路径
      * @param namespace 资源所属的命名空间
      */
     public HelmResult render(String kubeconfig, Path chartDir, Path valuesFile, String namespace) {
@@ -149,7 +152,12 @@ public class HelmRunner {
     /**
      * 读取完整的 Helm 渲染结果。
      *
+     * @param kubeconfig 供 Helm 使用的集群连接配置内容
+     * @param chartDir 待渲染的 Chart 目录
+     * @param valuesFile 本次传给 Helm 的 values 文件路径
      * @param namespace 资源所属的命名空间
+     * @param kubeVersion 模板渲染使用的 Kubernetes 版本，留空时不传版本选项
+     * @param apiVersions 逐项传给 Helm 的集群 API 版本，供模板判断可用能力
      */
     public HelmResult renderFull(String kubeconfig, Path chartDir, Path valuesFile, String namespace,
                                  String kubeVersion, List<String> apiVersions) {
@@ -234,7 +242,13 @@ public class HelmRunner {
     /**
      * 按组件安装参数执行 Helm 变更。
      *
+     * @param kubeconfig 供 Helm 使用的集群连接配置内容
+     * @param chartDir 本次安装或升级的组件 Chart 目录
+     * @param valuesFile 本次传给 Helm 的 values 文件路径
+     * @param release 目标 Helm 发布名称
      * @param namespace 资源所属的命名空间
+     * @param labels 附加到 Helm 发布记录的标签
+     * @param wait 根据发布版本的实际清单等待组件资源就绪的回调
      */
     public HelmResult applyComponent(String kubeconfig, Path chartDir, Path valuesFile,
                                      String release, String namespace, Map<String, String> labels,
@@ -256,7 +270,12 @@ public class HelmRunner {
     /**
      * 执行 Helm 发布操作并收集命令结果。
      *
+     * @param kubeconfig 供 Helm 使用的集群连接配置内容
+     * @param chartPath 本次安装或升级使用的 Chart 路径
+     * @param valuesFile 本次传给 Helm 的 values 文件路径
+     * @param release 目标 Helm 发布名称
      * @param namespace 资源所属的命名空间
+     * @param options 控制是否跳过 CRD、禁用钩子及添加发布标签的选项
      */
     public HelmResult apply(String kubeconfig, Path chartPath, Path valuesFile,
                             String release, String namespace, InstallOptions options) {

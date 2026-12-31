@@ -20,7 +20,12 @@ public final class AppServiceInjection {
     private AppServiceInjection() {
     }
 
-    /** @param workloadName 工作负载名 {@code <slug>-<key>}，用作 {@code OTEL_SERVICE_NAME} */
+    /**
+     * 根据服务的期望配置生成工作负载注入参数。
+     *
+     * @param desired 服务的期望配置，从中读取可观测性和服务网格设置
+     * @param workloadName 提供给遥测配置的工作负载名称，用作 {@code OTEL_SERVICE_NAME}
+     */
     public static Map<String, Object> params(Map<String, Object> desired, String workloadName) {
         Map<String, Object> out = new LinkedHashMap<>();
         if (desired.get("otel") instanceof Map<?, ?> otel) {

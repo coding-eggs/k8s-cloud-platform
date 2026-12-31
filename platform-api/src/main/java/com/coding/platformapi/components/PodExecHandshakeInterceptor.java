@@ -111,35 +111,38 @@ public final class PodExecHandshakeInterceptor {
             public boolean beforeHandshake(ServerHttpRequest request, ServerHttpResponse response,
                                            WebSocketHandler handler, Map<String,Object> attrs) {
                 Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-                if (request instanceof ServletServerHttpRequest servlet && authentication != null
-                        && authentication.isAuthenticated() && authentication.getPrincipal() instanceof Jwt jwt) {
-                    HttpServletRequest r = servlet.getServletRequest();
-                    TokenUserInfo user = auth.current(authentication);
-                    String tenant = route == PodTerminalRoute.TENANT ? auth.hatTenantId() : null;
-                    try {
-                        PlatformTenantNamespace allocation = tenant == null ? null : allocations.selectByTenantClusterNs(tenant,
-                                r.getParameter("clusterId"), r.getParameter("namespace"));
-                        Target target = new Target(route, user == null ? null : user.getUsername(), tenant,
-                                r.getParameter("clusterId"), r.getParameter("namespace"), r.getParameter("name"),
-                                r.getParameter("container"), r.getParameter("download") == null ? "exec" : "download",
-                                jwt.getExpiresAt(), allocation == null ? null : allocation.getId(),
-                                allocation == null ? null : allocation.getNamespaceUid());
-                        String requested = r.getParameter("tenantId");
-                        // 握手拒绝重复参数。请求携带的 tenantId 只用于核对，不能覆盖已解析的租户身份。
-                        if (r.getParameterMap().values().stream().allMatch(v -> v.length == 1)
-                                && (!StringUtils.hasText(requested) || requested.equals(tenant))
-                                && (route != PodTerminalRoute.CLUSTER || user != null
-                                    && user.getPlatformRoles() != null && user.getPlatformRoles().contains("admin"))
-                                && allowed(target)) {
-                            attrs.put("terminalTarget", target);
-                            attrs.put("terminalBearer", jwt.getTokenValue());
-                            return true;
-                        }
-                    } catch (RuntimeException ex) {
-                        log.warn("终端授权检查失败 {}", ex.getClass().getSimpleName());
-                    }
-                    log.warn("终端握手拒绝 route={}", route);
+                // 非 Servlet 请求或缺少已认证的 JWT 时，直接拒绝握手，不查询租户分配。
+                if (!(request instanceof ServletServerHttpRequest servlet) || authentication == null
+                        || !authentication.isAuthenticated() || !(authentication.getPrincipal() instanceof Jwt jwt)) {
+                    response.setStatusCode(HttpStatus.FORBIDDEN);
+                    return false;
                 }
+                HttpServletRequest r = servlet.getServletRequest();
+                TokenUserInfo user = auth.current(authentication);
+                String tenant = route == PodTerminalRoute.TENANT ? auth.hatTenantId() : null;
+                try {
+                    PlatformTenantNamespace allocation = tenant == null ? null : allocations.selectByTenantClusterNs(tenant,
+                            r.getParameter("clusterId"), r.getParameter("namespace"));
+                    Target target = new Target(route, user == null ? null : user.getUsername(), tenant,
+                            r.getParameter("clusterId"), r.getParameter("namespace"), r.getParameter("name"),
+                            r.getParameter("container"), r.getParameter("download") == null ? "exec" : "download",
+                            jwt.getExpiresAt(), allocation == null ? null : allocation.getId(),
+                            allocation == null ? null : allocation.getNamespaceUid());
+                    String requested = r.getParameter("tenantId");
+                    // 握手拒绝重复参数。请求携带的 tenantId 只用于核对，不能覆盖已解析的租户身份。
+                    if (r.getParameterMap().values().stream().allMatch(v -> v.length == 1)
+                            && (!StringUtils.hasText(requested) || requested.equals(tenant))
+                            && (route != PodTerminalRoute.CLUSTER || user != null
+                                && user.getPlatformRoles() != null && user.getPlatformRoles().contains("admin"))
+                            && allowed(target)) {
+                        attrs.put("terminalTarget", target);
+                        attrs.put("terminalBearer", jwt.getTokenValue());
+                        return true;
+                    }
+                } catch (RuntimeException ex) {
+                    log.warn("终端授权检查失败 {}", ex.getClass().getSimpleName());
+                }
+                log.warn("终端握手拒绝 route={}", route);
                 response.setStatusCode(HttpStatus.FORBIDDEN);
                 return false;
             }

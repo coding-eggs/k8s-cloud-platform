@@ -70,6 +70,8 @@ public final class IstioMonitors {
      * 核对并同步服务网格的监控采集对象。
      *
      * @param client 访问目标集群的客户端
+     * @param installingIstio 是否由 Istio 安装流程调用。安装 Istio 时要求平台网关已存在，采集规则所需的 CRD 缺失时返回提示
+     * @return 安装 Istio 时需要后续补建采集规则的提示，没有提示时返回 {@code null}
      */
     public static String reconcile(KubernetesClient client, boolean installingIstio) {
         Deployment gateway = client.apps().deployments().inNamespace(NS).withName(GATEWAY).get();

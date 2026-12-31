@@ -36,6 +36,9 @@ public final class AppWorkloadValues {
      * 组装工作负载模板渲染所需的参数。
      *
      * @param appId 应用标识
+     * @param slug 应用短名，写入模板的应用配置
+     * @param revision 本次渲染使用的应用发布版本号
+     * @param node 提供工作负载参数的服务节点
      */
     public static Map<String, Object> build(String appId, String slug, int revision, AppNodeDTO node) {
         return build(appId, slug, revision, node, List.of());
@@ -45,6 +48,10 @@ public final class AppWorkloadValues {
      * 组装工作负载模板渲染所需的参数。
      *
      * @param appId 应用标识
+     * @param slug 应用短名，写入模板的应用配置
+     * @param revision 本次渲染使用的应用发布版本号
+     * @param node 提供工作负载参数的服务节点
+     * @param inject 合入工作负载环境变量的注入项，包括普通值和 Secret 引用
      */
     public static Map<String, Object> build(String appId, String slug, int revision, AppNodeDTO node,
                                             List<AppInjectDTO> inject) {
@@ -360,12 +367,13 @@ public final class AppWorkloadValues {
 
     private static List<Map<String, Object>> nameValues(Object raw) {
         List<Map<String, Object>> out = new ArrayList<>();
-        if (raw instanceof List<?> list) {
-            for (Object o : list) {
-                if (o instanceof Map<?, ?> m && m.get("name") != null) {
-                    out.add(Map.of("name", String.valueOf(m.get("name")),
-                            "value", m.get("value") == null ? "" : String.valueOf(m.get("value"))));
-                }
+        if (!(raw instanceof List<?> list)) {
+            return out;
+        }
+        for (Object o : list) {
+            if (o instanceof Map<?, ?> m && m.get("name") != null) {
+                out.add(Map.of("name", String.valueOf(m.get("name")),
+                        "value", m.get("value") == null ? "" : String.valueOf(m.get("value"))));
             }
         }
         return out;

@@ -45,30 +45,9 @@ final class NfdGpuDiscovery {
             return;
         }
         try {
-            // Multiple NFD deployments can coexist. A conflicting or partial inventory is inconclusive.
             Map<String, Boolean> evidence = new HashMap<>();
-            for (GenericKubernetesResource report : client.genericKubernetesResources(FEATURES).inAnyNamespace().list().getItems()) {
-                ObjectMeta md = report.getMetadata();
-                if (md == null || md.getName() == null) {
-                    continue;
-                }
-                String name = md.getName();
-                NodeDTO node = pending.get(name);
-                if (node == null || !trustedNamespace(node, md.getNamespace())
-                        || md.getLabels() == null || !name.equals(md.getLabels().get("nfd.node.kubernetes.io/node-name"))
-                        || md.getAnnotations() == null) {
-                    continue;
-                }
-                String version = md.getAnnotations().get("nfd.node.kubernetes.io/worker.version");
-                if (version == null || version.isBlank()) {
-                    continue;
-                }
-                Boolean present = pciGpu(report);
-                if (evidence.containsKey(name) && !Objects.equals(evidence.get(name), present)) {
-                    present = null;
-                }
-                evidence.put(name, present);
-            }
+            // 先汇总所有可信报告，避免部分读取失败时就修改节点发现状态。
+            collectEvidence(client, pending, evidence);
             evidence.forEach((name, present) -> {
                 NodeDTO node = pending.get(name);
                 if (Boolean.TRUE.equals(present)) {
@@ -87,6 +66,33 @@ final class NfdGpuDiscovery {
             if (failure.getCode() != 403 && failure.getCode() != 404) {
                 log.warn("读取 GPU NodeFeature 报告失败，状态码 {}", failure.getCode());
             }
+        }
+    }
+
+    /** 同一节点的报告有冲突时保留未知状态，不能据此排除 GPU。 */
+    private static void collectEvidence(KubernetesClient client, Map<String, NodeDTO> pending,
+                                        Map<String, Boolean> evidence) {
+        for (GenericKubernetesResource report : client.genericKubernetesResources(FEATURES).inAnyNamespace().list().getItems()) {
+            ObjectMeta md = report.getMetadata();
+            if (md == null || md.getName() == null) {
+                continue;
+            }
+            String name = md.getName();
+            NodeDTO node = pending.get(name);
+            if (node == null || !trustedNamespace(node, md.getNamespace())
+                    || md.getLabels() == null || !name.equals(md.getLabels().get("nfd.node.kubernetes.io/node-name"))
+                    || md.getAnnotations() == null) {
+                continue;
+            }
+            String version = md.getAnnotations().get("nfd.node.kubernetes.io/worker.version");
+            if (version == null || version.isBlank()) {
+                continue;
+            }
+            Boolean present = pciGpu(report);
+            if (evidence.containsKey(name) && !Objects.equals(evidence.get(name), present)) {
+                present = null;
+            }
+            evidence.put(name, present);
         }
     }
 

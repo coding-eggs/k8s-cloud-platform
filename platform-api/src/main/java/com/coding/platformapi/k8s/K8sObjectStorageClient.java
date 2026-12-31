@@ -51,6 +51,7 @@ public class K8sObjectStorageClient {
      * 通过执行面列出存储桶。
      *
      * @param clusterId 目标集群标识
+     * @param endpoint 目标集群的 S3 网关地址
      */
     public List<ObjectBucketDTO> listBuckets(String clusterId, String endpoint) {
         return gateway.exchange(HttpMethod.POST, "/object-storage/buckets/list", null,
@@ -77,6 +78,9 @@ public class K8sObjectStorageClient {
      * 通过执行面设置存储桶配额。
      *
      * @param clusterId 目标集群标识
+     * @param endpoint 目标集群的 S3 网关地址
+     * @param bucket 存储桶名称
+     * @param quotaBytes 桶容量上限，单位为字节，传 {@code null} 或非正数时清除配额
      */
     public void setBucketQuota(String clusterId, String endpoint, String bucket, Long quotaBytes) {
         gateway.exchange(HttpMethod.POST, "/object-storage/buckets/quota", null,
@@ -103,6 +107,8 @@ public class K8sObjectStorageClient {
      * 删除指定存储桶。
      *
      * @param clusterId 目标集群标识
+     * @param endpoint 目标集群的 S3 网关地址
+     * @param bucket 存储桶名称
      */
     public void deleteBucket(String clusterId, String endpoint, String bucket) {
         gateway.exchange(HttpMethod.POST, "/object-storage/buckets/delete", null,
@@ -113,6 +119,12 @@ public class K8sObjectStorageClient {
      * 通过执行面列出桶内对象。
      *
      * @param clusterId 目标集群标识
+     * @param endpoint 目标集群的 S3 网关地址
+     * @param bucket 存储桶名称
+     * @param prefix 仅列出键名以该前缀开头的对象
+     * @param after 从该键之后继续列举，不含该键
+     * @param maxKeys 每页条数，缺省为 200，执行面限制在 1 至 1000 之间
+     * @param delimiter 目录分隔符，留空时递归列出匹配的对象
      */
     public ObjectListResultDTO listObjects(String clusterId, String endpoint, String bucket,
                                            String prefix, String after, Integer maxKeys, String delimiter) {
@@ -125,6 +137,9 @@ public class K8sObjectStorageClient {
      * 查询对象元数据。
      *
      * @param clusterId 目标集群标识
+     * @param endpoint 目标集群的 S3 网关地址
+     * @param bucket 存储桶名称
+     * @param key 对象在桶内的完整键名
      */
     public ObjectStatDTO statObject(String clusterId, String endpoint, String bucket, String key) {
         return gateway.exchange(HttpMethod.POST, "/object-storage/objects/stat", null,
@@ -174,6 +189,11 @@ public class K8sObjectStorageClient {
      * 通过执行面创建访问凭据。
      *
      * @param clusterId 目标集群标识
+     * @param endpoint 请求携带的 S3 网关地址，凭据通过集群内的 Secret 下发
+     * @param identityName 待写入网关配置的身份名称
+     * @param secretName 保存访问密钥对的 Secret 名称
+     * @param actions 授予该身份的 S3 操作列表
+     * @return 新生成的访问密钥标识，密钥对保存在指定 Secret 中
      */
     public String createCredential(String clusterId, String endpoint, String identityName,
                                    String secretName, List<String> actions) {
@@ -186,6 +206,7 @@ public class K8sObjectStorageClient {
      * 通过执行面获取访问凭据。
      *
      * @param clusterId 目标集群标识
+     * @param secretName 保存目标访问密钥对的 Secret 名称
      */
     public ObjectCredentialDTO getCredential(String clusterId, String secretName) {
         return gateway.exchange(HttpMethod.POST, "/object-storage/credentials/get", null,
@@ -197,6 +218,9 @@ public class K8sObjectStorageClient {
      * 撤销对象存储访问凭据。
      *
      * @param clusterId 目标集群标识
+     * @param endpoint 请求携带的 S3 网关地址
+     * @param identityName 从网关配置中移除的身份名称
+     * @param secretName 要清理的凭据 Secret 名称
      */
     public void revokeCredential(String clusterId, String endpoint, String identityName, String secretName) {
         gateway.exchange(HttpMethod.POST, "/object-storage/credentials/revoke", null,

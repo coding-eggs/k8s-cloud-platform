@@ -78,6 +78,9 @@ public class TempoTraceClient {
     }
 
     /**
+     * 按查询条件和调用者的可见范围搜索链路。
+     *
+     * @param req 链路搜索条件，起止时间使用秒级 Unix 时间戳，传 {@code null} 时使用默认查询条件
      * @param scopes 按集群、空间、分配 ID 整组匹配，超长条件分批查询。空集合仅用于平台视图。
      */
     public List<TraceSummaryDTO> search(TraceSearchRequest req, List<TraceScope> scopes) {
@@ -95,36 +98,9 @@ public class TempoTraceClient {
         List<TraceSummaryDTO> out = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         for (TraceQuery q : queries) {
-            for (JsonNode t : searchTraces(q.search(), start, end, limit)) {
-                String traceId = text(t.path("traceID"));
-                if (traceId != null && !seen.add(traceId)) {
-                    continue; // 切批后同一条 trace 可能被两批都命中
-                }
-                if (q.scopeCount() > 0) {
-                    // 根 span 和 serviceStats 可能来自其他租户。只取 TraceQL 命中的 span。
-                    JsonNode set = matchedSpanSet(t);
-                    JsonNode match = set.path("spans").path(0);
-                    // 只解析命中 span 的属性，避免从跨租户链路的根节点取服务信息。
-                    Map<String, String> fields = attributes(match.path("attributes"));
-                    // 优先使用命中 span 自身的操作名，缺失时再读取同一 span 的 name 属性。
-                    String operation = text(match.path("name"));
-                    // 从同一个命中 span 生成摘要，时长从纳秒换算为毫秒，不使用全链路的服务统计。
-                    out.add(new TraceSummaryDTO(traceId, matchedService(fields),
-                            StringUtils.hasText(operation) ? operation : fields.get("name"),
-                            text(match.path("startTimeUnixNano")),
-                            match.has("durationNanos") ? match.path("durationNanos").asLong() / 1_000_000 : null,
-                            null, set.has("matched") ? set.path("matched").asInt() : null));
-                    continue;
-                }
-                out.add(new TraceSummaryDTO(
-                        traceId,
-                        text(t.path("rootServiceName")),
-                        text(t.path("rootTraceName")),
-                        text(t.path("startTimeUnixNano")),
-                        durationMs(t),
-                        serviceCount(t),
-                        spanCount(t)));
-            }
+            // 各批共用去重集合，保留首次命中的摘要，全部合并后才做跨批排序与截断。
+            JsonNode traces = searchTraces(q.search(), start, end, limit);
+            appendSummaries(traces, q.scopeCount() > 0, seen, out);
         }
         if (queries.size() > 1) {
             // 多批结果要自己按时间倒序再截断（单批保持 Tempo 返回的顺序）
@@ -135,6 +111,40 @@ public class TempoTraceClient {
             }
         }
         return out;
+    }
+
+    /** 受租户范围限制时只返回命中的 Span，避免引入其他空间的根服务和全链路统计。 */
+    private void appendSummaries(JsonNode traces, boolean scoped, Set<String> seen, List<TraceSummaryDTO> out) {
+        for (JsonNode t : traces) {
+            String traceId = text(t.path("traceID"));
+            if (traceId != null && !seen.add(traceId)) {
+                continue; // 切批后同一条 trace 可能被两批都命中
+            }
+            if (scoped) {
+                // 根 span 和 serviceStats 可能来自其他租户。只取 TraceQL 命中的 span。
+                JsonNode set = matchedSpanSet(t);
+                JsonNode match = set.path("spans").path(0);
+                // 只解析命中 span 的属性，避免从跨租户链路的根节点取服务信息。
+                Map<String, String> fields = attributes(match.path("attributes"));
+                // 优先使用命中 span 自身的操作名，缺失时再读取同一 span 的 name 属性。
+                String operation = text(match.path("name"));
+                // 从同一个命中 span 生成摘要，时长从纳秒换算为毫秒，不使用全链路的服务统计。
+                out.add(new TraceSummaryDTO(traceId, matchedService(fields),
+                        StringUtils.hasText(operation) ? operation : fields.get("name"),
+                        text(match.path("startTimeUnixNano")),
+                        match.has("durationNanos") ? match.path("durationNanos").asLong() / 1_000_000 : null,
+                        null, set.has("matched") ? set.path("matched").asInt() : null));
+                continue;
+            }
+            out.add(new TraceSummaryDTO(
+                    traceId,
+                    text(t.path("rootServiceName")),
+                    text(t.path("rootTraceName")),
+                    text(t.path("startTimeUnixNano")),
+                    durationMs(t),
+                    serviceCount(t),
+                    spanCount(t)));
+        }
     }
 
     private JsonNode searchTraces(String query, long start, long end, int limit) {
@@ -221,36 +231,44 @@ public class TempoTraceClient {
         Set<String> values = new TreeSet<>();
         for (TraceQuery q : traceQlVariants(clusterName, namespace, null, null, null, scopes, SERVICE_FIELD)) {
             // Tempo 标签接口在多个分配用 OR 组合时可能返回其他空间的服务。此时直接查匹配的 Span。
-            if (q.scopeCount() <= 1) {
-                URI uri = UriComponentsBuilder.fromUriString(baseUrl)
-                        .path("/api/v2/search/tag/resource.service.name/values")
-                        .queryParam("q", q.selector())
-                        .queryParam("start", from)
-                        .queryParam("end", to)
-                        .build().encode().toUri();
-                JsonNode tags = getJson(uri).path("tagValues");
-                for (JsonNode item : tags) {
-                    String value = text(item.path("value"));
-                    if (StringUtils.hasText(value)) {
-                        values.add(value);
-                    }
-                }
-                // 历史链路可查时标签仍可能为空。只在原租户范围内补查。
-                if (q.scopeCount() == 0 || !tags.isEmpty()) {
-                    continue;
-                }
+            if (q.scopeCount() <= 1 && collectServiceTags(q, from, to, values)) {
+                continue;
             }
+            // 多分配查询或单分配没有标签时，仅从匹配当前租户范围的 Span 补充服务名。
             for (JsonNode trace : searchTraces(q.search(), from, to, MAX_SEARCH_LIMIT)) {
-                for (JsonNode span : matchedSpanSet(trace).path("spans")) {
-                    // 补查服务名时仍只读取命中范围的 span，避免引入其他租户的根服务。
-                    String service = matchedService(attributes(span.path("attributes")));
-                    if (StringUtils.hasText(service)) {
-                        values.add(service);
-                    }
-                }
+                collectMatchedServices(trace, values);
             }
         }
         return new ArrayList<>(values);
+    }
+
+    /** 无分配过滤或标签接口返回了条目时完成查询。单分配且结果为空时才补查历史链路。 */
+    private boolean collectServiceTags(TraceQuery q, long from, long to, Set<String> values) {
+        URI uri = UriComponentsBuilder.fromUriString(baseUrl)
+                .path("/api/v2/search/tag/resource.service.name/values")
+                .queryParam("q", q.selector())
+                .queryParam("start", from)
+                .queryParam("end", to)
+                .build().encode().toUri();
+        JsonNode tags = getJson(uri).path("tagValues");
+        for (JsonNode item : tags) {
+            String value = text(item.path("value"));
+            if (StringUtils.hasText(value)) {
+                values.add(value);
+            }
+        }
+        return q.scopeCount() == 0 || !tags.isEmpty();
+    }
+
+    /** 仅使用命中范围的 Span 属性，不能从链路根节点推断服务归属。 */
+    private static void collectMatchedServices(JsonNode trace, Set<String> values) {
+        for (JsonNode span : matchedSpanSet(trace).path("spans")) {
+            // 补查服务名时仍只读取命中范围的 span，避免引入其他租户的根服务。
+            String service = matchedService(attributes(span.path("attributes")));
+            if (StringUtils.hasText(service)) {
+                values.add(service);
+            }
+        }
     }
 
     /** 按 traceId 取完整调用链，拍平成按开始时间排序的 span 列表。 */

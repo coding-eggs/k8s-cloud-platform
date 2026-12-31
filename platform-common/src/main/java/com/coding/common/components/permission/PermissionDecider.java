@@ -38,23 +38,24 @@ public final class PermissionDecider {
     }
 
     /**
-     * @param authorities 调用方持有的 authority 名（含 {@code PERM:<code>}）
-     * @param anonymous   未认证 / 匿名
+     * 匿名请求直接拒绝。已登录请求优先匹配权限表，未配置权限行时才检查豁免路径。
+     *
+     * @param service 权限表中标识目标服务的名称
+     * @param method 请求的 HTTP 方法
+     * @param path 路由解析后的服务内请求路径
+     * @param authorities 调用者持有的权限标识，命中所需权限码中的任意一个即可通过
+     * @param anonymous 当前请求是否未认证或为匿名访问
      */
     public Decision decide(String service, String method, String path,
                            Collection<String> authorities, boolean anonymous) {
         if (anonymous) {
             return new Deny(Set.of());
         }
-        // 权限行命中优先于豁免：行可收紧豁免路径；命中行但无码 → 直接拒，不回落豁免
+        // 有权限行时必须命中其中一个权限码，空集合也不能回落到豁免路径。
         Set<String> required = registry.requiredCodes(service, method, path).orElse(null);
         if (required != null) {
-            for (String code : required) {
-                if (authorities.contains(PermissionAuthorityNames.perm(code))) {
-                    return new Allow();
-                }
-            }
-            return new Deny(required);
+            boolean allowed = required.stream().anyMatch(code -> authorities.contains(PermissionAuthorityNames.perm(code)));
+            return allowed ? new Allow() : new Deny(required);
         }
         if (ExemptPaths.isExempt(service, path)) {
             return new Allow();

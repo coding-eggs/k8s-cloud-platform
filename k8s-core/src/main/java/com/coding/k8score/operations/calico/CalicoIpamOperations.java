@@ -54,7 +54,7 @@ public class CalicoIpamOperations {
             .withGroup("projectcalico.org").withVersion("v3").withKind("IPReservation").withPlural("ipreservations")
             .withScope("Cluster").build();
 
-    /** 单块 per-IP 枚举上限（防客户端传入超大 CIDR 触发 OOM；正常块 ≤64）。 */
+    /** 仅限制逐 IP 明细展开，块统计不需要枚举整段地址。 */
     private static final long MAX_BLOCK_ENUM = 4096;
     /** nextFreeBlocks walk 迭代安全上限（防病态池死循环）。 */
     private static final int WALK_CAP = 200_000;
@@ -75,7 +75,7 @@ public class CalicoIpamOperations {
         if (pool == null || !hasText(pool.getCidr())) {
             throw new CloudPlatformException(EnumResponseType.RESOURCE_NOT_EXIST, "IPPool「" + poolName + "」不存在");
         }
-        // 容量按整个地址池计算，已分配量取自现有块，保留量另按保留区间统计。
+        // 容量覆盖整个地址池。保留段中的在用地址仍计入已分配，删除守卫依赖此数量。
         return summarize(poolName, pool.getCidr(), pool.getBlockSize(), readBlocks(), readReservations());
     }
 
@@ -125,21 +125,23 @@ public class CalicoIpamOperations {
     // ==================== 纯计算（可脱离 client 单测） ====================
 
     /**
-     * 池汇总。free = capacity − allocated − reserved（含未物化块空间，spec §6.4）。
-     * capacity 纯 CIDR 算术（溢出饱和）；allocated 只来自已物化非软删块；reserved 纯区间算术。
+     * 汇总池内的已分配、保留和空闲地址。未创建的块只按区间计算，不遍历其地址。
+     *
+     * @param poolName 地址池名称
+     * @param poolCidr 地址池网段
+     * @param blockSize 池配置的块前缀长度，未配置时为 null
+     * @param allBlocks 集群中已物化的地址块，忽略已删除和池外的块
+     * @param reservations 集群中的保留区间
+     * @return 地址池用量，超出 long 范围的计数分别封顶
      */
     public PoolIpamSummaryDTO summarize(String poolName, String poolCidr, Integer blockSize,
                                         List<BlockInfo> allBlocks, List<IpRange> reservations) {
-        // 以整个 CIDR 作为可分配闭区间，首尾地址都参与后续统计。
         IpRange poolAlloc = allocatableRangeOfCidr(poolCidr);
-        // 按闭区间统计容量，超出 long 范围时按最大值展示。
-        long capacity = count(poolAlloc);
-        // 先合并重叠的保留区间，避免同一地址在池内重复计数。
+        // 相邻和重叠的保留段合并一次，所有块共用同一份有序区间。
         List<IpRange> merged = merge(reservations);
-        // 保留段可能跨越地址池边界，只统计与当前池可分配范围重叠的部分。
-        long reservedPool = overlapCount(poolAlloc, merged);
-
-        long allocated = 0;
+        // 先按整个池计算保留范围，包含尚未创建的块。跨池的区间只计入本池部分。
+        BigInteger reserved = overlapCount(poolAlloc, merged);
+        BigInteger allocated = BigInteger.ZERO;
         int blockCount = 0;
         for (BlockInfo b : allBlocks) {
             if (b.deleted()) {
@@ -147,28 +149,44 @@ public class CalicoIpamOperations {
             }
             IpRange blockAlloc = allocatableRangeOfCidr(b.cidr());
             if (!contains(poolAlloc, blockAlloc)) {
-                continue; // 块不属于本池（Calico 禁池重叠 → 无歧义）
+                continue;
             }
-            long totalIps = count(blockAlloc);
-            long freeInBlock = countUnallocated(b.unallocated(), blockAlloc);
-            allocated += (totalIps - freeInBlock);
+            // 分配结果优先于后加的保留段，不能因 IP 被保留而减少删除守卫看到的占用数。
+            BlockUsage usage = blockUsage(blockAlloc, b.unallocated(), merged);
+            allocated = allocated.add(usage.allocated());
             blockCount++;
+            if (merged.isEmpty() || usage.allocated().signum() == 0) {
+                continue;
+            }
+            // 只有已物化块可能发生重叠。用实际未分配的保留数替换该块的保留段覆盖数。
+            BigInteger covered = overlapCount(blockAlloc, merged);
+            reserved = reserved.subtract(covered).add(BigInteger.valueOf(usage.reserved()));
         }
-        long free = Math.max(0, capacity - allocated - reservedPool);
 
+        // IPv6 容量与保留数都可能超出 long，先算差值再分别封顶，避免小的剩余量被抹掉。
+        BigInteger capacity = poolAlloc.size();
+        BigInteger free = capacity.subtract(allocated).subtract(reserved);
         PoolIpamSummaryDTO s = new PoolIpamSummaryDTO();
         s.setPoolName(poolName);
         s.setCidr(poolCidr);
         s.setBlockSize(blockSize);
-        s.setCapacity(capacity);
-        s.setAllocated(allocated);
-        s.setFree(free);
-        s.setReserved(reservedPool);
+        s.setCapacity(saturate(capacity));
+        s.setAllocated(saturate(allocated));
+        s.setFree(saturate(free.max(BigInteger.ZERO)));
+        s.setReserved(saturate(reserved));
         s.setBlockCount(blockCount);
         return s;
     }
 
-    /** 已物化块表（三态划分 free+reserved+allocated=totalIps；可选按池 / 关键字过滤）。 */
+    /**
+     * 按地址块统计用量，已分配、保留和空闲三类地址互斥。
+     *
+     * @param allBlocks 集群中已物化的地址块
+     * @param poolCidr 可选的地址池网段
+     * @param search 可选的节点名称或块 CIDR 关键字
+     * @param reservations 集群中的保留区间
+     * @return 符合条件且未删除的地址块，保持输入顺序
+     */
     public List<IpamBlockStatDTO> blockStats(List<BlockInfo> allBlocks, String poolCidr, String search,
                                              List<IpRange> reservations) {
         IpRange poolAlloc = hasText(poolCidr) ? allocatableRangeOfCidr(poolCidr) : null;
@@ -185,48 +203,55 @@ public class CalicoIpamOperations {
             if (poolAlloc != null && !contains(poolAlloc, blockAlloc)) {
                 continue;
             }
-            long totalIps = count(blockAlloc);
-            long free = 0;
-            long reserved = 0;
-            Set<BigInteger> unallocSet = b.unallocated();
-            if (count(blockAlloc) <= MAX_BLOCK_ENUM) {
-                // 逐 IP 三态划分（块小，有界）：free / reserved（空闲且被保留）/ allocated
-                for (BigInteger ip = blockAlloc.start(); ip.compareTo(blockAlloc.end()) <= 0; ip = ip.add(ONE)) {
-                    if (unallocSet.contains(ip)) {
-                        if (inRange(ip, merged)) {
-                            reserved++;
-                        } else {
-                            free++;
-                        }
-                    } else {
-                        // allocated（下面统一算）
-                    }
-                }
-            } else {
-                // 防御：异常大块不逐 IP，退化为计数（reserved 走区间算术近似）
-                free = countUnallocated(b.unallocated(), blockAlloc);
-                reserved = overlapCount(blockAlloc, merged);
-            }
-            long allocated = totalIps - free - reserved;
-
             IpamBlockStatDTO stat = new IpamBlockStatDTO();
             stat.setCidr(b.cidr());
             stat.setNode(b.node());
-            stat.setTotalIps(totalIps);
-            stat.setAllocated(allocated);
-            stat.setFree(free);
-            stat.setReserved(reserved);
+            stat.setTotalIps(count(blockAlloc));
+            // 与池汇总共用同一分类规则，块再大也只检查实际返回的未分配地址。
+            BlockUsage usage = blockUsage(blockAlloc, b.unallocated(), merged);
+            stat.setAllocated(saturate(usage.allocated()));
+            stat.setFree(usage.free());
+            stat.setReserved(usage.reserved());
 
-            if (kw != null) {
-                boolean hit = b.cidr().toLowerCase().contains(kw)
-                        || (b.node() != null && b.node().toLowerCase().contains(kw));
-                if (!hit) {
-                    continue;
-                }
+            if (kw != null && !b.cidr().toLowerCase().contains(kw)
+                    && (b.node() == null || !b.node().toLowerCase().contains(kw))) {
+                continue;
             }
             out.add(stat);
         }
         return out;
+    }
+
+    /**
+     * 块内三类地址的互斥计数。
+     *
+     * @param allocated 已分配数量，包括后续落入保留段的在用地址
+     * @param free 可自由分配的地址数
+     * @param reserved 未分配且在保留段内的地址数
+     */
+    private record BlockUsage(BigInteger allocated, long free, long reserved) {}
+
+    /** 只把块内的未分配地址分为空闲或保留，忽略越界偏移。 */
+    private static BlockUsage blockUsage(IpRange block, Set<BigInteger> unallocated, List<IpRange> merged) {
+        if (unallocated == null || unallocated.isEmpty()) {
+            // 沿用池汇总的保守判定，没有已知空位时不能由保留段推断出可用地址。
+            return new BlockUsage(block.size(), 0, 0);
+        }
+        long free = 0;
+        long reserved = 0;
+        for (BigInteger ip : unallocated) {
+            if (ip.compareTo(block.start()) < 0 || ip.compareTo(block.end()) > 0) {
+                continue;
+            }
+            if (inRange(ip, merged)) {
+                reserved++;
+            } else {
+                free++;
+            }
+        }
+        // 只从块容量扣除未分配地址，保留段覆盖的已分配地址仍由原使用者占用。
+        BigInteger allocated = block.size().subtract(BigInteger.valueOf(free + reserved));
+        return new BlockUsage(allocated, free, reserved);
     }
 
     /** 点查：范围内无任何已分配 IP 且无任何保留 IP → true。O(重叠块 × blockSize)。 */
@@ -236,7 +261,7 @@ public class CalicoIpamOperations {
             throw new CloudPlatformException(EnumResponseType.ERROR, "无法解析 IP/CIDR：" + cidrOrIp);
         }
         List<IpRange> merged = merge(reservations);
-        if (overlapCount(q, merged) > 0) {
+        if (overlapCount(q, merged).signum() > 0) {
             return false; // 范围内有保留 IP
         }
         for (BlockInfo b : allBlocks) {
@@ -400,32 +425,34 @@ public class CalicoIpamOperations {
         } catch (Exception e) {
             return null;
         }
-        Set<BigInteger> free = new HashSet<>();
-        Object unallocObj = spec.get("unallocated");
-        if (unallocObj instanceof List<?> list) {
-            // 权威来源：空闲偏移整数列表（全满块时为空 → free 空集）
-            for (Object o : list) {
-                if (o instanceof Number n) {
-                    long off = n.longValue();
-                    if (off >= 0) {
-                        free.add(base.add(BigInteger.valueOf(off)));
-                    }
-                }
-            }
-        } else if (spec.get("allocations") instanceof List<?> allocs) {
-            // 兜底：位图（index=偏移，null=空闲）
-            for (int i = 0; i < allocs.size(); i++) {
-                if (allocs.get(i) == null) {
-                    free.add(base.add(BigInteger.valueOf(i)));
-                }
-            }
-        }
+        // 显式空闲列表即使为空也具有优先级，只有列表不可用时才读取分配位图。
+        Set<BigInteger> free = freeAddresses(spec, base);
         String node = null;
         if (spec.get("affinity") instanceof String aff && aff.startsWith("host:")) {
             node = aff.substring("host:".length());
         }
         boolean deleted = Boolean.TRUE.equals(spec.get("deleted"));
         return new BlockInfo(cidr, free, node, deleted);
+    }
+
+    /** 将块内偏移换算为绝对 IP，位图中的空项表示尚未分配。 */
+    private static Set<BigInteger> freeAddresses(Map<String, Object> spec, BigInteger base) {
+        Set<BigInteger> free = new HashSet<>();
+        if (spec.get("unallocated") instanceof List<?> offsets) {
+            offsets.stream().filter(Number.class::isInstance).map(Number.class::cast)
+                    .mapToLong(Number::longValue).filter(offset -> offset >= 0)
+                    .forEachOrdered(offset -> free.add(base.add(BigInteger.valueOf(offset))));
+            return free;
+        }
+        if (!(spec.get("allocations") instanceof List<?> allocs)) {
+            return free;
+        }
+        for (int i = 0; i < allocs.size(); i++) {
+            if (allocs.get(i) == null) {
+                free.add(base.add(BigInteger.valueOf(i)));
+            }
+        }
+        return free;
     }
 
     /** 解析单个 IPReservation → 保留区间列表（spec.reservedCIDRs 每个 CIDR 展开成满块闭区间）。 */
@@ -437,12 +464,13 @@ public class CalicoIpamOperations {
         }
         List<IpRange> out = new ArrayList<>(list.size());
         for (Object o : list) {
-            if (o instanceof String cidr && hasText(cidr)) {
-                try {
-                    out.add(allocatableRangeOfCidr(cidr));
-                } catch (Exception e) {
-                    log.warn("解析 IPReservation reservedCIDR 失败，异常类型={}", e.getClass().getSimpleName());
-                }
+            if (!(o instanceof String cidr) || !hasText(cidr)) {
+                continue;
+            }
+            try {
+                out.add(allocatableRangeOfCidr(cidr));
+            } catch (Exception e) {
+                log.warn("解析 IPReservation reservedCIDR 失败，异常类型={}", e.getClass().getSimpleName());
             }
         }
         return out;
@@ -465,7 +493,7 @@ public class CalicoIpamOperations {
      * 已解析块视图：cidr + 空闲集（绝对 IP，由 unallocated 偏移折算）+ 归属节点 + 软删标记。
      *
      * @param cidr 地址块的 CIDR
-     * @param unallocated 空闲地址集合，已将块内偏移转换为绝对 IP
+     * @param unallocated 未分配地址集合，已将块内偏移转换为绝对 IP，可能包含保留地址
      * @param node 地址块归属节点
      * @param deleted 是否已软删除
      */
@@ -477,7 +505,12 @@ public class CalicoIpamOperations {
      * @param start 范围起始地址
      * @param end 范围结束地址
      */
-    public record IpRange(BigInteger start, BigInteger end) {}
+    public record IpRange(BigInteger start, BigInteger end) {
+        /** 首尾地址均可用，保留精确值以便在 IPv6 大池中做区间加减。 */
+        private BigInteger size() {
+            return end.subtract(start).add(ONE);
+        }
+    }
 
     /**
      * allocated IP 反查到的 Pod 引用。
@@ -570,12 +603,11 @@ public class CalicoIpamOperations {
         if (r == null || r.start().compareTo(r.end()) > 0) {
             return 0;
         }
-        BigInteger c = r.end().subtract(r.start()).add(ONE);
-        return saturate(c);
+        return saturate(r.size());
     }
 
     private static long saturate(BigInteger v) {
-        if (v.bitLength() >= 63) {
+        if (v.bitLength() > 63) {
             return Long.MAX_VALUE;
         }
         return v.longValue();
@@ -593,26 +625,44 @@ public class CalicoIpamOperations {
         return lo.compareTo(hi) > 0 ? null : new IpRange(lo, hi);
     }
 
-    /** 闭区间与「已合并保留段」的交集地址数（saturating）。 */
-    private static long overlapCount(IpRange r, List<IpRange> mergedRes) {
-        long total = 0;
-        for (IpRange m : mergedRes) {
-            IpRange inter = intersect(r, m);
-            if (inter != null) {
-                total += count(inter);
+    /** 只累加与目标范围相交的保留段。保留段已合并且有序，越过范围终点即可停止。 */
+    private static BigInteger overlapCount(IpRange range, List<IpRange> merged) {
+        BigInteger total = BigInteger.ZERO;
+        // 跳过终点在目标范围之前的区间，避免每个地址块都从第一段重新扫描。
+        int first = firstEndingAtOrAfter(merged, range.start());
+        for (int i = first; i < merged.size(); i++) {
+            IpRange candidate = merged.get(i);
+            if (candidate.start().compareTo(range.end()) > 0) {
+                break;
+            }
+            // 首段和末段可能跨界，只统计交集。
+            IpRange overlap = intersect(range, candidate);
+            if (overlap != null) {
+                total = total.add(overlap.size());
             }
         }
-        return total > Long.MAX_VALUE ? Long.MAX_VALUE : total;
+        return total;
     }
 
-    /** ip 是否落在任一保留段。 */
-    private static boolean inRange(BigInteger ip, List<IpRange> mergedRes) {
-        for (IpRange m : mergedRes) {
-            if (ip.compareTo(m.start()) >= 0 && ip.compareTo(m.end()) <= 0) {
-                return true;
+    /** 终点不小于 IP 的第一段若起点也不大于 IP，该地址就在保留段内。 */
+    private static boolean inRange(BigInteger ip, List<IpRange> merged) {
+        int index = firstEndingAtOrAfter(merged, ip);
+        return index < merged.size() && merged.get(index).start().compareTo(ip) <= 0;
+    }
+
+    /** 合并后的区间互不相交，终点严格递增。找不到候选段时返回列表长度。 */
+    private static int firstEndingAtOrAfter(List<IpRange> merged, BigInteger ip) {
+        int low = 0;
+        int high = merged.size();
+        while (low < high) {
+            int mid = (low + high) >>> 1;
+            if (merged.get(mid).end().compareTo(ip) < 0) {
+                low = mid + 1;
+            } else {
+                high = mid;
             }
         }
-        return false;
+        return low;
     }
 
     /** 空闲集（绝对 IP）中落在区间 r 内的地址数（O(空闲数)，有界）。 */
@@ -642,10 +692,8 @@ public class CalicoIpamOperations {
         for (int i = 1; i < sorted.size(); i++) {
             IpRange r = sorted.get(i);
             if (r.start().compareTo(curEnd.add(ONE)) <= 0) {
-                // 相邻或重叠 → 扩展
-                if (r.end().compareTo(curEnd) > 0) {
-                    curEnd = r.end();
-                }
+                // 相邻或重叠时只扩展右边界，完全被包含的区间不改变结果。
+                curEnd = curEnd.max(r.end());
             } else {
                 out.add(new IpRange(curStart, curEnd));
                 curStart = r.start();

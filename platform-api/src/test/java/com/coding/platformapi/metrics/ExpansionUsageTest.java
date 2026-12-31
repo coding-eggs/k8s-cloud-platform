@@ -114,4 +114,15 @@ class ExpansionUsageTest {
             server.stop(0);
         }
     }
+
+    /** 统计范围包含两端，格式错误、非有限值和范围外的样本不影响后续有效观测。 */
+    @Test
+    void malformedAndOutOfWindowPointsDoNotEndAggregation() {
+        ExpansionUsage.Resource cpu = ExpansionUsage.aggregate(1, 2, 1, List.of(
+                row("cpu", "api", null, null, "0", "8", "1", "4", "bad", "1", "2", "NaN", "2", "6", "3", "9")))
+                .cpu();
+        assertEquals(2, cpu.samples());
+        assertEquals(5.0, cpu.mean());
+        assertEquals(6.0, cpu.peak());
+    }
 }

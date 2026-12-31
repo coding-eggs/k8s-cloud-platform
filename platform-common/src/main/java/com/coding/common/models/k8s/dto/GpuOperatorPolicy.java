@@ -115,16 +115,18 @@ public final class GpuOperatorPolicy {
             if (conflicting(node.getDriver()) || conflicting(node.getToolkit())) {
                 return "GPU 节点 " + node.getName() + " 同时存在宿主机与 Operator 维护证据，请先核对节点归属";
             }
-            if (!"linux".equalsIgnoreCase(node.getOs()) || node.getRuntime()==null
-                    || !node.getRuntime().matches("(containerd|cri-o|crio)://.+")) {
-                String runtime = Objects.toString(node.getRuntime(), "未知");
-                if (runtime.startsWith("docker://")) {
-                    return "GPU 节点 " + node.getName()
-                            + " 使用 Docker，未列入当前 Operator 运行时验证矩阵。请先迁移到适配的 containerd 或 CRI-O，或复用外部 GPU 能力";
-                }
-                return "GPU 节点 " + node.getName() + " 运行时为 " + runtime
-                        + "，请核对 Linux、containerd 或 CRI-O 基线后重新探测";
+            // 通过 Linux 运行时基线的节点继续检查下一台，其他节点保留各自提示。
+            if ("linux".equalsIgnoreCase(node.getOs()) && node.getRuntime() != null
+                    && node.getRuntime().matches("(containerd|cri-o|crio)://.+")) {
+                continue;
             }
+            String runtime = Objects.toString(node.getRuntime(), "未知");
+            if (runtime.startsWith("docker://")) {
+                return "GPU 节点 " + node.getName()
+                        + " 使用 Docker，未列入当前 Operator 运行时验证矩阵。请先迁移到适配的 containerd 或 CRI-O，或复用外部 GPU 能力";
+            }
+            return "GPU 节点 " + node.getName() + " 运行时为 " + runtime
+                    + "，请核对 Linux、containerd 或 CRI-O 基线后重新探测";
         }
         return null;
     }

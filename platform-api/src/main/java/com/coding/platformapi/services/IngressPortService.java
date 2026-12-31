@@ -200,22 +200,13 @@ public class IngressPortService {
         }
         Set<Integer> tried = new HashSet<>();
         for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-            Integer candidate = null;
-            for (int p = pool.from(); p <= pool.to(); p++) {
-                if (!declared.contains(p) || tried.contains(p)) {
-                    continue;
-                }
-                PlatformIngressPort r = byPort.get(p);
-                if (r == null || reusable(r, cutoff)) {
-                    candidate = p;
-                    break;
-                }
+            // 每轮从最低端口开始找，只尝试网关已声明且本轮分配尚未尝试的端口。
+            Integer candidate = nextCandidate(pool, declared, tried, byPort, cutoff);
+            if (candidate == null && attempt == 0) {
+                throw new CloudPlatformException(EnumResponseType.ERROR,
+                        "端口池已用完（" + pool.from() + "-" + pool.to() + "），请在 Istio 组件编辑里扩大应用端口池");
             }
             if (candidate == null) {
-                if (attempt == 0) {
-                    throw new CloudPlatformException(EnumResponseType.ERROR,
-                            "端口池已用完（" + pool.from() + "-" + pool.to() + "），请在 Istio 组件编辑里扩大应用端口池");
-                }
                 break;
             }
             tried.add(candidate);
@@ -230,26 +221,47 @@ public class IngressPortService {
             rec.setProtocol(protocol);
             rec.setCreatedAt(now);
             rec.setUpdatedAt(now);
-            try {
-                if (existing == null) {
-                    mapper.insert(rec);
-                    return new Claim(rec, true);
-                }
-                rec.setId(existing.getId());
-                rec.setCooldownCutoff(Date.from(cutoff));
-                if (mapper.reactivate(rec) > 0) {
-                    return new Claim(rec, true);
-                }
-            } catch (DuplicateKeyException e) {
-                // 两种撞法：同一服务的并发请求先分到了（(app_id, service_key) ACTIVE 唯一）→ 用它的；
-                // 别的服务抢了这个端口（(cluster_id, port) 唯一）→ 换下一个
-                Claim winner = existingClaim(clusterId, namespace, appId, serviceKey);
-                if (winner != null) {
-                    return winner;
-                }
+            // 同服务并发分配时沿用已经成功的记录，端口被其他服务占用时继续下一轮。
+            Claim claimed = tryClaim(rec, existing, cutoff);
+            if (claimed != null) {
+                return claimed;
             }
         }
         throw new CloudPlatformException(EnumResponseType.ERROR, "端口分配冲突，请稍后重试");
+    }
+
+    /** 保留端口池顺序和本次分配开始时计算的冷却截止时间。 */
+    private static Integer nextCandidate(PortRange pool, Set<Integer> declared, Set<Integer> tried,
+                                         Map<Integer, PlatformIngressPort> byPort, Instant cutoff) {
+        for (int p = pool.from(); p <= pool.to(); p++) {
+            if (!declared.contains(p) || tried.contains(p)) {
+                continue;
+            }
+            PlatformIngressPort port = byPort.get(p);
+            if (port == null || reusable(port, cutoff)) {
+                return p;
+            }
+        }
+        return null;
+    }
+
+    /** 新增与冷却后重新启用共用原事务。仅唯一键冲突触发同服务回查，其他异常继续抛出。 */
+    private Claim tryClaim(PlatformIngressPort rec, PlatformIngressPort existing, Instant cutoff) {
+        String clusterId = rec.getClusterId();
+        String namespace = rec.getNamespace();
+        String appId = rec.getAppId();
+        String serviceKey = rec.getServiceKey();
+        try {
+            if (existing == null) {
+                mapper.insert(rec);
+                return new Claim(rec, true);
+            }
+            rec.setId(existing.getId());
+            rec.setCooldownCutoff(Date.from(cutoff));
+            return mapper.reactivate(rec) > 0 ? new Claim(rec, true) : null;
+        } catch (DuplicateKeyException e) {
+            return existingClaim(clusterId, namespace, appId, serviceKey);
+        }
     }
 
     /**
@@ -303,6 +315,7 @@ public class IngressPortService {
      * 释放已登记的入口端口。
      *
      * @param appId 应用标识
+     * @param serviceKey 应用内的服务键，与应用标识一起定位要释放的入口端口
      */
     public void release(String appId, String serviceKey) {
         mapper.releaseService(appId, serviceKey, Date.from(clock.instant()));

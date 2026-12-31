@@ -126,31 +126,37 @@ final class GpuNodeEvidence {
                 continue;
             }
             for (ContainerStatus status : pod.getStatus().getContainerStatuses()) {
-                if (!Boolean.TRUE.equals(status.getReady()) || status.getImage() == null) {
-                    continue;
-                }
-                Matcher tag = PLUGIN_TAG.matcher(status.getImage());
-                if (!tag.find()) {
-                    // containerd can report only repo@digest for a tag@digest reference.
-                    int at = status.getImage().lastIndexOf("@sha256:");
-                    if (at < 0) {
-                        continue;
-                    }
-                    String digest = status.getImage().substring(at);
-                    String pinned = pod.getSpec().getContainers().stream()
-                            .filter(c -> status.getName() != null && status.getName().equals(c.getName()))
-                            .map(Container::getImage).filter(image -> image != null && image.endsWith(digest))
-                            .findFirst().orElse("");
-                    tag = PLUGIN_TAG.matcher(pinned);
-                    if (!tag.find()) {
-                        continue;
-                    }
-                }
-                Plugin observed = new Plugin(tag.group(1), status.getImageID());
-                result.merge(pod.getSpec().getNodeName(), observed, (a, b) -> a.equals(b) ? a : new Plugin(null, null));
+                // 仅采信已就绪的驱动容器，版本或镜像标识冲突时将节点标记为未知。
+                recordPlugin(pod, status, result);
             }
         }
         return result;
+    }
+
+    /** 运行时只返回镜像摘要时，必须匹配同名容器及同一摘要才能从声明中读取版本。 */
+    private static void recordPlugin(Pod pod, ContainerStatus status, Map<String, Plugin> result) {
+        if (!Boolean.TRUE.equals(status.getReady()) || status.getImage() == null) {
+            return;
+        }
+        Matcher tag = PLUGIN_TAG.matcher(status.getImage());
+        if (!tag.find()) {
+            // 以运行中的摘要核对 Pod 声明，避免套用升级后的其他版本。
+            int at = status.getImage().lastIndexOf("@sha256:");
+            if (at < 0) {
+                return;
+            }
+            String digest = status.getImage().substring(at);
+            String pinned = pod.getSpec().getContainers().stream()
+                    .filter(c -> status.getName() != null && status.getName().equals(c.getName()))
+                    .map(Container::getImage).filter(image -> image != null && image.endsWith(digest))
+                    .findFirst().orElse("");
+            tag = PLUGIN_TAG.matcher(pinned);
+            if (!tag.find()) {
+                return;
+            }
+        }
+        Plugin observed = new Plugin(tag.group(1), status.getImageID());
+        result.merge(pod.getSpec().getNodeName(), observed, (a, b) -> a.equals(b) ? a : new Plugin(null, null));
     }
 
     private static boolean positive(Long count) {

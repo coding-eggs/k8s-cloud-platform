@@ -46,9 +46,11 @@ public class OutboundProxy {
     private final Set<String> targets;
 
     /**
-     * @param targetsCsv 逗号分隔的**目标**白名单（哪些 host 走这个代理）。
-     *                   ⚠️ 名字刻意与 {@code server} 拉开：{@code host} / {@code hosts}
-     *                   只差一个字母，一个指代理服务器、一个指要走它的目标，最容易看反。
+     * 配置仅对指定目标生效的出站代理。
+     *
+     * @param server 出站代理服务器的主机名或地址，留空时不启用代理
+     * @param port 代理服务器端口，非正数时不启用代理
+     * @param targetsCsv 需要通过代理访问的目标主机列表，以逗号分隔
      */
     public OutboundProxy(@Value("${platform.outbound.proxy.server:}") String server,
                          @Value("${platform.outbound.proxy.port:0}") int port,

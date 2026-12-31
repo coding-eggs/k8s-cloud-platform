@@ -90,12 +90,19 @@ public class K8sPipelineClient {
     }
 
     /**
-     * 同上，额外带上**本次运行钉住的 commit**（画布节点 id → 完整 sha）。
+     * 按画布创建运行，可将 Git 节点固定到指定提交。
      *
-     * <p>它是「先看后跑」的执行契约：k8s-server 会把每个 pin 交给对应 git 节点，节点克隆后
-     * 核对 HEAD，不一致就取该 sha 并 checkout，取不到就失败 —— 不会悄悄换成仓库当前的 tip。
+     * <p>调用前须先保存运行记录。执行面核对固定的提交，无法取得指定版本时本次构建失败。
      *
-     * @param sourcePins null / 空 = 不钉住（老客户端与预览路径的行为）
+     * @param clusterId 运行所在的集群标识
+     * @param tenantId 流水线所属租户标识
+     * @param namespace 创建 PipelineRun 的命名空间
+     * @param runName 平台预先分配并落库的运行名称
+     * @param canvasJson 供执行面渲染本次运行的画布 JSON
+     * @param connections 本次运行引用的连接信息
+     * @param workspacePvc 工作区绑定的 PVC 名称
+     * @param reuseWorkspace 是否沿用已有工作区，重试时不能以新建空卷替代原卷
+     * @param sourcePins 画布节点标识到完整提交 SHA 的映射，为空时不指定提交
      */
     public PipelineRunDTO createRun(String clusterId, String tenantId, String namespace,
                                    String runName, String canvasJson,
@@ -291,19 +298,18 @@ public class K8sPipelineClient {
     }
 
     /**
-     * 读一个 Pod 里某个容器的日志，**整体读进内存并截到 cap**。
+     * 流式读取指定容器的日志，按字节上限保留内容。
      *
-     * <p>走的是**既有的** Pod 日志通道（spec §4.4：不用新写日志通道）。它本身是流式的，
-     * 这里用一个**会丢弃超出部分**的输出流接住 —— 抓归档日志时不需要把 100 MB 都读进来，
-     * 但也不必为此给 k8s-server 加参数。
+     * <p>保留执行面返回的时间戳前缀，供调用方提取增量游标后再展示日志。
      *
-     * <p>⚠️ 对端**恒带 k8s 时间戳前缀**（{@code usingTimestamps()}，每行 {@code <RFC3339Nano>\t}）——
-     * 那是增量游标的依据，所以内容里**带着它**回来，剥前缀是调用方的事
-     * （{@code PipelineRunService} 剥掉之后才给人看）。
-     *
-     * @param sinceTime 只看这个时刻之后的新行（增量轮询的游标）；为空 = 从头全量
-     * @return 日志内容 + **是否被截断**；对端不可达或容器不存在时是空内容
-     *         （归档要「抓到多少存多少」，不整条丢）
+     * @param clusterId Pod 所在的集群标识
+     * @param tenantId 用于校验命名空间访问范围的租户标识
+     * @param namespace Pod 所在的命名空间
+     * @param podName 运行任务的 Pod 名称
+     * @param container 要读取的容器名称，留空时不指定容器
+     * @param cap 最多保留的原始日志字节数，超过部分丢弃
+     * @param sinceTime 增量轮询的起始时间，留空时不限定起点
+     * @return 已接收的日志内容、是否超过上限及接收字节数，读取中断时保留已收到的部分
      */
     public CappedLog podLog(String clusterId, String tenantId, String namespace,
                             String podName, String container, int cap, String sinceTime) {

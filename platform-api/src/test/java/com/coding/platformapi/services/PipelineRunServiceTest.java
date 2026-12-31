@@ -1006,4 +1006,61 @@ class PipelineRunServiceTest {
         verify(runMapper).insert(row.capture());
         assertThat(row.getValue().getMaskedNodesJson()).isNull();
     }
+
+    /** 同一批所有容器使用入参游标去重，较晚读取的容器仍可补回较早产生的新行。 */
+    @Test
+    void everyContainerUsesTheOriginalFloorAndOnlyNonemptyStepsHaveHeaders() {
+        String floor = "2026-10-16T07:16:00.4Z";
+        when(runMapper.selectByRunName("r1")).thenReturn(running("r1"));
+        when(k8s.steps("c1", "t1", "ns1", "r1")).thenReturn(List.of(
+                new PipelineStepRefDTO("pending", "PENDING", " ", List.of("init"), null),
+                new PipelineStepRefDTO("compile", "RUNNING", "build-pod", List.of("one", "two"), null),
+                new PipelineStepRefDTO("end", "RUNNING", "end-pod", List.of("three"), null)));
+        when(k8s.podLog("c1", "t1", "ns1", "build-pod", "one", 1024, floor))
+                .thenReturn(cap("2026-10-16T07:16:00.90Z first\n\n"));
+        when(k8s.podLog("c1", "t1", "ns1", "build-pod", "two", 1024, floor))
+                .thenReturn(cap("2026-10-16T07:16:00.400Z old\nplain\n2026-10-16T07:16:00.5Z\tsecond\n"));
+        when(k8s.podLog("c1", "t1", "ns1", "end-pod", "three", 1024, floor))
+                .thenReturn(cap(floor + " old\n"));
+
+        PipelineRunLogDTO result = svc.logs("r1", null, ctx, 1024, floor);
+
+        assertThat(result.text()).isEqualTo("===== compile =====\nfirst\nplain\nsecond\n");
+        assertThat(result.cursor()).isEqualTo("2026-10-16T07:16:00.90Z");
+        assertThat(result.live()).isTrue();
+        InOrder order = inOrder(k8s);
+        order.verify(k8s).podLog("c1", "t1", "ns1", "build-pod", "one", 1024, floor);
+        order.verify(k8s).podLog("c1", "t1", "ns1", "build-pod", "two", 1024, floor);
+        order.verify(k8s).podLog("c1", "t1", "ns1", "end-pod", "three", 1024, floor);
+    }
+
+    /** 只返回边界行也说明集群提供了时间戳，不应清空游标重取全量。 */
+    @Test
+    void boundaryOnlyBatchKeepsTheCursorWithoutRefetching() {
+        aRunningNodeWithOneContainer();
+        String floor = "2026-10-16T07:16:00Z";
+        when(k8s.podLog("c1", "t1", "ns1", "build-pod", "step-build", 1024, floor))
+                .thenReturn(cap(floor + " old\n"));
+
+        PipelineRunLogDTO result = svc.logs("r1", "build", ctx, 1024, floor);
+
+        assertThat(result.text()).isEmpty();
+        assertThat(result.cursor()).isEqualTo(floor);
+        assertThat(result.live()).isTrue();
+        verify(k8s, never()).podLog("c1", "t1", "ns1", "build-pod", "step-build", 1024, null);
+    }
+
+    /** 空步骤仍回填复用节点。复用成功覆盖原步骤状态，保留首次出现的顺序。 */
+    @Test
+    void reusedNodesOverrideFailedStepsAndSurviveBlankSteps() {
+        PlatformPipelineRun row = new PlatformPipelineRun();
+        row.setRunName("run");
+        row.setReusedNodesJson("[\"build\",\"test\"]");
+        row.setStepsJson("run-build=FAILED,bad, =,run-fetch=RUNNING,empty=");
+        Map<String, String> statuses = PipelineRunService.effectiveStatus(row);
+        assertThat(statuses.keySet()).containsExactly("build", "fetch", "test");
+        assertThat(statuses).containsEntry("build", "SUCCEEDED").containsEntry("fetch", "RUNNING");
+        row.setStepsJson(" ");
+        assertThat(PipelineRunService.effectiveStatus(row)).containsOnlyKeys("build", "test");
+    }
 }

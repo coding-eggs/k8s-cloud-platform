@@ -79,7 +79,8 @@ public class PermissionClosureService implements JwtPermissionResolver {
     /**
      * 查询授权范围内的权限。
      *
-     * @param tenantId 租户标识
+     * @param username 用于查询用户及其授权关系的登录名
+     * @param tenantId 租户范围的标识，传 {@code null} 表示平台范围
      */
     public List<String> permissions(String username, @Nullable String tenantId) {
         AuthorizationView current = view(username, tenantId);

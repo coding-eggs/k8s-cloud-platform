@@ -1,8 +1,10 @@
 package com.coding.k8score.operations.core;
 
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.k8s.dto.NodeDrainPreviewDTO;
 import com.coding.common.models.k8s.dto.NodeDrainPreviewDTO.PodImpact;
 import com.coding.common.models.k8s.dto.NodeDrainPreviewDTO.Workload;
+import com.coding.k8score.util.KubernetesRejection;
 import io.fabric8.kubernetes.api.model.HasMetadata;
 import io.fabric8.kubernetes.api.model.LabelSelector;
 import io.fabric8.kubernetes.api.model.OwnerReference;
@@ -14,9 +16,11 @@ import io.fabric8.kubernetes.api.model.policy.v1.PodDisruptionBudget;
 import io.fabric8.kubernetes.api.model.policy.v1.PodDisruptionBudgetStatus;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
+import lombok.extern.slf4j.Slf4j;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -24,7 +28,9 @@ import java.util.Map;
 import java.util.Objects;
 
 /** 一次只读预览内缓存控制器和预算，避免跨请求复用集群状态。 */
+@Slf4j
 final class DrainImpact {
+    private static final String OWNER_REPLACED = "控制器已删除或重建";
     private final KubernetesClient client;
     private final Map<String, Owner> owners = new HashMap<>();
     private final Map<String, Budgets> budgets = new HashMap<>();
@@ -54,7 +60,7 @@ final class DrainImpact {
     }
 
     /** 按工作负载汇总待驱逐的 Pod 及预算限制。 */
-    NodeDrainPreviewDTO preview(List<Pod> pods, boolean allowEmptyDir, boolean force) {
+    NodeDrainPreviewDTO preview(List<Pod> pods, EnumSet<DrainOption> options) {
         String observed = Instant.now().toString();
         LinkedHashMap<GroupKey, Group> groups = new LinkedHashMap<GroupKey, Group>();
         for (Pod pod : pods) {
@@ -62,13 +68,13 @@ final class DrainImpact {
             // 从 Pod 的控制器引用追溯工作负载，Deployment 下的不同副本集按上层对象汇总。
             Owner owner = owner(ns, controller(pod));
             Group group = groups.computeIfAbsent(new GroupKey(ns, owner), key -> new Group());
-            String skip = skipReason(pod, allowEmptyDir);
+            String skip = skipReason(pod, options);
             // 跳过的 Pod 不参与预算计算，其余 Pod 复用各自命名空间的预算查询结果。
             BudgetAssessment budget = skip == null ? budgets.computeIfAbsent(ns, this::loadBudgets).evaluate(pod)
                     : new BudgetAssessment("跳过", "SKIP");
             String action = budget.action();
             // 强制模式仅将预算阻断改为强制删除，原有跳过条件仍然生效。
-            if ("PDB_BLOCK".equals(action) && force) {
+            if ("PDB_BLOCK".equals(action) && options.contains(DrainOption.FORCE_ON_PDB)) {
                 action = "FORCE_DELETE";
             }
             group.pods.add(new PodImpact(pod.getMetadata().getName(), emptyDir(pod), skip, budget.description(), action));
@@ -119,15 +125,27 @@ final class DrainImpact {
                 default -> new Owner(name, null, "此控制器不提供工作负载就绪副本统计");
             };
         } catch (KubernetesClientException | IllegalStateException ex) {
-            resolved = new Owner(name, null, "控制器读取失败：" + ex.getMessage());
+            // 控制器已更换或不可读时副本数保持未知，避免误判为零副本。
+            log.warn("驱逐预检未能确认控制器状态", FailureDiagnostics.diagnostic(ex));
+            resolved = new Owner(name, null, ownerFailure(ex));
         }
         owners.put(key, resolved);
         return resolved;
     }
 
+    private static String ownerFailure(RuntimeException failure) {
+        if (failure instanceof KubernetesClientException rejection) {
+            if (rejection.getCode() == 403) {
+                return "控制器读取被拒绝（HTTP 403），请检查访问权限";
+            }
+            return "控制器读取失败，" + KubernetesRejection.from(rejection).message();
+        }
+        return OWNER_REPLACED.equals(failure.getMessage()) ? OWNER_REPLACED : "无法读取控制器，就绪副本数未知";
+    }
+
     private static void verifyIdentity(HasMetadata owner, OwnerReference ref) {
         if (owner == null || !Objects.equals(owner.getMetadata().getUid(), ref.getUid())) {
-            throw new IllegalStateException("控制器已删除或重建");
+            throw new IllegalStateException(OWNER_REPLACED);
         }
     }
 
@@ -136,7 +154,7 @@ final class DrainImpact {
                 .filter(ref -> Boolean.TRUE.equals(ref.getController())).findFirst().orElse(null);
     }
 
-    static String skipReason(Pod pod, boolean allowEmptyDir) {
+    static String skipReason(Pod pod, EnumSet<DrainOption> options) {
         if (pod.getMetadata().getAnnotations().containsKey("kubernetes.io/config.mirror")
                 || pod.getMetadata().getAnnotations().containsKey("kubernetes.io/mirror")) {
             return "镜像 Pod";
@@ -147,7 +165,7 @@ final class DrainImpact {
         if ("DaemonSet".equals(controller(pod).getKind())) {
             return "DaemonSet";
         }
-        if (!allowEmptyDir && emptyDir(pod)) {
+        if (!options.contains(DrainOption.ALLOW_EMPTY_DIR) && emptyDir(pod)) {
             return "含 emptyDir 临时数据";
         }
         return null;

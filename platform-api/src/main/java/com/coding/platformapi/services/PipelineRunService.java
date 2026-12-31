@@ -129,9 +129,10 @@ public class PipelineRunService {
     /**
      * 触发一次运行。
      *
-     * @param pipeline       已经载入并校验过归属的流水线定义
-     * @param user           触发人（审计与运行历史都用它）
-     * @param maskedNodeIds  本次要屏蔽的节点（**连同全部下游**）；空 = 全跑
+     * @param pipeline 已经载入并校验过归属的流水线定义
+     * @param user 运行记录中的触发人
+     * @param ctx 本次运行使用的租户、集群及命名空间
+     * @param maskedNodeIds 要屏蔽的节点标识，连同其下游一起排除，为空时保留全部节点
      * @return 集群里的 PipelineRun 名（= 归档幂等键）
      */
     public String run(PipelineDTO pipeline, String user, PipelineRunContext ctx,
@@ -140,11 +141,13 @@ public class PipelineRunService {
     }
 
     /**
-     * 触发一次运行，并**钉住**预览到的提交（「先看后跑」的执行契约）。
+     * 触发运行，可将预览确认的 Git 提交固定到对应节点。
      *
-     * @param pinnedShas 画布节点 id → 完整 commit sha（来自 /run/preview 的结果）。
-     *                   非空时这些节点按该 sha 构建，取不到就失败 —— 不会悄悄换成仓库 tip。
-     *                   被屏蔽的节点不在本次画布里，它的 pin 会被忽略（不是错误）。
+     * @param pipeline 已加载的流水线定义，提供待执行画布
+     * @param user 本次运行的触发人
+     * @param ctx 本次运行使用的租户、集群及命名空间
+     * @param maskedNodeIds 要屏蔽的节点标识，连同其下游一起排除，为空时保留全部节点
+     * @param pinnedShas 节点标识到完整提交 SHA 的映射，已屏蔽节点的记录忽略，无法取得指定提交时构建失败
      * @return 集群里的 PipelineRun 名（= 归档幂等键）
      */
     public String run(PipelineDTO pipeline, String user, PipelineRunContext ctx,
@@ -429,17 +432,17 @@ public class PipelineRunService {
     static Map<String, String> effectiveStatus(PlatformPipelineRun row) {
         Map<String, String> out = new LinkedHashMap<>();
         String steps = row.getStepsJson();
-        if (steps != null && !steps.isBlank()) {
-            for (String part : steps.split(",")) {
-                int at = part.indexOf('=');
-                if (at <= 0) {
-                    continue;
-                }
-                String id = nodeIdOf(part.substring(0, at).trim(), row.getRunName());
-                String st = part.substring(at + 1).trim();
-                if (id != null && !id.isBlank() && !st.isBlank()) {
-                    out.put(id, st);
-                }
+        // 没有本轮步骤时仍需在下方回填复用成功的节点。
+        String[] parts = steps == null || steps.isBlank() ? new String[0] : steps.split(",");
+        for (String part : parts) {
+            int at = part.indexOf('=');
+            if (at <= 0) {
+                continue;
+            }
+            String id = nodeIdOf(part.substring(0, at).trim(), row.getRunName());
+            String st = part.substring(at + 1).trim();
+            if (id != null && !id.isBlank() && !st.isBlank()) {
+                out.put(id, st);
             }
         }
         for (String id : parseIds(row.getReusedNodesJson())) {
@@ -575,24 +578,15 @@ public class PipelineRunService {
     }
 
     /**
-     * 看一次运行的日志。**两种数据源，分界线是「归档了没有」**（spec §4.3）。
+     * 按运行状态读取日志。运行中从集群读取，其他状态查询归档记录。
      *
-     * <ul>
-     *   <li>已归档 → 读库。集群里的对象与 Pod 早就删了，库是唯一存续形式。</li>
-     *   <li>还在跑 → 现抓。走既有的 Pod 日志通道（spec §4.4：不用新写日志通道），
-     *       **不落库也不落缓存** —— 落库只发生在归档那一刻。</li>
-     * </ul>
+     * <p>实时日志去除时间戳前缀后展示，按时间戳生成下一轮游标。增量读取无法取得游标时，重新读取整段供调用方替换。
      *
-     * <p>⭐ 2026-10-16 起「还在跑」那一路支持**增量**：{@code sinceTime} 是上一批的游标，
-     * 带上它就只回新行 —— 页面于是能自己往下滚，而不是让人反复点节点。
-     * 集群侧本来就有这个能力（k8s-server 的 Pod 日志端点 {@code sinceTime} + {@code usingTimestamps}），
-     * 只是这条路以前每次都在全量重抓（上限 {@code maxBytes}）。
-     *
-     * <p>⚠️ 时间戳前缀**在服务端剥掉**，游标也只在这里算 —— 见 {@link PipelineRunLogDTO} 的说明：
-     * 那是实现细节，漏到前端就等于让每个调用方各自重写一遍正则与去重。
-     *
-     * @param nodeName  只看某个节点；为空则把所有节点拼起来（每段前面标节点名）
-     * @param sinceTime 增量游标（上一批的 {@code cursor}）；为空 = 从头全量
+     * @param runName 要读取日志的 PipelineRun 名称
+     * @param nodeName 用于筛选日志的画布节点标识，留空时合并各节点日志
+     * @param ctx 读取实时步骤及容器日志所用的租户、集群和命名空间
+     * @param maxBytes 实时查询中每次读取单个容器日志的字节上限，归档查询不使用此值
+     * @param sinceTime 上一轮实时查询返回的时间游标，留空时从头读取，归档查询忽略此参数
      */
     public PipelineRunLogDTO logs(String runName, String nodeName, PipelineRunContext ctx,
                                   int maxBytes, String sinceTime) {
@@ -696,48 +690,33 @@ public class PipelineRunService {
     private PipelineRunLogDTO liveLogs(String runName, String nodeName, PipelineRunContext ctx,
                                        int maxBytes, Map<String, String> names, String sinceTime) {
         String floor = sinceTime == null ? "" : sinceTime;
+        // 每轮重新读取运行中的步骤，节点筛选在确定是否显示段头之前完成。
         List<PipelineStepRefDTO> steps = k8s.steps(ctx.clusterId(), ctx.tenantId(), ctx.namespace(), runName);
         if (nodeName != null && !nodeName.isBlank()) {
             steps = steps.stream().filter(s -> nodeName.equals(s.nodeName())).toList();
         }
         StringBuilder out = new StringBuilder();
-        boolean sawTimestamp = false;
-        String cursor = floor;
+        // null 表示整批还没有时间戳，只有重复边界行时也要保留原游标。
+        String cursor = null;
         for (PipelineStepRefDTO step : steps) {
             if (step.podName() == null || step.podName().isBlank()) {
-                continue;                                  // 还没起来，没日志可看
+                continue;
             }
             StringBuilder section = new StringBuilder();
             for (String container : step.containers()) {
+                // 所有容器从同一时间读取，避免前一个容器的新日志抬高后一个容器的起点。
                 String raw = k8s.podLog(ctx.clusterId(), ctx.tenantId(), ctx.namespace(),
                         step.podName(), container, maxBytes, floor.isEmpty() ? null : floor).content();
-                for (String line : raw.split("\n", -1)) {
-                    String[] parts = splitLogLine(line);
-                    if (parts[0].isEmpty()) {
-                        // 没有 k8s 前缀。空串是 split 留下的尾巴（内容本来就以换行结尾）→ 丢掉；
-                        // 其余原样给（没法比大小也没法去重，下面会退化成整段模式）
-                        if (!line.isEmpty()) {
-                            section.append(parts[1]).append('\n');
-                        }
-                        continue;
-                    }
-                    sawTimestamp = true;
-                    if (!floor.isEmpty() && normTs(parts[0]).compareTo(normTs(floor)) <= 0) {
-                        continue;                          // 边界重复的那一行
-                    }
-                    section.append(parts[1]).append('\n');
-                    if (cursor.isEmpty() || normTs(parts[0]).compareTo(normTs(cursor)) > 0) {
-                        cursor = parts[0];
-                    }
-                }
+                // 按容器顺序追加新行，只把更新后的最大时间戳用于下一轮请求。
+                cursor = appendContainerLogs(section, raw, floor, cursor);
             }
-            // 段头只在**这一段真有新内容**时才加 —— 否则每轮都会把一排空段头刷一遍
-            if (section.length() > 0) {
+            if (!section.isEmpty()) {
+                // 多节点视图只给本轮有内容的步骤加段头。
                 out.append(header(names, step.nodeName(), steps.size() > 1)).append(section);
             }
         }
-        if (sawTimestamp) {
-            return new PipelineRunLogDTO(out.toString(), cursor.isEmpty() ? floor : cursor, true);
+        if (cursor != null) {
+            return new PipelineRunLogDTO(out.toString(), cursor, true);
         }
         // 集群侧没给时间戳（k8s-server 没重建 / 老版本）→ 增量没法成立。
         // 这时**必须退回整段**，否则调用方按增量追加会把同一份日志一遍遍接上去。
@@ -747,6 +726,35 @@ public class PipelineRunService {
         // 增量请求拿不到时间戳时清空游标重读全量，提示调用方替换已有日志。
         return PipelineRunLogDTO.whole(
                 liveLogs(runName, nodeName, ctx, maxBytes, names, null).text());
+    }
+
+    /** 只用本轮入参去重，返回已见的最大游标。整批都没有时间戳时返回 null。 */
+    private static String appendContainerLogs(StringBuilder section, String raw, String floor, String cursor) {
+        for (String line : raw.split("\n", -1)) {
+            if (line.isEmpty()) {
+                continue;
+            }
+            // 只剥离可识别的时间戳前缀，普通文本原样输出。
+            String[] parts = splitLogLine(line);
+            String timestamp = parts[0];
+            if (timestamp.isEmpty()) {
+                section.append(line).append('\n');
+                continue;
+            }
+            if (cursor == null) {
+                cursor = floor;
+            }
+            // 小数秒精度可能不同，补齐后再排除已返回的边界行。
+            String normalized = normTs(timestamp);
+            if (!floor.isEmpty() && normalized.compareTo(normTs(floor)) <= 0) {
+                continue;
+            }
+            section.append(parts[1]).append('\n');
+            if (cursor.isEmpty() || normalized.compareTo(normTs(cursor)) > 0) {
+                cursor = timestamp;
+            }
+        }
+        return cursor;
     }
 
     /**
@@ -906,6 +914,10 @@ public class PipelineRunService {
      * 预览流水线运行配置。
      *
      * @param pipelineId 流水线标识
+     * @param canvasJson 屏蔽节点和应用构建参数之前的画布 JSON
+     * @param maskedNodeIds 要屏蔽的节点标识，连同其下游一起排除，为空时保留全部节点
+     * @param withDiff 是否额外获取提交信息并计算文件变更清单
+     * @param parameters 预览时应用的构建参数，可为空
      */
     public List<PipelineSourceRefDTO> preview(String pipelineId, String canvasJson,
             List<String> maskedNodeIds, boolean withDiff, PipelineRunParameters parameters) {
@@ -970,10 +982,13 @@ public class PipelineRunService {
     }
 
     /**
-     * 触发前预览里**某个文件**的补丁正文。
+     * 读取触发前预览中指定文件的补丁。两次提交仅用于展示差异，实际运行的固定版本由触发请求决定。
      *
-     * @param sha/baseSha 预览时算出来的那两个提交 —— 它们是**展示用**的，这里只用来取补丁，
-     *                    不参与任何执行决策（真正钉住的是触发请求里的 {@code pinnedShas}）
+     * @param canvasJson 用于定位 Git 节点及其连接的画布 JSON
+     * @param nodeId 待查看变更的 Git 节点标识
+     * @param sha 预览时解析出的目标提交 SHA
+     * @param baseSha 文件差异的基线提交 SHA
+     * @param path 仓库内待查看补丁的文件路径
      */
     public PipelineFilePatchDTO filePatchOfPreview(String canvasJson, String nodeId,
                                                    String sha, String baseSha, String path) {

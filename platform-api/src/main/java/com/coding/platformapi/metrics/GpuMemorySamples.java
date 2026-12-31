@@ -52,24 +52,8 @@ final class GpuMemorySamples {
                 continue;
             }
             for (List<String> point : row.getValues()) {
-                if (point.size() != 2) {
-                    continue;
-                }
-                try {
-                    long millis = new BigDecimal(point.get(0)).movePointRight(3).longValueExact();
-                    long value = new BigDecimal(point.get(1)).longValueExact();
-                    if (value < 0 || value > Integer.MAX_VALUE) {
-                        continue;
-                    }
-                    Sample sample = samples.computeIfAbsent(labels.uuid(), unused -> new TreeMap<>())
-                            .computeIfAbsent(millis, unused -> new Sample());
-                    sample.metrics.put(labels.metric(), value);
-                    if (bound.contains(labels.workload())) {
-                        sample.workloads.add(labels.workload());
-                    }
-                } catch (NumberFormatException | ArithmeticException ignored) {
-                    // NaN, invalid DCGM counters, or malformed samples.
-                }
+                // 按设备和毫秒时间戳归组，只关联实际绑定的容器。
+                addSample(samples, labels, point, bound);
             }
         }
         List<DeviceMemory> result = new ArrayList<>();
@@ -81,5 +65,28 @@ final class GpuMemorySamples {
                     v.get("DCGM_FI_DEV_FB_FREE"), Instant.ofEpochMilli(last.getKey()).toString(), last.getValue().workloads));
         });
         return result;
+    }
+
+    /** 跳过不能精确表示为毫秒或整数的采样，避免污染最新时刻的显存值。 */
+    private static void addSample(Map<String, NavigableMap<Long, Sample>> samples, Labels labels,
+                                  List<String> point, Set<String> bound) {
+        if (point.size() != 2) {
+            return;
+        }
+        try {
+            long millis = new BigDecimal(point.get(0)).movePointRight(3).longValueExact();
+            long value = new BigDecimal(point.get(1)).longValueExact();
+            if (value < 0 || value > Integer.MAX_VALUE) {
+                return;
+            }
+            Sample sample = samples.computeIfAbsent(labels.uuid(), unused -> new TreeMap<>())
+                    .computeIfAbsent(millis, unused -> new Sample());
+            sample.metrics.put(labels.metric(), value);
+            if (bound.contains(labels.workload())) {
+                sample.workloads.add(labels.workload());
+            }
+        } catch (NumberFormatException | ArithmeticException ignored) {
+            // 无效时间、非整数计数和溢出样本不参与汇总。
+        }
     }
 }

@@ -5,6 +5,7 @@ import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.KubernetesClientTimeoutException;
+import io.fabric8.kubernetes.client.dsl.NamespaceableResource;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -14,7 +15,11 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.RETURNS_SELF;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -201,5 +206,55 @@ class ManifestApplierTest {
         HelmResult result = new ManifestApplier().waitJob(client, "job", "ns", Duration.ofMinutes(10));
         assertThat(result.exitCode()).isEqualTo(-1);
         assertThat(result.failureMessage("初始化失败")).contains("等待 Job 超时", "600s");
+    }
+
+    /** 第一项失败时仍按原顺序处理下一项，预览使用 dryRun，实际写入使用传入的管理器。 */
+    @Test
+    void applyAndDeleteContinueAfterOneObjectFails() {
+        String yaml = """
+                apiVersion: v1
+                kind: ConfigMap
+                metadata: {name: first, namespace: team}
+                ---
+                apiVersion: v1
+                kind: ConfigMap
+                metadata: {name: second, namespace: team}
+                """;
+        KubernetesClient client = mock(KubernetesClient.class);
+        NamespaceableResource<GenericKubernetesResource> other = mock(RETURNS_SELF);
+        when(other.dryRun()).thenReturn(other);
+        when(client.resource(any(GenericKubernetesResource.class))).thenAnswer(call -> {
+            GenericKubernetesResource object = call.getArgument(0);
+            if ("first".equals(object.getMetadata().getName())) {
+                throw new IllegalStateException("first failure");
+            }
+            return other;
+        });
+        ManifestApplier applier = new ManifestApplier();
+        HelmResult preview = applier.preview(client, yaml, "fallback");
+        HelmResult applied = applier.applyServerSide(client, yaml, "fallback", "custom");
+        HelmResult deleted = applier.deleteManifest(client, yaml, "fallback");
+
+        for (HelmResult result : List.of(preview, applied, deleted)) {
+            assertThat(result.exitCode()).isOne();
+            assertThat(result.output()).contains("first").doesNotContain("second");
+        }
+        verify(other).dryRun();
+        verify(other).fieldManager("custom");
+        verify(other, times(2)).serverSideApply();
+        verify(other).delete();
+    }
+
+    /** 删除不存在的对象仍成功，计数只包含集群实际返回删除结果的对象。 */
+    @Test
+    void absentResourceIsNotCountedAsDeleted() {
+        KubernetesClient client = mock(KubernetesClient.class);
+        NamespaceableResource<GenericKubernetesResource> resource = mock();
+        when(client.resource(any(GenericKubernetesResource.class))).thenReturn(resource);
+        when(resource.delete()).thenReturn(List.of());
+        String yaml = "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: missing, namespace: ns}";
+        HelmResult deleted = new ManifestApplier().deleteManifest(client, yaml, "default");
+        assertThat(deleted.ok()).isTrue();
+        assertThat(deleted.output()).startsWith("0 个对象");
     }
 }

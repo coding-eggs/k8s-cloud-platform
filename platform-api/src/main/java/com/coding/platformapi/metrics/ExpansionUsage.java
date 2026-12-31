@@ -146,20 +146,29 @@ public final class ExpansionUsage {
                 continue;
             }
             for (List<String> point : row.getValues()) {
-                if (point == null || point.size() < 2 || point.get(0) == null || point.get(1) == null) {
-                    continue;
-                }
-                try {
-                    long time = (long) Double.parseDouble(point.get(0));
-                    double value = Double.parseDouble(point.get(1));
-                    if (time >= start && time <= end && Double.isFinite(value)) {
-                        frames.computeIfAbsent(time, ignored -> new Frame()).accept(row.getMetric(), value);
-                    }
-                } catch (NumberFormatException ignored) { /* missing observation */ }
+                // 单个采样缺失或格式错误不影响同一序列的其他时间点。
+                addObservation(frames, row.getMetric(), point, start, end);
             }
         }
         return new History(start, end, step, (int) ((end - start) / step) + 1,
                 summarize(frames, "cpu"), summarize(frames, "memory"));
+    }
+
+    /** 只将窗口内的有限数值计入同一时刻的汇总。 */
+    private static void addObservation(NavigableMap<Long, Frame> frames, Labels labels, List<String> point,
+                                       long start, long end) {
+        if (point == null || point.size() < 2 || point.get(0) == null || point.get(1) == null) {
+            return;
+        }
+        try {
+            long time = (long) Double.parseDouble(point.get(0));
+            double value = Double.parseDouble(point.get(1));
+            if (time >= start && time <= end && Double.isFinite(value)) {
+                frames.computeIfAbsent(time, ignored -> new Frame()).accept(labels, value);
+            }
+        } catch (NumberFormatException ignored) {
+            // 无法解析的采样按缺失处理。
+        }
     }
 
     /** 按资源汇总样本，分别统计总量与各分组的观测值。 */

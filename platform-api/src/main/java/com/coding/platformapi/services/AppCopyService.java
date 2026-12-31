@@ -37,7 +37,9 @@ public class AppCopyService {
     /**
      * 核对源应用和目标范围，创建应用副本并处理依赖绑定。
      *
+     * @param request 源应用、复制目标和依赖绑定方案
      * @param tenantId 租户标识
+     * @param operator 创建副本的用户标识
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public ApplicationView create(AppCopyRequest request, String tenantId, String operator) {

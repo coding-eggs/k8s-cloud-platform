@@ -144,8 +144,11 @@ public class ResourceAccessResolver {
     /**
      * 核对并限定租户可访问的资源范围。
      *
+     * @param auth 用于提取令牌租户的当前认证信息
+     * @param requested 请求指定的租户标识，非空白时必须与令牌租户一致
      * @param clusterId 目标集群标识
      * @param namespace 资源所属的命名空间
+     * @return 通过命名空间访问校验的令牌租户标识
      */
     public String requireTenantScope(Authentication auth, String requested, String clusterId, String namespace) {
         String tenant = tokenTenantIdFrom(auth);
@@ -159,6 +162,7 @@ public class ResourceAccessResolver {
     /**
      * 核对当前访问是否具备集群管理权限。
      *
+     * @param auth 用于校验平台身份及管理员权限的当前认证信息
      * @param clusterId 目标集群标识
      */
     public void assertClusterAdmin(Authentication auth, String clusterId) {

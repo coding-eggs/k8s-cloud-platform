@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.k8s.dto.admin.NamespaceRecoveryPreview;
 import com.coding.common.security.AuthContext;
 import com.coding.data.mapper.auth.PlatformTenantMapper;
@@ -167,6 +168,25 @@ class NamespaceAllocationTransactionTest {
         db.update("INSERT INTO tx_marker(stage) VALUES (?)", stage);
     }
 
+    /** 进入分配时已过期，即使前一步拿到了空间 UID 也要停止，不能再写配额、授权或删除现场。 */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void expiredAllocationStopsBeforeClusterWrites(boolean gpu) {
+        AllocationCreateRequest request = request();
+        request.setExpiresAt(System.currentTimeMillis() - 1);
+        assertThatThrownBy(() -> {
+            if (gpu) {
+                service.createWithGpuQuota(request, "req", "uid", uid -> markTransaction("quota"));
+            } else {
+                service.createForRequest(request, "req");
+            }
+        }).isInstanceOf(CloudPlatformException.class).hasMessageContaining("截止时间");
+
+        assertThat(allocations.selectByPrimaryKey("req")).isNull();
+        assertThat(committed.queryForList("SELECT stage FROM tx_marker")).isEmpty();
+        verifyNoInteractions(admin, provisioning, namespaces, secrets);
+    }
+
     /** 两种审批都要挂起外层事务。审批随后回滚时，已完成的分配仍可由同一申请继续使用。 */
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
@@ -266,7 +286,7 @@ class NamespaceAllocationTransactionTest {
     @Test
     void authorizationRollsBackBeforeFailureIsRecorded() {
         when(admin.ensureRequestedNamespace("c1", "demo", "req", null)).thenReturn("uid");
-        IllegalStateException failure = new IllegalStateException("错".repeat(1001));
+        IllegalStateException failure = new IllegalStateException("secret-marker" + "错".repeat(1001));
         doAnswer(call -> {
             markTransaction("grant");
             throw failure;
@@ -276,7 +296,7 @@ class NamespaceAllocationTransactionTest {
         assertThat(db.queryForList("SELECT stage FROM tx_marker", String.class)).isEmpty();
         PlatformTenantNamespace failed = allocations.selectByPrimaryKey("req");
         assertThat(failed.getLifecycle()).isEqualTo("ALLOCATION_FAILED");
-        assertThat(failed.getLifecycleError()).isEqualTo("错".repeat(990));
+        assertThat(failed.getLifecycleError()).contains("分配").doesNotContain("错", "secret-marker").hasSizeLessThan(990);
         assertThat(failed.getNamespaceUid()).isEqualTo("uid");
         verifyNoInteractions(secrets);
     }
@@ -304,7 +324,7 @@ class NamespaceAllocationTransactionTest {
         assertThatThrownBy(() -> service.createForRequest(request(), "req")).isSameAs(failure);
         PlatformTenantNamespace failed = allocations.selectByPrimaryKey("req");
         assertThat(failed.getLifecycle()).isEqualTo("ALLOCATION_FAILED");
-        assertThat(failed.getLifecycleError()).isEqualTo(failure.getMessage());
+        assertThat(failed.getLifecycleError()).contains("分配", "授权").doesNotContain("事务提交失败");
 
         // 重试认领同一条记录，成功后清除上次的错误，不再执行首次插入的 CA 检查。
         PlatformTenantNamespace retried = service.createForRequest(request(), "req");

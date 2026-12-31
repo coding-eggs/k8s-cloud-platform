@@ -66,6 +66,10 @@ public class MiddlewareUserService {
         // 适配器返回"生效的口令"：Kafka 是 operator 生成的，和传进去的不一样
         String effective = adapter.create(client, ref(req.getName(), req.getNamespace(), req.getInstanceId()),
                 req.getUsername(), req.getPassword(), req.getRole());
+        // Kafka 已将实际口令和操作完成状态一起提交，避免公共写入覆盖并发更新。
+        if (adapter.managesUsersSecret()) {
+            return credential(req.getName(), req.getUsername(), effective);
+        }
         String password = effective == null || effective.isBlank() ? req.getPassword() : effective;
         // 账号已经建出来了：Secret 写不进去只能显式报错让人工补，不回滚账号
         try {
@@ -89,6 +93,10 @@ public class MiddlewareUserService {
         MiddlewareUserRef ref = ref(req.getName(), req.getNamespace(), req.getInstanceId());
         // 先让产品执行改密，优先使用其返回的实际口令，未返回时才采用请求值。
         String effective = adapter.changePassword(client, ref, req.getUsername(), req.getNewPassword());
+        // 由适配器登记的口令不能回退到请求值，也不能再次覆盖已带版本提交的 Secret。
+        if (adapter.managesUsersSecret()) {
+            return credential(req.getName(), req.getUsername(), effective);
+        }
         String password = effective == null || effective.isBlank() ? req.getNewPassword() : effective;
         try {
             // 读取和更新都在改密生效之后。内置账号的 Secret 由适配器维护，不新增平台账号条目。
@@ -126,6 +134,9 @@ public class MiddlewareUserService {
         }
         // 先删除产品中的实际账号，调用失败时不移除平台凭据记录。
         adapter.drop(client, ref(req.getName(), req.getNamespace(), req.getInstanceId()), req.getUsername());
+        if (adapter.managesUsersSecret()) {
+            return;
+        }
         // 产品侧删除成功后，只清理当前账号在共用 Secret 中的记录。
         UsersSecret.remove(client, req.getNamespace(), req.getName(), req.getUsername());
     }

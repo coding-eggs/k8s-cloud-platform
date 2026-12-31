@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.exception.FailureDiagnostics;
 import io.swagger.v3.oas.annotations.media.Schema;
 import com.coding.data.mapper.auth.PlatformTenantNamespaceMapper;
 import com.coding.data.mapper.alert.AlertDeliveryMapper;
@@ -29,6 +30,9 @@ import org.springframework.web.client.RestClient;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.net.ConnectException;
+import java.net.SocketTimeoutException;
+import java.net.http.HttpTimeoutException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -120,15 +124,14 @@ public class AlertService {
     }
 
     private String alertTenant(TokenUserInfo actor) {
-        if (actor != null) {
-            if (actor.getTenantInfo() != null) {
-                String tenantId = actor.getTenantInfo().getTenantId();
-                if (StringUtils.hasText(tenantId)) {
-                    return tenantId;
-                }
-            } else if (authContext.isPlatformSide()) {
-                return null;
+        // 已带租户信息时必须有有效 ID，不能因字段空白退回平台视图。
+        if (actor != null && actor.getTenantInfo() != null) {
+            String tenantId = actor.getTenantInfo().getTenantId();
+            if (StringUtils.hasText(tenantId)) {
+                return tenantId;
             }
+        } else if (actor != null && authContext.isPlatformSide()) {
+            return null;
         }
         throw new IllegalArgumentException("请先选择有权访问的租户或平台视图");
     }
@@ -149,10 +152,11 @@ public class AlertService {
         if ("CLAIM".equals(action)) {
             Optional<PlatformAlertEventMapper.HandlingEntry> owner =
                     entries.stream().filter(e -> "CLAIM".equals(e.kind())).findFirst();
+            // 同一处理人重复认领时直接返回锁内读到的历史，不追加记录。
+            if (owner.isPresent() && owner.get().actor().equals(actor.getUsername())) {
+                return entries;
+            }
             if (owner.isPresent()) {
-                if (owner.get().actor().equals(actor.getUsername())) {
-                    return entries;
-                }
                 throw new IllegalArgumentException("告警已由 " + owner.get().actor() + " 认领");
             }
             note = null;
@@ -324,13 +328,27 @@ public class AlertService {
                     .body(payload)
                     .exchange((req, res) -> res.getStatusCode().value());
         } catch (Exception e) {
-            return new SelfTestResult(-1, 0, List.of(), "回环请求失败：" + e.getMessage());
+            // 仅传输异常走 -1 分支，已收到的 4xx/5xx 仍返回真实状态并查询接收记录。
+            log.warn("告警自检回环请求失败", FailureDiagnostics.diagnostic(e));
+            return new SelfTestResult(-1, 0, List.of(), loopbackFailure(e));
         }
         List<Long> ids = mapper.findIdsByAlertname(clusterId, SELF_TEST_ALERTNAME);
         if (ids == null) {
             ids = List.of();
         }
         return new SelfTestResult(status, ids.size(), ids, null);
+    }
+
+    /** RestClient 会包装连接异常，只按异常类型区分原因，避免返回带地址的请求文本。 */
+    private static String loopbackFailure(Exception failure) {
+        Throwable cause = failure.getCause() == null ? failure : failure.getCause();
+        if (cause instanceof SocketTimeoutException || cause instanceof HttpTimeoutException) {
+            return "告警回环请求超时，请检查服务状态";
+        }
+        if (cause instanceof ConnectException) {
+            return "无法连接告警接收服务";
+        }
+        return "告警回环请求失败，请检查服务连通性";
     }
 
     /** 物理删。幂等 —— 已经没了也返回成功（清测试数据时连着点两下不该报错）。 */
@@ -370,13 +388,9 @@ public class AlertService {
     private String firstAllocatedNamespace(String clusterId) {
         try {
             List<PlatformTenantNamespace> rows = allocs.listByCluster(clusterId);
-            if (rows != null) {
-                for (PlatformTenantNamespace r : rows) {
-                    if (StringUtils.hasText(r.getNamespace())) {
-                        return r.getNamespace();
-                    }
-                }
-            }
+            // 自检沿用分配列表中首个非空名称，不重排候选空间。
+            return rows == null ? null : rows.stream().map(PlatformTenantNamespace::getNamespace)
+                    .filter(StringUtils::hasText).findFirst().orElse(null);
         } catch (Exception e) {
             // 自检可以不带命名空间，保留反查故障的诊断，避免记录 SQL 或回调凭据。
             log.warn("告警自检未能读取命名空间分配，继续执行无命名空间自检，异常类型 {}",

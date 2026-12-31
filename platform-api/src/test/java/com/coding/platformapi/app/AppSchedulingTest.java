@@ -217,4 +217,41 @@ class AppSchedulingTest {
         assertThat(AppScheduling.quantity(1L << 10)).isEqualTo("1Ki");
         assertThat(AppScheduling.quantity(1234L)).isEqualTo("1234");
     }
+
+    /** 丢弃无效节点条件，保留有效偏好的顺序、默认权重和同级 Pod 规则。 */
+    @Test
+    void ignoresMalformedTermsAndKeepsPreferenceOrder() {
+        Map<String, Object> term = Map.of("matchExpressions", List.of(Map.of("key", "gpu", "operator", "Exists")));
+        Map<String, Object> node = Map.of(
+                "required", Map.of("nodeSelectorTerms", List.of(1, Map.of(), term)),
+                "preferred", List.of(1, Map.of("preference", "invalid"), Map.of("preference", Map.of()),
+                        Map.of("weight", "invalid", "preference", term), Map.of("weight", 7L, "preference", term)));
+        Map<String, Object> pod = Map.of("required", List.of(Map.of("topologyKey", "zone")));
+
+        Map<String, Object> out = AppScheduling.k8sAffinity(Map.of("nodeAffinity", node, "podAffinity", pod));
+
+        assertThat(out.keySet()).containsExactly("nodeAffinity", "podAffinity");
+        Map<String, Object> converted = cast(out.get("nodeAffinity"));
+        assertThat(converted.get("requiredDuringSchedulingIgnoredDuringExecution"))
+                .isEqualTo(Map.of("nodeSelectorTerms", List.of(term)));
+        assertThat(converted.get("preferredDuringSchedulingIgnoredDuringExecution"))
+                .isEqualTo(List.of(Map.of("weight", 1, "preference", term), Map.of("weight", 7, "preference", term)));
+        assertThat(AppScheduling.k8sAffinity(Map.of("nodeAffinity", Map.of(
+                "required", 1, "preferred", List.of(Map.of("preference", Map.of())))))).isNull();
+    }
+
+    /** Pod 亲和与反亲和独立转换，忽略空条件和非对象，对缺失权重使用默认值。 */
+    @Test
+    void podPreferenceSkipsInvalidTermsAndKeepsUserWeights() {
+        Map<String, Object> podTerm = Map.of("topologyKey", "zone");
+        Map<String, Object> rules = Map.of("required", List.of(1, Map.of(), podTerm),
+                "preferred", List.of("bad", Map.of("podAffinityTerm", Map.of()),
+                        Map.of("podAffinityTerm", podTerm), Map.of("podAffinityTerm", podTerm, "weight", 9L)));
+        Map<String, Object> result = AppScheduling.k8sAffinity(Map.of("podAffinity", rules, "podAntiAffinity", rules));
+        assertThat(result.get("podAffinity")).isEqualTo(result.get("podAntiAffinity"));
+        Map<String, Object> converted = cast(result.get("podAffinity"));
+        assertThat(converted.get("requiredDuringSchedulingIgnoredDuringExecution")).isEqualTo(List.of(podTerm));
+        assertThat(converted.get("preferredDuringSchedulingIgnoredDuringExecution")).isEqualTo(List.of(
+                Map.of("weight", 1, "podAffinityTerm", podTerm), Map.of("weight", 9, "podAffinityTerm", podTerm)));
+    }
 }

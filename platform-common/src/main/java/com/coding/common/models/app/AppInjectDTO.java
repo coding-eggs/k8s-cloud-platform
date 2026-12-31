@@ -31,7 +31,8 @@ public class AppInjectDTO {
     /**
      * 构造直接提供值的注入项。
      *
-     * @param name 目标名称
+     * @param name 容器中要设置的环境变量名
+     * @param value 直接写入该环境变量的普通值
      */
     public static AppInjectDTO value(String name, String value) {
         AppInjectDTO d = new AppInjectDTO();
@@ -43,7 +44,9 @@ public class AppInjectDTO {
     /**
      * 构造从 Secret 读取值的注入项。
      *
-     * @param name 目标名称
+     * @param name 容器中要设置的环境变量名
+     * @param secretName 提供变量值的 Secret 名称
+     * @param secretKey 从该 Secret 读取的数据键
      */
     public static AppInjectDTO secret(String name, String secretName, String secretKey) {
         AppInjectDTO d = new AppInjectDTO();

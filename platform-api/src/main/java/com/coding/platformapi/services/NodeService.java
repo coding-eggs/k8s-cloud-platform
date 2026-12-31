@@ -101,10 +101,11 @@ public class NodeService {
     }
 
     /**
-     * 更新节点标签 + Taint（整体替换）。
+     * 按提交的字段分别替换节点标签和污点。
      *
-     * @param name 目标名称
+     * @param name 目标节点名称
      * @param clusterId 目标集群标识
+     * @param req 按字段提交的新标签和污点，未提供或为 {@code null} 的字段保持原值，空集合清空对应字段
      */
     public NodeDTO updateLabelsTaints(String name, String clusterId, NodeLabelTaintRequest req) {
         return nodeClient.updateLabelsTaints(name, clusterId, req);
@@ -145,11 +146,12 @@ public class NodeService {
         return nodeClient.events(name, clusterId);
     }
 
-    /**节点上某 Pod 的日志（流式透传）：写入调用方提供的响应输出流 */
+    /** 透传节点下指定 Pod 的日志，previous 仅切换容器实例。 */
     public void streamPodLogs(String name, String namespace, String podName, String clusterId,
                               String container, Integer sinceSeconds, String sinceTime, Integer tailLines,
-                              OutputStream out) {
-        nodeClient.streamPodLogs(name, namespace, podName, clusterId, container, sinceSeconds, sinceTime, tailLines, out);
+                              boolean previous, OutputStream out) {
+        nodeClient.streamPodLogs(name, namespace, podName, clusterId,
+                container, sinceSeconds, sinceTime, tailLines, previous, out);
     }
 
     // ==================== 内部 ====================
@@ -221,6 +223,7 @@ public class NodeService {
      * 节点 GPU 盘点和整卡规格目录。
      *
      * @param clusterId 目标集群标识
+     * @param includeClasses 是否同时查询设备类及其探测状态，关闭时仅根据节点列表生成目录
      */
     public GpuCatalog gpuInventory(String clusterId, boolean includeClasses) {
         if (!includeClasses) {

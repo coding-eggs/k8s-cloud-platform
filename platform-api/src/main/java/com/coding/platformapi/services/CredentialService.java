@@ -144,9 +144,10 @@ public class CredentialService {
     }
 
     /**
-     * @param hatTenantId 请求的租户帽；null = 平台管理员。
-     *                    **归属由它决定，请求体里的 tenantId 一律忽略** —— 与
-     *                    {@code PipelineRunService} 那次修的是同一个原则：用调用者身份，不用目标租户。
+     * 校验连接配置，按当前身份确定归属并创建连接。
+     *
+     * @param req 连接的名称、类型、地址及认证配置
+     * @param hatTenantId 调用者当前使用的租户标识，为 {@code null} 时创建平台级连接，请求体不决定归属
      */
     public CredentialView create(CredentialCreateRequest req, String hatTenantId) {
         // 先检查连接名称、类型和地址，后续按已识别的类型校验认证方式。
@@ -585,8 +586,10 @@ public class CredentialService {
     }
 
     /**
-     * @param hatTenantId 请求的租户帽；null = 平台管理员（看全量）。
-     *                    租户只看自己租户的（规则见 {@link #visibleTo}）。
+     * 列出当前身份能在流水线中使用的指定类型连接。
+     *
+     * @param type 所需连接类型，仅返回类型匹配、已启用且获准供流水线使用的连接
+     * @param hatTenantId 调用者当前使用的租户标识，租户仅能看到本租户的连接，平台管理员传 {@code null} 时不限制归属
      */
     public List<ConnectionView> pipelineUsableConnections(String type, String hatTenantId) {
         Map<String, String> projectByCredential = projectByCredential();
@@ -626,12 +629,10 @@ public class CredentialService {
     }
 
     /**
-     * 引用一条连接前必须过这里。**明确拒绝，绝不静默降级成"匿名去拉"** ——
-     * 静默降级会让租户以为用的是自己的凭据，实际却是平台匿名出站。
+     * 校验连接是否获准用于流水线。此重载未传入租户范围，校验失败时拒绝使用该连接。
      *
-     * @param expectedType 这个节点要的是 GIT 还是 registry 连接；类型不符也算未授权。
-     *                     **传 null = 不校验类型**（镜像节点只要求「是一条被授权的 registry 连接」，
-     *                     它不关心对方是 Harbor 还是别的方言）
+     * @param id 流水线节点引用的连接记录标识
+     * @param expectedType 要求的连接类型，传 {@code null} 时跳过类型匹配，仍检查连接是否存在及流水线使用授权
      */
     public void assertUsableByPipelines(String id, String expectedType) {
         assertUsableByPipelines(id, expectedType, null);

@@ -1,5 +1,6 @@
 package com.coding.k8score.operations.calico;
 
+import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.models.k8s.dto.IpamBlockStatDTO;
 import com.coding.common.models.k8s.dto.IpamIpDetailDTO;
 import com.coding.common.models.k8s.dto.PoolIpamSummaryDTO;
@@ -7,10 +8,13 @@ import com.coding.k8score.converter.impl.calico.IppoolConverter;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.math.BigInteger;
 import java.net.InetAddress;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -18,6 +22,7 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
 /**
@@ -157,6 +162,92 @@ class CalicoIpamOperationsTest {
         assertThat(s.getFree()).isGreaterThanOrEqualTo(0);
     }
 
+    /** 后加的保留段覆盖末两个地址，已分配地址释放后才转为保留。池、块和地址明细应一致。 */
+    @ParameterizedTest
+    @CsvSource({"62, 2, 0", "63, 1, 1", "64, 0, 2"})
+    void allocationTakesPriorityOverReservation(int unused, long allocated, long reserved) throws Exception {
+        String cidr = "10.2.0.0/26";
+        CalicoIpamOperations.BlockInfo block = block(cidr, v4FreeRange("10.2.0.0", unused), "n1");
+        List<CalicoIpamOperations.IpRange> ranges = List.of(range("10.2.0.62", "10.2.0.63"));
+
+        PoolIpamSummaryDTO pool = ops.summarize("p", cidr, 26, List.of(block), ranges);
+        IpamBlockStatDTO stat = ops.blockStats(List.of(block), cidr, null, ranges).getFirst();
+        List<IpamIpDetailDTO> ips = ops.blockIps(cidr, block, ranges, Map.of());
+
+        assertThat(pool.getAllocated()).isEqualTo(allocated);
+        assertThat(pool.getFree()).isEqualTo(62L);
+        assertThat(pool.getReserved()).isEqualTo(reserved);
+        assertThat(stat.getAllocated()).isEqualTo(allocated);
+        assertThat(stat.getFree()).isEqualTo(62L);
+        assertThat(stat.getReserved()).isEqualTo(reserved);
+        assertThat(ips).filteredOn(ip -> "allocated".equals(ip.getStatus())).hasSize((int) allocated);
+        assertThat(ips).filteredOn(ip -> "reserved".equals(ip.getStatus())).hasSize((int) reserved);
+        assertThat(ips).filteredOn(ip -> "free".equals(ip.getStatus())).hasSize(62);
+    }
+
+    /** 缺少未分配集合时，池汇总仍按没有已知空位处理，整块保留也不能冲掉删除守卫依赖的占用数。 */
+    @Test
+    void missingUnusedSlotsCannotClearAllocatedCount() throws Exception {
+        CalicoIpamOperations.BlockInfo full = block("10.2.0.0/26", null, "n1");
+        List<CalicoIpamOperations.IpRange> ranges = List.of(range("10.2.0.0", "10.2.0.63"));
+
+        PoolIpamSummaryDTO pool = ops.summarize("p", full.cidr(), 26, List.of(full), ranges);
+
+        assertThat(pool.getAllocated()).isEqualTo(64L);
+        assertThat(pool.getReserved()).isZero();
+        assertThat(pool.getFree()).isZero();
+    }
+
+    /** 保留段跨越两个在用块、已删除块和未创建空间，重叠段只计一次，越界偏移和池外地址不参与。 */
+    @Test
+    void summaryClipsReservationsAndSubtractsOnlyLiveAllocations() throws Exception {
+        List<CalicoIpamOperations.BlockInfo> blocks = List.of(
+                block("10.3.1.64/26", Set.of(bi("10.3.1.64"), bi("10.3.1.65"), bi("10.3.1.128")), "n2"),
+                new CalicoIpamOperations.BlockInfo("10.3.1.128/26", Set.of(), "old", true),
+                block("10.3.1.0/26", v4FreeRange("10.3.1.0", 62), "n1"),
+                block("10.3.2.0/26", Set.of(), "other"));
+        List<CalicoIpamOperations.IpRange> ranges = List.of(range("10.3.1.126", "10.3.1.130"),
+                range("10.3.1.62", "10.3.1.65"), range("10.3.1.60", "10.3.1.67"),
+                range("10.3.1.254", "10.3.2.3"));
+
+        PoolIpamSummaryDTO pool = ops.summarize("p", "10.3.1.0/24", 26, blocks, ranges);
+
+        assertThat(pool.getBlockCount()).isEqualTo(2);
+        assertThat(pool.getAllocated()).isEqualTo(64L);
+        // 两个在用块各保留 2 个地址，已删除块和未创建空间仍有 3 + 2 个保留地址。
+        assertThat(pool.getReserved()).isEqualTo(9L);
+        assertThat(pool.getFree()).isEqualTo(183L);
+    }
+
+    /** IPv6 池和保留区间都超出 long 容量，先排除已分配地址再统计，末尾唯一空闲地址不能被截断。 */
+    @Test
+    void largeIpv6PoolCountsTheUnreservedTailWithoutWalkingThePool() throws Exception {
+        CalicoIpamOperations.BlockInfo first = block("fd00::/122", Set.of(bi("fd00::1")), "n1");
+        List<CalicoIpamOperations.IpRange> ranges = List.of(range("fd00::", "fd00::ffff:ffff:ffff:fffe"));
+
+        PoolIpamSummaryDTO pool = ops.summarize("v6", "fd00::/64", 122, List.of(first), ranges);
+
+        assertThat(pool.getCapacity()).isEqualTo(Long.MAX_VALUE);
+        assertThat(pool.getAllocated()).isEqualTo(63L);
+        assertThat(pool.getReserved()).isEqualTo(Long.MAX_VALUE);
+        assertThat(pool.getFree()).isOne();
+    }
+
+    /** 两段各覆盖 2^62 个 IPv6 地址，扣除其中已分配的 64 个后，保留数可用 long 精确表示。 */
+    @Test
+    void disjointIpv6ReservationsAreCountedBeforeSaturation() throws Exception {
+        List<CalicoIpamOperations.IpRange> ranges = List.of(
+                range("fd00::", "fd00::3fff:ffff:ffff:ffff"),
+                range("fd00::8000:0:0:0", "fd00::bfff:ffff:ffff:ffff"));
+        CalicoIpamOperations.BlockInfo full = block("fd00::/122", Set.of(), "n1");
+
+        PoolIpamSummaryDTO pool = ops.summarize("v6", "fd00::/64", 122, List.of(full), ranges);
+
+        assertThat(pool.getAllocated()).isEqualTo(64L);
+        assertThat(pool.getReserved()).isEqualTo(Long.MAX_VALUE - 63L);
+        assertThat(pool.getFree()).isEqualTo(Long.MAX_VALUE);
+    }
+
     // ---------- blockStats 三态划分 + reserved ----------
 
     @Test
@@ -265,4 +356,91 @@ class CalicoIpamOperationsTest {
         assertThat(allocated).isZero();
     }
 
+
+    /** 枚举上限内仅未分配的地址可以保留，重叠区间只算一次。 */
+    @Test
+    void blockStatsAtEnumerationLimitHonorsOwnershipAndFilters() throws Exception {
+        List<CalicoIpamOperations.BlockInfo> blocks = List.of(
+                new CalicoIpamOperations.BlockInfo("10.1.0.0/20", Set.of(), "node-a", true),
+                block("10.1.16.0/20", v4FreeRange("10.1.16.0", 4), "Node-A"),
+                block("10.1.32.0/20", Set.of(), null));
+        List<CalicoIpamOperations.IpRange> reserved = List.of(
+                range("10.1.16.1", "10.1.16.2"), range("10.1.16.2", "10.1.16.5"));
+
+        List<IpamBlockStatDTO> stats = ops.blockStats(blocks, "10.1.0.0/16", " NODE-a ", reserved);
+
+        assertThat(stats).singleElement().satisfies(stat -> {
+            assertThat(stat.getCidr()).isEqualTo("10.1.16.0/20");
+            assertThat(stat.getFree()).isOne();
+            assertThat(stat.getReserved()).isEqualTo(3L);
+            assertThat(stat.getAllocated()).isEqualTo(4092L);
+        });
+        assertThat(ops.blockStats(blocks, null, "32.0/", reserved))
+                .extracting(IpamBlockStatDTO::getCidr).containsExactly("10.1.32.0/20");
+    }
+
+    /** 构造超过明细上限的块，首地址只能计入保留，仍禁止逐 IP 展开。 */
+    @Test
+    void oversizedBlockDoesNotDeductReservedFreeSlotTwice() throws Exception {
+        String cidr = "10.2.0.0/19";
+        CalicoIpamOperations.BlockInfo large = block(cidr, v4FreeRange("10.2.0.0", 8192), "n1");
+        List<CalicoIpamOperations.IpRange> ranges = List.of(range("10.2.0.0", "10.2.0.0"));
+
+        IpamBlockStatDTO stat = ops.blockStats(List.of(large), null, null, ranges).getFirst();
+
+        assertThat(stat.getTotalIps()).isEqualTo(8192L);
+        assertThat(stat.getAllocated()).isZero();
+        assertThat(stat.getFree()).isEqualTo(8191L);
+        assertThat(stat.getReserved()).isOne();
+        assertThatThrownBy(() -> ops.blockIps(cidr, large, ranges, Map.of()))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("4096");
+    }
+
+    /** IPv6 枚举上限及超大稀疏块都只统计块内未分配地址，保留段覆盖已分配地址时仍以分配为准。 */
+    @ParameterizedTest
+    @CsvSource({"fd00::/116, 4096", "fd00::/96, 4294967296"})
+    void sparseIpv6BlocksPartitionSlotsAtAndAboveLimit(String cidr, long total) throws Exception {
+        Set<BigInteger> unused = Set.of(bi("fd00::"), bi("fd00::1"), bi("fd00::fff"), bi("fd01::"));
+        CalicoIpamOperations.BlockInfo block = block(cidr, unused, "n1");
+        List<CalicoIpamOperations.IpRange> ranges = List.of(range("fd00::1", "fd00::3"),
+                range("fd00::fff", "fd00::1000"));
+
+        IpamBlockStatDTO stat = ops.blockStats(List.of(block), null, null, ranges).getFirst();
+        PoolIpamSummaryDTO pool = ops.summarize("v6", cidr, null, List.of(block), ranges);
+
+        assertThat(stat.getTotalIps()).isEqualTo(total);
+        assertThat(stat.getFree()).isOne();
+        assertThat(stat.getReserved()).isEqualTo(2L);
+        assertThat(stat.getAllocated()).isEqualTo(total - 3);
+        assertThat(pool.getAllocated()).isEqualTo(stat.getAllocated());
+        assertThat(pool.getFree()).isEqualTo(stat.getFree());
+        assertThat(pool.getReserved()).isEqualTo(stat.getReserved());
+    }
+
+    /** 超大块中两个保留地址都已分配，范围外的空闲地址不计入当前块。 */
+    @Test
+    void largeBlockStatsUseBoundedCounts() throws Exception {
+        CalicoIpamOperations.BlockInfo large = block("10.2.0.0/19",
+                Set.of(bi("10.2.0.0"), bi("10.2.31.255"), bi("10.2.32.0")), null);
+        List<CalicoIpamOperations.IpRange> reserved = List.of(range("10.2.31.253", "10.2.31.254"));
+
+        IpamBlockStatDTO stat = ops.blockStats(List.of(large), null, " ", reserved).getFirst();
+
+        assertThat(stat.getTotalIps()).isEqualTo(8192L);
+        assertThat(stat.getFree()).isEqualTo(2L);
+        assertThat(stat.getReserved()).isZero();
+        assertThat(stat.getAllocated()).isEqualTo(8190L);
+    }
+
+    /** 有偏移列表时不回退到位图，忽略负数和非数字，重复偏移只计一次。 */
+    @Test
+    void mixedOffsetsKeepPriorityOverAllocationBitmap() throws Exception {
+        GenericKubernetesResource resource = blockRes(Map.of("cidr", "10.2.3.0/26",
+                "unallocated", List.of("1", -1, 2, 2L), "allocations", Collections.singletonList(null),
+                "deleted", true, "affinity", "virtual:node"));
+        CalicoIpamOperations.BlockInfo parsed = ops.parseBlock(resource);
+        assertThat(parsed.unallocated()).containsExactly(bi("10.2.3.2"));
+        assertThat(parsed.deleted()).isTrue();
+        assertThat(parsed.node()).isNull();
+    }
 }

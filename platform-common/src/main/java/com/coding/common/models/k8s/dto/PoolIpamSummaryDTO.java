@@ -6,7 +6,7 @@ import lombok.Data;
 /**
  * IPPool 的 IPAM 派生汇总（非 CRD，k8s-core 计算）。
  * <p>计数一律 long（IPv6 容量大；超 Long.MAX_VALUE 时饱和封顶，不溢出）。
- * free = capacity − allocated − reserved（含未物化块地址空间）；blockCount = 已物化（非软删）块数。
+ * 先区分已分配、保留和空闲地址，再分别对超出 long 范围的数量封顶。未物化块也参与保留和空闲统计。
  */
 @Schema(description = "IP 地址池的 IPAM 分配与使用统计")
 @Data
@@ -25,11 +25,11 @@ public class PoolIpamSummaryDTO {
     /** 已分配 IP 数（仅来自已物化块） */
     @Schema(description = "已分配 IP 数（仅来自已物化块）")
     private long allocated;
-    /** 空闲 IP 数 = capacity − allocated − reserved（含未物化块空间） */
-    @Schema(description = "空闲 IP 数 = capacity − allocated − reserved（含未物化块空间）")
+    /** 未分配且不在保留段内的地址，包括未物化块空间。 */
+    @Schema(description = "未分配且不在保留段内的 IP 数，包含未物化块空间")
     private long free;
-    /** 被保留段占用的 IP 数（池 CIDR ∩ 保留段，纯区间算术） */
-    @Schema(description = "被保留段占用的 IP 数（池 CIDR ∩ 保留段，纯区间算术）")
+    /** 保留段中的在用地址仍计入已分配，释放后才计入保留。 */
+    @Schema(description = "池内已保留且尚未分配的 IP 数，重叠保留段只统计一次")
     private long reserved;
     /** 已物化（非软删）块数量 */
     @Schema(description = "已物化（非软删）块数量")

@@ -162,37 +162,45 @@ public final class DraInventory {
             if (!complete && detail == null) {
                 continue;
             }
-            HashSet<String> seen = new HashSet<String>();
+            Set<String> seen = new HashSet<>();
             for (GenericKubernetesResource slice : generation.slices) {
-                Map<?, ?> spec = map(slice.getAdditionalProperties().get("spec"));
-                NodeDTO node = byName.get(spec.get("nodeName"));
-                if (node == null) {
-                    continue;
-                }
-                List<? extends Object> devices = spec.get("devices") instanceof List<?> list ? list : List.of();
-                ArrayList<DraView.Device> rows = detail == null ? null : new ArrayList<DraView.Device>();
-                String driver = entry.getKey().driver;
-                for (Object value : devices) {
-                    Map<?, ?> device = map(value);
-                    // 同一资源池的多张切片可能包含同名设备，本代只计一次。
-                    if (!(device.get("name") instanceof String name) || !seen.add(name)) {
-                        continue;
-                    }
-                    // 不完整的池只标记设备状态，不能用已经收到的部分切片增加节点容量。
-                    String state = complete ? observe(node, driver, device) : "INCOMPLETE";
-                    if (rows != null) {
-                        Map<?, ?> attrs = map(device.get("attributes"));
-                        // 详情保留设备原始属性和容量值，同时展示该设备是否计入供给。
-                        rows.add(new DraView.Device(name, stringAttribute(attrs, driver, "type"),
-                                stringAttribute(attrs, driver, "productName"), stringAttribute(attrs, driver, "uuid"),
-                                Objects.toString(map(attribute(map(device.get("capacity")),driver,"memory")).get("value"), null), state));
-                    }
-                }
-                if (detail != null) {
-                    detail.add(new DraView.Slice(slice.getMetadata().getName(), driver, entry.getKey().name,
-                            generation.id, generation.slices.size(), generation.count, rows));
-                }
+                // 同一代共享去重集合，详情可展示未收齐的资源池，供给只统计完整代次。
+                mergeSlice(slice, entry.getKey(), generation, byName, seen, detail);
             }
+        }
+    }
+
+    /** 忽略未列出的节点，按切片顺序登记设备并按需构造明细。 */
+    private static void mergeSlice(GenericKubernetesResource slice, Pool pool, Generation generation,
+                                   Map<String, NodeDTO> byName, Set<String> seen, List<DraView.Slice> detail) {
+        boolean complete = generation.slices.size() == generation.count;
+        Map<?, ?> spec = map(slice.getAdditionalProperties().get("spec"));
+        NodeDTO node = byName.get(spec.get("nodeName"));
+        if (node == null) {
+            return;
+        }
+        List<?> devices = spec.get("devices") instanceof List<?> list ? list : List.of();
+        ArrayList<DraView.Device> rows = detail == null ? null : new ArrayList<>();
+        String driver = pool.driver;
+        for (Object value : devices) {
+            Map<?, ?> device = map(value);
+            // 同一资源池的多张切片可能包含同名设备，本代只计一次。
+            if (!(device.get("name") instanceof String name) || !seen.add(name)) {
+                continue;
+            }
+            // 不完整的池只标记设备状态，不能用已经收到的部分切片增加节点容量。
+            String state = complete ? observe(node, driver, device) : "INCOMPLETE";
+            if (rows != null) {
+                Map<?, ?> attrs = map(device.get("attributes"));
+                // 详情保留设备原始属性和容量值，同时展示该设备是否计入供给。
+                rows.add(new DraView.Device(name, stringAttribute(attrs, driver, "type"),
+                        stringAttribute(attrs, driver, "productName"), stringAttribute(attrs, driver, "uuid"),
+                        Objects.toString(map(attribute(map(device.get("capacity")),driver,"memory")).get("value"), null), state));
+            }
+        }
+        if (detail != null) {
+            detail.add(new DraView.Slice(slice.getMetadata().getName(), driver, pool.name,
+                    generation.id, generation.slices.size(), generation.count, rows));
         }
     }
 

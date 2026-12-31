@@ -304,10 +304,11 @@ public class K8sCalicoClient {
     }
 
     /**
-     * 读取指定的网络策略。
+     * 读取指定的 Calico 全局网络策略或主机端点。
      *
+     * @param type 要操作的 Calico 资源类型，区分全局网络策略和主机端点
      * @param clusterId 目标集群标识
-     * @param name 目标名称
+     * @param name 目标资源名称
      */
     public CalicoPolicyResourceDTO getPolicy(CalicoPolicyKind type, String clusterId, String name) {
         // 类型决定资源路径，资源名通过格式校验后才能拼入详情地址。
@@ -316,10 +317,11 @@ public class K8sCalicoClient {
     }
 
     /**
-     * 导出网络策略清单。
+     * 导出 Calico 全局网络策略或主机端点的 YAML 清单。
      *
+     * @param type 要操作的 Calico 资源类型，区分全局网络策略和主机端点
      * @param clusterId 目标集群标识
-     * @param name 目标名称
+     * @param name 目标资源名称
      */
     public String policyYaml(CalicoPolicyKind type, String clusterId, String name) {
         // 复用详情路径的名称校验，再请求该资源的 YAML 表示。
@@ -342,10 +344,11 @@ public class K8sCalicoClient {
     }
 
     /**
-     * 删除网络策略。
+     * 按资源版本删除 Calico 全局网络策略或主机端点。
      *
+     * @param type 要操作的 Calico 资源类型，区分全局网络策略和主机端点
      * @param clusterId 目标集群标识
-     * @param name 目标名称
+     * @param name 目标资源名称
      * @param resourceVersion 资源版本
      */
     public void deletePolicy(CalicoPolicyKind type, String clusterId, String name, String resourceVersion) {

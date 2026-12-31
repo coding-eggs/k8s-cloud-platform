@@ -78,21 +78,19 @@ public final class CredentialProbe {
     /**
      * registry 探测的结果判定。
      *
-     * @param anonymous 该连接是不是匿名的。**401 的读法随之不同**：
-     *                  OCI 规范下任何 registry 的 {@code GET /v2/} 未认证时返 401 是**正常行为** ——
-     *                  它是「这是个 registry 且它要认证」，不是「你的凭据错了」。
-     *                  对匿名连接判失败的话，**每一条匿名连接一建出来就是红的**。
-     *                  403 是真实的拒绝（IP 被封等），两种都报。
+     * @param status 探测请求返回的 HTTP 状态码
+     * @param anonymous 是否为匿名连接。匿名探测收到 401 表示仓库可达且要求认证，使用凭据时则判为失败。两种方式收到 403 均判为失败
      */
     public static ProbeResult classifyRegistry(int status, boolean anonymous) {
         return classifyRegistry(status, anonymous, "地址不对：该地址不是 registry（/v2/ 不存在）");
     }
 
     /**
-     * @param notFoundMessage 该档对 404 的解释（{@code ProbeSpec#notFoundMessage()}）。
-     *                        **必须由各档给**：对 Harbor 是「这不是个 registry」，
-     *                        对 Docker Hub 是「公共 API 被中间件改写了」——
-     *                        同一句写死会把管理员引去查一个没问题的地址。
+     * 根据仓库探测状态和认证方式判定连接是否可用。
+     *
+     * @param status 探测请求返回的 HTTP 状态码
+     * @param anonymous 是否按匿名连接判定，匿名探测收到 401 仍视为仓库可达
+     * @param notFoundMessage 由仓库适配器提供的 404 提示，用于区分探测路径不存在等情况
      */
     public static ProbeResult classifyRegistry(int status, boolean anonymous, String notFoundMessage) {
         if (status == 200) {

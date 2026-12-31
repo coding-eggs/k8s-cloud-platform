@@ -200,6 +200,7 @@ public class HarborRegistryService {
      * 核对并补齐仓库同步所需的配置。
      *
      * @param clusterId 目标集群标识
+     * @param force 是否强制重建机器人账号，即使已有可用凭据也重新同步
      */
     public SyncResult ensureAll(String clusterId, boolean force) {
         // 非安装流程从已登记的入口取得访问参数，再按需强制重建机器人账号。
@@ -207,12 +208,12 @@ public class HarborRegistryService {
     }
 
     /**
-     * @param host  Harbor 访问地址。**安装流程必须显式传**：钩子在写 SUCCESS 之前执行，
-     *              这时 {@link #harborHost} 还读不到本集群的安装记录（首次安装会永久自锁）。
-     * @param force true = 即使凭据存在也删掉 robot 重建。**首次安装（INSTALL）用 true**：
-     *              手工卸载后用同一地址重装时，旧凭据看起来仍然可用，但新 Harbor 里没有那个 robot
-     *              —— 不强制重建就会一路 skip，流水线 push 全 401。
-     *              升级/编辑重放用 false，避免每次改配置都轮换口令。
+     * 使用本次安装流程提供的入口同步集群的 Harbor 项目及凭据。
+     *
+     * @param clusterId 本次安装或更新的集群标识
+     * @param host 本次安装的 Harbor 访问地址，安装成功记录写入前由调用方提供
+     * @param https 是否通过 HTTPS 访问指定的 Harbor 地址
+     * @param force 是否强制重建机器人账号，即使已有可用凭据也重新同步。首次安装时用于避免复用同地址旧实例的凭据
      */
     public SyncResult ensureAll(String clusterId, String host, boolean https, boolean force) {
         if (host == null || host.isBlank()) {
@@ -369,8 +370,10 @@ public class HarborRegistryService {
     }
 
     /**
-     * @param hatTenantId 租户帽；null = 平台管理员（全量）。租户**只看自己租户那几行** ——
-     *                    端点对租户开放后不收窄，等于把别家的项目台账也发下去。
+     * 按当前身份列出指定集群的 Harbor 项目。
+     *
+     * @param clusterId 待查询镜像项目的集群标识
+     * @param hatTenantId 当前租户标识，租户仅查看本租户的项目，平台管理员传 {@code null} 时查看该集群的全部项目
      */
     public List<RegistryProjectView> list(String clusterId, String hatTenantId) {
         return projects.selectByCluster(clusterId).stream()

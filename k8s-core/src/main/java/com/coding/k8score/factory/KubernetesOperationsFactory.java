@@ -240,9 +240,10 @@ public class KubernetesOperationsFactory {
     }
 
     /**
-     * 获取目标集群的 Calico 策略操作对象。
+     * 按指定资源类型创建目标集群的 Calico 操作对象。
      *
      * @param clusterId 目标集群标识
+     * @param type 要操作的 Calico 资源类型，区分全局网络策略和主机端点
      */
     public CalicoPolicyOperations getCalicoPolicyOperation(String clusterId, CalicoPolicyKind type) {
         return new CalicoPolicyOperations(clientFactory.getAdminClient(clusterId), clusterId, type);

@@ -1,5 +1,6 @@
 package com.coding.platformapi.services;
 
+import com.coding.common.models.k8s.dto.ComponentAction;
 import com.coding.common.models.k8s.dto.ComponentHealth;
 import com.coding.common.models.k8s.dto.GpuOperatorPreflightDTO;
 import com.coding.common.models.k8s.dto.CalicoHostEndpointStatusDTO;
@@ -843,6 +844,44 @@ class ClusterComponentServiceTest {
         assertThat(svc.status("c1")).allSatisfy(s -> assertThat(s.getState()).isEqualTo("UNKNOWN"));
     }
 
+    /** 没有能力快照时，即使工作负载已就绪也不填运行信息，业务集群的配方仍可展示。 */
+    @Test
+    void missingCapabilitiesKeepRecipeFieldsButSuppressLiveWorkloadData() {
+        WorkloadProbeResultDTO ready = probe("monitor", true, 1, 1, "v1");
+        ClusterComponentService service = svcWithGroups(List.of(ready), Map.of());
+
+        ComponentStatusDTO row = find(service.status("c1"), "prometheus-operator");
+
+        assertThat(row.getState()).isEqualTo("UNKNOWN");
+        assertThat(row.getDetail()).isEqualTo("尚未探测集群 API 能力");
+        assertThat(row.getNamespace()).isNull();
+        assertThat(row.getVersion()).isNull();
+        assertThat(row.getSupportedActions()).containsExactly(ComponentAction.INSTALL, ComponentAction.UPGRADE,
+                ComponentAction.EDIT, ComponentAction.UNINSTALL);
+        assertThat(row.getAvailableVersions()).isNotEmpty();
+        assertThat(row.getReleases()).isNotEmpty();
+        assertThat(row.getEditableFields()).isNotEmpty();
+        assertThat(row.isPlatformAlerting()).isTrue();
+    }
+
+    /** 工作负载已命中但副本数缺项时，保留探测到的版本和实际计数，健康状态仍为未知。 */
+    @ParameterizedTest
+    @CsvSource({",2", "1,"})
+    void incompleteReplicaCountsKeepObservedWorkloadData(Integer ready, Integer desired) {
+        WorkloadProbeResultDTO workload = probe("kube-system", true, ready, desired, "v0.7.2");
+        ClusterComponentService service = svc(List.of(workload));
+
+        ComponentStatusDTO row = find(service.status("c1"), "metrics-server");
+
+        assertThat(row.getState()).isEqualTo("UNKNOWN");
+        assertThat(row.getDetail()).isEqualTo("工作负载副本数不完整，请重新探测");
+        assertThat(row.getNamespace()).isEqualTo("kube-system");
+        assertThat(row.getVersion()).isEqualTo("v0.7.2");
+        assertThat(row.getReady()).isEqualTo(ready);
+        assertThat(row.getDesired()).isEqualTo(desired);
+        assertThat(row.getAvailableVersions()).isNotEmpty();
+    }
+
     @Test
     void flagsCarryNoVersionOrNamespace() {
         // 租户侧投影有意砍掉版本与命名空间 —— 租户不需要知道 istiod 装在哪儿
@@ -1651,7 +1690,11 @@ class ClusterComponentServiceTest {
                 failing, new ComponentRecipeCatalog(), operationMapper(), ClusterComponentServiceTest::unconfiguredRegistry);
 
         List<ComponentStatusDTO> rows = svc.status("c1");
-        assertThat(find(rows, "metrics-server").getAvailableVersions()).isEmpty();
+        ComponentStatusDTO metrics = find(rows, "metrics-server");
+        assertThat(metrics.getState()).isEqualTo("NOT_INSTALLED");
+        assertThat(metrics.getAvailableVersions()).isEmpty();
+        assertThat(metrics.getReleases()).isEmpty();
+        assertThat(metrics.getEditableFields()).isEmpty();
         JsonMapper json = JsonMapper.builder().build();
         assertThat(rows).isNotEmpty().allSatisfy(row ->
                 assertThat(json.valueToTree(row).path("supportedActions")).isEqualTo(json.createArrayNode()));

@@ -323,27 +323,9 @@ public class AppDependencyService {
             if (!MIDDLEWARE.equals(dep.getType())) {
                 continue;
             }
-            if (dep.getInstanceId() == null || dep.getInstanceId().isBlank()) {
-                if (required.contains(dep.getDepKey())) {
-                    throw error("依赖 " + dep.getDepKey() + " 还没有关联实例");
-                }
-                incomplete = true;
-                continue;
-            }
-            MiddlewareConnectionDTO dto;
-            try {
-                dto = middleware.connection(dep.getInstanceId(), app.getTenantId());
-            } catch (RuntimeException e) {
-                if (required.contains(dep.getDepKey())) {
-                    throw error("无法读取依赖 " + dep.getDepKey() + " 的连接信息，请核对实例和命名空间归属");
-                }
-                incomplete = true;
-                continue;
-            }
-            if (dto == null || dto.getInfo() == null || dto.getNamespace() == null || dto.getNamespace().isBlank()) {
-                if (required.contains(dep.getDepKey())) {
-                    throw error("依赖 " + dep.getDepKey() + " 缺少连接信息");
-                }
+            // 必需依赖缺失时阻止发布，可选依赖读取不完整时保留已有副本。
+            MiddlewareConnectionDTO dto = mirrorConnection(app, dep, required);
+            if (dto == null) {
                 incomplete = true;
                 continue;
             }
@@ -357,7 +339,35 @@ public class AppDependencyService {
             copy.setDependencyKey(dep.getDepKey());
             copies.add(copy);
         }
+        // 即使没有新副本也要同步，由完整性标记决定是否能清理旧副本。
         syncMirrorSecrets(app, copies, incomplete);
+    }
+
+    /** 按应用租户读取连接。仅可选依赖允许返回空，调用方据此禁止清理旧副本。 */
+    private MiddlewareConnectionDTO mirrorConnection(PlatformApplication app, PlatformAppDependency dep,
+                                                      Set<String> required) {
+        if (dep.getInstanceId() == null || dep.getInstanceId().isBlank()) {
+            if (required.contains(dep.getDepKey())) {
+                throw error("依赖 " + dep.getDepKey() + " 还没有关联实例");
+            }
+            return null;
+        }
+        MiddlewareConnectionDTO dto;
+        try {
+            dto = middleware.connection(dep.getInstanceId(), app.getTenantId());
+        } catch (RuntimeException e) {
+            if (required.contains(dep.getDepKey())) {
+                throw error("无法读取依赖 " + dep.getDepKey() + " 的连接信息，请核对实例和命名空间归属");
+            }
+            return null;
+        }
+        if (dto == null || dto.getInfo() == null || dto.getNamespace() == null || dto.getNamespace().isBlank()) {
+            if (required.contains(dep.getDepKey())) {
+                throw error("依赖 " + dep.getDepKey() + " 缺少连接信息");
+            }
+            return null;
+        }
+        return dto;
     }
 
     void clearMirrorSecrets(PlatformApplication app) {
@@ -401,6 +411,8 @@ public class AppDependencyService {
     /**
      * 添加应用依赖关系。
      *
+     * @param req 应用标识、依赖键及外部依赖或中间件的配置
+     * @param operator 发起添加操作的用户标识，创建中间件时传给实例服务
      * @param tenantId 租户标识
      */
     public AppOverviewView.DependencyRow add(AppDependencyRequest req, String operator, String tenantId) {
@@ -681,6 +693,8 @@ public class AppDependencyService {
     /**
      * 移除应用依赖关系。
      *
+     * @param req 应用标识、依赖键及移除依赖时是否一并删除应用创建的中间件实例
+     * @param operator 发起本次操作的用户标识
      * @param tenantId 租户标识
      */
     public void remove(AppDependencyRequest req, String operator, String tenantId) {
@@ -899,30 +913,31 @@ public class AppDependencyService {
         dto.setJobName(jobName(app.getSlug(), row.getDepKey()));
         dto.setCode(code);
         dto.setPayload(payload);
-        if (info != null) {
-            dto.setSecretName(info.getSecretName());
-            dto.setPasswordKey(info.getPasswordKey());
-            Map<String, String> env = new LinkedHashMap<>();
-            env.put("HOST", info.getHost());
-            if (info.getPort() != null) {
-                env.put("PORT", String.valueOf(info.getPort()));
-                if ("kafka".equals(code)) {
-                    env.put("BOOTSTRAP", info.getHost() + ":" + info.getPort());
-                }
-                if ("elasticsearch".equals(code)) {
-                    // 协议取自连接信息（实例的 TLS 开关）；缺省按 ES 实例默认开 TLS
-                    String scheme = info.getExtra() == null ? null : info.getExtra().get("scheme");
-                    env.put("URL", ("http".equals(scheme) ? "http" : "https") + "://" + info.getHost() + ":"
-                            + info.getPort());
-                    env.put("INDEX_PATH", indexPath);
-                }
+        if (info == null) {
+            return dto;
+        }
+        dto.setSecretName(info.getSecretName());
+        dto.setPasswordKey(info.getPasswordKey());
+        Map<String, String> env = new LinkedHashMap<>();
+        env.put("HOST", info.getHost());
+        if (info.getPort() != null) {
+            env.put("PORT", String.valueOf(info.getPort()));
+            if ("kafka".equals(code)) {
+                env.put("BOOTSTRAP", info.getHost() + ":" + info.getPort());
             }
-            dto.setEnv(env);
-            if ("mysql".equals(code)) {
-                dto.setUsername("root");
-            } else if ("postgresql".equals(code)) {
-                dto.setUsernameKey(info.getUsernameKey());
+            if ("elasticsearch".equals(code)) {
+                // 协议取自连接信息（实例的 TLS 开关）；缺省按 ES 实例默认开 TLS
+                String scheme = info.getExtra() == null ? null : info.getExtra().get("scheme");
+                env.put("URL", ("http".equals(scheme) ? "http" : "https") + "://" + info.getHost() + ":"
+                        + info.getPort());
+                env.put("INDEX_PATH", indexPath);
             }
+        }
+        dto.setEnv(env);
+        if ("mysql".equals(code)) {
+            dto.setUsername("root");
+        } else if ("postgresql".equals(code)) {
+            dto.setUsernameKey(info.getUsernameKey());
         }
         return dto;
     }

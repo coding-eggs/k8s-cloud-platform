@@ -54,16 +54,16 @@ public class PipelineWorkspaceReaper {
             return;
         }
         for (K8sCluster cluster : clusters) {
-            // 一个集群连不上不能把其余集群带走（与启动扫描同形）
-            if (Integer.valueOf(1).equals(cluster.getEnabled())
-            && cluster.getStatus().equals(K8sCluster.ClusterStatus.CONNECTED)) {
-                try {
-                    reapOne(cluster.getClusterId(), now);
-                } catch (Exception e) {
-                    log.warn("工作区回收失败：cluster={}，异常类型={}", cluster.getClusterId(), e.getClass().getSimpleName());
-                }
+            if (!Integer.valueOf(1).equals(cluster.getEnabled())
+                    || !cluster.getStatus().equals(K8sCluster.ClusterStatus.CONNECTED)) {
+                continue;
             }
-
+            // 单个集群回收失败时继续检查其他可连接的集群。
+            try {
+                reapOne(cluster.getClusterId(), now);
+            } catch (Exception e) {
+                log.warn("工作区回收失败：cluster={}，异常类型={}", cluster.getClusterId(), e.getClass().getSimpleName());
+            }
         }
     }
 

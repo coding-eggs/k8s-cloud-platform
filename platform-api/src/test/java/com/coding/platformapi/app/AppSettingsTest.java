@@ -116,4 +116,20 @@ class AppSettingsTest {
         assertThat(AppSettings.l7Waypoint(Map.of("mesh", Map.of("mode", "l4")))).isNull();
         assertThat(AppSettings.l7Waypoint(null)).isNull();
     }
+
+    /** 采样率校验先于网格校验，关闭追踪后忽略采样值，非 L7 不保留 waypoint。 */
+    @Test
+    void samplingAndMeshRetainTheirValidationOrder() {
+        Map<String, Object> settings = new LinkedHashMap<>();
+        settings.put("tracing", true);
+        settings.put("sampling", "bad");
+        settings.put("mesh", Map.of("mode", "l7"));
+        assertThatThrownBy(() -> AppSettings.normalize(settings)).hasMessageContaining("采样率必须是整数");
+        settings.put("tracing", false);
+        assertThatThrownBy(() -> AppSettings.normalize(settings)).hasMessageContaining("L7 需要选择 waypoint");
+        settings.put("mesh", Map.of("mode", " L4 ", "waypoint", "ignored"));
+        assertThat(AppSettings.normalize(settings)).isEqualTo(Map.of("mesh", Map.of("mode", "l4")));
+        settings.put("mesh", Map.of("mode", " "));
+        assertThat(AppSettings.normalize(settings)).isEmpty();
+    }
 }

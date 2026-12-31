@@ -31,16 +31,16 @@ public class K8sPodClient {
 
     /**
      * Pod 日志（流式透传，不整体缓冲）：
-     * GET /pods/{name}/logs?clusterId&namespace[&tenantId][&container][&sinceTime|tailLines|sinceSeconds]
+     * GET /pods/{name}/logs?clusterId&namespace[&tenantId][&container][&previous][&sinceTime|tailLines|sinceSeconds]
      */
     public void streamLogs(String name, String tenantId, String clusterId, String namespace,
                            String container, Integer sinceSeconds, String sinceTime, Integer tailLines,
-                           OutputStream out) {
+                           boolean previous, OutputStream out) {
         Map<String, String> params = new LinkedHashMap<>();
         params.put("tenantId", tenantId);
         params.put("clusterId", clusterId);
         params.put("namespace", namespace);
-        StreamQueryParams.putLogOptions(params, container, sinceSeconds, sinceTime, tailLines);
+        StreamQueryParams.putLogOptions(params, container, sinceSeconds, sinceTime, tailLines, previous);
         gateway.streamGet("/pods/" + name + "/logs", params, out);
     }
 }

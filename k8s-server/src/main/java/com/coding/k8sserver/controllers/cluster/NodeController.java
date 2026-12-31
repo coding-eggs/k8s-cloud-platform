@@ -23,6 +23,7 @@ import com.coding.k8score.factory.KubernetesClientFactory;
 import com.coding.k8score.factory.KubernetesOperationsFactory;
 import com.coding.k8score.operations.NamespacedOperations;
 import com.coding.k8score.operations.core.CoreV1NodeOperations;
+import com.coding.k8score.operations.core.DrainOption;
 import com.coding.k8sserver.components.AccessBoundary;
 import com.coding.k8sserver.components.AccessBoundaryAware;
 import com.coding.k8sserver.components.PodLogQuery;
@@ -42,6 +43,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 
@@ -270,8 +272,8 @@ public class NodeController implements AccessBoundaryAware {
     @Operation(summary = "预览节点驱逐影响")
     public ResponseData<NodeDrainPreviewDTO> preview(@RequestBody NodeDrainRequest req) {
         accessResolver.assertClusterAccess(req.getClusterId());
-        return new ResponseData<>(ops(req.getClusterId()).preview(req.getName(), Boolean.TRUE.equals(req.getDeleteEmptyDir()),
-                Boolean.TRUE.equals(req.getForce())));
+        // 按与执行相同的规则解析开关，预览只估算影响，不提交驱逐。
+        return new ResponseData<>(ops(req.getClusterId()).preview(req.getName(), drainOptions(req)));
     }
 
     /**
@@ -284,8 +286,20 @@ public class NodeController implements AccessBoundaryAware {
     @Operation(summary = "驱逐节点 Pod（保留 DaemonSet/静态/mirror）")
     public ResponseData<NodeDrainResultDTO> drain(@RequestBody NodeDrainRequest req) {
         accessResolver.assertClusterAccess(req.getClusterId());
-        return new ResponseData<>(ops(req.getClusterId()).drain(req.getName(),
-                Boolean.TRUE.equals(req.getForce()), Boolean.TRUE.equals(req.getDeleteEmptyDir())));
+        // 执行时重新读取节点上的 Pod，按本次请求明确开启的选项处理。
+        return new ResponseData<>(ops(req.getClusterId()).drain(req.getName(), drainOptions(req)));
+    }
+
+    /** 两个开关独立生效。请求未提供字段或显式传入 null 时，保持对应选项关闭。 */
+    private static EnumSet<DrainOption> drainOptions(NodeDrainRequest req) {
+        EnumSet<DrainOption> options = EnumSet.noneOf(DrainOption.class);
+        if (Boolean.TRUE.equals(req.getDeleteEmptyDir())) {
+            options.add(DrainOption.ALLOW_EMPTY_DIR);
+        }
+        if (Boolean.TRUE.equals(req.getForce())) {
+            options.add(DrainOption.FORCE_ON_PDB);
+        }
+        return options;
     }
 
     /**

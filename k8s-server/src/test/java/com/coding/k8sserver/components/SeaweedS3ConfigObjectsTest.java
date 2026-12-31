@@ -115,4 +115,15 @@ class SeaweedS3ConfigObjectsTest {
 
         assertThat(json).doesNotContain("List:t-a").doesNotContain("Read:t-a");
     }
+
+    /** 跳过非匿名身份和非列表权限，匿名读取桶仍按配置顺序返回。 */
+    @Test
+    void anonymousReadBucketsRetainOrderAndDuplicates() {
+        String json = """
+                {"identities":[{"name":"other","actions":["Read:private"]},
+                  {"name":"anonymous","actions":"Read:ignored"},
+                  {"name":"anonymous","actions":["Read:one","List:one",null,7,"Read:two","Read:one"]}]}
+                """;
+        assertThat(SeaweedS3ConfigObjects.anonymousReadBuckets(json)).containsExactly("one", "two", "one");
+    }
 }

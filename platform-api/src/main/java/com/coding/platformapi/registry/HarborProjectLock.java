@@ -44,6 +44,7 @@ public class HarborProjectLock {
      * 确认当前执行方仍持有项目锁。
      *
      * @param clusterId 目标集群标识
+     * @param project 与集群标识共同确定锁范围的 Harbor 项目名
      */
     public void requireOwnership(String clusterId, String project) {
         try {

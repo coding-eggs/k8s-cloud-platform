@@ -160,6 +160,7 @@ public class AppMonitoringService {
      *
      * @param appId 应用标识
      * @param tenantId 租户标识
+     * @param hours 以当前时间为终点的查询时长，仅支持 1、6 或 24 小时
      */
     public View monitor(String appId, String tenantId, int hours) {
         PlatformApplication app = AppGuard.require(apps, appId, tenantId);
@@ -309,33 +310,39 @@ public class AppMonitoringService {
             List<PromResult<Labels>> rows =
                     thanos.monitor(sql, view.start(), view.end(), view.step(), instant, Labels.class);
             for (PromResult<Labels> row : rows) {
-                Labels labels = row.getMetric();
-                if (labels == null || labels.metric() == null) {
-                    continue;
-                }
-                Map<String, List<Point>> series =
-                        view.data().computeIfAbsent(Objects.requireNonNullElse(labels.workload(), "@app"), k -> new LinkedHashMap<>());
-                List<List<String>> samples =
-                        instant && row.getValue() != null ? List.of(row.getValue()) : row.getValues();
-                if (samples == null) {
-                    continue;
-                }
-                ArrayList<Point> points = new ArrayList<Point>();
-                for (List<String> pair : samples) {
-                    if (pair.size() < 2) {
-                        continue;
-                    }
-                    double ts = Double.parseDouble(pair.get(0));
-                    double value = Double.parseDouble(pair.get(1));
-                    if (Double.isFinite(ts) && Double.isFinite(value)) {
-                        points.add(new Point((long) ts, value));
-                    }
-                }
-                series.put(labels.metric(), points);
+                // 任一序列解析异常时结束本次查询，保留已经完整写入的序列。
+                collectSeries(view, row, instant);
             }
         } catch (RuntimeException e) {
             log.warn("读取应用监控指标失败：{}，异常类型={}", source, e.getClass().getSimpleName());
             view.issues().add(source + "查询失败");
         }
+    }
+
+    /** 即时查询优先使用单值。整条序列转换完成后才替换同名指标。 */
+    private static void collectSeries(View view, PromResult<Labels> row, boolean instant) {
+        Labels labels = row.getMetric();
+        if (labels == null || labels.metric() == null) {
+            return;
+        }
+        Map<String, List<Point>> series =
+                view.data().computeIfAbsent(Objects.requireNonNullElse(labels.workload(), "@app"), k -> new LinkedHashMap<>());
+        List<List<String>> samples =
+                instant && row.getValue() != null ? List.of(row.getValue()) : row.getValues();
+        if (samples == null) {
+            return;
+        }
+        ArrayList<Point> points = new ArrayList<Point>();
+        for (List<String> pair : samples) {
+            if (pair.size() < 2) {
+                continue;
+            }
+            double ts = Double.parseDouble(pair.get(0));
+            double value = Double.parseDouble(pair.get(1));
+            if (Double.isFinite(ts) && Double.isFinite(value)) {
+                points.add(new Point((long) ts, value));
+            }
+        }
+        series.put(labels.metric(), points);
     }
 }

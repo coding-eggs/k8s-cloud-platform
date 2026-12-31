@@ -280,6 +280,7 @@ public class ObjectStorageService {
     /**
      * 列出目标存储桶关联的访问凭据。
      *
+     * @param bucketId 平台存储桶记录标识，用于核对归属并查询有效凭据
      * @param tenantId 租户标识
      */
     public List<ObjectStorageCredentialView> listCredentials(String bucketId, String tenantId) {
@@ -366,6 +367,7 @@ public class ObjectStorageService {
     /**
      * 查看对象存储访问凭据。
      *
+     * @param req 要读取密钥对的凭据记录引用，实际 Secret 由台账确定
      * @param tenantId 租户标识
      */
     public ObjectCredentialDTO viewCredential(ObjectStorageCredentialRef req, String tenantId) {
@@ -392,6 +394,7 @@ public class ObjectStorageService {
     /**
      * 按当前租户范围查询存储桶内的对象。
      *
+     * @param req 存储桶记录标识、对象键前缀、目录分隔符和分页条件
      * @param tenantId 租户标识
      */
     public ObjectListResultDTO listObjects(ObjectStorageObjectQuery req, String tenantId) {
@@ -484,6 +487,7 @@ public class ObjectStorageService {
     /**
      * 查询对象元数据。
      *
+     * @param req 目标存储桶记录标识和桶内对象键
      * @param tenantId 租户标识
      */
     public ObjectStatDTO statObject(ObjectStorageObjectRef req, String tenantId) {

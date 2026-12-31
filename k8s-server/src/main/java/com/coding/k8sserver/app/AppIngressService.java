@@ -163,10 +163,11 @@ public class AppIngressService {
                 continue;
             }
             recordPort(out, svc, svc.getSpec().getHealthCheckNodePort());
-            if (svc.getSpec().getPorts() != null) {
-                for (ServicePort p : svc.getSpec().getPorts()) {
-                    recordPort(out, svc, p.getNodePort());
-                }
+            if (svc.getSpec().getPorts() == null) {
+                continue;
+            }
+            for (ServicePort p : svc.getSpec().getPorts()) {
+                recordPort(out, svc, p.getNodePort());
             }
         }
         return out;

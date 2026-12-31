@@ -143,15 +143,16 @@ class ReleaseArtifactLookup {
     }
 
     private static JsonNode entries(String json) {
-        if (json != null && !json.isBlank()) {
-            try {
-                JsonNode value = JSON.readTree(json);
-                if (value.isArray()) {
-                    return value;
-                }
-            } catch (RuntimeException ignored) {
-                // 老归档损坏时不能用它推断来源，也不能阻断用户正常发布。
+        if (json == null || json.isBlank()) {
+            return JSON.createArrayNode();
+        }
+        try {
+            JsonNode value = JSON.readTree(json);
+            if (value.isArray()) {
+                return value;
             }
+        } catch (RuntimeException ignored) {
+            // 老归档损坏时不能用它推断来源，也不能阻断用户正常发布。
         }
         return JSON.createArrayNode();
     }

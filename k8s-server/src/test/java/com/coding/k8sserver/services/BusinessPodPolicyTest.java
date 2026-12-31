@@ -524,4 +524,105 @@ class BusinessPodPolicyTest {
             assertThatThrownBy(() -> BusinessPodPolicy.manifest(yaml, app, client, policy)).isInstanceOf(CloudPlatformException.class);
         }
     }
+
+    /** 无需改写的清单保留原文。范围内的两个端点及非 NodePort 服务均不触发线上查询。 */
+    @Test
+    void keepsOriginalYamlAndSkipsUnnecessaryServiceLookups() {
+        String yaml = """
+                # 保留原有注释、顺序与空行
+                apiVersion: v1
+                kind: Service
+                metadata: {name: web, namespace: ns}
+                spec:
+                  type: NodePort
+                  ports: [{port: 80, nodePort: 30000}, {port: 81, nodePort: 32767}]
+                ---
+                apiVersion: v1
+                kind: Service
+                metadata: {name: other, namespace: ns}
+                spec: {type: ClusterIP, ports: [{port: 80}]}
+                ---
+                apiVersion: v1
+                kind: Service
+                metadata: {name: empty, namespace: ns}
+                ---
+                apiVersion: apps/v1
+                kind: Deployment
+                metadata: {name: web, namespace: ns}
+                spec: {template: {spec: {automountServiceAccountToken: false}}}
+                """;
+        assertThat(BusinessPodPolicy.manifest(yaml, app, client, policy)).isEqualTo(yaml);
+        verify(client, never()).services();
+        verifyNoInteractions(restricted);
+    }
+
+    /** 外部地址权限先于端口分配检查，缺失端口不能通过查询旧 Service 补齐。 */
+    @Test
+    void exposureIsCheckedBeforeRequiringAnAssignedPort() {
+        String yaml = """
+                apiVersion: v1
+                kind: Service
+                metadata: {name: web, namespace: ns}
+                spec: {type: NodePort, externalIPs: [192.0.2.1], ports: [{port: 80}]}
+                """;
+        when(restricted.canManage()).thenReturn(false, true);
+        assertThatThrownBy(() -> BusinessPodPolicy.manifest(yaml, app, client, policy, true))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("externalIPs");
+        assertThatThrownBy(() -> BusinessPodPolicy.manifest(yaml, app, client, policy))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("缺少平台分配的 NodePort");
+        verify(client, never()).services();
+    }
+
+    /** 同一服务的每个越界端口都要按原次序核对，不同类型的线上服务不享受历史端口例外。 */
+    @Test
+    void checksEachOutOfRangeNodePortAgainstTheLiveService() {
+        MixedOperation<Service, ServiceList, ServiceResource<Service>> services = mock();
+        NonNamespaceOperation<Service, ServiceList, ServiceResource<Service>> space = mock();
+        ServiceResource<Service> service = mock();
+        when(client.services()).thenReturn(services);
+        when(services.inNamespace("ns")).thenReturn(space);
+        when(space.withName("web")).thenReturn(service);
+        Service live = new ServiceBuilder().withNewMetadata().withName("web")
+                .addToLabels("platform.coding/app", "app").endMetadata()
+                .withNewSpec().withType("NodePort")
+                .addNewPort().withPort(80).withNodePort(29999).endPort()
+                .addNewPort().withPort(81).withNodePort(32768).endPort().endSpec().build();
+        when(service.get()).thenReturn(live);
+        String yaml = """
+                apiVersion: v1
+                kind: Service
+                metadata: {name: web, namespace: ns}
+                spec: {type: NodePort, ports: [{port: 80, nodePort: 29999}, {port: 81, nodePort: 32768}]}
+                """;
+        assertThat(BusinessPodPolicy.manifest(yaml, app, client, policy, true)).isEqualTo(yaml);
+        verify(service, times(2)).get();
+        live.getSpec().setType("LoadBalancer");
+        assertThatThrownBy(() -> BusinessPodPolicy.manifest(yaml, app, client, policy))
+                .isInstanceOf(CloudPlatformException.class).hasMessageContaining("30000");
+        verify(service, times(3)).get();
+    }
+
+    /** 第一份模板发生改写，也必须继续校验后续对象，并按文档顺序报告首个错误。 */
+    @Test
+    void modifiedTemplateCannotSkipLaterResourcesOrChangeDenialOrder() {
+        String first = """
+                apiVersion: apps/v1
+                kind: Deployment
+                metadata: {name: first, namespace: ns}
+                spec: {template: {spec: {automountServiceAccountToken: true}}}
+                ---
+                """;
+        String invalid = """
+                apiVersion: apps/v1
+                kind: StatefulSet
+                metadata: {name: second, namespace: other}
+                """;
+        String secret = "apiVersion: v1\nkind: Secret\nmetadata: {name: forbidden}\n";
+        assertThatThrownBy(() -> BusinessPodPolicy.manifest(first + invalid, app, client, policy))
+                .hasMessageContaining("缺少 Pod 模板");
+        assertThatThrownBy(() -> BusinessPodPolicy.manifest(first + invalid + "spec: {template: {spec: {}}}",
+                app, client, policy)).hasMessageContaining("命名空间不匹配");
+        assertThatThrownBy(() -> BusinessPodPolicy.manifest(first + secret + "---\n" + invalid, app, client, policy))
+                .hasMessageContaining("通过 Secret 管理");
+    }
 }

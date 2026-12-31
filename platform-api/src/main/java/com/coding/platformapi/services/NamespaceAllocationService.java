@@ -2,6 +2,7 @@ package com.coding.platformapi.services;
 
 import com.coding.common.exception.CloudPlatformException;
 import com.coding.common.exception.EnumResponseType;
+import com.coding.common.exception.FailureDiagnostics;
 import com.coding.common.models.k8s.dto.admin.NamespaceRecoveryPreview;
 import com.coding.common.security.AuthContext;
 import com.coding.common.utils.K8sNaming;
@@ -427,8 +428,9 @@ public class NamespaceAllocationService {
 
     /** 只更新仍属于本轮的分配。已被接替时允许更新零行，不覆盖新任务的状态。 */
     private void markAllocationFailed(PlatformTenantNamespace row, long attemptAt, Exception failure) {
-        String reason = Objects.toString(failure.getMessage(), "分配失败");
-        // 沿用台账失败信息的截断长度，不改变原始异常内容。
+        log.warn("命名空间分配未完成，批次={}", attemptAt, FailureDiagnostics.diagnostic(failure));
+        // 台账只写业务原因，原始异常由调用方继续抛出。
+        String reason = NamespaceFailureMessages.allocation(failure.getMessage());
         String message = reason.substring(0, Math.min(MAX_ALLOCATION_ERROR_LENGTH, reason.length()));
         // 条件更新只匹配本轮时间戳，任务已被接替时保留新任务的状态。
         allocationMapper.finishAllocation(row.getId(), attemptAt, "ALLOCATION_FAILED", message);
@@ -440,6 +442,11 @@ public class NamespaceAllocationService {
      * 不得列其他租户。无租户 claim 的 admin/base token（代管）保持原过滤语义。
      */
     public List<PlatformTenantNamespace> list(AllocationQueryRequest req) {
+        // 先按令牌和查询条件限制数据范围，再在返回对象中处理历史异常。
+        return visibleAllocations(req).stream().map(NamespaceFailureMessages::allocationView).toList();
+    }
+
+    private List<PlatformTenantNamespace> visibleAllocations(AllocationQueryRequest req) {
         TokenUserInfo info = authContext.current();
         String tokenTenantId = (info != null && info.getTenantInfo() != null) ? info.getTenantInfo().getTenantId() : null;
         if (StringUtils.hasText(tokenTenantId)) {

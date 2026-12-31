@@ -207,4 +207,33 @@ class AppCopyBindingsTest {
         draft.put("storageClass", "unused-worker-class");
         assertThat(install(draft, List.of())).doesNotContainKey("storageClass");
     }
+
+    /** 同名引用靠各自的字段路径区分，替换不能错写到前面的空槽或另一种来源。 */
+    @Test
+    void copyFieldsPreserveOrderingAndWriteBackToTheOriginalSlot() {
+        Map<String, Object> draft = AppSnapshot.parseMap("""
+                {"storageClass":"storage", "imagePullSecrets":["same", "", 4, "same"],
+                 "env":[{"kind":"SECRET","name":"KEY","secretName":"same"}],
+                 "volumes":[{"name":"cfg","type":"projected","projected":{"sources":[null,
+                   {"secret":{"name":"same"},"configMap":{"name":"same"},"clusterTrustBundle":{"name":"same"}},
+                   {"downwardAPI":{}},{"secret":{"name":"same"}}]}},
+                   {"name":"disk","type":"csi","csi":{"nodePublishSecretRef":{"name":"mount"}}}]}
+                """);
+        List<AppCopyResources.Field> fields = AppCopyResources.fields(draft);
+
+        assertThat(fields).extracting(AppCopyResources.Field::kind).containsExactly("STORAGE_CLASS",
+                "IMAGE_PULL_SECRET", "IMAGE_PULL_SECRET", "SECRET", "SECRET", "CONFIG_MAP",
+                "CLUSTER_TRUST_BUNDLE", "SECRET", "SECRET");
+        assertThat(fields).extracting(AppCopyResources.Field::path).containsExactly(
+                "storageClass", "imagePullSecrets[0]", "imagePullSecrets[3]", "env[KEY].secretName",
+                "volumes[cfg].projected.sources[1].secret.name", "volumes[cfg].projected.sources[1].configMap.name",
+                "volumes[cfg].projected.sources[1].clusterTrustBundle.name", "volumes[cfg].projected.sources[3].secret.name",
+                "volumes[disk].csi.nodePublishSecretRef.name");
+        for (AppCopyResources.Field field : fields) {
+            field.replace().accept(field.path());
+        }
+        assertThat(AppCopyResources.fields(draft)).extracting(AppCopyResources.Field::value)
+                .containsExactlyElementsOf(fields.stream().map(AppCopyResources.Field::path).toList());
+        assertThat(draft.get("imagePullSecrets")).isEqualTo(List.of("imagePullSecrets[0]", "", 4, "imagePullSecrets[3]"));
+    }
 }

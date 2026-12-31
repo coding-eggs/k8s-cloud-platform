@@ -56,24 +56,15 @@ public class PromDiscoveryClient {
 
     /** 指定 scrapePool 的活跃 target 标签名并集（去重、保序）：discovered=服务发现原始标签（relabeling 用），relabeled=最终目标标签（metricRelabeling 用）。 */
     public TargetLabelSets labelSets(String baseUrl, String scrapePool) {
-        URI uri = UriComponentsBuilder.fromUriString(baseUrl)
-                .path("/api/v1/targets")
-                .queryParam("scrapePool", scrapePool)
-                .build().toUri();
-        TargetsResp resp = get(uri, TargetsResp.class);
-        if (!"success".equals(resp.status)) {
-            throw new CloudPlatformException(EnumResponseType.ERROR, "Prometheus 查询失败，请检查监控服务状态");
-        }
         Set<String> discovered = new LinkedHashSet<>();
         Set<String> relabeled = new LinkedHashSet<>();
-        if (resp.data != null && resp.data.activeTargets != null) {
-            for (TargetsResp.Target t : resp.data.activeTargets) {
-                if (t.discoveredLabels != null) {
-                    discovered.addAll(t.discoveredLabels.keySet());
-                }
-                if (t.labels != null) {
-                    relabeled.addAll(t.labels.keySet());
-                }
+        // 分开汇总服务发现阶段和重写后的标签，缺少一侧时仍保留另一侧。
+        for (TargetsResp.Target t : activeTargets(baseUrl, scrapePool)) {
+            if (t.discoveredLabels != null) {
+                discovered.addAll(t.discoveredLabels.keySet());
+            }
+            if (t.labels != null) {
+                relabeled.addAll(t.labels.keySet());
             }
         }
         return new TargetLabelSets(discovered, relabeled);
@@ -93,6 +84,28 @@ public class PromDiscoveryClient {
      * 用于拼 MetricRelabeling {@code __name__} 候选的 match[] selector——按本 SM 的真实端点收窄，避免串到别家指标。
      */
     public List<TargetRef> targetRefs(String baseUrl, String scrapePool) {
+        List<TargetRef> out = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        // 仅保留有实例名的目标，按首次出现的任务名与实例名组合去重。
+        for (TargetsResp.Target t : activeTargets(baseUrl, scrapePool)) {
+            if (t.labels == null) {
+                continue;
+            }
+            String instance = t.labels.get("instance");
+            if (!StringUtils.hasText(instance)) {
+                continue; // instance 一定存在；缺失则跳过该 target
+            }
+            String job = t.labels.get("job");
+            TargetRef ref = new TargetRef(job, instance);
+            if (seen.add(ref.key())) {
+                out.add(ref);
+            }
+        }
+        return out;
+    }
+
+    /** 每次读取当前采集池，成功响应缺少目标列表时按空处理，查询失败仍由调用方降级。 */
+    private List<TargetsResp.Target> activeTargets(String baseUrl, String scrapePool) {
         URI uri = UriComponentsBuilder.fromUriString(baseUrl)
                 .path("/api/v1/targets")
                 .queryParam("scrapePool", scrapePool)
@@ -101,25 +114,7 @@ public class PromDiscoveryClient {
         if (!"success".equals(resp.status)) {
             throw new CloudPlatformException(EnumResponseType.ERROR, "Prometheus 查询失败，请检查监控服务状态");
         }
-        List<TargetRef> out = new ArrayList<>();
-        Set<String> seen = new LinkedHashSet<>();
-        if (resp.data != null && resp.data.activeTargets != null) {
-            for (TargetsResp.Target t : resp.data.activeTargets) {
-                if (t.labels == null) {
-                    continue;
-                }
-                String instance = t.labels.get("instance");
-                if (!StringUtils.hasText(instance)) {
-                    continue; // instance 一定存在；缺失则跳过该 target
-                }
-                String job = t.labels.get("job");
-                TargetRef ref = new TargetRef(job, instance);
-                if (seen.add(ref.key())) {
-                    out.add(ref);
-                }
-            }
-        }
-        return out;
+        return resp.data == null || resp.data.activeTargets == null ? List.of() : resp.data.activeTargets;
     }
 
     /** 按一组 match[] selector 取 {@code __name__}（指标名）值列表（去重保序）。matchers 为空 → 全局。 */

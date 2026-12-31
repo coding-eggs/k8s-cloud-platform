@@ -18,8 +18,8 @@ public class IpamBlockStatDTO {
     /** 归属节点（affinity；null=未绑定） */
     @Schema(description = "归属节点（affinity；null=未绑定）")
     private String node;
-    /** 块可分配地址总数（IPv4 去 network/broadcast） */
-    @Schema(description = "块可分配地址总数（IPv4 去 network/broadcast）")
+    /** 块内地址总数，包含 CIDR 的首尾地址。 */
+    @Schema(description = "块内地址总数，包含 CIDR 的首尾地址")
     private long totalIps;
     /** 已分配 IP 数 */
     @Schema(description = "已分配 IP 数")

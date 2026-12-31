@@ -19,7 +19,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.LinkedHashSet;
 import java.util.List;
 
 /**
@@ -68,9 +67,12 @@ public class ParentGatewayRefController implements AccessBoundaryAware {
     private final ResourceAccessResolver accessResolver;
 
     /**
-     * @param namespace       路由所在命名空间（边界）
-     * @param targetNamespace 父引用指向的命名空间（可空 = 同 namespace）
-     * @param tenantId        平台管理员代操作时可空（服务端按 (cluster, ns) 反查归属）；租户传了须与 token 一致
+     * 先核对路由所在命名空间的访问权限，再列出可引用的父网关。目标空间不在可读范围时返回空列表。
+     *
+     * @param tenantId 请求指定的租户标识，租户调用时须与令牌一致，平台管理员可省略
+     * @param clusterId 路由及候选网关所在的集群标识
+     * @param namespace 路由所在的命名空间，用于核对访问权限
+     * @param targetNamespace 父引用的目标命名空间，留空时使用路由所在的命名空间
      */
     @PostMapping
     @Operation(summary = "路由父引用候选",
@@ -122,16 +124,10 @@ public class ParentGatewayRefController implements AccessBoundaryAware {
         ref.setNamespace(namespace);
         ref.setWaypointFor(g.getLabels() == null ? null : g.getLabels().get(WAYPOINT_FOR_LABEL));
 
-        LinkedHashSet<String> names = new LinkedHashSet<>();
-        if (g.getListeners() != null) {
-            for (GatewayDTO.Listener l : g.getListeners()) {
-                String n = l.getName() == null ? "" : l.getName().trim();
-                if (!n.isEmpty()) {
-                    names.add(n);
-                }
-            }
-        }
-        ref.setListenerNames(List.copyOf(names));
+        // 去掉空名称，按监听器声明顺序保留首次出现的名称。
+        List<GatewayDTO.Listener> listeners = g.getListeners() == null ? List.of() : g.getListeners();
+        ref.setListenerNames(listeners.stream().map(GatewayDTO.Listener::getName)
+                .filter(name -> name != null).map(String::trim).filter(name -> !name.isEmpty()).distinct().toList());
         return ref;
     }
 }

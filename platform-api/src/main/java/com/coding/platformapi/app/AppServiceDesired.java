@@ -454,21 +454,8 @@ public final class AppServiceDesired {
             String path = text(m.get("path"));
             String content = m.get("content") == null ? "" : String.valueOf(m.get("content"));
             assertFilePath(path);
-            if (paths.contains(path)) {
-                throw bad("配置文件路径重复：" + path);
-            }
-            for (String other : paths) {
-                if (path.startsWith(other + "/") || other.startsWith(path + "/")) {
-                    throw bad("配置文件 " + path + " 与 " + other + " 互相嵌套：文件不能放在另一个文件的路径下");
-                }
-            }
-            if (dataMount != null) {
-                String mount = dataMount.endsWith("/") && dataMount.length() > 1
-                        ? dataMount.substring(0, dataMount.length() - 1) : dataMount;
-                if (path.equals(mount) || path.startsWith(mount + "/") || mount.startsWith(path + "/")) {
-                    throw bad("配置文件 " + path + " 与持久化挂载路径 " + mount + " 冲突");
-                }
-            }
+            // 先校验文件之间的路径，再检查持久化挂载，最后才检查内容和总大小。
+            checkFilePaths(path, paths, dataMount);
             assertFileContent(path, content);
             total += content.getBytes(StandardCharsets.UTF_8).length;
             paths.add(path);
@@ -481,6 +468,25 @@ public final class AppServiceDesired {
             throw bad("配置文件总大小不能超过 " + FILES_TOTAL_BYTES_MAX / 1024 + " KiB");
         }
         return out;
+    }
+
+    /** 重复路径单独提示，嵌套冲突按表单中首次出现的路径报告。 */
+    private static void checkFilePaths(String path, List<String> paths, String dataMount) {
+        if (paths.contains(path)) {
+            throw bad("配置文件路径重复：" + path);
+        }
+        String other = firstOverlappingPath(path, paths);
+        if (other != null) {
+            throw bad("配置文件 " + path + " 与 " + other + " 互相嵌套：文件不能放在另一个文件的路径下");
+        }
+        if (dataMount == null) {
+            return;
+        }
+        String mount = dataMount.endsWith("/") && dataMount.length() > 1
+                ? dataMount.substring(0, dataMount.length() - 1) : dataMount;
+        if (overlaps(path, mount)) {
+            throw bad("配置文件 " + path + " 与持久化挂载路径 " + mount + " 冲突");
+        }
     }
 
     /** 检查配置文件的挂载路径是否可用。 */
@@ -584,12 +590,13 @@ public final class AppServiceDesired {
     /** 配置文件 [{path, content}]（原文，引用未替换）；没有则为空列表。 */
     public static List<Map<String, String>> configFiles(Map<String, Object> desired) {
         List<Map<String, String>> out = new ArrayList<>();
-        if (desired != null && desired.get("configFiles") instanceof List<?> list) {
-            for (Object o : list) {
-                if (o instanceof Map<?, ?> m) {
-                    out.add(Map.of("path", text(m.get("path")),
-                            "content", m.get("content") == null ? "" : String.valueOf(m.get("content"))));
-                }
+        if (desired == null || !(desired.get("configFiles") instanceof List<?> list)) {
+            return out;
+        }
+        for (Object o : list) {
+            if (o instanceof Map<?, ?> m) {
+                out.add(Map.of("path", text(m.get("path")),
+                        "content", m.get("content") == null ? "" : String.valueOf(m.get("content"))));
             }
         }
         return out;
@@ -964,10 +971,9 @@ public final class AppServiceDesired {
             }
             String mountPath = text(m.get("mountPath"));
             assertMountPath(mountPath);
-            for (String other : paths) {
-                if (overlaps(mountPath, other)) {
-                    throw bad("挂载路径 " + mountPath + " 与 " + other + " 互相覆盖");
-                }
+            String other = firstOverlappingPath(mountPath, paths);
+            if (other != null) {
+                throw bad("挂载路径 " + mountPath + " 与 " + other + " 互相覆盖");
             }
             // 自定义挂载不能覆盖持久化数据目录。
             assertMountClear(mountPath, "持久化数据卷", dataMount);
@@ -991,6 +997,16 @@ public final class AppServiceDesired {
             out.add(row);
         }
         return out;
+    }
+
+    /** 配置文件和挂载点共用路径重叠规则，返回先前声明的第一个冲突路径。 */
+    private static String firstOverlappingPath(String path, List<String> paths) {
+        for (String other : paths) {
+            if (overlaps(path, other)) {
+                return other;
+            }
+        }
+        return null;
     }
 
     private static void assertMountPath(String path) {

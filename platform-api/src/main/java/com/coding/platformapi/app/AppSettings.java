@@ -58,49 +58,57 @@ public final class AppSettings {
             out.put("tracing", true);
             Object s = raw.get("sampling");
             if (s != null && !String.valueOf(s).isBlank()) {
-                int sampling;
-                try {
-                    sampling = s instanceof Number n ? n.intValue() : Integer.parseInt(String.valueOf(s).trim());
-                } catch (NumberFormatException e) {
-                    throw bad("采样率必须是整数");
-                }
-                if (sampling < 1 || sampling > 100) {
-                    throw bad("采样率必须在 1-100 之间，留空跟随组件默认");
-                }
-                out.put("sampling", sampling);
+                // 开启追踪且指定采样率时才校验，留空沿用组件默认值。
+                out.put("sampling", samplingRate(s));
             }
         }
         Object m = raw.get("mesh");
-        if (m != null) {
-            if (!(m instanceof Map<?, ?> mesh)) {
-                throw bad("服务网格配置格式错误");
-            }
-            for (Object k : mesh.keySet()) {
-                if (!MESH_FIELDS.contains(String.valueOf(k))) {
-                    throw bad("不支持的服务网格配置项：" + k);
-                }
-            }
-            String mode = text(mesh.get("mode")).toLowerCase();
-            String waypoint = text(mesh.get("waypoint"));
-            if (!mode.isEmpty()) {
-                if (!MESH_MODES.contains(mode)) {
-                    throw bad("不支持的网格模式：" + mesh.get("mode") + "（none / l4 / l7）");
-                }
-                Map<String, Object> mo = new LinkedHashMap<>();
-                mo.put("mode", mode);
-                if ("l7".equals(mode)) {
-                    if (waypoint.isEmpty()) {
-                        throw bad("L7 需要选择 waypoint");
-                    }
-                    if (!DNS_LABEL.matcher(waypoint).matches()) {
-                        throw bad("waypoint 名称不合法：" + waypoint);
-                    }
-                    mo.put("waypoint", waypoint);
-                }
-                out.put("mesh", mo);
+        if (m == null) {
+            return out;
+        }
+        if (!(m instanceof Map<?, ?> mesh)) {
+            throw bad("服务网格配置格式错误");
+        }
+        for (Object k : mesh.keySet()) {
+            if (!MESH_FIELDS.contains(String.valueOf(k))) {
+                throw bad("不支持的服务网格配置项：" + k);
             }
         }
+        String mode = text(mesh.get("mode")).toLowerCase();
+        String waypoint = text(mesh.get("waypoint"));
+        if (mode.isEmpty()) {
+            return out;
+        }
+        if (!MESH_MODES.contains(mode)) {
+            throw bad("不支持的网格模式：" + mesh.get("mode") + "（none / l4 / l7）");
+        }
+        Map<String, Object> normalizedMesh = new LinkedHashMap<>();
+        normalizedMesh.put("mode", mode);
+        if ("l7".equals(mode)) {
+            if (waypoint.isEmpty()) {
+                throw bad("L7 需要选择 waypoint");
+            }
+            if (!DNS_LABEL.matcher(waypoint).matches()) {
+                throw bad("waypoint 名称不合法：" + waypoint);
+            }
+            normalizedMesh.put("waypoint", waypoint);
+        }
+        out.put("mesh", normalizedMesh);
         return out;
+    }
+
+    /** 数字沿用原有整数转换，字符串去掉首尾空白后按整数解析。 */
+    private static int samplingRate(Object value) {
+        int sampling;
+        try {
+            sampling = value instanceof Number n ? n.intValue() : Integer.parseInt(String.valueOf(value).trim());
+        } catch (NumberFormatException e) {
+            throw bad("采样率必须是整数");
+        }
+        if (sampling < 1 || sampling > 100) {
+            throw bad("采样率必须在 1-100 之间，留空跟随组件默认");
+        }
+        return sampling;
     }
 
     /**

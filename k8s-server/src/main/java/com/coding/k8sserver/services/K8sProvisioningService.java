@@ -162,7 +162,10 @@ public class K8sProvisioningService {
      * 按申请内容准备命名空间。
      *
      * @param clusterId 目标集群标识
-     * @param namespace 资源所属的命名空间
+     * @param namespace 本次申请或分配的命名空间名称
+     * @param requestId 申请或分配记录的标识，用于核对已有命名空间的归属
+     * @param expectedUid 此前确认的命名空间 UID。传入时必须与现有空间一致，只有传 {@code null} 才允许在空间不存在时创建
+     * @return 新建或经归属校验确认的命名空间 UID
      */
     public String ensureRequestedNamespace(String clusterId, String namespace, String requestId, String expectedUid) {
         if (requestId == null || requestId.isBlank()) {

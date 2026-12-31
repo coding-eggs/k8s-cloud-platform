@@ -258,14 +258,14 @@ public class ClusterComponentService {
             if (reason != null) {
                 missing.add(dep.name());
                 reasons.add(reason);
-            } else {
-                if (row.getFeatureWarning() != null) {
-                    warnings.add(row.getFeatureWarning());
-                }
-                Map<String, String> scoped = row.getFeatureWarnings();
-                if (scoped != null && scoped.containsKey(feature)) {
-                    warnings.add(scoped.get(feature));
-                }
+                continue;
+            }
+            if (row.getFeatureWarning() != null) {
+                warnings.add(row.getFeatureWarning());
+            }
+            Map<String, String> scoped = row.getFeatureWarnings();
+            if (scoped != null && scoped.containsKey(feature)) {
+                warnings.add(scoped.get(feature));
             }
         }
         // 只有依赖全部可用时才返回合并后的警告，否则仅列出缺失依赖及原因。
@@ -668,20 +668,17 @@ public class ClusterComponentService {
         }
         for (ComponentStatusDTO s : statuses) {
             PlatformComponentOperation op = InstallHistory.installation(latest.get(s.getCode()));
-            if (op == null) {
-                // 没有成功记录 → 使用本轮最近一次安装尝试，只做表单预填。
-                // 否则装失败后表单全变默认值，用户得凭记忆重填一遍（2026-10-27 用户撞到）。
-                PlatformComponentOperation attempt = InstallHistory.installation(attempts.get(s.getCode()));
-                if (attempt != null) {
-                    // 尝试记录只用于恢复表单，不能据此把版本或 Istio 证书标为已生效。
-                    prefillFrom(s, parseSnapshot(attempt.getValuesSnapshot()), profile, false);
-                }
+            if (op != null) {
+                // 已安装版本和生效配置都来自成功快照，不能使用当前配方的版本。
+                s.setInstalledChartVersion(installedChartVersionOf(recipes.recipeOf(s.getCode(), profile), op));
+                prefillFrom(s, parseSnapshot(op.getValuesSnapshot()), profile, true);
                 continue;
             }
-            // 「版本 → chart」显示已装版本（这条记录的 toVersion），不是 recipe 的当前版本
-            s.setInstalledChartVersion(installedChartVersionOf(recipes.recipeOf(s.getCode(), profile), op));
-            // 成功快照同时用于恢复普通表单和仅在安装成功后生效的设置。
-            prefillFrom(s, parseSnapshot(op.getValuesSnapshot()), profile, true);
+            // 本轮安装未成功时仅预填表单，不把版本或 Istio 证书标为已生效。
+            PlatformComponentOperation attempt = InstallHistory.installation(attempts.get(s.getCode()));
+            if (attempt != null) {
+                prefillFrom(s, parseSnapshot(attempt.getValuesSnapshot()), profile, false);
+            }
         }
     }
 
@@ -772,17 +769,16 @@ public class ClusterComponentService {
         if (recipe == null || recipe.releases().isEmpty()) {
             return;
         }
-        // ⚠️ 可编辑字段分散在多个 release 里（Istio：istiod 的副本/资源 + external-gateway 的 Service
-        //    类型/端口）。**不能只读第一个 release** —— 合并 Gateway API 后排第一的是它，一个可编辑字段都没有，
-        //    症状是「装好了，再点编辑全是默认值」（2026-10-20 用户实报）。
+        // 可编辑字段可能分散在多个 release 中。按配方顺序收集，内容相同的快照只取一次。
         List<Map<String, Object>> releaseValues = new ArrayList<>();
         for (ReleaseSpec r : recipe.releases()) {
             Object values = snapshot.get(r.releaseName());
-            if (values instanceof Map<?, ?> map) {
-                Map<String, Object> typed = (Map<String, Object>) map;
-                if (!releaseValues.contains(typed)) { // 同名 release 的两遍安装只算一份
-                    releaseValues.add(typed);
-                }
+            if (!(values instanceof Map<?, ?> map)) {
+                continue;
+            }
+            Map<String, Object> typed = (Map<String, Object>) map;
+            if (!releaseValues.contains(typed)) {
+                releaseValues.add(typed);
             }
         }
         if (releaseValues.isEmpty()) {
@@ -790,14 +786,22 @@ public class ClusterComponentService {
         }
         // 同一字段在多个发布中都有值时，按安装配方的顺序取第一个非 null 值。
         for (EditableFieldDTO f : s.getEditableFields()) {
-            for (Map<String, Object> values : releaseValues) {
-                Object current = valueAtPath(values, f.getKey());
-                if (current != null) {
-                    f.setCurrentValue(MonitoringStorage.displayValue(f.getKey(), current));
-                    break;
-                }
+            Object current = firstReleaseValue(releaseValues, f.getKey());
+            if (current != null) {
+                f.setCurrentValue(MonitoringStorage.displayValue(f.getKey(), current));
             }
         }
+    }
+
+    /** 只跳过缺失值，显式填写的空串、零和 false 都能覆盖后续发布的同名字段。 */
+    private static Object firstReleaseValue(List<Map<String, Object>> releases, String key) {
+        for (Map<String, Object> values : releases) {
+            Object current = valueAtPath(values, key);
+            if (current != null) {
+                return current;
+            }
+        }
+        return null;
     }
 
     /** 按点分路径从 values 树里取值（与安装侧 putPath 同一约定）；不存在 → null */
@@ -1134,9 +1138,8 @@ public class ClusterComponentService {
         return "string";
     }
 
-    /** 四态合成：**探测失败 = UNKNOWN，不是 NOT_INSTALLED**（集群断开时说"没装"是本仓修过的坑） */
-    private ComponentStatusDTO compose(ComponentDef def, Map<String, WorkloadProbeResultDTO> byCode,
-                                       Map<String, List<String>> groups, String profile) {
+    /** 从组件定义和当前画像的配方初始化展示字段，运行状态由后续探测结果决定。 */
+    private ComponentStatusDTO initialStatus(ComponentDef def, String profile) {
         ComponentStatusDTO s = new ComponentStatusDTO();
         s.setCode(def.code());
         s.setName(def.name());
@@ -1181,10 +1184,15 @@ public class ClusterComponentService {
         s.setDefaultTempoEndpoint(otel == null ? null : otel.tempoEndpointDefault());
         s.setSeaweedStorage(recipe != null && recipe.seaweedStorage());
         s.setHarborRegistry(recipe != null && recipe.harborRegistry());
+        return s;
+    }
 
-        // capability 列为空 = 未探测（既有口径）—— 不猜"没装"。这是**全局**判据：
-        // 它对将来可能出现的"只有工作负载判据"的组件同样成立，否则同一集群里会出现
-        // 一半"未探测"、一半"没装"的自相矛盾（spec §3.2）。
+    /** 合成组件安装和健康状态。探测失败时返回未知，只有明确未命中时才判为未安装。 */
+    private ComponentStatusDTO compose(ComponentDef def, Map<String, WorkloadProbeResultDTO> byCode,
+                                       Map<String, List<String>> groups, String profile) {
+        // 先填操作范围、可用版本和表单，探测提前返回时也要保留这些字段。
+        ComponentStatusDTO s = initialStatus(def, profile);
+        // GPU Operator 由管理视图另行预检。缺少能力快照时，所有组件的共享状态都为未知。
         if ("gpu-operator".equals(def.code()) || groups.isEmpty()) {
             s.setState(UNKNOWN);
             s.setDetail("尚未探测集群 API 能力");
@@ -1205,12 +1213,10 @@ public class ClusterComponentService {
             s.setDetail("探测失败：" + reason);
             return s;
         }
-        // ⭐ 有活判据（工作负载 / CRD 探测）时它是**唯一权威**。API group 来自 DB 快照，
-        //    而 Helm 卸载**不删 CRD**、capability 快照也不会自己刷新 ——"group 还在"
-        //    永远不代表组件还在跑。2026-10-18 实测：`helm uninstall` 旧 Prometheus 后，
-        //    monitor 下已无 Deployment，group 却因 10 个残留 CRD 仍在，页面仍显示「已安装且健康」。
+        // 实时探测优先于 API 组快照。卸载后残留的 CRD 可能让快照仍然命中。
         if (w != null && !w.isFound()) {
             s.setState(NOT_INSTALLED);
+            // 快照仍命中时，在未安装的原因中提示可能残留的 CRD。
             s.setDetail(notFoundDetail(w, def, groupHit));
             return s;
         }
@@ -1228,13 +1234,13 @@ public class ClusterComponentService {
             s.setDesired(w.getDesired());
             s.setDetail(w.getDetail());
         }
-        // ⚠️ desired == 0 判不健康：被 scale 到 0 的组件没在跑，不是"健康"。
-        //    desired == null = 这条判据没有副本语义（纯 CRD 组件）→ 命中即健康。
+        // 工作负载缺少任一副本数时保留已探测的字段，健康状态仍为未知。
         if (w != null && !"crd".equals(w.getKind()) && (w.getDesired() == null || w.getReady() == null)) {
             s.setState(UNKNOWN);
             s.setDetail("工作负载副本数不完整，请重新探测");
             return s;
         }
+        // 仅凭 API 组或 CRD 命中时无需检查副本数。工作负载缩容到零仍判为不健康。
         boolean healthy = w == null || "crd".equals(w.getKind())
                 || (w.getDesired() > 0 && w.getReady() >= w.getDesired());
         s.setState(healthy ? HEALTHY : UNHEALTHY);

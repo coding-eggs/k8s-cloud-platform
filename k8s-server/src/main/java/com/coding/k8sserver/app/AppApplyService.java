@@ -55,7 +55,9 @@ public class AppApplyService {
     /**
      * 在提交应用资源之前预览变更。
      *
+     * @param req 提供本次发布的执行上下文、目标集群和保留节点集合
      * @param client 访问目标集群的客户端
+     * @param manifest 渲染得到的应用资源清单，核对保留对象后只预检本次发布的部分
      */
     public void preview(AppRenderRequestDTO req, KubernetesClient client, String manifest) {
         // 预览也要核对保留节点的线上身份，只有本次发布的对象进入后续检查。

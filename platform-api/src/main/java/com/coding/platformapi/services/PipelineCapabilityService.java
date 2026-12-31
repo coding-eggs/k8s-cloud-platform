@@ -55,13 +55,13 @@ public class PipelineCapabilityService {
     }
 
     /**
-     * 这个集群能不能跑 CI —— 外加**构建缓存**的状态。
+     * 检查集群的流水线运行能力，可按命名空间附带构建缓存状态。
      *
-     * <p>⚠️ 缓存那一段与「能不能跑」是**两件事**：缓存关系到"快不快"（没了就每次都重下依赖），
-     * 而 CI 照样能跑。所以缓存探不到时只是不回这一段（前端显示「—」），
-     * **绝不因此把 available 按下去**。
+     * <p>运行能力取决于 Tekton 和工作区，缓存状态查询失败不影响可用性判断。
      *
-     * @param namespace 构建缓存是**按命名空间**的（每 ns 一块长期卷）；留空 = 不回缓存那一段
+     * @param clusterId 用于检查 Tekton 和工作区可用性的集群标识
+     * @param tenantId 查询命名空间构建缓存时使用的租户标识
+     * @param namespace 构建缓存所在的命名空间，留空时不查询缓存状态
      */
     public Capability available(String clusterId, String tenantId, String namespace) {
         ComponentFlagDTO ci = tektonFlag(clusterId);
@@ -153,37 +153,42 @@ public class PipelineCapabilityService {
     private String workspaceUnavailableReason(String clusterId, List<String> warnings) {
         try {
             List<StorageClassProvisionerDTO> classes = storageClasses.provisioners(clusterId);
-            // 所有默认标记都缺失时才兼容旧数据。只要有显式标记，就只检查标为默认的存储类。
-            boolean legacy = classes.stream().allMatch(sc -> sc.getIsDefault() == null);
-            boolean available = false;
-            String reason = null;
-            for (StorageClassProvisionerDTO sc : classes) {
-                if (!legacy && !Boolean.TRUE.equals(sc.getIsDefault())) {
-                    continue;
-                }
-                String provisioner = sc.getProvisioner();
-                String issue = sc.getUnavailableReason();
-                if (issue == null && (provisioner == null || provisioner.isBlank() || NO_PROVISIONER.equals(provisioner))) {
-                    issue = "存储类 " + sc.getName() + " 无法动态供应工作区卷（StorageClass）";
-                }
-                if (issue == null) {
-                    available = true;
-                    warnings.add(sc.getWarning());
-                } else if (!legacy) {
-                    return issue;
-                }
-                else {
-                    reason = issue;
-                }
-            }
-            if (available) {
-                return null;
-            }
-            return reason != null ? reason : "创建流水线工作区需要可动态供应的默认 StorageClass";
+            // 查询和判定共用原异常范围，任何一步失败都按工作区不可用处理。
+            return storageClassIssue(classes, warnings);
         } catch (Exception e) {
             log.warn("探测集群 {} 的 StorageClass 失败，按不可用处理，异常类型={}", clusterId, e.getClass().getSimpleName());
             return "无法读取工作区 StorageClass，请重新探测";
         }
+    }
+
+    /** 新数据仅判断默认类。旧数据没有默认标记时，任一可用类即可满足工作区要求。 */
+    private static String storageClassIssue(List<StorageClassProvisionerDTO> classes, List<String> warnings) {
+        // 所有默认标记都缺失时才兼容旧数据。只要有显式标记，就只检查标为默认的存储类。
+        boolean legacy = classes.stream().allMatch(sc -> sc.getIsDefault() == null);
+        boolean available = false;
+        String reason = null;
+        for (StorageClassProvisionerDTO sc : classes) {
+            if (!legacy && !Boolean.TRUE.equals(sc.getIsDefault())) {
+                continue;
+            }
+            String provisioner = sc.getProvisioner();
+            String issue = sc.getUnavailableReason();
+            if (issue == null && (provisioner == null || provisioner.isBlank() || NO_PROVISIONER.equals(provisioner))) {
+                issue = "存储类 " + sc.getName() + " 无法动态供应工作区卷（StorageClass）";
+            }
+            if (issue == null) {
+                available = true;
+                warnings.add(sc.getWarning());
+            } else if (!legacy) {
+                return issue;
+            } else {
+                reason = issue;
+            }
+        }
+        if (available) {
+            return null;
+        }
+        return reason != null ? reason : "创建流水线工作区需要可动态供应的默认 StorageClass";
     }
 
     /**

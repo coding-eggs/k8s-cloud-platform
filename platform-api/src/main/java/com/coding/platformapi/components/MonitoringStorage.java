@@ -113,84 +113,112 @@ public record MonitoringStorage(String release, String name, String prefix, Stri
             return;
         }
         for (MonitoringStorage v : VOLUMES) {
-            for (String key : List.of(v.nodeKey(), v.storageClassKey())) {
-                if (!"".equals(edits.get(key))) {
-                    continue;
-                }
-                Object cursor = retry.get(v.release);
-                String[] parts = key.split("\\.");
-                for (int i = 0; i < parts.length - 1 && cursor instanceof Map<?, ?> map; i++) {
-                    cursor = map.get(parts[i]);
-                }
-                if (!(cursor instanceof Map<?, ?> parent)) {
-                    continue;
-                }
-                String field = parts[parts.length - 1];
-                if (isNode(key) && parent.get(field) instanceof Map<?, ?> selector) {
-                    selector.remove(HOSTNAME);
-                    if (!selector.isEmpty()) {
-                        continue;
-                    }
-                }
-                parent.remove(field);
+            // 只有显式清空才撤销上次保存的选择，未提交的字段继续沿用。
+            clearSelection(retry, v.release, v.nodeKey(), edits);
+            clearSelection(retry, v.release, v.storageClassKey(), edits);
+        }
+    }
+
+    /** 清空固定节点时仅移除 hostname，保留选择器中其余约束。 */
+    private static void clearSelection(Map<String, Map<String, Object>> retry, String release, String key,
+                                       Map<String, Object> edits) {
+        if (!"".equals(edits.get(key))) {
+            return;
+        }
+        Object cursor = retry.get(release);
+        String[] parts = key.split("\\.");
+        for (int i = 0; i < parts.length - 1 && cursor instanceof Map<?, ?> map; i++) {
+            cursor = map.get(parts[i]);
+        }
+        if (!(cursor instanceof Map<?, ?> parent)) {
+            return;
+        }
+        String field = parts[parts.length - 1];
+        if (isNode(key) && parent.get(field) instanceof Map<?, ?> selector) {
+            selector.remove(HOSTNAME);
+            if (!selector.isEmpty()) {
+                return;
             }
         }
+        parent.remove(field);
     }
 
     /**
      * 核对监控存储的配置和可用条件。
      *
+     * @param releases 本次待校验的 Helm 发布定义
+     * @param edits 本次提交的存储配置，按表单字段名索引
+     * @param previous 按发布名称索引的上次配置，用来核对已有存储选项
      * @param clusterId 目标集群标识
+     * @param k8s 按需查询目标集群节点和存储类的客户端
      */
     public static void check(List<ReleaseSpec> releases, Map<String, Object> edits,
                              Map<String, Map<String, Object>> previous, String clusterId, K8sClient k8s) {
         if (edits == null || edits.isEmpty()) {
             return;
         }
-        List<NodeDTO> nodes = null;
-        List<StorageClassDTO> classes = null;
+        // 同一批校验共用按需读取的节点和存储类，后续请求重新查询。
+        StorageChecks checks = new StorageChecks(clusterId, k8s);
         for (ReleaseSpec spec : releases) {
             for (String key : spec.editableValues().keySet()) {
-                MonitoringStorage v = forField(key);
-                if (v == null || !edits.containsKey(key)) {
-                    continue;
+                checks.validate(spec, key, edits, previous);
+            }
+        }
+    }
+
+    /** 仅在一次表单校验中复用查询结果，按原字段顺序检查，遇到错误立即终止。 */
+    private static final class StorageChecks {
+        private final String clusterId;
+        private final K8sClient k8s;
+        private List<NodeDTO> nodes;
+        private List<StorageClassDTO> classes;
+
+        private StorageChecks(String clusterId, K8sClient k8s) {
+            this.clusterId = clusterId;
+            this.k8s = k8s;
+        }
+
+        private void validate(ReleaseSpec spec, String key, Map<String, Object> edits,
+                              Map<String, Map<String, Object>> previous) {
+            MonitoringStorage v = forField(key);
+            if (v == null || !edits.containsKey(key)) {
+                return;
+            }
+            if (!(edits.get(key) instanceof String value) || !value.equals(value.trim())) {
+                throw error(v.label(key) + "格式错误");
+            }
+            Map<String, Object> before = previous.get(spec.releaseName());
+            if (before != null) {
+                // 旧快照缺少该字段时，用发布规格中的可编辑值作为比较基准。值未变化时跳过后续校验。
+                Object old = saved(before, key);
+                if (!value.equals(old == null ? spec.editableValues().get(key) : old)) {
+                    throw error(v.name + " 已有持久卷。请通过 PVC 扩容，变更存储类或固定节点需要先迁移数据");
                 }
-                if (!(edits.get(key) instanceof String value) || !value.equals(value.trim())) {
-                    throw error(v.label(key) + "格式错误");
+                return;
+            }
+            if (key.equals(v.sizeKey())) {
+                if (!CAPACITY.matcher(value).matches()) {
+                    throw error(v.label(key) + "请填写带单位的正数，如 10Gi");
                 }
-                Map<String, Object> before = previous.get(spec.releaseName());
-                if (before != null) {
-                    // 旧快照缺少该字段时，用发布规格中的可编辑值作为比较基准。值未变化时跳过后续校验。
-                    Object old = saved(before, key);
-                    if (!value.equals(old == null ? spec.editableValues().get(key) : old)) {
-                        throw error(v.name + " 已有持久卷。请通过 PVC 扩容，变更存储类或固定节点需要先迁移数据");
-                    }
-                    continue;
+            } else if (!value.isEmpty() && key.equals(v.storageClassKey())) {
+                if (classes == null) {
+                    StorageClassDTO q = new StorageClassDTO();
+                    q.setClusterId(clusterId);
+                    classes = k8s.list(q);
                 }
-                if (key.equals(v.sizeKey())) {
-                    if (!CAPACITY.matcher(value).matches()) {
-                        throw error(v.label(key) + "请填写带单位的正数，如 10Gi");
-                    }
-                } else if (!value.isEmpty() && key.equals(v.storageClassKey())) {
-                    if (classes == null) {
-                        StorageClassDTO q = new StorageClassDTO();
-                        q.setClusterId(clusterId);
-                        classes = k8s.list(q);
-                    }
-                    if (classes == null || classes.stream().noneMatch(sc -> value.equals(sc.getName()))) {
-                        throw error(v.name + " 的存储类不存在，请重新选择");
-                    }
-                } else if (!value.isEmpty()) {
-                    if (nodes == null) {
-                        NodeDTO q = new NodeDTO();
-                        q.setClusterId(clusterId);
-                        nodes = k8s.list(q);
-                    }
-                    List<NodeDTO> matches = nodes == null ? List.<NodeDTO>of() : nodes.stream()
-                            .filter(n -> n.getLabels() != null && value.equals(n.getLabels().get(HOSTNAME))).toList();
-                    if (matches.size() != 1 || !available(matches.get(0))) {
-                        throw error(v.name + " 无法唯一匹配可调度的 Linux 节点，请检查 hostname 标签、就绪状态和污点");
-                    }
+                if (classes == null || classes.stream().noneMatch(sc -> value.equals(sc.getName()))) {
+                    throw error(v.name + " 的存储类不存在，请重新选择");
+                }
+            } else if (!value.isEmpty()) {
+                if (nodes == null) {
+                    NodeDTO q = new NodeDTO();
+                    q.setClusterId(clusterId);
+                    nodes = k8s.list(q);
+                }
+                List<NodeDTO> matches = nodes == null ? List.<NodeDTO>of() : nodes.stream()
+                        .filter(n -> n.getLabels() != null && value.equals(n.getLabels().get(HOSTNAME))).toList();
+                if (matches.size() != 1 || !available(matches.get(0))) {
+                    throw error(v.name + " 无法唯一匹配可调度的 Linux 节点，请检查 hostname 标签、就绪状态和污点");
                 }
             }
         }

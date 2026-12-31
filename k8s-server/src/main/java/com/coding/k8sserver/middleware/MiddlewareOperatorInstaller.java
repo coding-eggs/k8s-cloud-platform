@@ -66,6 +66,7 @@ public class MiddlewareOperatorInstaller {
      * 安装中间件 Operator 并处理对应的发布配置。
      *
      * @param clusterId 目标集群标识
+     * @param code 在目录中定位 Operator 定义的中间件产品编码
      */
     public MiddlewareOperatorStatusDTO install(String clusterId, String code) {
         return install(clusterId, code, null, null);
@@ -75,6 +76,9 @@ public class MiddlewareOperatorInstaller {
      * 安装中间件 Operator 并处理对应的发布配置。
      *
      * @param clusterId 目标集群标识
+     * @param code 在目录中定位 Operator 定义的中间件产品编码
+     * @param imageRegistryHost 镜像地址改写所用的仓库主机，留空时跳过改写
+     * @param imageRegistryProject 镜像改写的目标仓库项目
      */
     public MiddlewareOperatorStatusDTO install(String clusterId, String code,
                                                String imageRegistryHost, String imageRegistryProject) {
@@ -161,6 +165,7 @@ public class MiddlewareOperatorInstaller {
      * 综合发布、CRD 和工作负载的观测结果判断安装状态。
      *
      * @param clusterId 目标集群标识
+     * @param code 在目录中定位 Operator 定义的中间件产品编码
      */
     public MiddlewareOperatorStatusDTO status(String clusterId, String code) {
         MiddlewareOperatorCatalog.Entry entry = catalog.require(code);

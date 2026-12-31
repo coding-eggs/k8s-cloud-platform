@@ -152,9 +152,11 @@ public class AppReleaseService {
     // ------------------------------------------------------------------ 预览
 
     /**
-     * 生成本次所选服务的发布预览。
+     * 预览本次选择的服务和应用设置变更。
      *
      * @param appId 应用标识
+     * @param selectedKeys 本次选中的服务键和应用设置键，按首次出现的顺序去重
+     * @param images 按服务键指定的镜像标签，可为空
      * @param tenantId 租户标识
      */
     public AppReleasePreviewView preview(String appId, List<String> selectedKeys, Map<String, String> images,
@@ -166,7 +168,10 @@ public class AppReleaseService {
      * 生成发布前的应用变更预览。
      *
      * @param appId 应用标识
+     * @param selectedKeys 本次选中的服务键和应用设置键，按首次出现的顺序去重
+     * @param images 按服务键指定的镜像标签，可为空
      * @param tenantId 租户标识
+     * @param artifact 预览时参与发布计划计算的构建产物，可为空
      */
     public AppReleasePreviewView preview(String appId, List<String> selectedKeys, Map<String, String> images,
                                          String tenantId, BuildArtifact artifact) {
@@ -245,7 +250,12 @@ public class AppReleaseService {
      * 创建应用发布记录。
      *
      * @param appId 应用标识
+     * @param selectedKeys 本次选中的服务键和应用设置键，按首次出现的顺序去重
+     * @param images 按服务键指定的镜像标签，可为空
+     * @param note 本次发布的备注
+     * @param operator 发起发布的用户标识
      * @param tenantId 租户标识
+     * @param artifact 本次发布选用的构建产物，可为空
      */
     public Long create(String appId, List<String> selectedKeys, Map<String, String> images, String note,
                        String operator, String tenantId, BuildArtifact artifact) {
@@ -764,6 +774,7 @@ public class AppReleaseService {
      * 查询应用发布记录。
      *
      * @param appId 应用标识
+     * @param releaseNo 应用内的发布号，未指定或找不到对应记录时报告发布不存在
      * @param tenantId 租户标识
      */
     public AppReleaseView get(String appId, Integer releaseNo, String tenantId) {
@@ -1483,25 +1494,31 @@ public class AppReleaseService {
             req.setObjects(objects);
             // 一次查询整份清单，工作负载和同名 Service 的结果分别处理。
             AppStatusResultDTO result = client.status(req);
-            if (result != null && result.getObjects() != null) {
-                for (AppObjectStatusDTO s : result.getObjects()) {
-                    // 按工作负载名收集状态和 Pod 异常，稳定版与灰度版使用各自的对象名。
-                    if ("Deployment".equals(s.getKind()) || "StatefulSet".equals(s.getKind())) {
-                        out.put(s.getName(), s.getState());
-                        if (s.getPodIssues() != null && !s.getPodIssues().isEmpty()) {
-                            podIssues.put(s.getName(), s.getPodIssues());
-                        }
-                    } else if ("Service".equals(s.getKind()) && s.getNodePort() != null) {
-                        // 从 Service 的实时结果取实际端口，避免用草稿中的期望值代替。
-                        nodePorts.put(s.getName(), s.getNodePort());
-                    }
-                }
+            if (result == null || result.getObjects() == null) {
+                return out;
+            }
+            for (AppObjectStatusDTO status : result.getObjects()) {
+                // 在同一次异常处理内逐项回填，中途失败时保留已处理的对象。
+                collectLiveState(status, out, nodePorts, podIssues);
             }
         } catch (RuntimeException e) {
             // 保留已收集的结果，由概览对缺少状态的已部署对象显示 UNKNOWN。
             log.warn("应用 {} 概览读取对象状态失败", app.getId(), FailureDiagnostics.diagnostic(e));
         }
         return out;
+    }
+
+    /** 工作负载按对象名记录状态和 Pod 异常，同名 Service 只补充实际端口。 */
+    private static void collectLiveState(AppObjectStatusDTO status, Map<String, String> states,
+                                         Map<String, Integer> nodePorts, Map<String, List<String>> podIssues) {
+        if ("Deployment".equals(status.getKind()) || "StatefulSet".equals(status.getKind())) {
+            states.put(status.getName(), status.getState());
+            if (status.getPodIssues() != null && !status.getPodIssues().isEmpty()) {
+                podIssues.put(status.getName(), status.getPodIssues());
+            }
+        } else if ("Service".equals(status.getKind()) && status.getNodePort() != null) {
+            nodePorts.put(status.getName(), status.getNodePort());
+        }
     }
 
     private int nextReleaseNo(String appId) {

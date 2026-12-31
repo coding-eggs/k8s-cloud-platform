@@ -79,4 +79,27 @@ class MonitoringStorageTest {
         }
         verifyNoInteractions(client);
     }
+
+    /** 同一批的多个卷共享查询结果，二次校验重新查询，不能跨请求复用。 */
+    @Test
+    void lookupIsLazyAndScopedToOneValidation() {
+        NodeDTO node = new NodeDTO();
+        node.setStatus("True");
+        node.setLabels(Map.of("kubernetes.io/hostname", "host", "kubernetes.io/os", "linux"));
+        StorageClassDTO storage = new StorageClassDTO();
+        storage.setName("local");
+        when(client.list(any(NodeDTO.class))).thenReturn(List.of(node));
+        when(client.list(any(StorageClassDTO.class))).thenReturn(List.of(storage));
+        Map<String, Object> edits = Map.of("receive.nodeSelector", "host", "compactor.nodeSelector", "host",
+                "storegateway.persistence.storageClass", "local", "receive.persistence.storageClass", "local");
+        MonitoringStorage.check(releases, Map.of("receive.persistence.size", "10Gi"), Map.of(), "c", client);
+        verifyNoInteractions(client);
+
+        MonitoringStorage.check(releases, edits, Map.of(), "c", client);
+        verify(client).list(any(NodeDTO.class));
+        verify(client).list(any(StorageClassDTO.class));
+        MonitoringStorage.check(releases, edits, Map.of(), "c", client);
+        verify(client, times(2)).list(any(NodeDTO.class));
+        verify(client, times(2)).list(any(StorageClassDTO.class));
+    }
 }

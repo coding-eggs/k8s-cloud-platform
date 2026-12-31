@@ -23,7 +23,8 @@ public class CachedPermissionClosureResolver implements JwtPermissionResolver {
     /**
      * 构造权限缓存键。
      *
-     * @param tenantId 租户标识
+     * @param username 权限所属的用户名，其长度一并写入缓存键以区分字段边界
+     * @param tenantId 租户范围的标识，传 {@code null} 表示平台范围
      */
     public static String key(String username, String tenantId) {
         return "perm:view:" + username.length() + ":" + username + (tenantId == null ? ":platform" : ":tenant:" + tenantId);

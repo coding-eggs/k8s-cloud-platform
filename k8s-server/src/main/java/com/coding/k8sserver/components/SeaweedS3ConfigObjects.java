@@ -155,17 +155,12 @@ public final class SeaweedS3ConfigObjects {
         List<String> out = new ArrayList<>();
         // 只收集匿名身份中带 Read: 前缀的授权，其他身份的桶权限不计入公开读取范围。
         for (Map<String, Object> id : identities(parse(json))) {
-            if (!ANONYMOUS_IDENTITY.equals(id.get("name"))) {
+            if (!ANONYMOUS_IDENTITY.equals(id.get("name")) || !(id.get("actions") instanceof List<?> actions)) {
                 continue;
             }
-            if (id.get("actions") instanceof List<?> actions) {
-                for (Object a : actions) {
-                    String s = String.valueOf(a);
-                    if (s.startsWith("Read:")) {
-                        out.add(s.substring("Read:".length()));
-                    }
-                }
-            }
+            // 保留配置中出现的原顺序和重复授权。
+            actions.stream().map(String::valueOf).filter(action -> action.startsWith("Read:"))
+                    .map(action -> action.substring("Read:".length())).forEachOrdered(out::add);
         }
         return out;
     }

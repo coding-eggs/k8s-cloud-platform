@@ -1,8 +1,6 @@
 package com.coding.k8sserver.components;
 
 import io.fabric8.kubernetes.api.model.Container;
-import io.fabric8.kubernetes.api.model.EnvFromSource;
-import io.fabric8.kubernetes.api.model.EnvVar;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.fabric8.kubernetes.api.model.PodSpec;
 import io.fabric8.kubernetes.api.model.Volume;
@@ -172,30 +170,35 @@ public final class SecretConsumers {
 
     /** Pod 模板是否引用该 Secret（卷 / projected 卷 / envFrom / env.valueFrom）。 */
     public static boolean podSpecUsesSecret(PodSpec spec, String secretName) {
-
         if (spec == null || secretName == null || secretName.isEmpty()) {
             return false;
         }
-        if (spec.getVolumes() != null) {
-            for (Volume volume : spec.getVolumes()) {
-                if (volume == null) {
-                    continue;
-                }
-                if (volume.getSecret() != null && secretName.equals(volume.getSecret().getSecretName())) {
-                    return true;
-                }
-                if (volume.getProjected() != null && volume.getProjected().getSources() != null) {
-                    for (VolumeProjection projection : volume.getProjected().getSources()) {
-                        if (projection != null && projection.getSecret() != null
-                                && secretName.equals(projection.getSecret().getName())) {
-                            return true;
-                        }
-                    }
-                }
-            }
+        // 先查普通卷和投射卷，未命中时再按初始化容器、普通容器的顺序检查环境变量。
+        if (spec.getVolumes() != null && spec.getVolumes().stream().anyMatch(v -> volumeUsesSecret(v, secretName))) {
+            return true;
         }
         return containersUseSecret(spec.getInitContainers(), secretName)
                 || containersUseSecret(spec.getContainers(), secretName);
+    }
+
+    /** 直接挂载和投射来源都按 Secret 的引用名匹配，同名的其他资源不计入。 */
+    private static boolean volumeUsesSecret(Volume volume, String secretName) {
+        if (volume == null) {
+            return false;
+        }
+        if (volume.getSecret() != null && secretName.equals(volume.getSecret().getSecretName())) {
+            return true;
+        }
+        if (volume.getProjected() == null || volume.getProjected().getSources() == null) {
+            return false;
+        }
+        for (VolumeProjection projection : volume.getProjected().getSources()) {
+            if (projection != null && projection.getSecret() != null
+                    && secretName.equals(projection.getSecret().getName())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 检查容器配置是否引用目标凭据。 */
@@ -207,21 +210,15 @@ public final class SecretConsumers {
             if (container == null) {
                 continue;
             }
-            if (container.getEnvFrom() != null) {
-                for (EnvFromSource from : container.getEnvFrom()) {
-                    if (from != null && from.getSecretRef() != null
-                            && secretName.equals(from.getSecretRef().getName())) {
-                        return true;
-                    }
-                }
+            // 先检查整份环境变量来源，再核对单变量引用。只匹配 Secret 名称。
+            if (container.getEnvFrom() != null && container.getEnvFrom().stream().anyMatch(from ->
+                    from != null && from.getSecretRef() != null && secretName.equals(from.getSecretRef().getName()))) {
+                return true;
             }
-            if (container.getEnv() != null) {
-                for (EnvVar env : container.getEnv()) {
-                    if (env != null && env.getValueFrom() != null && env.getValueFrom().getSecretKeyRef() != null
-                            && secretName.equals(env.getValueFrom().getSecretKeyRef().getName())) {
-                        return true;
-                    }
-                }
+            if (container.getEnv() != null && container.getEnv().stream().anyMatch(env ->
+                    env != null && env.getValueFrom() != null && env.getValueFrom().getSecretKeyRef() != null
+                            && secretName.equals(env.getValueFrom().getSecretKeyRef().getName()))) {
+                return true;
             }
         }
         return false;

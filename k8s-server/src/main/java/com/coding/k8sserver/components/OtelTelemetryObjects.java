@@ -41,7 +41,9 @@ public final class OtelTelemetryObjects {
      * 构造遥测组件使用的 Telemetry 资源。
      *
      * @param namespace 资源所属的命名空间
-     * @param name 目标名称
+     * @param name 要构造的 Telemetry 资源名称
+     * @param gatewayName 遥测规则通过 targetRefs 关联的 Gateway 名称
+     * @param samplingPercentage 链路追踪的随机采样百分比
      */
     public static GenericKubernetesResource build(String namespace, String name,
                                                   String gatewayName, int samplingPercentage) {

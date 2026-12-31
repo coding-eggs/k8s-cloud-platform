@@ -455,28 +455,24 @@ public class HttpRouteConverter {
                 match.setPath(pm);
             }
             match.setMethod(GatewaySpecUtil.asStr(m.get("method")));
-            if (m.get("headers") instanceof List) {
-                List<HttpRouteDTO.HeaderMatch> headers = new ArrayList<>();
-                for (Map<String, Object> hm : GatewaySpecUtil.listOf(m.get("headers"))) {
-                    HttpRouteDTO.HeaderMatch h = new HttpRouteDTO.HeaderMatch();
-                    h.setType(GatewaySpecUtil.asStr(hm.get("type")));
-                    h.setName(GatewaySpecUtil.asStr(hm.get("name")));
-                    h.setValue(GatewaySpecUtil.asStr(hm.get("value")));
-                    headers.add(h);
-                }
-                match.setHeaders(headers.isEmpty() ? null : headers);
+            List<HttpRouteDTO.HeaderMatch> headers = new ArrayList<>();
+            for (Map<String, Object> hm : GatewaySpecUtil.listOf(m.get("headers"))) {
+                HttpRouteDTO.HeaderMatch h = new HttpRouteDTO.HeaderMatch();
+                h.setType(GatewaySpecUtil.asStr(hm.get("type")));
+                h.setName(GatewaySpecUtil.asStr(hm.get("name")));
+                h.setValue(GatewaySpecUtil.asStr(hm.get("value")));
+                headers.add(h);
             }
-            if (m.get("queryParams") instanceof List) {
-                List<HttpRouteDTO.QueryParamMatch> params = new ArrayList<>();
-                for (Map<String, Object> qm : GatewaySpecUtil.listOf(m.get("queryParams"))) {
-                    HttpRouteDTO.QueryParamMatch q = new HttpRouteDTO.QueryParamMatch();
-                    q.setType(GatewaySpecUtil.asStr(qm.get("type")));
-                    q.setName(GatewaySpecUtil.asStr(qm.get("name")));
-                    q.setValue(GatewaySpecUtil.asStr(qm.get("value")));
-                    params.add(q);
-                }
-                match.setQueryParams(params.isEmpty() ? null : params);
+            match.setHeaders(headers.isEmpty() ? null : headers);
+            List<HttpRouteDTO.QueryParamMatch> params = new ArrayList<>();
+            for (Map<String, Object> qm : GatewaySpecUtil.listOf(m.get("queryParams"))) {
+                HttpRouteDTO.QueryParamMatch q = new HttpRouteDTO.QueryParamMatch();
+                q.setType(GatewaySpecUtil.asStr(qm.get("type")));
+                q.setName(GatewaySpecUtil.asStr(qm.get("name")));
+                q.setValue(GatewaySpecUtil.asStr(qm.get("value")));
+                params.add(q);
             }
+            match.setQueryParams(params.isEmpty() ? null : params);
             out.add(match);
         }
         return out.isEmpty() ? null : out;

@@ -130,26 +130,33 @@ public final class RuleRuntimeMatcher {
         for (PrometheusRuleDTO cr : rules) {
             for (PrometheusRuleDTO.Group g : (cr.getGroups() != null ? cr.getGroups() : List.<PrometheusRuleDTO.Group>of())) {
                 Map<String, PromRulesClient.RuleView> byName = index.get(crGroupKey(cr, g.getName()));
-                for (PrometheusRuleDTO.Rule r : (g.getRules() != null ? g.getRules() : List.<PrometheusRuleDTO.Rule>of())) {
-                    String name = r.getAlert() != null && !r.getAlert().isBlank() ? r.getAlert() : r.getRecord();
-                    PromRulesClient.RuleView v = byName != null ? byName.get(name) : null;
-                    PrometheusRuleDTO.RuleHealth h = new PrometheusRuleDTO.RuleHealth();
-                    h.setGroup(g.getName());
-                    h.setName(name);
-                    // 保留声明中尚未匹配到的规则，单条健康状态记为 unknown，整组仍返回 loaded。
-                    if (v == null) {
-                        h.setHealth("unknown");
-                    } else {
-                        h.setHealth(v.health() != null ? v.health() : "unknown");
-                        h.setLastError(v.lastError());
-                        h.setState(v.state());
-                        h.setActiveAlerts(v.activeAlerts());
-                    }
-                    out.add(h);
-                }
+                // 按声明的顺序输出规则，未命中的规则也保留为 unknown。
+                appendRuleHealth(g, byName, out);
             }
         }
         return runtime("loaded", out);
+    }
+
+    /** 只在已匹配的资源和规则组内按名称取状态，记录规则使用 record 名。 */
+    private static void appendRuleHealth(PrometheusRuleDTO.Group g, Map<String, PromRulesClient.RuleView> byName,
+                                         List<PrometheusRuleDTO.RuleHealth> out) {
+        for (PrometheusRuleDTO.Rule r : (g.getRules() != null ? g.getRules() : List.<PrometheusRuleDTO.Rule>of())) {
+            String name = r.getAlert() != null && !r.getAlert().isBlank() ? r.getAlert() : r.getRecord();
+            PromRulesClient.RuleView v = byName != null ? byName.get(name) : null;
+            PrometheusRuleDTO.RuleHealth h = new PrometheusRuleDTO.RuleHealth();
+            h.setGroup(g.getName());
+            h.setName(name);
+            // 保留声明中尚未匹配到的规则，单条健康状态记为 unknown，整组仍返回 loaded。
+            if (v == null) {
+                h.setHealth("unknown");
+            } else {
+                h.setHealth(v.health() != null ? v.health() : "unknown");
+                h.setLastError(v.lastError());
+                h.setState(v.state());
+                h.setActiveAlerts(v.activeAlerts());
+            }
+            out.add(h);
+        }
     }
 
     private static PrometheusRuleDTO.RuleRuntime runtime(String loadState, List<PrometheusRuleDTO.RuleHealth> rules) {

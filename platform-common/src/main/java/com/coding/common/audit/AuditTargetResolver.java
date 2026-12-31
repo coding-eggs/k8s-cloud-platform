@@ -135,28 +135,29 @@ public class AuditTargetResolver {
         try {
             String[] paramNames = paramNames(pjp);
             Object[] args = pjp.getArgs();
-            for (int i = 0; i < args.length; i++) {
-                Object arg = args[i];
-                if (arg == null) {
-                    continue;
-                }
-                if (arg instanceof String s) {
-                    String pname = paramNames != null && i < paramNames.length ? paramNames[i] : null;
-                    if (field.equals(pname)) {
-                        return s;
-                    }
-                } else if (isPlainPojo(arg)) {
-                    String v = readGetter(arg, field);
-                    if (v != null) {
-                        return v;
-                    }
-                }
+            // 依次探测到首个非 null 值即停止，空字符串也算命中。
+            String value = null;
+            for (int i = 0; i < args.length && value == null; i++) {
+                value = probeArgument(args[i], paramNames, i, field);
             }
+            return value;
         } catch (Exception e) {
             log.warn("审计上下文探测失败，字段降级为 null field={} requestId={} type={}",
                     field, AuditTrail.requestId(), e.getClass().getName());
         }
         return null;
+    }
+
+    /** 无参数名时跳过字符串，仍可从后续平台对象中读取同名属性。 */
+    private String probeArgument(Object arg, String[] paramNames, int index, String field) {
+        if (arg == null) {
+            return null;
+        }
+        if (arg instanceof String value) {
+            String name = paramNames != null && index < paramNames.length ? paramNames[index] : null;
+            return field.equals(name) ? value : null;
+        }
+        return isPlainPojo(arg) ? readGetter(arg, field) : null;
     }
 
     private String[] paramNames(ProceedingJoinPoint pjp) {

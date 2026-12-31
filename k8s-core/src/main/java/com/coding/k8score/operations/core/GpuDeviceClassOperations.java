@@ -25,9 +25,10 @@ public final class GpuDeviceClassOperations {
     private GpuDeviceClassOperations() {}
 
     /**
-     * 结合节点和设备切片观测结果形成设备清单。
+     * 结合节点整卡供给、实际设备类和配额引用生成设备类清单。
      *
      * @param client 访问目标集群的客户端
+     * @param nodes 用于汇总当前整卡供给和规格的节点清单
      */
     public static Inventory inventory(KubernetesClient client, List<NodeDTO> nodes) {
         return inventory(client, nodes, true);
@@ -115,28 +116,34 @@ public final class GpuDeviceClassOperations {
                 return null;
             }
             for (ResourceQuota quota : list.getItems()) {
-                ObjectMeta meta = quota.getMetadata();
-                if (meta == null || meta.getDeletionTimestamp() != null || quota.getSpec() == null) {
-                    continue;
-                }
-                for (Map.Entry<String, Quantity> entry : quota.getSpec().getHard().entrySet()) {
-                    String key = entry.getKey();
-                    if (!key.startsWith(REQUEST)) {
-                        continue;
-                    }
-                    String id = key.substring(REQUEST.length());
-                    if (!ids.contains(id)) {
-                        continue;
-                    }
-                    Quantity used = quota.getStatus() == null ? null : quota.getStatus().getUsed().get(key);
-                    bySpec.computeIfAbsent(id, ignored -> new ArrayList<>()).add(new Quota(meta.getNamespace(),
-                            meta.getName(), GpuNativeQuota.isDedicated(quota), cards(entry.getValue()), cards(used)));
-                }
+                // 只统计仍生效的配额，按当前请求中的 GPU 规格收集用量。
+                collectQuota(quota, ids, bySpec);
             }
             bySpec.values().forEach(rows -> rows.sort(Comparator.comparing(Quota::namespace).thenComparing(Quota::name)));
             return bySpec;
         } catch (KubernetesClientException e) {
             return null;
+        }
+    }
+
+    /** 一份配额可能限制多个规格，按各自的资源键读取上限和使用量。 */
+    private static void collectQuota(ResourceQuota quota, Set<String> ids, Map<String, List<Quota>> bySpec) {
+        ObjectMeta meta = quota.getMetadata();
+        if (meta == null || meta.getDeletionTimestamp() != null || quota.getSpec() == null) {
+            return;
+        }
+        for (Map.Entry<String, Quantity> entry : quota.getSpec().getHard().entrySet()) {
+            String key = entry.getKey();
+            if (!key.startsWith(REQUEST)) {
+                continue;
+            }
+            String id = key.substring(REQUEST.length());
+            if (!ids.contains(id)) {
+                continue;
+            }
+            Quantity used = quota.getStatus() == null ? null : quota.getStatus().getUsed().get(key);
+            bySpec.computeIfAbsent(id, ignored -> new ArrayList<>()).add(new Quota(meta.getNamespace(),
+                    meta.getName(), GpuNativeQuota.isDedicated(quota), cards(entry.getValue()), cards(used)));
         }
     }
 
@@ -155,6 +162,8 @@ public final class GpuDeviceClassOperations {
      * 读取指定设备类的详细信息。
      *
      * @param client 访问目标集群的客户端
+     * @param rules 从当前节点供给生成的规格规则，用于比对设备类选择器
+     * @param id 用作 DeviceClass 名称的目标 GPU 规格标识
      */
     public static Detail detail(KubernetesClient client, GpuQuotaRules rules, String id) {
         validateId(id);

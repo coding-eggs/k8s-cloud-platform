@@ -38,38 +38,41 @@ public class PlatformJwtAuthenticationConverter implements Converter<Jwt, Abstra
     @Override
     public AbstractAuthenticationToken convert(Jwt jwt) {
         Set<GrantedAuthority> authorities = new HashSet<>(defaultConverter.convert(jwt));
-        if (jwt.getClaim(dataKey) instanceof Map<?, ?> data) {
-            String username = data.get("username") instanceof String name && !name.isBlank() ? name : jwt.getSubject();
-            Object tenantInfo = data.get("tenantInfo");
-            String tenant = null;
-            if (tenantInfo != null) {
-                if (!(tenantInfo instanceof Map<?, ?> map) || !(map.get("tenantId") instanceof String id) || id.isBlank()) {
-                    throw new InvalidBearerTokenException("租户身份无效");
-                }
-                tenant = id;
+        // 没有平台身份数据时只保留默认授权，不解析平台角色或租户权限。
+        if (!(jwt.getClaim(dataKey) instanceof Map<?, ?> data)) {
+            return new JwtAuthenticationToken(jwt, authorities, jwt.getSubject());
+        }
+        String username = data.get("username") instanceof String name && !name.isBlank() ? name : jwt.getSubject();
+        Object tenantInfo = data.get("tenantInfo");
+        String tenant = null;
+        if (tenantInfo != null) {
+            if (!(tenantInfo instanceof Map<?, ?> map) || !(map.get("tenantId") instanceof String id) || id.isBlank()) {
+                throw new InvalidBearerTokenException("租户身份无效");
             }
-            AuthorizationView current;
-            try {
-                current = permissionResolver.view(username, tenant);
-            } catch (RuntimeException e) {
-                log.error("无法确认当前账号权限", FailureDiagnostics.diagnostic(e));
-                throw new InvalidBearerTokenException("暂时无法确认权限");
+            tenant = id;
+        }
+        AuthorizationView current;
+        try {
+            // 每次按当前账号和租户重新解析权限，不采用令牌中的历史权限。
+            current = permissionResolver.view(username, tenant);
+        } catch (RuntimeException e) {
+            log.error("无法确认当前账号权限", FailureDiagnostics.diagnostic(e));
+            throw new InvalidBearerTokenException("暂时无法确认权限");
+        }
+        if (current == null) {
+            throw new InvalidBearerTokenException("账号或当前视图已失效，请重新选择");
+        }
+        if (tenant != null && current.requiresDelegation()) {
+            authorities.add(new SimpleGrantedAuthority(DELEGATED_VIEW));
+        }
+        if (tenant == null && !current.platformRoles().isEmpty()) {
+            authorities.add(new SimpleGrantedAuthority(PLATFORM_SCOPE_AUTHORITY));
+            for (String role : current.platformRoles()) {
+                authorities.add(new SimpleGrantedAuthority(PLATFORM_AUTHORITY_PREFIX + role));
             }
-            if (current == null) {
-                throw new InvalidBearerTokenException("账号或当前视图已失效，请重新选择");
-            }
-            if (tenant != null && current.requiresDelegation()) {
-                authorities.add(new SimpleGrantedAuthority(DELEGATED_VIEW));
-            }
-            if (tenant == null && !current.platformRoles().isEmpty()) {
-                authorities.add(new SimpleGrantedAuthority(PLATFORM_SCOPE_AUTHORITY));
-                for (String role : current.platformRoles()) {
-                    authorities.add(new SimpleGrantedAuthority(PLATFORM_AUTHORITY_PREFIX + role));
-                }
-            }
-            for (String code : tenant == null ? current.permissions() : AuthorizationView.tenantCodes(current.permissions())) {
-                authorities.add(new SimpleGrantedAuthority(PermissionAuthorityNames.perm(code)));
-            }
+        }
+        for (String code : tenant == null ? current.permissions() : AuthorizationView.tenantCodes(current.permissions())) {
+            authorities.add(new SimpleGrantedAuthority(PermissionAuthorityNames.perm(code)));
         }
         return new JwtAuthenticationToken(jwt, authorities, jwt.getSubject());
     }

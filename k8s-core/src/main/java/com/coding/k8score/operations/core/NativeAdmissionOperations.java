@@ -135,32 +135,13 @@ public final class NativeAdmissionOperations {
         try {
             MixedOperation<GenericKubernetesResource,
                     GenericKubernetesResourceList, Resource<GenericKubernetesResource>> resources = api(r.kind());
-            GenericKubernetesResource item;
-            if (r.action() == Action.CREATE) {
-                item = new GenericKubernetesResource();
-                item.setApiVersion(GROUP + "/v1");
-                item.setKind(r.kind().name());
-                item.setMetadata(new ObjectMetaBuilder().withName(r.name()).build());
-            } else {
-                item = resources.withName(r.name()).get();
-                if (item == null || r.uid() == null || !r.uid().equals(item.getMetadata().getUid())
-                        || r.resourceVersion() == null || !r.resourceVersion().equals(item.getMetadata().getResourceVersion())) {
-                    throw error("资源已变化或已删除，请刷新后重新预检");
-                }
-                if (entry(r.kind(), item).managedBy() != null) {
-                    throw error("资源由其他组件管理或正在删除，仅可查看");
-                }
-            }
-            if (r.action() != Action.DELETE) {
-                if (r.spec() == null || r.spec().isEmpty()) {
-                    throw error("请填写 spec");
-                }
-                item.setAdditionalProperty("spec", r.spec());
-            }
+            // 更新或删除先复核 UID、版本和托管归属，创建只构造待校验的对象。
+            GenericKubernetesResource item = prepareTarget(r, resources);
             NativeAdmissionDTO.Entry target = entry(r.kind(), item);
             List<NativeAdmissionDTO.Entry> related = dependencies(target, r.action());
             Resource<GenericKubernetesResource> resource = resources.resource(item);
             WritableOperation<GenericKubernetesResource> dry = resource.dryRun();
+            // 预览和提交都先执行 dryRun，以服务端返回的实际规格校验关联策略。
             GenericKubernetesResource checked = switch (r.action()) {
                 case CREATE -> dry.fieldValidation(FieldValidateable.Validation.STRICT).create();
                 case UPDATE -> dry.fieldValidation(FieldValidateable.Validation.STRICT).update();
@@ -178,14 +159,8 @@ public final class NativeAdmissionOperations {
             String id = digest(Arrays.asList(r.clusterId(), r.action(), r.kind(), r.name(), r.uid(), r.resourceVersion(),
                     r.spec(), spec, related.stream().map(b -> List.of(b.uid(), b.resourceVersion())).toList()));
             if (commit) {
-                if (!id.equals(r.previewId())) {
-                    throw error("内容或关联资源已变化，请重新预检");
-                }
-                switch (r.action()) {
-                    case CREATE -> resources.resource(item).fieldValidation(FieldValidateable.Validation.STRICT).create();
-                    case UPDATE -> resources.resource(item).lockResourceVersion(r.resourceVersion()).update();
-                    case DELETE -> resources.resource(item).lockResourceVersion(r.resourceVersion()).delete();
-                }
+                // 提交前重新预检，只有内容和关联资源均与上次预览一致时才写入。
+                commitPreview(r, resources, item, id);
             }
             List<NativeAdmissionDTO.Entry> bindings =
                     r.kind() == ValidatingAdmissionPolicy ? related : List.of(effective);
@@ -199,6 +174,49 @@ public final class NativeAdmissionOperations {
                             && actions.contains("Deny")), id);
         } catch (KubernetesClientException e) {
             throw failure(e);
+        }
+    }
+
+    /** 构造预检目标，删除沿用线上规格，不接收请求中的替换值。 */
+    private GenericKubernetesResource prepareTarget(Request r,
+            MixedOperation<GenericKubernetesResource, GenericKubernetesResourceList,
+                    Resource<GenericKubernetesResource>> resources) {
+        GenericKubernetesResource item;
+        if (r.action() == Action.CREATE) {
+            item = new GenericKubernetesResource();
+            item.setApiVersion(GROUP + "/v1");
+            item.setKind(r.kind().name());
+            item.setMetadata(new ObjectMetaBuilder().withName(r.name()).build());
+        } else {
+            item = resources.withName(r.name()).get();
+            if (item == null || r.uid() == null || !r.uid().equals(item.getMetadata().getUid())
+                    || r.resourceVersion() == null || !r.resourceVersion().equals(item.getMetadata().getResourceVersion())) {
+                throw error("资源已变化或已删除，请刷新后重新预检");
+            }
+            if (entry(r.kind(), item).managedBy() != null) {
+                throw error("资源由其他组件管理或正在删除，仅可查看");
+            }
+        }
+        if (r.action() != Action.DELETE) {
+            if (r.spec() == null || r.spec().isEmpty()) {
+                throw error("请填写 spec");
+            }
+            item.setAdditionalProperty("spec", r.spec());
+        }
+        return item;
+    }
+
+    /** 创建使用严格字段校验，更新和删除仍使用请求指定的版本锁。 */
+    private void commitPreview(Request r, MixedOperation<GenericKubernetesResource,
+            GenericKubernetesResourceList, Resource<GenericKubernetesResource>> resources,
+            GenericKubernetesResource item, String id) {
+        if (!id.equals(r.previewId())) {
+            throw error("内容或关联资源已变化，请重新预检");
+        }
+        switch (r.action()) {
+            case CREATE -> resources.resource(item).fieldValidation(FieldValidateable.Validation.STRICT).create();
+            case UPDATE -> resources.resource(item).lockResourceVersion(r.resourceVersion()).update();
+            case DELETE -> resources.resource(item).lockResourceVersion(r.resourceVersion()).delete();
         }
     }
 

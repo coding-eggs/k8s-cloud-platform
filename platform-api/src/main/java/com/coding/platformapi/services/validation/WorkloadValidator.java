@@ -144,27 +144,8 @@ public class WorkloadValidator {
     private void validateB(PodSpecDTO spec, String kind, WorkloadDTO dto) {
         // B2/B3 探针取值约束。
         for (ContainerDTO c : allContainers(spec)) {
-            String ctx = "容器「" + c.getName() + "」";
-            if (c.getLivenessProbe() != null && c.getLivenessProbe().getSuccessThreshold() != null
-                    && c.getLivenessProbe().getSuccessThreshold() != 1) {
-                throw err(ctx + " livenessProbe.successThreshold 必须为 1");
-            }
-            if (c.getStartupProbe() != null && c.getStartupProbe().getSuccessThreshold() != null
-                    && c.getStartupProbe().getSuccessThreshold() != 1) {
-                throw err(ctx + " startupProbe.successThreshold 必须为 1");
-            }
-            for (Map.Entry<String, ProbeDTO> e : probeEntries(c).entrySet()) {
-                ProbeDTO p = e.getValue();
-                if (p == null) {
-                    continue;
-                }
-                if (p.getPeriodSeconds() != null && p.getPeriodSeconds() < 1) {
-                    throw err(ctx + " " + e.getKey() + ".periodSeconds 最小为 1");
-                }
-                if (p.getTimeoutSeconds() != null && p.getTimeoutSeconds() < 1) {
-                    throw err(ctx + " " + e.getKey() + ".timeoutSeconds 最小为 1");
-                }
-            }
+            // 先检查每个容器的成功阈值和探针时限，所有探针通过后再校验资源。
+            checkProbeValues(c);
         }
         // B4 resources requests ≤ limits —— 所有容器（init+main）
         for (ContainerDTO c : allContainers(spec)) {
@@ -178,23 +159,49 @@ public class WorkloadValidator {
             }
         }
         // B6/B7 toleration
-        if (spec.getTolerations() != null) {
-            for (TolerationDTO t : spec.getTolerations()) {
-                boolean keyBlank = !StringUtils.hasText(t.getKey());
-                String op = StringUtils.hasText(t.getOperator()) ? t.getOperator() : "Equal";
-                if (keyBlank && !"Exists".equals(op)) {
-                    throw err("toleration 未填 key 时 operator 必须为 Exists");
-                }
-                if ("Exists".equals(op) && StringUtils.hasText(t.getValue())) {
-                    throw err("toleration operator=Exists 时不能填 value");
-                }
-                if (!"Exists".equals(op) && !StringUtils.hasText(t.getValue())) {
-                    throw err("toleration operator=" + op + " 时 value 必填");
-                }
-                // B7 tolerationSeconds 仅 NoExecute 有效，否则丢弃
-                if (t.getTolerationSeconds() != null && !"NoExecute".equals(t.getEffect())) {
-                    t.setTolerationSeconds(null);
-                }
+        if (spec.getTolerations() == null) {
+            return;
+        }
+        for (TolerationDTO t : spec.getTolerations()) {
+            boolean keyBlank = !StringUtils.hasText(t.getKey());
+            String op = StringUtils.hasText(t.getOperator()) ? t.getOperator() : "Equal";
+            if (keyBlank && !"Exists".equals(op)) {
+                throw err("toleration 未填 key 时 operator 必须为 Exists");
+            }
+            if ("Exists".equals(op) && StringUtils.hasText(t.getValue())) {
+                throw err("toleration operator=Exists 时不能填 value");
+            }
+            if (!"Exists".equals(op) && !StringUtils.hasText(t.getValue())) {
+                throw err("toleration operator=" + op + " 时 value 必填");
+            }
+            // B7 tolerationSeconds 仅 NoExecute 有效，否则丢弃
+            if (t.getTolerationSeconds() != null && !"NoExecute".equals(t.getEffect())) {
+                t.setTolerationSeconds(null);
+            }
+        }
+    }
+
+    /** 存活和启动探针的成功阈值固定为 1。周期及超时按探针声明的检查顺序逐项校验。 */
+    private void checkProbeValues(ContainerDTO c) {
+        String ctx = "容器「" + c.getName() + "」";
+        if (c.getLivenessProbe() != null && c.getLivenessProbe().getSuccessThreshold() != null
+                && c.getLivenessProbe().getSuccessThreshold() != 1) {
+            throw err(ctx + " livenessProbe.successThreshold 必须为 1");
+        }
+        if (c.getStartupProbe() != null && c.getStartupProbe().getSuccessThreshold() != null
+                && c.getStartupProbe().getSuccessThreshold() != 1) {
+            throw err(ctx + " startupProbe.successThreshold 必须为 1");
+        }
+        for (Map.Entry<String, ProbeDTO> e : probeEntries(c).entrySet()) {
+            ProbeDTO p = e.getValue();
+            if (p == null) {
+                continue;
+            }
+            if (p.getPeriodSeconds() != null && p.getPeriodSeconds() < 1) {
+                throw err(ctx + " " + e.getKey() + ".periodSeconds 最小为 1");
+            }
+            if (p.getTimeoutSeconds() != null && p.getTimeoutSeconds() < 1) {
+                throw err(ctx + " " + e.getKey() + ".timeoutSeconds 最小为 1");
             }
         }
     }
@@ -268,52 +275,42 @@ public class WorkloadValidator {
         // C3 volumeMounts[].name 必须引用已定义 volumes[].name
         Set<String> volNames = new HashSet<>();
         if (spec.getVolumes() != null) {
-            for (VolumeDTO v : spec.getVolumes()) {
-                if (v.getName() != null) {
-                    volNames.add(v.getName());
-                }
+            spec.getVolumes().stream().map(VolumeDTO::getName).filter(name -> name != null).forEach(volNames::add);
+        }
+        // StatefulSet 的声明模板由控制器注入，也允许普通容器和初始化容器按名挂载。
+        boolean hasTemplates = KIND_STATEFULSET.equals(kind) && dto.getVolumeClaimTemplates() != null;
+        if (hasTemplates) {
+            dto.getVolumeClaimTemplates().stream().map(PvcTemplateDTO::getName)
+                    .filter(name -> name != null).forEach(volNames::add);
+        }
+        Set<String> mounted = new HashSet<>();
+        for (ContainerDTO container : allContainers(spec)) {
+            // 先按原顺序检查挂载引用，全部通过后再检查是否有未使用的声明模板。
+            validateMounts(container, volNames, mounted);
+        }
+        if (!hasTemplates) {
+            return;
+        }
+        for (PvcTemplateDTO t : dto.getVolumeClaimTemplates()) {
+            if (!mounted.contains(t.getName())) {
+                throw err("volumeClaimTemplate「" + t.getName() + "」需至少一个容器以同名 volumeMount 引用");
             }
         }
-        // R12: STS volumeClaimTemplate 名称也是合法挂载引用（K8s 控制器注入，不能同时进 spec.volumes）
-        if (KIND_STATEFULSET.equals(kind) && dto.getVolumeClaimTemplates() != null) {
-            for (PvcTemplateDTO t : dto.getVolumeClaimTemplates()) {
-                if (t.getName() != null) {
-                    volNames.add(t.getName());
-                }
-            }
-        }
-        for (ContainerDTO c : allContainers(spec)) {
-            if (c.getVolumeMounts() == null) {
-                continue;
-            }
-            for (VolumeMountDTO m : c.getVolumeMounts()) {
-                if (!StringUtils.hasText(m.getName())) {
-                    throw err("容器「" + c.getName() + "」存在未命名卷挂载");
-                }
-                if (!volNames.contains(m.getName())) {
-                    throw err("容器「" + c.getName() + "」挂载的卷「" + m.getName() + "」未在 volumes 中定义");
-                }
-            }
-        }
+    }
 
-        // C4 STS：每个 volumeClaimTemplate.name 必须被至少一个容器的 volumeMount 同名引用
-        if (KIND_STATEFULSET.equals(kind) && dto.getVolumeClaimTemplates() != null) {
-            Set<String> mounted = new HashSet<>();
-            for (ContainerDTO c : allContainers(spec)) {
-                if (c.getVolumeMounts() == null) {
-                    continue;
-                }
-                for (VolumeMountDTO m : c.getVolumeMounts()) {
-                    if (m.getName() != null) {
-                        mounted.add(m.getName());
-                    }
-                }
+    /** 仅记录已经通过引用校验的卷名，供 StatefulSet 声明模板检查使用。 */
+    private void validateMounts(ContainerDTO c, Set<String> volNames, Set<String> mounted) {
+        if (c.getVolumeMounts() == null) {
+            return;
+        }
+        for (VolumeMountDTO m : c.getVolumeMounts()) {
+            if (!StringUtils.hasText(m.getName())) {
+                throw err("容器「" + c.getName() + "」存在未命名卷挂载");
             }
-            for (PvcTemplateDTO t : dto.getVolumeClaimTemplates()) {
-                if (!mounted.contains(t.getName())) {
-                    throw err("volumeClaimTemplate「" + t.getName() + "」需至少一个容器以同名 volumeMount 引用");
-                }
+            if (!volNames.contains(m.getName())) {
+                throw err("容器「" + c.getName() + "」挂载的卷「" + m.getName() + "」未在 volumes 中定义");
             }
+            mounted.add(m.getName());
         }
     }
 

@@ -34,4 +34,20 @@ class GpuMemorySamplesTest {
         assertThat(device.sampledAt()).isEqualTo("2023-11-14T22:13:21.250Z");
         assertThat(samples.getLast().workloads()).isEmpty();
     }
+
+    /** 不可精确转换的时间和越界的计数不参与最新采样选择。 */
+    @Test
+    void invalidSamplesDoNotReplaceTheMostRecentUsablePoint() {
+        List<NodeGpuDTO.DeviceMemory> devices = GpuMemorySamples.latest(List.of(
+                metric("GPU-a", "USED", "12.001", "42", "train"),
+                metric("GPU-a", "USED", "13.0001", "5", "train"),
+                metric("GPU-a", "USED", "14", "-1", "train"),
+                metric("GPU-a", "USED", "15", "2147483648", "train"),
+                metric("GPU-a", "FREE", "16", "42.3", "train")), Set.of());
+        assertThat(devices).singleElement().satisfies(device -> {
+            assertThat(device.usedMiB()).isEqualTo(42L);
+            assertThat(device.freeMiB()).isNull();
+            assertThat(device.sampledAt()).isEqualTo("1970-01-01T00:00:12.001Z");
+        });
+    }
 }
