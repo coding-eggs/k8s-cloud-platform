@@ -455,6 +455,8 @@ k8s-cloud-platform/
 
 全新安装使用 `platform-data/src/main/resources/db/install.sql`。开发阶段的增量 SQL 保存在同目录的 `migration/`。修改表结构、内置角色或接口权限时，同步更新安装 SQL，使空库安装能够通过启动权限校验。
 
+已有数据库的发布说明扩容、扩容任务外键与索引、时间字段和旧 GPU 表清理，见[数据库升级顺序与回退说明](docs/development/backend-review-c05dd292.md#数据库结构与升级)。旧 GPU 清理脚本会删除数据，须先确认旧服务停用并验证备份。
+
 ### 7.2 权限是 fail-closed 的，权限行必须进迁移
 
 - API 域按 `(服务, HTTP 方法, 服务内路径)` 映射到权限码，默认拒绝，**判定在 platform-gateway**；

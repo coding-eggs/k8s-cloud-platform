@@ -162,7 +162,7 @@ CREATE TABLE `platform_alert_handling` (
   `note` varchar(1000) DEFAULT NULL,
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
-  KEY `ix_alert_handling` (`event_id`,`id`)
+  KEY `idx_alert_handling` (`event_id`,`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE `platform_app_copy` (
@@ -500,6 +500,7 @@ CREATE TABLE `platform_middleware_operator` (
   `message` varchar(1024) DEFAULT NULL,
   `installed_at` datetime DEFAULT NULL,
   `updated_at` datetime NOT NULL,
+  `created_at` datetime NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_mwo_cluster_code` (`cluster_id`,`code`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='中间件 Operator 安装状态';
@@ -540,9 +541,10 @@ CREATE TABLE `platform_namespace_request` (
   `source_request_id` varchar(64) DEFAULT NULL,
   `previous_expires_at` bigint DEFAULT NULL,
   `execution_attempt` int NOT NULL DEFAULT '0',
+  `updated_at` datetime NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
-  KEY `ix_ns_req` (`tenant_id`,`applicant`,`created_at`),
-  KEY `ix_alloc_req` (`allocation_id`)
+  KEY `idx_ns_req` (`tenant_id`,`applicant`,`created_at`),
+  KEY `idx_alloc_req` (`allocation_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE `platform_notification_channel` (
@@ -603,6 +605,7 @@ CREATE TABLE `platform_object_quota` (
   `max_buckets` int NOT NULL COMMENT '该租户在本集群可拥有的桶数上限',
   `updated_by` varchar(128) DEFAULT NULL,
   `updated_at` datetime NOT NULL,
+  `created_at` datetime NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`cluster_id`,`tenant_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='对象存储按租户的桶配额';
 
@@ -616,6 +619,7 @@ CREATE TABLE `platform_permission` (
   `description` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL,
   `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
   `deleted_at` datetime DEFAULT NULL COMMENT '软删除时间，NULL = 未删除',
+  `updated_at` datetime NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`) USING BTREE,
   KEY `idx_code` (`code`),
   KEY `idx_domain_resource_action` (`domain`,`resource`,`action`)
@@ -762,7 +766,7 @@ CREATE TABLE `platform_tenant` (
   `updated_at` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   `deleted_at` datetime DEFAULT NULL COMMENT '软删除时间，NULL = 未删除',
   PRIMARY KEY (`id`) USING BTREE,
-  UNIQUE KEY `code` (`service_account`) USING BTREE
+  UNIQUE KEY `uk_service_account` (`service_account`) USING BTREE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci ROW_FORMAT=DYNAMIC;
 
 CREATE TABLE `platform_tenant_namespace` (
@@ -777,6 +781,7 @@ CREATE TABLE `platform_tenant_namespace` (
   `namespace_uid` varchar(64) DEFAULT NULL,
   `lifecycle` varchar(24) NOT NULL DEFAULT 'ACTIVE',
   `lifecycle_error` varchar(1000) DEFAULT NULL,
+  `updated_at` datetime NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`) USING BTREE,
   UNIQUE KEY `uk_tenant_cluster_ns` (`tenant_id`,`cluster_id`,`namespace`),
   UNIQUE KEY `uk_cluster_ns` (`cluster_id`,`namespace`),
@@ -798,7 +803,7 @@ CREATE TABLE `platform_user` (
   `updated_at` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   `deleted_at` datetime DEFAULT NULL COMMENT '软删除时间，NULL = 未删除',
   PRIMARY KEY (`id`) USING BTREE,
-  UNIQUE KEY `username` (`username`) USING BTREE
+  UNIQUE KEY `uk_username` (`username`) USING BTREE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci ROW_FORMAT=DYNAMIC;
 
 CREATE TABLE `platform_user_role` (
@@ -838,7 +843,7 @@ CREATE TABLE platform_worker_expansion (
   deadline bigint NOT NULL,
   checked_at bigint NOT NULL,
   error varchar(500) DEFAULT NULL,
-  KEY ix_worker_cluster (cluster_id, started_at)
+  KEY idx_worker_cluster (cluster_id, started_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE platform_worker_registration (
@@ -856,8 +861,7 @@ CREATE TABLE platform_worker_registration (
   UNIQUE KEY uk_worker_name (cluster_uid,claimed_name),
   UNIQUE KEY uk_worker_ip (cluster_uid,claimed_ip),
   UNIQUE KEY uk_worker_uid (cluster_uid,node_uid),
-  KEY ix_worker_phase (phase,job_id),
-  FOREIGN KEY (job_id) REFERENCES platform_worker_expansion(job_id)
+  KEY idx_worker_phase (phase,job_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE platform_snapshot_plan (
@@ -867,6 +871,8 @@ CREATE TABLE platform_snapshot_plan (
   pvc_name varchar(253) NOT NULL, pvc_uid varchar(64) NOT NULL, class_name varchar(253) NOT NULL,
   local_time varchar(5) NOT NULL, zone_id varchar(64) NOT NULL, retain_count int NOT NULL,
   channel varchar(63), paused boolean NOT NULL DEFAULT false, next_at bigint NOT NULL, skip_before bigint NOT NULL DEFAULT 0,
+  created_at datetime NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at datetime NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   KEY idx_snapshot_due (paused,next_at), KEY idx_snapshot_scope (allocation_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 

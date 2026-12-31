@@ -10,6 +10,9 @@
 
 ## 项目约定
 
+- 平台可变业务表沿用 `created_at`、`updated_at`。新增列时区分历史记录和新写入，无法确认的历史时间保留 NULL。租户命名空间沿用 `create_time`，保留告警可见性边界和分配顺序。
+- 框架表、只追加的日志、关联表和已有业务时间的生命周期记录按各自契约维护。现有字符串 ID、自增 ID、业务主键和联合主键保留原有类型及语义，不批量转换。结构变更的核对和回退见[数据库升级记录](../development/backend-review-c05dd292.md#数据库结构与升级)。
+
 - 平台业务 SQL 统一放在 [Mapper XML](../../platform-data/src/main/resources/mapper)，Java 接口只声明契约和必要的 `@Param`。不用 `@Select`、`@Insert`、`@Update`、`@Delete` 或 Provider 绕过该约定。允许直接使用 JDBC 的场景见下文。
 - XML 的 `namespace` 用接口全限定名，语句 `id` 对应方法名。核对参数别名、`resultMap`、列别名、类型转换、生成主键和影响行数。
 - 动态标识符通过有限枚举或 `<choose>` 选择固定 SQL。分别验证空列表、空值、零值、动态条件和批量参数。

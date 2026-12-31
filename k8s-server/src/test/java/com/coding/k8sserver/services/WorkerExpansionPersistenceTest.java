@@ -55,7 +55,7 @@ class WorkerExpansionPersistenceTest {
                 baseline_uids TEXT, started_at BIGINT, deadline BIGINT, checked_at BIGINT, error VARCHAR)
             """);
         db.execute("""
-            CREATE TABLE platform_worker_registration(job_id VARCHAR REFERENCES platform_worker_expansion(job_id),
+            CREATE TABLE platform_worker_registration(job_id VARCHAR NOT NULL,
                 cluster_uid VARCHAR,name VARCHAR,ip VARCHAR,ssh_user VARCHAR,ssh_port INT,phase VARCHAR,node_uid VARCHAR,
                 claimed_name VARCHAR GENERATED ALWAYS AS (CASE phase WHEN 'READY' THEN NULL WHEN 'CANCELLED' THEN NULL ELSE name END),
                 claimed_ip VARCHAR GENERATED ALWAYS AS (CASE phase WHEN 'READY' THEN NULL WHEN 'CANCELLED' THEN NULL ELSE ip END),
@@ -125,8 +125,19 @@ class WorkerExpansionPersistenceTest {
         }
         assertThat(db.queryForObject("SELECT count(*) FROM platform_worker_expansion", Integer.class)).isOne();
         assertThat(service.list("a")).hasSize(2);
+        // 按名称先写入空闲主机，第二台才触发 IP 冲突，确保无外键时仍能整批回滚。
+        WorkerExpansion.Host free = new WorkerExpansion.Host("aa-free", "10.0.0.4", "ops", 22);
         WorkerExpansion.Host conflict = new WorkerExpansion.Host("different", b.ip(), "ops", 22);
-        assertThatThrownBy(() -> service.create(new WorkerExpansion.Request("a", List.of(conflict)))).isInstanceOf(CloudPlatformException.class);
+        assertThatThrownBy(() -> service.create(new WorkerExpansion.Request("a", List.of(free, conflict))))
+                .isInstanceOf(CloudPlatformException.class);
+        assertThat(db.queryForObject("SELECT count(*) FROM platform_worker_expansion", Integer.class)).isOne();
+        assertThat(db.queryForObject("SELECT count(*) FROM platform_worker_registration", Integer.class)).isEqualTo(2);
+        // 列表按任务联查，看不到没有父任务的登记，需直接核对登记表。
+        assertThat(db.queryForObject("""
+                SELECT count(*) FROM platform_worker_registration r
+                LEFT JOIN platform_worker_expansion j ON r.job_id = j.job_id
+                WHERE j.job_id IS NULL
+                """, Integer.class)).isZero();
     }
 
     private boolean register(CyclicBarrier barrier) throws Exception {
